@@ -1,0 +1,1182 @@
+{
+  "applianceInfo": {
+    "brand": "AEG",
+    "colour": "WHITE",
+    "deviceType": "TUMBLE_DRYER",
+    "model": "T9DEC88CS",
+    "pnc": "916098628",
+    "serialNumber": "12345678",
+    "variant": "9000SERIES"
+  },
+  "capabilities": {
+    "alerts": {
+      "access": "read",
+      "type": "alert",
+      "values": {
+        "CHECK_DOOR": {},
+        "CHECK_DRAIN_FILTER": {},
+        "CHECK_INLET_TAP": {},
+        "DETERGENT_OVERDOSING": {},
+        "DOOR": {},
+        "EMPTY_WATER_CONTAINER": {},
+        "MACHINE_RESTART": {},
+        "POWER_FAILURE": {},
+        "STEAM_TANK_EMPTY": {},
+        "STEAM_TANK_FULL": {},
+        "TOP_UP_SALT": {},
+        "UNBALANCED_LAUNDRY": {},
+        "UNSTABLE_SUPPLY_VOLTAGE": {},
+        "WATER_CONTAINER": {},
+        "WATER_LEAK": {}
+      }
+    },
+    "applianceCareAndMaintenance0": {
+      "access": "readwrite",
+      "type": "careMaintenance"
+    },
+    "applianceCareAndMaintenance0/maint1_ID": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint1_mng_by_cloud": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint1_occured": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint1_spare": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint1_threshold": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint2_ID": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint2_mng_by_cloud": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint2_occured": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint2_spare": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint2_threshold": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint3_ID": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint3_mng_by_cloud": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint3_occured": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint3_spare": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint3_threshold": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint4_ID": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint4_mng_by_cloud": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint4_occured": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint4_spare": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint4_threshold": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint5_ID": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint5_mng_by_cloud": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint5_occured": {
+      "access": "readwrite",
+      "type": "boolean",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint5_spare": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceCareAndMaintenance0/maint5_threshold": {
+      "access": "readwrite",
+      "type": "int",
+      "values": {}
+    },
+    "applianceState": {
+      "access": "read",
+      "triggers": [
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "PAUSE": {}
+              }
+            },
+            "userSelections/programUID": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "RUNNING",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "RESUME": {},
+                "STOPRESET": {}
+              }
+            },
+            "userSelections/programUID": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "PAUSED",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "STOPRESET": {}
+              }
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "END_OF_CYCLE",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "PAUSE": {}
+              }
+            },
+            "userSelections/programUID": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "DELAYED_START",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "START": {}
+              }
+            },
+            "userSelections/programUID": {
+              "access": "readwrite"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "READY_TO_START",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "disabled": true
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "END_OF_CYCLE",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "disabled": false
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "END_OF_CYCLE",
+            "operator": "ne"
+          }
+        },
+        {
+          "action": {
+            "startTime": {
+              "access": "default"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "READY_TO_START",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "startTime": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "END_OF_CYCLE",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "startTime": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "DELAYED_START",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "value",
+              "operand_2": "RUNNING",
+              "operator": "eq"
+            },
+            "operator": "or"
+          }
+        },
+        {
+          "action": {
+            "startTime": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "PAUSED",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "startTime",
+              "operand_2": "INVALID_OR_NOT_SET_TIME",
+              "operator": "eq"
+            },
+            "operator": "and"
+          }
+        },
+        {
+          "action": {
+            "startTime": {
+              "access": "default"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "PAUSED",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "startTime",
+              "operand_2": "INVALID_OR_NOT_SET_TIME",
+              "operator": "ne"
+            },
+            "operator": "and"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "START": {}
+              }
+            },
+            "userSelections/programUID": {
+              "access": "readwrite"
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "IDLE",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "endOfCycleSound": {
+              "access": "read"
+            },
+            "waterHardness": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "RUNNING",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "value",
+              "operand_2": "DELAYED_START",
+              "operator": "eq"
+            },
+            "operator": "or"
+          }
+        },
+        {
+          "action": {
+            "endOfCycleSound": {
+              "access": "default"
+            },
+            "waterHardness": {
+              "access": "default"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "READY_TO_START",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "value",
+              "operand_2": "IDLE",
+              "operator": "eq"
+            },
+            "operator": "or"
+          }
+        },
+        {
+          "action": {
+            "endOfCycleSound": {
+              "access": "read"
+            },
+            "waterHardness": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "PAUSED",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "value",
+              "operand_2": "END_OF_CYCLE",
+              "operator": "eq"
+            },
+            "operator": "or"
+          }
+        }
+      ],
+      "type": "string",
+      "values": {
+        "ALARM": {},
+        "DELAYED_START": {},
+        "END_OF_CYCLE": {},
+        "IDLE": {},
+        "OFF": {},
+        "PAUSED": {},
+        "READY_TO_START": {},
+        "RUNNING": {}
+      }
+    },
+    "applianceTotalWorkingTime": {
+      "access": "read",
+      "type": "number"
+    },
+    "cyclePhase": {
+      "access": "read",
+      "triggers": [
+        {
+          "action": {
+            "executeCommand": {
+              "access": "write",
+              "values": {
+                "STOPRESET": {}
+              }
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "ANTICREASE",
+            "operator": "eq"
+          }
+        }
+      ],
+      "type": "string",
+      "values": {
+        "ANTICREASE": {},
+        "COOL": {},
+        "CYCLE_PHASE_HIDDEN": {
+          "disabled": true
+        },
+        "DRY": {},
+        "UNAVAILABLE": {}
+      }
+    },
+    "doorState": {
+      "access": "read",
+      "type": "string",
+      "values": {
+        "CLOSED": {},
+        "OPEN": {}
+      }
+    },
+    "dryingNominalLoadWeight": {
+      "access": "read",
+      "max": 20000,
+      "min": 0,
+      "type": "number",
+      "values": {
+        "NOT_AVAILABLE": {
+          "disabled": true
+        }
+      }
+    },
+    "dummy_for_empty_cycle": {
+      "access": "constant",
+      "type": "enum",
+      "values": {
+        "0": {
+          "disabled": true
+        }
+      }
+    },
+    "endOfCycleSound": {
+      "access": "readwrite",
+      "type": "string",
+      "values": {
+        "NO_SOUND": {},
+        "SHORT_SOUND": {}
+      }
+    },
+    "executeCommand": {
+      "access": "write",
+      "type": "string",
+      "values": {
+        "OFF": {},
+        "ON": {},
+        "PAUSE": {},
+        "RESUME": {},
+        "START": {},
+        "STOPRESET": {}
+      }
+    },
+    "fCPN_TDAlert": {
+      "access": "constant",
+      "default": 1,
+      "type": "int"
+    },
+    "fCPN_TDEndOfCycle": {
+      "access": "constant",
+      "default": 1,
+      "type": "int"
+    },
+    "fCPN_TDMaintenances": {
+      "access": "constant",
+      "default": 1,
+      "type": "int"
+    },
+    "miscellaneous": {
+      "access": "readwrite",
+      "type": "complex"
+    },
+    "networkInterface": {
+      "linkQualityIndicator": {
+        "access": "read",
+        "type": "string",
+        "values": {
+          "EXCELLENT": {},
+          "GOOD": {},
+          "POOR": {},
+          "UNDEFINED": {},
+          "VERY_GOOD": {},
+          "VERY_POOR": {}
+        }
+      },
+      "otaState": {
+        "access": "read",
+        "type": "string",
+        "values": {
+          "DESCRIPTION_AVAILABLE": {},
+          "DESCRIPTION_DOWNLOADING": {},
+          "DESCRIPTION_READY": {},
+          "FW_DOWNLOADING": {},
+          "FW_DOWNLOAD_START": {},
+          "FW_SIGNATURE_CHECK": {},
+          "FW_UPDATE_IN_PROGRESS": {},
+          "IDLE": {},
+          "READY_TO_UPDATE": {},
+          "UPDATE_ABORT": {},
+          "UPDATE_CHECK": {},
+          "UPDATE_ERROR": {},
+          "UPDATE_OK": {},
+          "WAITINGFORAUTHORIZATION": {}
+        }
+      },
+      "swVersion": {
+        "access": "read",
+        "type": "string"
+      }
+    },
+    "remoteControl": {
+      "access": "read",
+      "triggers": [
+        {
+          "action": {
+            "executeCommand": {
+              "disabled": false
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "ENABLED",
+            "operator": "eq"
+          }
+        },
+        {
+          "action": {
+            "executeCommand": {
+              "disabled": true
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "NOT_SAFETY_RELEVANT_ENABLED",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "value",
+              "operand_2": "DISABLED",
+              "operator": "eq"
+            },
+            "operator": "or"
+          }
+        }
+      ],
+      "type": "string",
+      "values": {
+        "DISABLED": {},
+        "ENABLED": {},
+        "NOT_SAFETY_RELEVANT_ENABLED": {},
+        "TEMPORARY_LOCKED": {}
+      }
+    },
+    "startTime": {
+      "access": "readwrite",
+      "max": 72000,
+      "min": 0,
+      "step": 1800,
+      "triggers": [
+        {
+          "action": {
+            "$self": {
+              "access": "read"
+            }
+          },
+          "condition": {
+            "operand_1": {
+              "operand_1": "value",
+              "operand_2": "INVALID_OR_NOT_SET_TIME",
+              "operator": "eq"
+            },
+            "operand_2": {
+              "operand_1": "applianceState",
+              "operand_2": "PAUSED",
+              "operator": "eq"
+            },
+            "operator": "and"
+          }
+        }
+      ],
+      "type": "number",
+      "values": {
+        "INVALID_OR_NOT_SET_TIME": {
+          "disabled": true
+        }
+      }
+    },
+    "timeToEnd": {
+      "access": "read",
+      "type": "number"
+    },
+    "totalCycleCounter": {
+      "access": "read",
+      "type": "number"
+    },
+    "uiLockMode": {
+      "access": "readwrite",
+      "type": "boolean"
+    },
+    "userSelections": {
+      "access": "readwrite",
+      "type": "complex"
+    },
+    "userSelections/antiCreaseValue": {
+      "access": "readwrite",
+      "default": 30,
+      "max": 120,
+      "min": 30,
+      "step": 30,
+      "type": "number"
+    },
+    "userSelections/dryingTime": {
+      "access": "readwrite",
+      "default": 0,
+      "max": 120,
+      "min": 0,
+      "step": 10,
+      "triggers": [
+        {
+          "action": {
+            "userSelections/humidityTarget": {
+              "default": "UNDEFINED"
+            },
+            "userSelections/reversePlus": {
+              "access": "read",
+              "default": false
+            },
+            "userSelections/tDEconomy_Eco": {
+              "access": "read",
+              "default": true,
+              "disabled": true
+            },
+            "userSelections/tDEconomy_Night": {
+              "access": "read",
+              "default": false,
+              "disabled": true
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": 0,
+            "operator": "ne"
+          }
+        },
+        {
+          "action": {
+            "userSelections/reversePlus": {
+              "access": "default"
+            },
+            "userSelections/tDEconomy_Eco": {
+              "access": "default",
+              "disabled": true
+            },
+            "userSelections/tDEconomy_Night": {
+              "access": "default",
+              "disabled": false
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": 0,
+            "operator": "eq"
+          }
+        }
+      ],
+      "type": "number"
+    },
+    "userSelections/drynessValue": {
+      "access": "readwrite",
+      "type": "string",
+      "values": {
+        "MAXIMUM": {},
+        "MEDIUM": {},
+        "MINIMUM": {},
+        "UNDEFINED": {
+          "disabled": true
+        }
+      }
+    },
+    "userSelections/humidityTarget": {
+      "access": "readwrite",
+      "triggers": [
+        {
+          "action": {
+            "userSelections/dryingTime": {
+              "default": 0
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "UNDEFINED",
+            "operator": "ne"
+          }
+        },
+        {
+          "action": {
+            "userSelections/tDEconomy_Night": {
+              "default": false
+            }
+          },
+          "condition": {
+            "operand_1": "value",
+            "operand_2": "IRON",
+            "operator": "eq"
+          }
+        }
+      ],
+      "type": "string",
+      "values": {
+        "CUPBOARD": {},
+        "EXTRA": {},
+        "IRON": {},
+        "STRONG": {},
+        "UNDEFINED": {
+          "disabled": true
+        }
+      }
+    },
+    "userSelections/programUID": {
+      "access": "readwrite",
+      "type": "string",
+      "values": {
+        "AUTO_EASY_IRON_PR_EASYIRON": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "IRON",
+            "disabled": false,
+            "values": {
+              "IRON": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "BED_LINEN_PLUS_PR_BEDLINENPLUS": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {},
+              "EXTRA": {},
+              "IRON": {}
+            }
+          },
+          "userSelections/reversePlus": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "COTTON_PR_COTTONS": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/dryingTime": {
+            "access": "readwrite",
+            "default": 0,
+            "disabled": false,
+            "max": 120,
+            "min": 0,
+            "step": 10
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {},
+              "EXTRA": {},
+              "IRON": {},
+              "STRONG": {},
+              "UNDEFINED": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/refresh": {
+            "access": "readwrite",
+            "default": false,
+            "disabled": false
+          },
+          "userSelections/reversePlus": {
+            "access": "readwrite",
+            "default": false,
+            "disabled": true
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "readwrite",
+            "default": true,
+            "disabled": true
+          },
+          "userSelections/tDEconomy_Night": {
+            "access": "readwrite",
+            "default": false,
+            "disabled": false
+          }
+        },
+        "COTTON_PR_COTTONSECO": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "DOWN_JACKET_PR_DOWN_JACKET": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {},
+              "EXTRA": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "DUVET_PR_DUVET": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "EXTRA_DELICATE_PR_DELICATES": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          }
+        },
+        "FLEECE_PR_FLEECE": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "JEANS_PR_JEANS": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        },
+        "SHIRTS_PR_BUSINESSSHIRT": {
+          "startTime": {
+            "access": "readwrite",
+            "disabled": false,
+            "max": 72000,
+            "min": 0,
+            "step": 1800,
+            "values": {
+              "INVALID_OR_NOT_SET_TIME": {
+                "disabled": true
+              }
+            }
+          },
+          "userSelections/antiCreaseValue": {
+            "access": "readwrite",
+            "default": 30,
+            "disabled": false,
+            "max": 120,
+            "min": 30,
+            "step": 30
+          },
+          "userSelections/humidityTarget": {
+            "access": "readwrite",
+            "default": "CUPBOARD",
+            "disabled": false,
+            "values": {
+              "CUPBOARD": {}
+            }
+          },
+          "userSelections/tDEconomy_Eco": {
+            "access": "read",
+            "default": true,
+            "disabled": true
+          }
+        }
+      }
+    }
+  }
+}
