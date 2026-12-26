@@ -20,7 +20,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import (
@@ -31,6 +31,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     CONF_LOCATION_IDX,
@@ -55,6 +56,11 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: Final = [Platform.BUTTON, Platform.CLIMATE, Platform.WATER_HEATER]
 
 _YAML_BREAKS_IN_HA_VERSION: Final = "2027.7.0"
+
+_ISSUE_SHARED_LOCATION: Final = "shared_location"
+
+# the entry that provides each TCS, as accounts can share a location
+_TCS_PROVIDERS: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_tcs_providers")
 
 CONFIG_SCHEMA: Final = probatio.Schema(
     {
@@ -161,10 +167,46 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     )
     await account_coord.async_config_entry_first_refresh()
 
+    if not any(loc.tcs for loc in account_coord.client.locations):
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="no_systems")
+
+    _async_delete_shared_location_issues(hass, entry)
+
+    providers = hass.data.setdefault(_TCS_PROVIDERS, {})
+
+    @callback
+    def _async_release_tcs() -> None:
+        for tcs_id, entry_id in list(providers.items()):
+            if entry_id == entry.entry_id:
+                del providers[tcs_id]
+
+    entry.async_on_unload(_async_release_tcs)
+
     location_coords: list[EvoLocationCoordinator] = []
     for location in account_coord.client.locations:
         if location.tcs is None:
             _LOGGER.debug("Ignoring location %s, as it has no TCS", location.id)
+            continue
+
+        # entity unique IDs are shared by every account with access to the location
+        provider_id = providers.setdefault(location.tcs.id, entry.entry_id)
+        if provider_id != entry.entry_id:
+            other = hass.config_entries.async_get_entry(provider_id)
+            if TYPE_CHECKING:
+                assert other is not None
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                f"{_ISSUE_SHARED_LOCATION}_{entry.entry_id}_{location.tcs.id}",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=_ISSUE_SHARED_LOCATION,
+                translation_placeholders={
+                    "location": location.name,
+                    "account": entry.title,
+                    "other_account": other.title,
+                },
+            )
             continue
 
         # the controller's device must exist before its zones/DHW are linked to it
@@ -188,12 +230,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
         await location_coord.async_config_entry_first_refresh()
         location_coords.append(location_coord)
 
-    if not location_coords:
-        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="no_systems")
-
     entry.runtime_data = EvoData(account=account_coord, locations=location_coords)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+@callback
+def _async_delete_shared_location_issues(
+    hass: HomeAssistant, entry: EvoConfigEntry
+) -> None:
+    """Delete the shared-location issues of an evohome entry."""
+    prefix = f"{_ISSUE_SHARED_LOCATION}_{entry.entry_id}_"
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and issue_id.startswith(prefix):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
@@ -202,7 +252,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
-    """Remove the cached tokens of a deleted evohome config entry."""
+    """Remove the cached tokens and repair issues of a deleted evohome config entry."""
     if TYPE_CHECKING:
         assert entry.unique_id is not None
     await token_store(hass, entry.unique_id).async_remove()
+    _async_delete_shared_location_issues(hass, entry)

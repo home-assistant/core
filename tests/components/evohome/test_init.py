@@ -647,3 +647,102 @@ async def test_stale_deprecation_issues_removed(
 
     for issue_id in _STALE_ISSUES:
         assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+OTHER_USER_ID: Final = "1234567"  # of another account with access to the same locations
+
+
+async def _async_setup_shared_locations(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """Set up two accounts with access to the same locations, at the same time.
+
+    Return the entry that provides the locations, then the one that skips them.
+    """
+
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="other_user@gmail.com",
+        data={**mock_config_entry.data, CONF_USERNAME: "other_user@gmail.com"},
+        unique_id=OTHER_USER_ID,
+    )
+    mock_config_entry.add_to_hass(hass)
+    other_entry.add_to_hass(hass)
+
+    with mock_evohome_api("default"):
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert other_entry.state is ConfigEntryState.LOADED
+
+    provider, skipper = sorted(
+        (mock_config_entry, other_entry), key=lambda e: not e.runtime_data.locations
+    )
+    return provider, skipper
+
+
+def _shared_location_issue_ids(entry: MockConfigEntry, tcs_ids: set[str]) -> set[str]:
+    """Return the IDs of the shared-location issues of an entry."""
+    return {f"shared_location_{entry.entry_id}_{tcs_id}" for tcs_id in tcs_ids}
+
+
+async def test_shared_location_skipped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a location already provided by another account is skipped, with an issue."""
+
+    provider, skipper = await _async_setup_shared_locations(hass, mock_config_entry)
+
+    tcs_ids = {c.loc.tcs.id for c in provider.runtime_data.locations}
+    assert tcs_ids
+    assert skipper.runtime_data.locations == []
+    assert er.async_entries_for_config_entry(entity_registry, skipper.entry_id) == []
+    assert "does not generate unique IDs" not in caplog.text
+
+    issue_ids = _shared_location_issue_ids(skipper, tcs_ids)
+    assert {
+        issue_id
+        for (domain, issue_id) in issue_registry.issues
+        if domain == DOMAIN and issue_id.startswith("shared_location_")
+    } == issue_ids
+
+    await hass.config_entries.async_remove(skipper.entry_id)
+    await hass.async_block_till_done()
+
+    for issue_id in issue_ids:
+        assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_shared_location_taken_over(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reloaded account sets up a location once no other account provides it."""
+
+    provider, skipper = await _async_setup_shared_locations(hass, mock_config_entry)
+
+    tcs_ids = {c.loc.tcs.id for c in provider.runtime_data.locations}
+    entity_ids = {
+        e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, provider.entry_id)
+    }
+
+    assert await hass.config_entries.async_unload(provider.entry_id)
+    with mock_evohome_api("default"):
+        assert await hass.config_entries.async_reload(skipper.entry_id)
+        await hass.async_block_till_done()
+
+    assert {c.loc.tcs.id for c in skipper.runtime_data.locations} == tcs_ids
+    assert {
+        e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, skipper.entry_id)
+    } == entity_ids
+    for issue_id in _shared_location_issue_ids(skipper, tcs_ids):
+        assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
