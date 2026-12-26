@@ -12,7 +12,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import aiounifi
-from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
+from aiounifi.interfaces.api_handlers import ItemEvent
 from aiounifi.models.client import Client
 
 from homeassistant.const import Platform
@@ -23,12 +23,19 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
+from ..const import (
+    CLIENT_RESTORE_MAX_AGE,
+    CONF_NETWORK_SITE_ID,
+    LOGGER,
+    UNIFI_WIRELESS_CLIENTS,
+)
 from ..coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
+    UnifiApiHandler,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
+    UnifiNetworkDeviceDataUpdateCoordinator,
 )
 from ..entity import (
     UnifiEntity,
@@ -52,41 +59,18 @@ class UnifiEntityLoader:
         self._startup_only_api_updaters = (self._async_update_clients_all,)
         self.wireless_clients = hub.hass.data[UNIFI_WIRELESS_CLIENTS]
 
-        self._data_coordinators: dict[int, UnifiDataUpdateCoordinator[Any]] = {
-            id(hub.api.clients): UnifiDataUpdateCoordinator(hub, hub.api.clients),
-            id(hub.api.devices): UnifiDeviceDataUpdateCoordinator(hub),
-            id(hub.api.dpi_apps): UnifiDataUpdateCoordinator(hub, hub.api.dpi_apps),
-            id(hub.api.dpi_groups): UnifiDataUpdateCoordinator(hub, hub.api.dpi_groups),
-            id(hub.api.firewall_policies): UnifiDataUpdateCoordinator(
-                hub,
-                hub.api.firewall_policies,
-                disable_polling_on_endpoint_not_found=True,
-                poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
-            ),
-            id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
-                hub,
-                hub.api.object_oriented_network_configs,
-                disable_polling_on_endpoint_not_found=True,
-            ),
-            id(hub.api.port_forwarding): UnifiDataUpdateCoordinator(
-                hub, hub.api.port_forwarding
-            ),
-            id(hub.api.traffic_rules): UnifiDataUpdateCoordinator(
-                hub,
-                hub.api.traffic_rules,
-                disable_polling_on_endpoint_not_found=True,
-            ),
-            id(hub.api.traffic_routes): UnifiDataUpdateCoordinator(
-                hub,
-                hub.api.traffic_routes,
-                disable_polling_on_endpoint_not_found=True,
-            ),
-            id(hub.api.wlans): UnifiDataUpdateCoordinator(hub, hub.api.wlans),
-        }
-        self._data_coordinator_aliases: dict[int, int] = {
-            id(hub.api.outlets): id(hub.api.devices),
-            id(hub.api.ports): id(hub.api.devices),
-        }
+        self._data_coordinator_aliases: dict[int, int] = {}
+        if hub.config.uses_api_key:
+            devices = hub.api.network.devices
+            self._data_coordinators: dict[int, UnifiDataUpdateCoordinator[Any]] = {
+                id(devices): UnifiNetworkDeviceDataUpdateCoordinator(hub)
+            }
+        else:
+            self._data_coordinators = self._classic_data_coordinators()
+            self._data_coordinator_aliases = {
+                id(hub.api.outlets): id(hub.api.devices),
+                id(hub.api.ports): id(hub.api.devices),
+            }
         for coordinator in self._data_coordinators.values():
             self.hub.config.entry.async_on_unload(coordinator.async_start_discovery())
 
@@ -118,6 +102,77 @@ class UnifiEntityLoader:
                 event_filter=self._async_disabled_entity_filter,
             )
         )
+
+    def _classic_data_coordinators(
+        self,
+    ) -> dict[int, UnifiDataUpdateCoordinator[Any]]:
+        """Create coordinators for the classic API handlers."""
+        hub = self.hub
+        return {
+            id(hub.api.clients): UnifiDataUpdateCoordinator(hub, hub.api.clients),
+            id(hub.api.devices): UnifiDeviceDataUpdateCoordinator(hub),
+            id(hub.api.dpi_apps): UnifiDataUpdateCoordinator(hub, hub.api.dpi_apps),
+            id(hub.api.dpi_groups): UnifiDataUpdateCoordinator(hub, hub.api.dpi_groups),
+            id(hub.api.firewall_policies): UnifiDataUpdateCoordinator(
+                hub,
+                hub.api.firewall_policies,
+                disable_polling_on_endpoint_not_found=True,
+                poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
+            ),
+            id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
+                hub,
+                hub.api.object_oriented_network_configs,
+                disable_polling_on_endpoint_not_found=True,
+            ),
+            id(hub.api.port_forwarding): UnifiDataUpdateCoordinator(
+                hub, hub.api.port_forwarding
+            ),
+            id(hub.api.traffic_rules): UnifiDataUpdateCoordinator(
+                hub,
+                hub.api.traffic_rules,
+                disable_polling_on_endpoint_not_found=True,
+            ),
+            id(hub.api.traffic_routes): UnifiDataUpdateCoordinator(
+                hub,
+                hub.api.traffic_routes,
+                disable_polling_on_endpoint_not_found=True,
+            ),
+            id(hub.api.wlans): UnifiDataUpdateCoordinator(hub, hub.api.wlans),
+        }
+
+    async def async_initialize_network_api(self) -> None:
+        """Resolve the site and load the Integration API's devices."""
+        network = self.hub.api.network
+        try:
+            async with asyncio.timeout(REQUEST_TIMEOUT):
+                info = await network.get_info()
+                await network.assign_site(
+                    self.hub.config.entry.data[CONF_NETWORK_SITE_ID]
+                )
+        except aiounifi.Unauthorized as err:
+            raise ConfigEntryAuthFailed from err
+        except (TimeoutError, aiounifi.AiounifiException) as err:
+            raise ConfigEntryNotReady from err
+        self.hub.application_version = info["applicationVersion"]
+        for coordinator in self._data_coordinators.values():
+            await coordinator.async_config_entry_first_refresh()
+        self._prune_unlisted_network_devices()
+
+    @callback
+    def _prune_unlisted_network_devices(self) -> None:
+        """Remove stale devices after successfully loading the Integration API list."""
+        device_registry = dr.async_get(self.hub.hass)
+        devices = self.hub.api.network.devices
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.hub.config.entry.entry_id
+        ):
+            macs = {
+                value
+                for connection_type, value in device.connections
+                if connection_type == dr.CONNECTION_NETWORK_MAC
+            }
+            if macs and not any(mac in devices for mac in macs):
+                device_registry.async_remove_device(device.id)
 
     async def async_load_sites(self) -> None:
         """Load the sites of the console."""
@@ -422,7 +477,7 @@ class UnifiEntityLoader:
         )
 
     @callback
-    def get_data_update_coordinator[HandlerT: APIHandler](
+    def get_data_update_coordinator[HandlerT: UnifiApiHandler](
         self, handler: HandlerT
     ) -> UnifiDataUpdateCoordinator[HandlerT]:
         """Return the data coordinator for a handler."""

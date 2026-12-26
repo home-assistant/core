@@ -4,8 +4,13 @@ from typing import Any
 from unittest.mock import patch
 
 from aiounifi.models.message import MessageKey
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, flush_store
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    flush_store,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -18,6 +23,7 @@ from homeassistant.components.unifi.const import (
     CONF_TRACK_DEVICES,
     DOMAIN,
 )
+from homeassistant.components.unifi.coordinator import POLL_INTERVAL
 from homeassistant.components.unifi.errors import AuthenticationRequired, CannotConnect
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
@@ -34,10 +40,16 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import (
     DEFAULT_CONFIG_ENTRY_ID,
+    DEFAULT_SITE,
+    NETWORK_API_URL,
+    NETWORK_CONFIG_ENTRY_UNIQUE_ID,
+    NETWORK_SITE_ID,
     ConfigEntryFactoryType,
     WebsocketMessageMock,
+    mock_network_api_lists,
+    network_api_envelope,
 )
-from .test_sensor import FIREWALL_POLICY
+from .test_sensor import FIREWALL_POLICY, NETWORK_DEVICE
 
 
 async def test_setup_entry_fails_config_entry_not_ready(
@@ -251,6 +263,206 @@ async def test_remove_config_entry_device_rejects_child_device(
         == "Failed to remove device entry, rejected by integration"
     )
     assert device_registry.async_get(child_device.id)
+
+
+@pytest.mark.parametrize(
+    "network_site_payload",
+    [
+        [{"id": NETWORK_SITE_ID, "internalReference": "renamed", "name": "Site"}],
+    ],
+)
+async def test_setup_entry_with_api_key(
+    hass: HomeAssistant,
+    network_api_config_entry_setup: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an entry set up with an API key loads and polls, without a websocket."""
+    config_entry = network_api_config_entry_setup
+    hub = config_entry.runtime_data
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hub.config.uses_api_key
+    assert hub.is_admin
+    assert hub.available
+    assert hub.websocket.ws_task is None, "the Integration API has no websocket"
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, config_entry.unique_id), config_entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "10.6.106"
+
+
+async def test_setup_entry_with_api_key_replaced_site(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+) -> None:
+    """A reused site reference must not load a different site's devices."""
+    mock_network_api_lists(
+        aioclient_mock,
+        sites=[
+            {"id": "replacement", "internalReference": DEFAULT_SITE, "name": "Site"}
+        ],
+    )
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/replacement/devices",
+        json=network_api_envelope([]),
+    )
+
+    await hass.config_entries.async_setup(network_api_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert network_api_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert network_api_config_entry.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
+    assert not any(
+        call[1].path.endswith("/devices") for call in aioclient_mock.mock_calls
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "devices", "pruned", "listed_kept"),
+    [
+        pytest.param(200, [NETWORK_DEVICE], True, True, id="listed"),
+        pytest.param(200, [], True, False, id="empty"),
+        pytest.param(503, [], False, True, id="failed"),
+    ],
+)
+async def test_setup_api_key_prunes_unlisted_devices(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    status: int,
+    devices: list[dict[str, Any]],
+    pruned: bool,
+    listed_kept: bool,
+) -> None:
+    """Only a successful device listing removes stale devices and their entities."""
+    entry = network_api_config_entry
+    stale_mac = "00:00:00:00:00:99"
+    stale = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, stale_mac)},
+    )
+    sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        f"device_state-{stale_mac}",
+        config_entry=entry,
+        device_id=stale.id,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    listed = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, NETWORK_DEVICE["macAddress"])},
+    )
+    service = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "service")}
+    )
+    other_entry = MockConfigEntry(domain=DOMAIN)
+    other_entry.add_to_hass(hass)
+    other_device = device_registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, stale_mac)},
+    )
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/{NETWORK_SITE_ID}/devices",
+        status=status,
+        json=network_api_envelope(devices),
+    )
+    mock_network_api_lists(aioclient_mock)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (device_registry.async_get(stale.id) is None) is pruned
+    assert (entity_registry.async_get(sensor.entity_id) is None) is pruned
+    assert (device_registry.async_get(listed.id) is not None) is listed_kept
+    assert device_registry.async_get(service.id) is not None
+    assert device_registry.async_get(other_device.id) is not None
+
+
+async def test_setup_entry_with_rejected_api_key_triggers_reauth(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+) -> None:
+    """Test a rejected API key starts a reauthentication flow."""
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/info", status=401, json={"error": {"code": 401}}
+    )
+
+    await hass.config_entries.async_setup(network_api_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert network_api_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == "reauth"
+    assert flows[0]["step_id"] == "reauth_api_key"
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "reauth"),
+    [
+        (401, ConfigEntryState.SETUP_ERROR, True),
+        (503, ConfigEntryState.SETUP_RETRY, False),
+    ],
+)
+async def test_setup_entry_with_api_key_site_request_fails(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+    status: int,
+    state: ConfigEntryState,
+    reauth: bool,
+) -> None:
+    """Test a failing site request after the key was accepted maps like the first."""
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/info", json={"applicationVersion": "10.6.106"}
+    )
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites",
+        status=status,
+        json={"error": {"code": status, "message": "failed"}},
+    )
+
+    await hass.config_entries.async_setup(network_api_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert network_api_config_entry.state is state
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["step_id"] for flow in flows] == (["reauth_api_key"] if reauth else [])
+
+
+async def test_revoked_api_key_triggers_reauth_while_polling(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    network_api_config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test a key revoked after setup starts a reauthentication flow from a poll."""
+    config_entry = network_api_config_entry_setup
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/{NETWORK_SITE_ID}/devices",
+        status=401,
+        json={"error": {"code": 401, "message": "Unauthorized"}},
+    )
+    mock_network_api_lists(aioclient_mock)
+    freezer.tick(POLL_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == "reauth"
+    assert flows[0]["step_id"] == "reauth_api_key"
 
 
 async def test_remove_config_entry_device_rejects_child_device_when_unloaded(

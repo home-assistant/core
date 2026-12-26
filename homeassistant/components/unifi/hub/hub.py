@@ -103,6 +103,7 @@ class UnifiHub:
 
         self.site = config_entry.data[CONF_SITE_ID]
         self.is_admin = False
+        self.application_version: str | None = None
         self.time_zone: tzinfo | None = None
         """The controller's time zone. None means use Home Assistant's."""
 
@@ -169,6 +170,18 @@ class UnifiHub:
 
     async def initialize(self) -> None:
         """Set up a UniFi Network instance."""
+        if self.config.uses_api_key:
+            await self.entity_loader.async_initialize_network_api()
+            self.is_admin = True
+        else:
+            await self._async_initialize_local_user()
+
+        self.config.entry.async_on_unload(
+            self.config.entry.add_update_listener(self.async_config_entry_updated)
+        )
+
+    async def _async_initialize_local_user(self) -> None:
+        """Load the local user's site and classic API data."""
         await self.entity_loader.async_load_sites()
         # Requests for a site that is gone get 401, check it before using it
         unique_id = self.config.entry.unique_id
@@ -192,10 +205,6 @@ class UnifiHub:
         self._entity_helper.initialize()
         self.config.entry.async_on_unload(self._entity_helper.reset)
 
-        self.config.entry.async_on_unload(
-            self.config.entry.add_update_listener(self.async_config_entry_updated)
-        )
-
     async def _async_load_time_zone(self) -> None:
         """Use the time zone from the controller's system information."""
         if (sysinfo := next(iter(self.api.system_information.values()), None)) and (
@@ -211,7 +220,7 @@ class UnifiHub:
         """UniFi Network device info."""
         assert self.config.entry.unique_id is not None
 
-        version: str | None = None
+        version = self.application_version
         if sysinfo := next(iter(self.api.system_information.values()), None):
             version = sysinfo.version
 

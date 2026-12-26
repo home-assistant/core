@@ -969,6 +969,7 @@ async def test_fallback_failure_after_websocket_disconnect(
 @pytest.mark.parametrize(
     "exception",
     [
+        pytest.param(aiounifi.Unauthorized, id="unauthorized"),
         pytest.param(aiounifi.RequestError, id="request_error"),
         pytest.param(aiounifi.Forbidden, id="forbidden"),
     ],

@@ -12,7 +12,7 @@ from enum import StrEnum
 from functools import partial
 from typing import Literal, cast, override
 
-from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
+from aiounifi.interfaces.api_handlers import ItemEvent
 from aiounifi.interfaces.clients import Clients
 from aiounifi.interfaces.devices import Devices
 from aiounifi.interfaces.firewall_policies import FirewallPolicies
@@ -23,6 +23,7 @@ from aiounifi.models.api import ApiItem
 from aiounifi.models.client import Client
 from aiounifi.models.device import (
     Device,
+    DeviceState,
     TypedDeviceTemperature,
     TypedDeviceUplink,
     TypedDeviceUptimeStatsWanMonitor,
@@ -31,6 +32,11 @@ from aiounifi.models.firewall_policy import FirewallPolicy
 from aiounifi.models.outlet import Outlet
 from aiounifi.models.port import Port
 from aiounifi.models.wlan import Wlan
+from aiounifi.network.v1.interfaces.devices import Devices as NetworkDevices
+from aiounifi.network.v1.models.device import (
+    Device as NetworkDevice,
+    DeviceState as NetworkDeviceState,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -58,6 +64,7 @@ from homeassistant.util import dt as dt_util, slugify
 
 from . import UnifiConfigEntry
 from .const import DEVICE_STATES, DOMAIN
+from .coordinator import UnifiApiHandler
 from .device_tracker import async_client_allowed_fn
 from .entity import (
     UnifiEntity,
@@ -69,6 +76,7 @@ from .entity import (
     async_device_supported_fn,
     async_firewall_policy_device_info_fn,
     async_firewall_policy_supported_fn,
+    async_network_device_device_info_fn,
     async_outlet_device_info_fn,
     async_port_device_info_fn,
     async_wlan_available_fn,
@@ -86,6 +94,22 @@ TELEMETRY_IMMEDIATE_CHANGE = 10.0
 
 # UniFi names the first WAN "WAN", not "WAN1".
 type WanName = Literal["WAN", "WAN2", "WAN3"]
+
+NETWORK_DEVICE_STATES = {
+    NetworkDeviceState.ONLINE: DEVICE_STATES[DeviceState.CONNECTED],
+    NetworkDeviceState.OFFLINE: DEVICE_STATES[DeviceState.DISCONNECTED],
+    NetworkDeviceState.PENDING_ADOPTION: DEVICE_STATES[DeviceState.PENDING],
+    NetworkDeviceState.UPDATING: DEVICE_STATES[DeviceState.UPGRADING],
+    NetworkDeviceState.GETTING_READY: DEVICE_STATES[DeviceState.PROVISIONING],
+    NetworkDeviceState.ADOPTING: DEVICE_STATES[DeviceState.ADOPTING],
+    NetworkDeviceState.DELETING: DEVICE_STATES[DeviceState.DELETING],
+    NetworkDeviceState.CONNECTION_INTERRUPTED: DEVICE_STATES[
+        DeviceState.HEARTBEAT_MISSED
+    ],
+    NetworkDeviceState.ISOLATED: DEVICE_STATES[DeviceState.ISOLATED],
+    NetworkDeviceState.U5G_INCORRECT_TOPOLOGY: "u5g_incorrect_topology",
+}
+"""Device states of the Integration API, as the classic state sensor's options."""
 
 
 class FirewallPolicyScheduleStatus(StrEnum):
@@ -517,7 +541,7 @@ def make_device_temperatur_sensors() -> tuple[UnifiSensorEntityDescription, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
-class UnifiSensorEntityDescription[HandlerT: APIHandler, ApiItemT: ApiItem](
+class UnifiSensorEntityDescription[HandlerT: UnifiApiHandler, ApiItemT: ApiItem](
     SensorEntityDescription, UnifiEntityDescription[HandlerT, ApiItemT]
 ):
     """Class describing UniFi sensor entity."""
@@ -1066,6 +1090,21 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
 
 ENTITY_DESCRIPTIONS += make_wan_latency_sensors() + make_device_temperatur_sensors()
 
+NETWORK_API_ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
+    UnifiSensorEntityDescription[NetworkDevices, NetworkDevice](
+        key="Device State",
+        translation_key="device_state",
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        api_handler_fn=lambda api: api.network.devices,
+        device_info_fn=async_network_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.network.devices[obj_id],
+        unique_id_fn=lambda hub, obj_id: f"device_state-{obj_id}",
+        value_fn=lambda hub, device: NETWORK_DEVICE_STATES.get(device.state),
+        options=list(NETWORK_DEVICE_STATES.values()),
+    ),
+)
+
 
 @callback
 def _async_should_add_sensor(
@@ -1104,13 +1143,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors for UniFi Network integration."""
     hub = config_entry.runtime_data
+    descriptions = (
+        NETWORK_API_ENTITY_DESCRIPTIONS
+        if hub.config.uses_api_key
+        else ENTITY_DESCRIPTIONS
+    )
 
     @callback
     def add_sensors() -> None:
         """Discover sensors and restore registered sensors during telemetry gaps."""
         async_add_entities(
             UnifiSensorEntity(obj_id, hub, description)
-            for description in ENTITY_DESCRIPTIONS
+            for description in descriptions
             for obj_id in description.api_handler_fn(hub.api)
             if _async_should_add_sensor(hub, description, obj_id)
         )
@@ -1129,7 +1173,7 @@ async def async_setup_entry(
         if _async_should_add_sensor(hub, description, obj_id):
             async_add_entities([UnifiSensorEntity(obj_id, hub, description)])
 
-    for description in ENTITY_DESCRIPTIONS:
+    for description in descriptions:
         api_handler = description.api_handler_fn(hub.api)
         config_entry.async_on_unload(
             api_handler.subscribe(
@@ -1142,7 +1186,7 @@ async def async_setup_entry(
         )
 
 
-class UnifiSensorEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
+class UnifiSensorEntity[HandlerT: UnifiApiHandler, ApiItemT: ApiItem](
     UnifiEntity[HandlerT, ApiItemT], SensorEntity
 ):
     """Base representation of a UniFi sensor."""
