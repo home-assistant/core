@@ -23,6 +23,8 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+AUX_UPDATE_INTERVAL = timedelta(minutes=15)
+
 
 @dataclass
 class MieleRuntimeData:
@@ -154,7 +156,7 @@ class MieleAuxDataUpdateCoordinator(DataUpdateCoordinator[MieleAuxCoordinatorDat
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=60),
+            update_interval=AUX_UPDATE_INTERVAL,
         )
         self.api = api
 

@@ -18,6 +18,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.miele.const import DOMAIN
+from homeassistant.components.miele.coordinator import AUX_UPDATE_INTERVAL
 from homeassistant.components.miele.sensor import _convert_temperature, _get_plate_count
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -942,6 +943,13 @@ async def test_filling_level_sensors_added_after_recovery(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert mock_miele_client.get_filling_levels.call_count == 1
+    assert hass.states.get("sensor.washing_machine_twindos_1_level") is None
+
+    freezer.tick(AUX_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     assert hass.states.get("sensor.washing_machine_twindos_1_level").state == "63"
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -960,13 +968,13 @@ async def test_filling_levels_polling_stops_without_sensors_after_recovery(
 
     mock_miele_client.get_filling_levels.side_effect = None
     mock_miele_client.get_filling_levels.return_value = []
-    freezer.tick(timedelta(seconds=60))
+    freezer.tick(AUX_UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert mock_miele_client.get_filling_levels.call_count == 2
 
-    freezer.tick(timedelta(seconds=120))
+    freezer.tick(AUX_UPDATE_INTERVAL * 2)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
