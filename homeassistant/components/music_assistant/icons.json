@@ -40,6 +40,7 @@
   },
   "services": {
     "clear_sleep_timer": { "service": "mdi:sleep-off" },
+    "create_playlist": { "service": "mdi:playlist-star" },
     "get_library": { "service": "mdi:music-box-multiple" },
     "get_queue": { "service": "mdi:playlist-music" },
     "move_queue_item": { "service": "mdi:swap-vertical" },
