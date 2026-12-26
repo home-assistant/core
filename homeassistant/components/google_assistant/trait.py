@@ -230,6 +230,7 @@ COMMAND_OPEN_CLOSE = f"{PREFIX_COMMANDS}OpenClose"
 COMMAND_ON_OFF = f"{PREFIX_COMMANDS}OnOff"
 COMMAND_OPEN_CLOSE_RELATIVE = f"{PREFIX_COMMANDS}OpenCloseRelative"
 COMMAND_PAUSE_UNPAUSE = f"{PREFIX_COMMANDS}PauseUnpause"
+COMMAND_RELATIVE_CHANNEL = f"{PREFIX_COMMANDS}relativeChannel"
 COMMAND_REVERSE = f"{PREFIX_COMMANDS}Reverse"
 COMMAND_PREVIOUS_INPUT = f"{PREFIX_COMMANDS}PreviousInput"
 COMMAND_SELECT_CHANNEL = f"{PREFIX_COMMANDS}selectChannel"
@@ -253,6 +254,8 @@ COMMAND_VOLUME_RELATIVE = f"{PREFIX_COMMANDS}volumeRelative"
 TRAITS: list[type[_Trait]] = []
 
 FAN_SPEED_MAX_SPEED_COUNT = 5
+
+MAX_RELATIVE_CHANNEL_CHANGE = 20
 
 COVER_VALVE_STATES = {
     COVER_DOMAIN: {
@@ -3107,7 +3110,7 @@ class ChannelTrait(_Trait):
     """
 
     name = TRAIT_CHANNEL
-    commands = [COMMAND_SELECT_CHANNEL]
+    commands = [COMMAND_SELECT_CHANNEL, COMMAND_RELATIVE_CHANNEL]
 
     @staticmethod
     @override
@@ -3136,14 +3139,8 @@ class ChannelTrait(_Trait):
         """Return channel query attributes."""
         return {}
 
-    @override
-    async def execute(self, command, data, params, challenge):
-        """Execute an setChannel command."""
-        if command == COMMAND_SELECT_CHANNEL:
-            channel_number = params.get("channelNumber")
-        else:
-            raise SmartHomeError(ERR_NOT_SUPPORTED, "Unsupported command")
-
+    async def _execute_select_channel(self, data, params):
+        channel_number = params.get("channelNumber")
         if not channel_number:
             raise SmartHomeError(
                 ERR_NO_AVAILABLE_CHANNEL,
@@ -3161,6 +3158,47 @@ class ChannelTrait(_Trait):
             blocking=not self.config.should_report_state,
             context=data.context,
         )
+
+    async def _execute_relative_channel(self, data, params):
+        change = params["relativeChannelChange"]
+        features = self.state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
+
+        # TV integrations use next and previous track for channel up and down
+        if change < 0:
+            service = MediaPlayerService.MEDIA_PREVIOUS_TRACK
+            required_feature = MediaPlayerEntityFeature.PREVIOUS_TRACK
+        else:
+            service = MediaPlayerService.MEDIA_NEXT_TRACK
+            required_feature = MediaPlayerEntityFeature.NEXT_TRACK
+
+        if not features & required_feature:
+            raise SmartHomeError(ERR_NOT_SUPPORTED, "Command not supported")
+
+        # Every step is a separate service call
+        if abs(change) > MAX_RELATIVE_CHANNEL_CHANGE:
+            raise SmartHomeError(
+                ERR_VALUE_OUT_OF_RANGE,
+                f"Channel change is limited to {MAX_RELATIVE_CHANNEL_CHANGE} steps",
+            )
+
+        for _ in range(abs(change)):
+            await self.hass.services.async_call(
+                MEDIA_PLAYER_DOMAIN,
+                service,
+                {TargetKey.ENTITY_ID: self.state.entity_id},
+                blocking=not self.config.should_report_state,
+                context=data.context,
+            )
+
+    @override
+    async def execute(self, command, data, params, challenge):
+        """Execute a channel command."""
+        if command == COMMAND_SELECT_CHANNEL:
+            await self._execute_select_channel(data, params)
+        elif command == COMMAND_RELATIVE_CHANNEL:
+            await self._execute_relative_channel(data, params)
+        else:
+            raise SmartHomeError(ERR_NOT_SUPPORTED, "Unsupported command")
 
 
 @register_trait
