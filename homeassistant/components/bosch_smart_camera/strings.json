@@ -84,6 +84,9 @@
     },
     "speaker_level_failed": {
       "message": "Unable to change the speaker level at Bosch."
+    },
+    "stream_failed": {
+      "message": "Unable to open the live stream of the camera."
     }
   }
 }
