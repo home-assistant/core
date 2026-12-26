@@ -152,6 +152,8 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
         pytest.param({"statistic_ids": ["opower:"]}, id="invalid_statistic_id"),
         pytest.param({"statistic_ids": [ENTITY_ID], "period": "year"}, id="period"),
         pytest.param({"statistic_ids": [ENTITY_ID], "unknown": True}, id="unknown"),
+        pytest.param({"entity_ids": []}, id="empty_entity_ids"),
+        pytest.param({"entity_ids": ["not_an_entity"]}, id="invalid_entity_id"),
     ],
 )
 async def test_invalid_parameters(
@@ -313,6 +315,32 @@ async def test_get_statistics(
 
     assert result.error is False
     assert result.data == snapshot
+
+
+@pytest.mark.usefixtures("recorder_mock", "recorded_statistics")
+async def test_get_history_accepts_legacy_entity_ids(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test get_history accepts the entity_ids parameter renamed in 2026.12."""
+    tool = GetHistoryTool()
+    tool_args = {
+        "start_time": "2026-10-12T04:00:00",
+        "end_time": "2026-10-12T05:00:00",
+        "period": "hour",
+    }
+    legacy_result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"entity_ids": [ENTITY_ID], **tool_args}),
+        llm_context,
+    )
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"statistic_ids": [ENTITY_ID], **tool_args}),
+        llm_context,
+    )
+
+    assert legacy_result.error is False
+    assert legacy_result.data == result.data
 
 
 @pytest.mark.usefixtures("recorder_mock", "recorded_statistics")

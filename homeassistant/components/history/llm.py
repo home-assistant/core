@@ -247,7 +247,12 @@ class GetHistoryTool(Tool):
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Query the long-term statistics."""
-        args = self.parameters(tool_input.tool_args)
+        tool_args = dict(tool_input.tool_args)
+        # The parameter was renamed from entity_ids in 2026.12. Accept the
+        # old name so clients using the previous schema keep working.
+        if (entity_ids := tool_args.pop("entity_ids", None)) is not None:
+            tool_args.setdefault("statistic_ids", entity_ids)
+        args = self.parameters(tool_args)
 
         end_time = (
             _parse_time(args["end_time"]) if "end_time" in args else dt_util.utcnow()
