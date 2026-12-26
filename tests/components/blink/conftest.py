@@ -48,6 +48,7 @@ def camera() -> MagicMock:
     mock_blink_camera.camera_type = "lotus"
     mock_blink_camera.version = "123"
     mock_blink_camera.attributes = CAMERA_ATTRIBUTES
+    mock_blink_camera.online = True
     return mock_blink_camera
 
 

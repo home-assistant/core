@@ -1,5 +1,7 @@
 """Test the Blink binary sensor platform."""
 
+from unittest.mock import MagicMock
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -215,3 +217,57 @@ async def test_camera_armed_issue_after_startup(
     issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.translation_key == "deprecated_camera_armed"
+
+
+@pytest.mark.parametrize(
+    ("battery", "expected"),
+    [(None, False), ("ok", True)],
+)
+@pytest.mark.usefixtures("mock_blink_api", "mock_blink_auth_api")
+async def test_battery_created_only_when_supported(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    camera: MagicMock,
+    battery: str | None,
+    expected: bool,
+) -> None:
+    """Test the battery sensor is created only when the camera reports it."""
+    camera.attributes = {**camera.attributes, "battery": battery}
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        BINARY_SENSOR_DOMAIN, DOMAIN, "12345-battery"
+    )
+    assert (entity_id is not None) is expected
+
+
+@pytest.mark.parametrize(("online", "removed"), [(True, True), (False, False)])
+@pytest.mark.usefixtures("mock_blink_api", "mock_blink_auth_api")
+async def test_battery_registry_cleanup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    camera: MagicMock,
+    online: bool,
+    removed: bool,
+) -> None:
+    """Test a stale battery entry is removed only for online cameras."""
+    camera.online = online
+    camera.attributes = {**camera.attributes, "battery": None}
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        "12345-battery",
+        config_entry=mock_config_entry,
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        BINARY_SENSOR_DOMAIN, DOMAIN, "12345-battery"
+    )
+    assert (entity_id is None) is removed
