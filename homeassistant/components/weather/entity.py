@@ -5,17 +5,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from datetime import timedelta
 from functools import partial
-from typing import (
-    Any,
-    Generic,
-    Literal,
-    Required,
-    TypedDict,
-    TypeVar,
-    cast,
-    final,
-    override,
-)
+from typing import Any, Literal, Required, TypedDict, cast, final, override
 
 from propcache.api import cached_property
 
@@ -68,33 +58,6 @@ from .const import (
     VALID_UNITS,
     WeatherEntityCapabilityAttribute,
     WeatherEntityStateAttribute,
-)
-
-_ObservationUpdateCoordinatorT = TypeVar(
-    "_ObservationUpdateCoordinatorT",
-    bound=DataUpdateCoordinator[Any],
-    default=DataUpdateCoordinator[dict[str, Any]],
-)
-
-
-_DailyForecastUpdateCoordinatorT = TypeVar(
-    "_DailyForecastUpdateCoordinatorT",
-    bound=TimestampDataUpdateCoordinator[Any],
-    default=TimestampDataUpdateCoordinator[None],
-)
-
-
-_HourlyForecastUpdateCoordinatorT = TypeVar(
-    "_HourlyForecastUpdateCoordinatorT",
-    bound=TimestampDataUpdateCoordinator[Any],
-    default=_DailyForecastUpdateCoordinatorT,
-)
-
-
-_TwiceDailyForecastUpdateCoordinatorT = TypeVar(
-    "_TwiceDailyForecastUpdateCoordinatorT",
-    bound=TimestampDataUpdateCoordinator[Any],
-    default=_DailyForecastUpdateCoordinatorT,
 )
 
 
@@ -930,16 +893,20 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
                 listener(converted_forecast_list)
 
 
-class CoordinatorWeatherEntity(
-    CoordinatorEntity[_ObservationUpdateCoordinatorT],
-    WeatherEntity,
-    Generic[
-        _ObservationUpdateCoordinatorT,
-        _DailyForecastUpdateCoordinatorT,
-        _HourlyForecastUpdateCoordinatorT,
-        _TwiceDailyForecastUpdateCoordinatorT,
+class CoordinatorWeatherEntity[
+    _ObservationUpdateCoordinatorT: DataUpdateCoordinator[Any] = DataUpdateCoordinator[
+        dict[str, Any]
     ],
-):
+    _DailyForecastUpdateCoordinatorT: TimestampDataUpdateCoordinator[
+        Any
+    ] = TimestampDataUpdateCoordinator[None],
+    _HourlyForecastUpdateCoordinatorT: TimestampDataUpdateCoordinator[
+        Any
+    ] = _DailyForecastUpdateCoordinatorT,
+    _TwiceDailyForecastUpdateCoordinatorT: TimestampDataUpdateCoordinator[
+        Any
+    ] = _DailyForecastUpdateCoordinatorT,
+](CoordinatorEntity[_ObservationUpdateCoordinatorT], WeatherEntity):
     """A class for weather entities using DataUpdateCoordinators."""
 
     def __init__(
@@ -1107,9 +1074,16 @@ class CoordinatorWeatherEntity(
         return await self._async_forecast("twice_daily")
 
 
-class SingleCoordinatorWeatherEntity(
+class SingleCoordinatorWeatherEntity[
+    _ObservationUpdateCoordinatorT: DataUpdateCoordinator[Any] = DataUpdateCoordinator[
+        dict[str, Any]
+    ]
+](
     CoordinatorWeatherEntity[
-        _ObservationUpdateCoordinatorT, TimestampDataUpdateCoordinator[None]
+        _ObservationUpdateCoordinatorT,
+        TimestampDataUpdateCoordinator[None],
+        TimestampDataUpdateCoordinator[None],
+        TimestampDataUpdateCoordinator[None],
     ],
 ):
     """A class for weather entities using a single DataUpdateCoordinators.
