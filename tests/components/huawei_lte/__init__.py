@@ -302,7 +302,9 @@ def magic_client() -> MagicMock:
         traffic_statistics=traffic_statistics,
     )
     net = MagicMock(current_plmn=current_plmn, net_mode=net_mode)
-    sms = MagicMock(sms_count=sms_count)
+    get_sms_list = MagicMock(return_value={"Count": "0", "Messages": {"Message": []}})
+
+    sms = MagicMock(sms_count=sms_count, get_sms_list=get_sms_list)
     dial_up = MagicMock(mobile_dataswitch=mobile_dataswitch)
     lan = MagicMock(host_info=lan_host_info)
     wlan = MagicMock(
