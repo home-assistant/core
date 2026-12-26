@@ -20,6 +20,25 @@ from .const import DOMAIN, MANUFACTURER
 from .coordinator import HomevoltDataUpdateCoordinator
 
 
+def stable_device_id(coordinator: HomevoltDataUpdateCoordinator) -> str:
+    """Return the id that prefixes all unique ids and device identifiers.
+
+    Newer EMS firmware reports its MAC address as ecu_id instead of the serial
+    number the entry was created with, so the config entry unique_id is used to
+    keep ids stable across firmware updates.
+    """
+    return str(coordinator.config_entry.unique_id or coordinator.data.unique_id)
+
+
+def stable_device_identifier(
+    coordinator: HomevoltDataUpdateCoordinator, device_identifier: str
+) -> str:
+    """Return a device identifier that does not change with the reported id."""
+    if device_identifier == f"ems_{coordinator.data.unique_id}":
+        return f"ems_{stable_device_id(coordinator)}"
+    return device_identifier
+
+
 class HomevoltEntity(CoordinatorEntity[HomevoltDataUpdateCoordinator]):
     """Base Homevolt entity."""
 
@@ -30,10 +49,11 @@ class HomevoltEntity(CoordinatorEntity[HomevoltDataUpdateCoordinator]):
     ) -> None:
         """Initialize the Homevolt entity."""
         super().__init__(coordinator)
-        device_id = coordinator.data.unique_id
+        device_id = stable_device_id(coordinator)
         device_metadata = coordinator.data.device_metadata.get(device_identifier)
+        stable_identifier = stable_device_identifier(coordinator, device_identifier)
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{device_id}_{device_identifier}")},
+            identifiers={(DOMAIN, f"{device_id}_{stable_identifier}")},
             configuration_url=coordinator.client.base_url,
             manufacturer=MANUFACTURER,
             model=device_metadata.model if device_metadata else None,

@@ -17,6 +17,7 @@ async def test_homevolt_entity_device_info_with_metadata(
     """Test HomevoltEntity device info when device_metadata is present."""
     coordinator = MagicMock()
     coordinator.data.unique_id = "40580137858664"
+    coordinator.config_entry.unique_id = "40580137858664"
     coordinator.data.device_metadata = {
         DEVICE_IDENTIFIER: DeviceMetadata(name="Homevolt EMS", model="EMS-1000"),
     }
@@ -39,6 +40,7 @@ async def test_homevolt_entity_device_info_without_metadata(
     """Test HomevoltEntity device info when device_metadata has no entry for device."""
     coordinator = MagicMock()
     coordinator.data.unique_id = "40580137858664"
+    coordinator.config_entry.unique_id = "40580137858664"
     coordinator.data.device_metadata = {}
     coordinator.client.base_url = "http://127.0.0.1"
 
