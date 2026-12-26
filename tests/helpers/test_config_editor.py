@@ -8,6 +8,7 @@ import probatio
 import pytest
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_editor import (
     ACTION_CREATE_UPDATE,
@@ -15,6 +16,7 @@ from homeassistant.helpers.config_editor import (
     IdBasedConfigEditor,
     InvalidConfigKey,
     KeyBasedConfigEditor,
+    config_hash,
 )
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.file import WriteError
@@ -155,3 +157,39 @@ async def test_concurrent_edits(
     config_file.write_text("sun: {}\n")
     await asyncio.gather(editor.async_save("moon", {}), editor.async_delete("sun"))
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
+
+
+async def test_expected_hash(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
+) -> None:
+    """Only change the version of an item that the caller read."""
+    await editor.async_save("sun", {"name": "Sun"})
+    await hass.async_block_till_done()
+    post_write_hook.reset_mock()
+    old_hash = config_hash({"name": "Sun"})
+
+    results = await asyncio.gather(
+        editor.async_save("sun", {"name": "Sunrise"}, expected_hash=old_hash),
+        editor.async_save("sun", {"name": "Sunset"}, expected_hash=old_hash),
+        return_exceptions=True,
+    )
+    assert isinstance(results[0], asyncio.Task)
+    assert isinstance(results[1], HomeAssistantError)
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_delete("sun", expected_hash=old_hash)
+    assert await editor.async_get("sun") == {"name": "Sunrise"}
+    await hass.async_block_till_done()
+    post_write_hook.assert_awaited_once_with(ACTION_CREATE_UPDATE, "sun")
+
+    new_hash = config_hash({"name": "Sunrise"})
+    assert await editor.async_delete("sun", expected_hash=new_hash) == {
+        "name": "Sunrise"
+    }
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_save("sun", {"name": "Sun"}, expected_hash=new_hash)
+    assert await editor.async_get("sun") is None
+
+
+def test_config_hash_key_type() -> None:
+    """Tell apart keys that are equal in JSON."""
+    assert config_hash({1: "a"}) != config_hash({"1": "a"})

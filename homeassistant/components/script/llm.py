@@ -1,8 +1,9 @@
 """LLM tools for the script integration."""
 
+import asyncio
 from datetime import datetime
 from operator import attrgetter
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 
@@ -17,6 +18,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import (
@@ -29,14 +31,20 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
+from homeassistant.helpers.validation_errors import (
+    ValidationErrors,
+    validation_errors_as_dicts,
+)
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
+from .config import async_get_config_editor
 from .const import DOMAIN, ScriptEntityStateAttribute
 
 if TYPE_CHECKING:
     from .entity import BaseScriptEntity
 
 _LIMIT = 50
+_RELOAD_TIMEOUT = 5
 
 
 class ScriptTool(ActionTool):
@@ -172,7 +180,8 @@ class GetConfigTool(Tool):
     description = (
         "Get the configuration of a script: its fields and sequence of actions, or "
         "the blueprint it uses with its inputs. Use script__list_scripts or "
-        "search__search to find the entity_id."
+        "search__search to find the entity_id. "
+        "Editable configurations include the config_version required to update or delete them."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -192,6 +201,20 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the script."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
+        if entry := er.async_get(hass).async_get(entity_id):
+            try:
+                stored = await async_get_config_editor(hass).async_get(entry.unique_id)
+            except HomeAssistantError:
+                # The script stays loaded when its file can no longer be read.
+                stored = None
+            if stored is not None:
+                return ToolResult(
+                    data={
+                        "entity_id": entity_id,
+                        "config": stored,
+                        "config_version": config_hash(stored),
+                    }
+                )
         component: EntityComponent[BaseScriptEntity] | None = hass.data.get(DOMAIN)
         if (
             component is None
@@ -207,13 +230,169 @@ class GetConfigTool(Tool):
         )
 
 
+_CONFIG_VERSION = probatio.Required(
+    "config_version",
+    description=(
+        "The config_version returned by script__get_config. "
+        "Pass it unchanged. If the configuration has changed "
+        "since you read it, the operation will fail."
+    ),
+)
+
+_CONFIG_DESCRIPTION = (
+    "The complete configuration as a JSON object encoded as a string. "
+    "Use alias, sequence and optional fields, or alias and use_blueprint with "
+    "path and input."
+)
+
+
+def _invalid_config_result(err: probatio.Invalid | ValidationErrors) -> ToolResult:
+    """Return all validation errors, as the HTTP API does."""
+    data: dict[str, Any] = {
+        "message": f"Message malformed: {err}",
+        "errors": validation_errors_as_dicts(err),
+    }
+    return ToolResult(data=data, error=True)
+
+
+class CreateScriptTool(Tool):
+    """Create a script in scripts.yaml."""
+
+    name = "script__create_script"
+    title = "Create script"
+    description = (
+        "Create a script. The result has no entity_id if loading takes long. "
+        "Use script__list_scripts to find it later."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "script_id",
+                description="Unique slug, for example the slug of the alias.",
+            ): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Validate and store the new script."""
+        args = self.parameters(tool_input.tool_args)
+        script_id: str = args["script_id"]
+        editor = async_get_config_editor(hass)
+        # Saving replaces an existing script, which requires its config_version.
+        if await editor.async_get(script_id) is not None:
+            raise HomeAssistantError(f"Script '{script_id}' already exists.")
+        try:
+            reload = await editor.async_save(script_id, args["config"])
+        except (probatio.Invalid, ValidationErrors) as err:
+            return _invalid_config_result(err)
+        # The entity is registered by the reload.
+        await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
+        data: JsonObjectType = {"script_id": script_id}
+        if entity_id := er.async_get(hass).async_get_entity_id(
+            DOMAIN, DOMAIN, script_id
+        ):
+            data["entity_id"] = entity_id
+        return ToolResult(data=data)
+
+
+class UpdateScriptTool(Tool):
+    """Update a stored script."""
+
+    name = "script__update_script"
+    title = "Update script"
+    description = (
+        "Replace the full configuration of a script. Read it with "
+        "script__get_config first. If it changed, read it again and "
+        "reapply the intended changes."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
+            _CONFIG_VERSION: str,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Replace the revision read by the caller."""
+        args = self.parameters(tool_input.tool_args)
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Script '{entity_id}' not found.")
+        try:
+            await async_get_config_editor(hass).async_save(
+                entry.unique_id, args["config"], expected_hash=args["config_version"]
+            )
+        except (probatio.Invalid, ValidationErrors) as err:
+            return _invalid_config_result(err)
+        return ToolResult(data={"entity_id": entity_id})
+
+
+class DeleteScriptTool(Tool):
+    """Delete a stored script."""
+
+    name = "script__delete_script"
+    title = "Delete script"
+    description = "Delete a script from scripts.yaml and return its configuration."
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN), _CONFIG_VERSION: str}
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete the script and remove its entity."""
+        args = self.parameters(tool_input.tool_args)
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Script '{entity_id}' not found.")
+        deleted = await async_get_config_editor(hass).async_delete(
+            entry.unique_id, expected_hash=args["config_version"]
+        )
+        return ToolResult(data={"entity_id": entity_id, "deleted_config": deleted})
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
 ) -> LLMTools | None:
-    """Return the script list tool, or a tool for each exposed script for Assist."""
+    """Return script management tools or exposed scripts for Assist."""
     if api_id == LLM_API_HOME_ASSISTANT:
-        return LLMTools(tools=[ListScriptsTool(), GetConfigTool()])
+        return LLMTools(
+            tools=[
+                ListScriptsTool(),
+                GetConfigTool(),
+                CreateScriptTool(),
+                UpdateScriptTool(),
+                DeleteScriptTool(),
+            ]
+        )
     if api_id != LLM_API_ASSIST:
         return None
 

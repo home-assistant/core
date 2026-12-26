@@ -456,7 +456,7 @@ def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
     async def hook(action: str, config_key: str) -> None:
         """Reload or remove scripts."""
         if action != ACTION_DELETE:
-            await hass.services.async_call(DOMAIN, ScriptService.RELOAD)
+            await hass.services.async_call(DOMAIN, ScriptService.RELOAD, blocking=True)
             return
 
         ent_reg = er.async_get(hass)
