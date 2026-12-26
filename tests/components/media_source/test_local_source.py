@@ -51,6 +51,47 @@ async def test_resolve_media_unknown_type(
         )
 
 
+@pytest.mark.parametrize(
+    "file_path",
+    [
+        "#folder/#song.mp3",
+        "song?.mp3",
+        "100%.mp3",
+        "100%25.mp3",
+        "a+b & c.mp3",
+        "é à.mp3",
+    ],
+)
+async def test_resolve_media_special_characters(
+    hass: HomeAssistant,
+    temp_dir: str,
+    hass_ws_client: WebSocketGenerator,
+    hass_client_no_auth: ClientSessionGenerator,
+    file_path: str,
+) -> None:
+    """Test the resolved URL of a file with special characters can be fetched."""
+    full_path = Path(temp_dir) / file_path
+    full_path.parent.mkdir(exist_ok=True)
+    full_path.write_text("music")
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {
+            "type": "media_source/resolve_media",
+            "media_content_id": (
+                f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/{file_path}"
+            ),
+        }
+    )
+    msg = await ws_client.receive_json()
+    assert msg["success"]
+
+    client = await hass_client_no_auth()
+    resp = await client.get(msg["result"]["url"])
+    assert resp.status == HTTPStatus.OK
+    assert await resp.text() == "music"
+
+
 async def test_async_browse_media(hass: HomeAssistant) -> None:
     """Test browse media."""
     local_media = hass.config.path("media")
