@@ -1,5 +1,6 @@
 """Tests for the Huawei LTE event platform."""
 
+import asyncio
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -311,6 +312,33 @@ async def test_unavailable_after_success(
     await _poll(hass, freezer)
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_overlapping_refresh(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a refresh during a slow inbox poll keeps the entity available."""
+    client = magic_client()
+    entry = await _setup(hass, client)
+    await _poll(hass, freezer)
+
+    def _slow_get_sms_list(**kwargs: int) -> dict[str, Any]:
+        entry.runtime_data.update()
+        # Let the signal of that refresh be handled while this poll is pending
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0), hass.loop).result()
+        return _inbox()
+
+    client.sms.get_sms_list.side_effect = _slow_get_sms_list
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+    await _poll(hass, freezer)
+
+    assert not [
+        event
+        for event in events
+        if event.data["entity_id"] == ENTITY_ID
+        and event.data["new_state"].state == STATE_UNAVAILABLE
+    ]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

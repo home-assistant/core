@@ -232,15 +232,19 @@ class Router:
         self._get_data(KEY_NET_CURRENT_PLMN, self.client.net.current_plmn)
         self._get_data(KEY_NET_NET_MODE, self.client.net.net_mode)
         self._get_data(KEY_SMS_SMS_COUNT, self.client.sms.sms_count)
-        # Keep the inbox only if this poll succeeds, so that the event entity
-        # does not look available when it cannot receive messages
-        self.data.pop(KEY_SMS_SMS_LIST, None)
+
+        def get_sms_list() -> Any:
+            try:
+                return self.client.sms.get_sms_list(read_count=SMS_LIST_PAGE_SIZE)
+            except Exception:
+                # The event entity must not look available when it cannot
+                # receive messages
+                self.data.pop(KEY_SMS_SMS_LIST, None)
+                raise
+
         # The inbox is opt-in, its failures must not stall the other updates
         try:
-            self._get_data(
-                KEY_SMS_SMS_LIST,
-                lambda: self.client.sms.get_sms_list(read_count=SMS_LIST_PAGE_SIZE),
-            )
+            self._get_data(KEY_SMS_SMS_LIST, get_sms_list)
         except RequestException, ResponseErrorException:
             _LOGGER.debug("Failed to get the SMS list", exc_info=True)
         self._get_data(KEY_LAN_HOST_INFO, self.client.lan.host_info)
