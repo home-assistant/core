@@ -28,7 +28,7 @@ from homeassistant.components.ubus.const import (
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -273,8 +273,59 @@ async def test_zone_repair_consolidate_rejects_an_unmigrated_holder(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.config_entries.async_get_entry(second.entry_id) is not None
     assert second.state is ConfigEntryState.MIGRATION_ERROR
-    assert second.data[CONF_ZONE] == "zone.home"
+    assert CONF_ZONE not in second.data
     assert not first.subentries
+
+
+async def test_zone_repair_consolidate_rejects_a_disabled_legacy_holder(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """A disabled legacy holder is unmigrated too: the source stays intact (§11).
+
+    A disabled entry is NOT_LOADED, not in MIGRATION_ERROR, yet still legacy:
+    consolidating into it would strand the source's router under an entry
+    that never loads, and later lose its configuration with it. The repair
+    errors and changes nothing.
+    """
+    holder = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="holder",
+        version=1,
+        data={**MOCK_CONFIG, CONF_ZONE: "zone.home"},
+        title="Holder",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="second",
+        version=1,
+        data={**MOCK_CONFIG, CONF_HOST: OTHER_HOST},
+        title="Second",
+    )
+    holder.add_to_hass(hass)
+    second.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert holder.state is ConfigEntryState.NOT_LOADED
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "init"
+    assert result["errors"] == {"base": "invalid_state"}
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.config_entries.async_get_entry(second.entry_id) is not None
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    assert CONF_ZONE not in second.data
+    assert not holder.subentries
 
 
 async def test_zone_repair_consolidate_defers_absence_until_the_added_router_answers(

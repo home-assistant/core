@@ -31,6 +31,7 @@ from . import (
     transfer_registry_records,
 )
 from .const import (
+    CEV_3,
     CONF_ZONE,
     DEFAULT_ZONE,
     ISSUE_MIGRATION_CONFLICT,
@@ -138,10 +139,11 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
         holder = async_entry_for_zone(
             self.hass, DEFAULT_ZONE, exclude_entry_id=self.entry_id
         )
-        if holder is not None and holder.state is ConfigEntryState.MIGRATION_ERROR:
-            # A MIGRATION_ERROR holder has not completed its own migration and
-            # contributes nothing (§11); keep the source until it does.
-            holder = None
+        if holder is not None and holder.version < CEV_3:
+            # An unmigrated holder contributes nothing (§11): consolidating
+            # into it strands the source under a dead entry, and taking its
+            # zone decision writes a second conflicting one.
+            return await self._async_show_init_error()
         if holder is None:
             # zone.home is free now: this entry becomes its holder. Record
             # the decision before retrying — the trackers' options caused the
