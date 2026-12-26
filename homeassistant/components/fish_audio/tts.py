@@ -1,11 +1,21 @@
 """TTS platform for the Fish Audio integration."""
 
-from collections.abc import AsyncGenerator
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from enum import StrEnum
 import logging
 from typing import Any, override
 
-from fishaudio.exceptions import APIError, RateLimitError, WebSocketError
+from fishaudio.exceptions import (
+    APIConnectionError,
+    APIError,
+    AuthenticationError,
+    PaymentRequiredError,
+    PermissionError as FishAudioPermissionError,
+    RateLimitError,
+    WebSocketError,
+)
 from fishaudio.types import LatencyMode
 
 from homeassistant.components.tts import (
@@ -21,6 +31,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    BACKEND_MODELS,
     CONF_BACKEND,
     CONF_LATENCY,
     CONF_SPEED,
@@ -36,6 +47,59 @@ from .types import FishAudioConfigEntry
 
 PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
+
+
+# Once speech has started, give up on a message that stops arriving for this
+# long, so a stalled producer can't hold a request slot.
+MESSAGE_IDLE_TIMEOUT = 300
+
+# Not a user-facing option: part of default_options only, so that changing the
+# voice's model invalidates cached audio.
+_CONFIGURED_BACKEND = "configured_backend"
+
+_API_ERRORS: dict[type[APIError], str] = {
+    AuthenticationError: "Invalid Fish Audio API key",
+    PaymentRequiredError: "Fish Audio account has insufficient credits",
+    FishAudioPermissionError: (
+        "Fish Audio API key is not allowed to use this voice or model"
+    ),
+    RateLimitError: "Rate limited by Fish Audio",
+}
+
+
+async def _rest_of_message(
+    iterator: AsyncIterator[str], errors: list[Exception]
+) -> AsyncGenerator[str]:
+    """Yield the rest of a message, ending early if it fails or stops arriving.
+
+    Deliberately not left to the SDK: it re-raises a failure at once, which
+    drops the text already sent. Ending normally lets Fish Audio speak that
+    text; the error is recorded for the caller to raise once the audio is done.
+    """
+    while True:
+        timeout = asyncio.timeout(MESSAGE_IDLE_TIMEOUT)
+        try:
+            async with timeout:
+                text = await anext(iterator)
+        except StopAsyncIteration:
+            return
+        except Exception as err:  # noqa: BLE001
+            if isinstance(err, TimeoutError) and timeout.expired():
+                idle = HomeAssistantError(
+                    f"No more text received for {MESSAGE_IDLE_TIMEOUT} seconds"
+                )
+                idle.__cause__ = err
+                err = idle
+            errors.append(err)
+            return
+        yield text
+
+
+async def _prepend[T](first: T, rest: AsyncIterator[T]) -> AsyncGenerator[T]:
+    """Yield first, then the rest."""
+    yield first
+    async for item in rest:
+        yield item
 
 
 class FishAudioTextToSpeechOption(StrEnum):
@@ -78,16 +142,30 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         FishAudioTextToSpeechOption.SPEED,
     ]
 
-    def __init__(self, entry: FishAudioConfigEntry, sub_entry: ConfigSubentry) -> None:
+    def __init__(
+        self,
+        entry: FishAudioConfigEntry,
+        sub_entry: ConfigSubentry,
+    ) -> None:
         """Initialize the TTS entity."""
-        self.client = entry.runtime_data
+        self._entry = entry
+        # Shared by the account's voices.
+        self._semaphore = entry.runtime_data.request_limit
+        self.client = entry.runtime_data.client
         self.sub_entry = sub_entry
         self._attr_unique_id = sub_entry.subentry_id
-        # Configured speed must be a default option so it is part of the TTS cache key.
+        # The configured settings are default options so they are part of the
+        # TTS cache key, and changing them invalidates cached audio. The model
+        # goes in a private option: a per-call model option is validated.
         self._attr_default_options = {
+            FishAudioTextToSpeechOption.VOICE_ID: sub_entry.data.get(CONF_VOICE_ID),
+            FishAudioTextToSpeechOption.LATENCY: sub_entry.data.get(
+                CONF_LATENCY, "balanced"
+            ),
             FishAudioTextToSpeechOption.SPEED: sub_entry.data.get(
                 CONF_SPEED, DEFAULT_SPEED
-            )
+            ),
+            _CONFIGURED_BACKEND: sub_entry.data.get(CONF_BACKEND),
         }
         title = sub_entry.title
         backend = sub_entry.data[CONF_BACKEND]
@@ -97,6 +175,7 @@ class FishAudioTTSEntity(TextToSpeechEntity):
             identifiers={(DOMAIN, sub_entry.subentry_id)},
             manufacturer="Fish Audio",
             model=backend,
+            model_id=sub_entry.data.get(CONF_VOICE_ID),
             name=title,
             entry_type=DeviceEntryType.SERVICE,
         )
@@ -119,8 +198,11 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         voice_id = options.get(
             FishAudioTextToSpeechOption.VOICE_ID, self.sub_entry.data.get(CONF_VOICE_ID)
         )
+        # The configured model as it was when the request was made (it is part
+        # of the cache key), unless the call overrides it.
         backend = options.get(
-            FishAudioTextToSpeechOption.BACKEND, self.sub_entry.data.get(CONF_BACKEND)
+            FishAudioTextToSpeechOption.BACKEND,
+            options.get(_CONFIGURED_BACKEND, self.sub_entry.data.get(CONF_BACKEND)),
         )
         latency: LatencyMode = options.get(
             FishAudioTextToSpeechOption.LATENCY,
@@ -135,6 +217,16 @@ class FishAudioTTSEntity(TextToSpeechEntity):
             raise ServiceValidationError("Voice ID not configured")
         if backend is None:
             raise ServiceValidationError("Backend model not configured")
+        # Fish Audio would silently use another model for a mistyped one.
+        # Stored values are not checked, so existing voices keep working.
+        if (
+            FishAudioTextToSpeechOption.BACKEND in options
+            and backend not in BACKEND_MODELS
+        ):
+            raise ServiceValidationError(
+                f"Unknown Fish Audio model '{backend}'. "
+                f"Valid models: {', '.join(BACKEND_MODELS)}"
+            )
         if not MIN_SPEED <= speed <= MAX_SPEED:
             raise ServiceValidationError(
                 f"Speed must be between {MIN_SPEED} and {MAX_SPEED}"
@@ -156,22 +248,42 @@ class FishAudioTTSEntity(TextToSpeechEntity):
         voice_id, backend, latency, speed = self._get_options(options)
 
         try:
-            audio = await self.client.tts.convert(
-                text=message,
-                reference_id=voice_id,
-                latency=latency,
-                speed=speed,
-                model=backend,
-                format="mp3",
-            )
-        except RateLimitError as err:
-            raise HomeAssistantError(f"Rate limited: {err}") from err
-        except APIError as err:
-            raise HomeAssistantError(f"TTS request failed: {err}") from err
+            async with self._semaphore:
+                audio = await self.client.tts.convert(
+                    text=message,
+                    reference_id=voice_id,
+                    latency=latency,
+                    speed=speed,
+                    model=backend,
+                    format="mp3",
+                )
         except Exception as err:
-            raise UnexpectedError(err) from err
+            raise self._request_error(err) from err
 
         return "mp3", audio
+
+    def _current_client(self) -> bool:
+        """Return whether this entity's client is the account's current one."""
+        data = getattr(self._entry, "runtime_data", None)
+        return data is not None and data.client is self.client
+
+    def _request_error(self, err: Exception) -> HomeAssistantError:
+        """Translate an SDK error, starting reauth for a rejected key."""
+        # A request queued before a reload can still use the old key.
+        if isinstance(err, AuthenticationError) and self._current_client():
+            self._entry.async_start_reauth(self.hass)
+        for error_type, message in _API_ERRORS.items():
+            if isinstance(err, error_type):
+                return HomeAssistantError(message)
+        if isinstance(err, APIError):
+            return HomeAssistantError(f"TTS request failed: {err}")
+        if isinstance(err, WebSocketError):
+            return HomeAssistantError(
+                f"Websocket connection closed unexpectedly: {err}"
+            )
+        if isinstance(err, APIConnectionError):
+            return HomeAssistantError(f"Cannot connect to Fish Audio: {err}")
+        return UnexpectedError(err)
 
     @override
     async def async_stream_tts_audio(
@@ -181,29 +293,41 @@ class FishAudioTTSEntity(TextToSpeechEntity):
 
         voice_id, backend, latency, speed = self._get_options(request.options)
 
-        stream = self.client.tts.stream_websocket(
-            request.message_gen,
-            reference_id=voice_id,
-            latency=latency,
-            speed=speed,
-            model=backend,
-            format="mp3",
+        return TTSAudioResponse(
+            "mp3",
+            self._stream_audio(request.message_gen, voice_id, backend, latency, speed),
         )
 
-        async def gen() -> AsyncGenerator[bytes]:
+    async def _stream_audio(
+        self,
+        message_gen: AsyncIterator[str],
+        voice_id: str,
+        backend: str,
+        latency: LatencyMode,
+        speed: float,
+    ) -> AsyncGenerator[bytes]:
+        """Stream the message over the WebSocket."""
+        iterator = aiter(message_gen)
+        # Wait for the first text before taking a request slot, so a slow or
+        # failed conversation doesn't hold one.
+        first = await anext(iterator, None)
+        if first is None:
+            return
+        message_errors: list[Exception] = []
+        async with self._semaphore:
+            stream = self.client.tts.stream_websocket(
+                _prepend(first, _rest_of_message(iterator, message_errors)),
+                reference_id=voice_id,
+                latency=latency,
+                speed=speed,
+                model=backend,
+                format="mp3",
+            )
             try:
-                async for chunk in stream:
-                    yield chunk
-
-            except RateLimitError as err:
-                raise HomeAssistantError(f"Rate limited: {err}") from err
-            except APIError as err:
-                raise HomeAssistantError(f"TTS request failed: {err}") from err
-            except WebSocketError as err:
-                raise HomeAssistantError(
-                    f"Websocket connection closed unexpectedly: {err}"
-                ) from err
+                async with aclosing(stream):
+                    async for chunk in stream:
+                        yield chunk
             except Exception as err:
-                raise UnexpectedError(err) from err
-
-        return TTSAudioResponse("mp3", gen())
+                raise self._request_error(err) from err
+        if message_errors:
+            raise message_errors[0]

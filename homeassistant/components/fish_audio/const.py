@@ -28,14 +28,9 @@ TTS_SUPPORTED_LANGUAGES = [
 ]
 
 
-BACKEND_MODELS = [
-    "s2.1-pro",
-    "s2.1-pro-free",
-    "s2-pro",
-    "s1",
-    "speech-1.5",
-    "speech-1.6",
-]
+# Sent verbatim as the model header. Fish Audio serves an unknown model as
+# another model without an error, so these must match its API exactly.
+BACKEND_MODELS = ["s3-pro", "s3-pro-free", "drama-3", "s2.1-pro", "s2-pro", "s1"]
 SORT_BY_OPTIONS = ["task_count", "score", "created_at"]
 LATENCY_OPTIONS = ["normal", "balanced"]
 
@@ -48,3 +43,7 @@ SPEED_STEP = 0.05
 SIGNUP_URL = "https://fish.audio/"
 BILLING_URL = "https://fish.audio/app/billing/"
 API_KEYS_URL = "https://fish.audio/app/api-keys/"
+
+# Fish Audio limits concurrent requests per account (5 on the entry tier),
+# shared with its other API calls; an open WebSocket holds a slot.
+MAX_CONCURRENT_REQUESTS = 3
