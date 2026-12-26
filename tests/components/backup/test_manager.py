@@ -89,6 +89,7 @@ _EXPECTED_FILES = [
     ".storage/hacs.hacs",
     "another_subdir",
     "another_subdir/backups",
+    "another_subdir/backups/backup.partial",
     "another_subdir/backups/backup.tar",
     "another_subdir/backups/not_backup",
     "another_subdir/tts",
@@ -1805,17 +1806,20 @@ async def test_initiate_backup_file_error_create_backup(
 async def test_initiate_backup_open_database(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
+    tmp_path: Path,
     database: str,
     journal_mode: str,
     locked_file: str,
 ) -> None:
-    """Test the locks on an open SQLite database are kept when it is backed up."""
+    """Test an open SQLite database keeps its locks and can be read from its backup."""
     await setup_backup_integration(hass)
     ws_client = await hass_ws_client(hass)
 
     connection = sqlite3.connect(hass.config.path(database))
     connection.execute(f"PRAGMA journal_mode={journal_mode}")
     connection.execute("CREATE TABLE test (value TEXT)")
+    connection.execute("INSERT INTO test VALUES ('committed')")
+    connection.commit()
     connection.execute("INSERT INTO test VALUES ('not committed')")
 
     await ws_client.send_json_auto_id(
@@ -1838,6 +1842,16 @@ async def test_initiate_backup_open_database(
     )
     _, stderr = await process.communicate()
     assert b"BlockingIOError" in stderr
+    connection.close()
+
+    [backup_path] = Path(hass.config.path("backups")).glob("*.tar")
+    with tarfile.open(backup_path) as outer_tar:
+        core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
+        with SecureTarFile(fileobj=core_tar_io, gzip=True) as core_tar:
+            core_tar.extractall(tmp_path / "restored", filter="data")
+    connection = sqlite3.connect(tmp_path / "restored/data" / database)
+    assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    assert connection.execute("SELECT * FROM test").fetchall() == [("committed",)]
     connection.close()
 
 

@@ -1,14 +1,16 @@
 """Test writing the archive of a backup in a separate process."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractContextManager
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 import runpy
 import signal
 import sys
 import tarfile
 import threading
+import time
 from typing import Any
 from unittest.mock import patch
 
@@ -43,6 +45,8 @@ def hass_config_dir(tmp_path: Path) -> str:
 def _assert_archive(path: Path) -> None:
     """Assert the contents of an archive."""
     with tarfile.open(path) as outer_tar:
+        mtime = outer_tar.getmember("./backup.json").mtime
+        assert mtime == pytest.approx(time.time(), abs=60)
         backup_json = outer_tar.extractfile("./backup.json")
         assert backup_json is not None
         assert json.load(backup_json) == {"name": "Zoë"}
@@ -104,7 +108,7 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
     """
     arguments = ARGUMENTS | {
         "bufsize": 4194304,
-        "config_dir": str(tmp_path / "missing"),
+        "config_dir": str(tmp_path),
         "create_version": 3,
         "tar_file_path": str(tmp_path / "test.tar"),
     }
@@ -117,11 +121,17 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
         patch("sys.stdin", stdin),
         patch("signal.signal"),
         patch("os._exit", side_effect=lambda _: exited.set()),
+        patch("securetar.SecureTarArchive") as mock_archive,
+        patch(
+            "securetar.atomic_contents_add", side_effect=tarfile.TarError
+        ) as mock_add,
     ):
-        with pytest.raises(SystemExit, match=r"No such file or directory.*Error\)$"):
+        with pytest.raises(SystemExit, match=r"\(TarError\)$"):
             runpy.run_path(write_archive.__file__, run_name="__main__")
         # The end of the file is the same as when Home Assistant is gone.
         assert exited.wait(5)
+    assert mock_archive.call_args.kwargs["bufsize"] == 4194304
+    assert mock_add.call_args.kwargs["file_filter"](PurePath("data/test.log"))
 
 
 @pytest.mark.parametrize(
@@ -147,10 +157,40 @@ async def test_async_write_archive_error(
     assert not list(tmp_path.glob("*.partial"))
 
 
-async def test_async_write_archive_cancelled(
+async def test_async_write_archive_rename_error(
     hass: HomeAssistant, tmp_path: Path
 ) -> None:
-    """Test the process is stopped and its archive removed when it is cancelled."""
+    """Test the archive is removed when it can't get the name of its backup."""
+    (tmp_path / "test.tar").mkdir()
+
+    with pytest.raises(IsADirectoryError):
+        await async_write_archive(hass, tmp_path / "test.tar", **ARGUMENTS)
+
+    assert not list(tmp_path.glob("*.partial"))
+
+
+@pytest.mark.parametrize(
+    ("stop", "expected_error"),
+    [
+        pytest.param(
+            lambda task, process: task.cancel(),
+            pytest.raises(asyncio.CancelledError),
+            id="cancelled",
+        ),
+        pytest.param(
+            lambda task, process: process.kill(),
+            pytest.raises(BackupReaderWriterError, match=r"archive \(exit code -9\)"),
+            id="process_killed",
+        ),
+    ],
+)
+async def test_async_write_archive_stopped(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    stop: Callable[[asyncio.Task[None], asyncio.subprocess.Process], object],
+    expected_error: AbstractContextManager[Any],
+) -> None:
+    """Test an incomplete archive is removed when it's cancelled or its process killed."""
     processes: list[asyncio.subprocess.Process] = []
     create_subprocess_exec = asyncio.create_subprocess_exec
 
@@ -165,8 +205,8 @@ async def test_async_write_archive_cancelled(
             )
         )
         await _async_wait_for_partial_archive(tmp_path)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        stop(task, processes[0])
+        with expected_error:
             await task
 
     assert processes[0].returncode == -signal.SIGKILL
