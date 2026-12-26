@@ -3,6 +3,7 @@
 from copy import deepcopy
 from datetime import timedelta
 import logging
+from typing import Any
 from unittest.mock import DEFAULT as DEFAULT_MOCK, AsyncMock, Mock, call, patch
 
 from async_upnp_client.exceptions import (
@@ -34,6 +35,7 @@ from samsungtvws.exceptions import (
 from samsungtvws.remote import ChannelEmitCommand, SendRemoteKey
 from websockets.exceptions import ConnectionClosedError, WebSocketException
 
+from homeassistant.components import automation
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
@@ -42,6 +44,7 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaType,
 )
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
 from homeassistant.components.samsungtv.const import (
     CONF_SSDP_RENDERING_CONTROL_LOCATION,
     DOMAIN,
@@ -61,6 +64,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TIMEOUT,
     CONF_TOKEN,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -794,6 +798,241 @@ async def test_turn_off_websocket(
     remote_websocket.send_commands.assert_not_called()
 
 
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_already_off(
+    hass: HomeAssistant, remote_websocket: Mock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test turn_off is a no-op when the TV is already known to be off."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    with patch.object(remote_websocket, "is_alive", return_value=False):
+        freezer.tick(timedelta(seconds=20))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        state = hass.states.get(ENTITY_ID)
+        assert state.state == STATE_OFF
+
+        remote_websocket.send_commands.reset_mock()
+
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+
+    # KEY_POWER toggles the TV, so it must not be sent when already off
+    remote_websocket.send_commands.assert_not_called()
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_stale_off_state(
+    hass: HomeAssistant, remote_websocket: Mock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test turn_off refreshes a cached off state and sends KEY_POWER if the TV is on."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+
+    with patch.object(remote_websocket, "is_alive", return_value=False):
+        freezer.tick(timedelta(seconds=20))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The TV was turned on outside Home Assistant since the last poll
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_retry_after_send_failure(
+    hass: HomeAssistant, remote_websocket: Mock
+) -> None:
+    """Test a failed power off does not block the next turn_off."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    with (
+        patch.object(
+            remote_websocket,
+            "send_commands",
+            side_effect=WebSocketException("Boom"),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == 1
+    commands = remote_websocket.send_commands.call_args_list[0].args[0]
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
+
+
+async def test_turn_off_websocket_retry_after_connection_failure(
+    hass: HomeAssistant, remote_websocket: Mock, rest_api: Mock
+) -> None:
+    """Test a power off which was not sent does not block the next turn_off."""
+    device_info = await async_load_json_object_fixture(
+        hass, "device_info_UE43LS003.json", DOMAIN
+    )
+    # The TV reports on through the REST API while the websocket is unavailable
+    device_info["device"]["PowerState"] = "on"
+    rest_api.rest_device_info.return_value = device_info
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    with (
+        patch.object(remote_websocket, "is_alive", return_value=False),
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ),
+    ):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+    remote_websocket.send_commands.assert_not_called()
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 1
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_while_powering_off(
+    hass: HomeAssistant, remote_websocket: Mock
+) -> None:
+    """Test turn_off is a no-op while a previous power off is still being sent."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    async def _turn_off_again(*args: Any, **kwargs: Any) -> None:
+        # State is still on, so only power_off_in_progress can block this
+        remote_websocket.send_commands.side_effect = None
+        assert hass.states.get(ENTITY_ID).state == STATE_ON
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            True,
+        )
+
+    remote_websocket.send_commands.side_effect = _turn_off_again
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == 1
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def _setup_turn_on_automation(hass: HomeAssistant, entity_id: str) -> None:
+    """Set up an automation which makes turn_on available."""
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "samsungtv.turn_on",
+                    "entity_id": entity_id,
+                },
+                "action": {"event": "test_turn_on"},
+            }
+        },
+    )
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_after_turn_on_while_sending(
+    hass: HomeAssistant, remote_websocket: Mock
+) -> None:
+    """Test turn_on does not let a turn_off through while a power off is being sent."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    await _setup_turn_on_automation(hass, ENTITY_ID)
+    remote_websocket.send_commands.reset_mock()
+
+    async def _turn_on_and_off(*args: Any, **kwargs: Any) -> None:
+        remote_websocket.send_commands.side_effect = None
+        for service in (MediaPlayerService.TURN_ON, MediaPlayerService.TURN_OFF):
+            await hass.services.async_call(
+                MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+            )
+
+    remote_websocket.send_commands.side_effect = _turn_on_and_off
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 1
+
+    # The first power off has been sent and turn_on cleared the deadline
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 2
+
+
+@pytest.mark.usefixtures("rest_api")
+@pytest.mark.parametrize("turn_on_domain", [MP_DOMAIN, REMOTE_DOMAIN])
+async def test_turn_off_websocket_after_turn_on(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    freezer: FrozenDateTimeFactory,
+    turn_on_domain: str,
+) -> None:
+    """Test turn_on during the power off window lets the next turn_off through."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    turn_on_entity_id = f"{turn_on_domain}.mock_title"
+    await _setup_turn_on_automation(hass, turn_on_entity_id)
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 1
+
+    freezer.tick(timedelta(seconds=5))
+    await hass.services.async_call(
+        turn_on_domain,
+        SERVICE_TURN_ON,
+        {TargetKey.ENTITY_ID: turn_on_entity_id},
+        True,
+    )
+
+    freezer.tick(timedelta(seconds=5))
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == 2
+    commands = remote_websocket.send_commands.call_args_list[1].args[0]
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
+
+
 async def test_turn_off_websocket_frame(
     hass: HomeAssistant, remote_websocket: Mock, rest_api: Mock
 ) -> None:
@@ -829,6 +1068,37 @@ async def test_turn_off_websocket_frame(
     assert isinstance(commands[-1], SendRemoteKey)
     assert commands[-1].params["Cmd"] == "Release"
     assert commands[-1].params["DataOfCmd"] == "KEY_POWER"
+
+
+@pytest.mark.parametrize(
+    ("power_state", "expected_send_calls"),
+    [
+        # Art mode reports PowerState "on"
+        pytest.param("on", 1, id="art_mode"),
+        pytest.param("standby", 0, id="standby"),
+    ],
+)
+async def test_turn_off_websocket_frame_power_state(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    rest_api: Mock,
+    power_state: str,
+    expected_send_calls: int,
+) -> None:
+    """Test turn_off on a Frame only sends the power off sequence when not in standby."""
+    device_info = await async_load_json_object_fixture(
+        hass, "device_info_UE43LS003.json", DOMAIN
+    )
+    device_info["device"]["PowerState"] = power_state
+    rest_api.rest_device_info.return_value = device_info
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == expected_send_calls
 
 
 async def test_turn_off_encrypted_websocket(
