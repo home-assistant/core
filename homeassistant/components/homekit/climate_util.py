@@ -1,6 +1,7 @@
 """Shared fan, swing, and temperature helpers for the climate accessory types."""
 
 from collections.abc import Iterable
+import math
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -29,8 +30,9 @@ PRE_DEFINED_FAN_MODES = set(ORDERED_FAN_SPEEDS)
 
 # The Home app rounds to 0.1C, so a setpoint is up to 0.05C (0.09F) off
 HOMEKIT_ROUNDING_FAHRENHEIT = 0.09
-# With finer steps, almost any setpoint is that close to one
-MIN_SNAP_STEP = 0.5
+# A Celsius device with a step that is a multiple of 0.5 has setpoints that are
+# whole tenths in Fahrenheit, so never within 0.09F of a step without being on it
+SNAP_STEP_MULTIPLE = 0.5
 
 SWING_MODE_PREFERRED_ORDER = [SWING_ON, SWING_BOTH, SWING_HORIZONTAL, SWING_VERTICAL]
 PRE_DEFINED_SWING_MODES = set(SWING_MODE_PREFERRED_ORDER)
@@ -130,13 +132,21 @@ def is_swing_on(swing_mode: Any) -> bool:
 
 
 def get_temperature_range_from_state(
-    state: State, unit: str, default_min: float, default_max: float
+    state: State,
+    unit: str,
+    default_min: float,
+    default_max: float,
+    *,
+    round_inward: bool = False,
 ) -> tuple[float, float]:
     """Return the HomeKit min and max temperature range for a climate state.
 
     Attribute values are in the entity's unit and converted to Celsius; the
     defaults are already Celsius and used as-is. The minimum is clamped to zero
     because the Home app crashes on negative bounds.
+
+    Use ``round_inward`` when writes are not brought back within the entity's
+    own limits, so the slider cannot go past them.
     """
     if (
         min_temp := state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
@@ -160,8 +170,12 @@ def get_temperature_range_from_state(
     # limit is brought back within the entity's own limits by
     # homekit_to_state_setpoint. A range too narrow to hold a step keeps the
     # exact limits.
-    rounded_min = round(min_temp, 1)
-    rounded_max = round(max_temp, 1)
+    if round_inward:
+        rounded_min = math.ceil(min_temp * 10) / 10
+        rounded_max = math.floor(max_temp * 10) / 10
+    else:
+        rounded_min = round(min_temp, 1)
+        rounded_max = round(max_temp, 1)
     if rounded_min < rounded_max:
         min_temp, max_temp = rounded_min, rounded_max
 
@@ -187,7 +201,7 @@ def homekit_to_state_setpoint(
     # which the state does not expose, so a setpoint further from a step can be
     # a valid one on a Celsius device: 23C is 73.4F, and 73F would be 22.8C.
     step = state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
-    if unit == UnitOfTemperature.FAHRENHEIT and step and step >= MIN_SNAP_STEP:
+    if unit == UnitOfTemperature.FAHRENHEIT and step and step % SNAP_STEP_MULTIPLE == 0:
         snapped = round(round(setpoint / step) * step, 2)
         if round(abs(snapped - setpoint), 2) <= HOMEKIT_ROUNDING_FAHRENHEIT:
             setpoint = snapped

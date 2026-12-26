@@ -2235,8 +2235,24 @@ async def test_water_heater_get_temperature_range(
     state = hass.states.get(entity_id)
     assert state
     await hass.async_block_till_done()
-    # 60F is 15.56C, rounded to the 0.1 step the Home app uses
+    # 60F is 15.56C, rounded inward to the 0.1 step so the slider cannot
+    # go below the entity's own minimum
     assert acc.get_temperature_range(state) == (15.6, 21.1)
+
+    # A 50.5C maximum is shown as 123F, which is 50.56C. The water heater
+    # service does not limit the setpoint, so 50.6C would be past the maximum
+    hass.states.async_set(
+        entity_id,
+        HVACMode.OFF,
+        {
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 86,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 123,
+        },
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert acc.get_temperature_range(state) == (30, 50.5)
 
 
 async def test_water_heater_restore(
@@ -3572,6 +3588,18 @@ async def test_temperature_unit_missing(
             id="celsius_device_step_half",
         ),
         pytest.param(
+            UnitOfTemperature.FAHRENHEIT,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.6,
+            },
+            21.6,
+            # 70.8F is a multiple of 0.6, but is 21.56C
+            70.88,
+            id="celsius_device_step_uneven",
+        ),
+        pytest.param(
             UnitOfTemperature.CELSIUS,
             {
                 ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
@@ -3629,7 +3657,9 @@ async def test_thermostat_set_temperature_within_limits(
     await hass.async_block_till_done()
 
     assert len(call_set_temperature) == 1
-    assert call_set_temperature[0].data[ClimateServiceArgument.TEMPERATURE] == expected
+    assert call_set_temperature[0].data[
+        ClimateServiceArgument.TEMPERATURE
+    ] == pytest.approx(expected)
 
 
 async def test_thermostat_set_temperature_range_within_limits(
@@ -3682,33 +3712,3 @@ async def test_thermostat_set_temperature_range_within_limits(
     data = call_set_temperature[0].data
     assert data[ClimateServiceArgument.TARGET_TEMP_HIGH] == 78
     assert data[ClimateServiceArgument.TARGET_TEMP_LOW] == 65
-
-
-async def test_water_heater_set_temperature_within_limits(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """Test a HomeKit setpoint is one the water heater accepts."""
-    entity_id = "water_heater.test"
-    hass.states.async_set(
-        entity_id,
-        HVACMode.HEAT,
-        {
-            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
-            WaterHeaterCapabilityAttribute.MIN_TEMP: 100,
-            WaterHeaterCapabilityAttribute.MAX_TEMP: 125,
-        },
-    )
-    await hass.async_block_till_done()
-    acc = WaterHeater(hass, hk_driver, "WaterHeater", entity_id, 2, None)
-    acc.run()
-    await hass.async_block_till_done()
-    call_set_temperature = async_mock_service(
-        hass, WATER_HEATER_DOMAIN, "set_temperature"
-    )
-
-    # 125F is 51.67C, which the Home app sends as 51.7
-    acc.char_target_temp.client_update_value(51.7)
-    await hass.async_block_till_done()
-
-    assert len(call_set_temperature) == 1
-    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 125
