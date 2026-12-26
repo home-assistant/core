@@ -2254,6 +2254,21 @@ async def test_water_heater_get_temperature_range(
     assert state
     assert acc.get_temperature_range(state) == (30, 50.5)
 
+    # A range that holds a single step keeps that step
+    acc._unit = UnitOfTemperature.CELSIUS
+    hass.states.async_set(
+        entity_id,
+        HVACMode.OFF,
+        {
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 20.04,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 20.16,
+        },
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert acc.get_temperature_range(state) == (20.1, 20.1)
+
 
 async def test_water_heater_restore(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, hk_driver

@@ -30,8 +30,8 @@ PRE_DEFINED_FAN_MODES = set(ORDERED_FAN_SPEEDS)
 
 # The Home app rounds to 0.1C, so a setpoint is up to 0.05C (0.09F) off
 HOMEKIT_ROUNDING_FAHRENHEIT = 0.09
-# A Celsius device with a step that is a multiple of 0.5 has setpoints that are
-# whole tenths in Fahrenheit, so never within 0.09F of a step without being on it
+# Celsius setpoints on whole or half degrees are whole tenths in Fahrenheit, so
+# never within 0.09F of such a step without being on it
 SNAP_STEP_MULTIPLE = 0.5
 
 SWING_MODE_PREFERRED_ORDER = [SWING_ON, SWING_BOTH, SWING_HORIZONTAL, SWING_VERTICAL]
@@ -176,7 +176,7 @@ def get_temperature_range_from_state(
     else:
         rounded_min = round(min_temp, 1)
         rounded_max = round(max_temp, 1)
-    if rounded_min < rounded_max:
+    if rounded_min < rounded_max or (round_inward and rounded_min == rounded_max):
         min_temp, max_temp = rounded_min, rounded_max
 
     min_temp = max(min_temp, 0)
