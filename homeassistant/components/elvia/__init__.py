@@ -7,7 +7,7 @@ from elvia import error as ElviaError
 
 from homeassistant.const import CONF_API_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONF_METERING_POINT_ID, DOMAIN, LOGGER
@@ -42,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             translation_key="invalid_auth",
         ) from exception
     except ElviaError.ElviaException as exception:
-        raise ConfigEntryError(
+        raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="import_failed",
         ) from exception
