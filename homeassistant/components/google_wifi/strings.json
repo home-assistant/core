@@ -19,7 +19,7 @@
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of your Google Wifi device."
+          "host": "[%key:component::google_wifi::config::step::user::data_description::host%]"
         }
       },
       "user": {
@@ -30,6 +30,26 @@
           "host": "The hostname or IP address of your Google Wifi device."
         }
       }
+    }
+  },
+  "exceptions": {
+    "http_error": {
+      "message": "The Google Wifi router at {host} returned HTTP {status}."
+    },
+    "invalid_host": {
+      "message": "{host} is not a valid Google Wifi address."
+    },
+    "invalid_response": {
+      "message": "The Google Wifi router at {host} returned a status that could not be read."
+    },
+    "timeout": {
+      "message": "The Google Wifi router at {host} did not respond in time."
+    },
+    "unknown": {
+      "message": "Something went wrong while reading the Google Wifi router at {host}."
+    },
+    "unreachable": {
+      "message": "Could not connect to the Google Wifi router at {host}."
     }
   },
   "issues": {

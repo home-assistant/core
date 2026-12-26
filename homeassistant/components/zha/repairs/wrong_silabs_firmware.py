@@ -3,6 +3,9 @@
 import enum
 import logging
 
+from homeassistant.components.homeassistant_connect_zbt2 import (
+    hardware as connect_zbt2_hardware,
+)
 from homeassistant.components.homeassistant_hardware.util import (
     ApplicationType,
     probe_silabs_firmware_type,
@@ -31,6 +34,7 @@ class HardwareType(enum.StrEnum):
     """Detected Zigbee hardware type."""
 
     SKYCONNECT = "skyconnect"
+    CONNECT_ZBT2 = "connect_zbt2"
     YELLOW = "yellow"
     OTHER = "other"
 
@@ -48,17 +52,21 @@ def _detect_radio_hardware(hass: HomeAssistant, device: str) -> HardwareType:
         if device == YELLOW_RADIO_DEVICE:
             return HardwareType.YELLOW
 
-    try:
-        info = skyconnect_hardware.async_info(hass)
-    except HomeAssistantError:
-        pass
-    else:
+    for hardware, hardware_type in (
+        (skyconnect_hardware, HardwareType.SKYCONNECT),
+        (connect_zbt2_hardware, HardwareType.CONNECT_ZBT2),
+    ):
+        try:
+            info = hardware.async_info(hass)
+        except HomeAssistantError:
+            continue
+
         for hardware_info in info:
             for entry_id in hardware_info.config_entries or []:
                 entry = hass.config_entries.async_get_entry(entry_id)
 
                 if entry is not None and entry.data["device"] == device:
-                    return HardwareType.SKYCONNECT
+                    return hardware_type
 
     return HardwareType.OTHER
 

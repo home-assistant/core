@@ -22,16 +22,7 @@ from homeassistant.components.switchbot_cloud.const import (
     CURTAIN_MODE_SILENT,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_STOP_COVER,
-    STATE_CLOSED,
-    STATE_OPEN,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_CLOSED, STATE_OPEN, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import configure_integration
@@ -117,61 +108,61 @@ async def test_cover_set_attributes_coordinator_is_none(
 @pytest.mark.parametrize(
     ("device_type", "service", "command", "args", "param"),
     [
-        ("Curtain4", SERVICE_OPEN_COVER, CommonCommands.ON, {}, "default"),
-        ("Curtain4", SERVICE_CLOSE_COVER, CommonCommands.OFF, {}, "default"),
-        ("Curtain4", SERVICE_STOP_COVER, CurtainCommands.PAUSE, {}, "default"),
+        ("Curtain4", CoverService.OPEN, CommonCommands.ON, {}, "default"),
+        ("Curtain4", CoverService.CLOSE, CommonCommands.OFF, {}, "default"),
+        ("Curtain4", CoverService.STOP, CurtainCommands.PAUSE, {}, "default"),
         (
             "Curtain4",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             CurtainCommands.SET_POSITION,
             {"speed": CURTAIN_MODE_NORMAL},
             "0,0,0",
         ),
         (
             "Curtain4",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             CurtainCommands.SET_POSITION,
             {"speed": CURTAIN_MODE_SILENT},
             "0,1,0",
         ),
         (
             "Curtain4",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             CurtainCommands.SET_POSITION,
             {"speed": CURTAIN_MODE_NORMAL},
             "0,0,100",
         ),
         (
             "Curtain4",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             CurtainCommands.SET_POSITION,
             {"speed": CURTAIN_MODE_SILENT},
             "0,1,100",
         ),
         (
             "Curtain4",
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             CurtainCommands.SET_POSITION,
             {"position": 50},
             "0,ff,50",
         ),
         (
             "Curtain4",
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             CurtainCommands.SET_POSITION,
             {"position": 50, "speed": CURTAIN_MODE_SILENT},
             "0,1,50",
         ),
         (
             "Curtain4",
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             CurtainCommands.SET_POSITION,
             {"position": 50, "speed": CURTAIN_MODE_NORMAL},
             "0,0,50",
         ),
         (
             "Curtain",
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             CurtainCommands.SET_POSITION,
             {"position": 50},
             "0,ff,50",

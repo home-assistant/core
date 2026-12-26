@@ -49,7 +49,9 @@ from .const import (
     VEHICLE_ISSUE_LEARN_MORE,
 )
 from .helpers import (
+    GatewayMismatchError,
     PowerwallKeyRejectedError,
+    async_get_local_networks,
     async_verify_local_gateway,
     cloud_energy_site,
 )
@@ -252,10 +254,13 @@ class EnergySiteNotPairedRepairFlow(RepairsFlow):
 class GatewayNotFoundRepairFlow(RepairsFlow):
     """Handle a repair that finds a local Powerwall gateway's current address."""
 
-    def __init__(self, entry_id: str, subentry_id: str) -> None:
+    def __init__(
+        self, entry_id: str, subentry_id: str, gateway_din: str | None
+    ) -> None:
         """Create flow."""
         self.entry_id = entry_id
         self.subentry_id = subentry_id
+        self._gateway_din = gateway_din
         self._entry: TeslemetryConfigEntry | None = None
         self._subentry: ConfigSubentry | None = None
         self._key_pem = b""
@@ -289,8 +294,11 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
             LOGGER.debug("RSA key load failed: %s", err)
             return self.async_abort(reason="cannot_connect")
 
+        networks = await async_get_local_networks(self.hass)
         try:
-            host = await cloud_energy_site(energy_data.api).find_gateway_address()
+            host = await cloud_energy_site(energy_data.api).find_gateway_address(
+                networks
+            )
         except (ClientError, TeslaFleetError) as err:
             LOGGER.debug("Gateway address lookup failed: %s", err)
             host = None
@@ -341,13 +349,18 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
                 self._subentry.data[CONF_PASSWORD],
                 self._key_pem,
                 legacy_gateway=self._subentry.data.get(CONF_LEGACY_GATEWAY, False),
+                gateway_din=self._gateway_din,
             )
-        except PowerwallKeyRejectedError:
+        except GatewayMismatchError:
+            return "wrong_gateway"
+        except PowerwallKeyRejectedError as err:
+            LOGGER.warning("Powerwall rejected the signed read: %s", err.__cause__)
             return "key_not_approved"
-        except PowerwallAuthenticationError:
+        except PowerwallAuthenticationError as err:
+            LOGGER.warning("Powerwall at %s rejected the password: %s", host, err)
             return "invalid_auth"
         except PowerwallError as err:
-            LOGGER.debug("Local Powerwall verify failed at %s: %s", host, err)
+            LOGGER.warning("Local Powerwall verify failed at %s: %s", host, err)
             return "cannot_connect"
         return None
 
@@ -406,6 +419,9 @@ async def async_create_fix_flow(
         and isinstance(entry_id := data.get("entry_id"), str)
         and isinstance(subentry_id := data.get("subentry_id"), str)
     ):
-        return GatewayNotFoundRepairFlow(entry_id, subentry_id)
+        gateway_din = data.get("gateway_din")
+        return GatewayNotFoundRepairFlow(
+            entry_id, subentry_id, gateway_din if isinstance(gateway_din, str) else None
+        )
 
     return ConfirmRepairFlow()

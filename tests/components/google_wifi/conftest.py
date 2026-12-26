@@ -36,8 +36,8 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def normal_response() -> dict[str, Any]:
-    """Return a normal response from the API."""
+def default_status_response() -> dict[str, Any]:
+    """Return the default online status payload."""
     return DEFAULT_RESPONSE
 
 
@@ -48,11 +48,11 @@ def device_response(request: pytest.FixtureRequest) -> dict[str, Any]:
 
 
 @pytest.fixture
-def mock_success(
-    aioclient_mock: AiohttpClientMocker, normal_response: dict[str, Any]
+def mock_default_status_response(
+    aioclient_mock: AiohttpClientMocker, default_status_response: dict[str, Any]
 ) -> AiohttpClientMocker:
-    """Mock a successful Google Wifi response."""
-    aioclient_mock.get(RESOURCE_URL, json=normal_response)
+    """Mock the status endpoint for an online Google Wifi router."""
+    aioclient_mock.get(RESOURCE_URL, json=default_status_response)
     return aioclient_mock
 
 
@@ -66,8 +66,8 @@ def mock_device_response(
 
 
 @pytest.fixture
-def mock_unreachable(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
-    """Mock an unreachable Google Wifi host."""
+def mock_connection_refused(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """Mock a Google Wifi host that refuses the connection."""
     aioclient_mock.get(
         RESOURCE_URL,
         exc=aiohttp.ClientConnectionError("connection refused"),

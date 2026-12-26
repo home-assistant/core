@@ -12,7 +12,7 @@ from homeassistant.components.wilight.config_flow import (
     CONF_SERIAL_NUMBER,
 )
 from homeassistant.config_entries import SOURCE_SSDP
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_SOURCE
+from homeassistant.const import CONF_HOST, CONF_SOURCE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -60,10 +60,7 @@ async def test_show_ssdp_form(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"] == {
-        CONF_NAME: f"WL{WILIGHT_ID}",
-        CONF_COMPONENTS: "light",
-    }
+    assert result["description_placeholders"] == {CONF_COMPONENTS: "light"}
 
 
 async def test_ssdp_not_wilight_abort_1(hass: HomeAssistant) -> None:
@@ -153,10 +150,7 @@ async def test_full_ssdp_flow_implementation(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"] == {
-        CONF_NAME: f"WL{WILIGHT_ID}",
-        "components": "light",
-    }
+    assert result["description_placeholders"] == {CONF_COMPONENTS: "light"}
 
     with patch("homeassistant.components.wilight.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(

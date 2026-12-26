@@ -13,6 +13,7 @@ DEFAULT_NAME = "LG webOS TV"
 ATTR_ICON = "icon"
 ATTR_SOUND_OUTPUT = "sound_output"
 
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_ON_ACTION = "turn_on_action"
 CONF_SOURCES = "sources"
 CONF_WAKE_ON_LAN = "wake_on_lan"

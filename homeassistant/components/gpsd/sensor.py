@@ -14,14 +14,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import (
-    ATTR_ELEVATION,
-    ATTR_MODE,
-    ATTR_TIME,
-    EntityCategory,
-    UnitOfLength,
-    UnitOfSpeed,
-)
+from homeassistant.const import EntityCategory, UnitOfLength, UnitOfSpeed
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -32,13 +25,6 @@ from . import GPSDConfigEntry
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_CLIMB = "climb"
-ATTR_LATITUDE = "latitude"
-ATTR_LONGITUDE = "longitude"
-ATTR_SPEED = "speed"
-ATTR_TOTAL_SATELLITES = "total_satellites"
-ATTR_USED_SATELLITES = "used_satellites"
 
 DEFAULT_NAME = "GPS"
 
@@ -71,8 +57,8 @@ class GpsdSensorDescription(SensorEntityDescription):
 
 SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
     GpsdSensorDescription(
-        key=ATTR_MODE,
-        translation_key=ATTR_MODE,
+        key="mode",
+        translation_key="mode",
         name=None,
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
@@ -80,22 +66,22 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         value_fn=lambda agps_thread: _MODE_VALUES.get(agps_thread.data_stream.mode),
     ),
     GpsdSensorDescription(
-        key=ATTR_LATITUDE,
-        translation_key=ATTR_LATITUDE,
+        key="latitude",
+        translation_key="latitude",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda agps_thread: agps_thread.data_stream.lat,
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_LONGITUDE,
-        translation_key=ATTR_LONGITUDE,
+        key="longitude",
+        translation_key="longitude",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda agps_thread: agps_thread.data_stream.lon,
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_ELEVATION,
-        translation_key=ATTR_ELEVATION,
+        key="elevation",
+        translation_key="elevation",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.METERS,
@@ -104,8 +90,8 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_TIME,
-        translation_key=ATTR_TIME,
+        key="time",
+        translation_key="time",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda agps_thread: dt_util.parse_datetime(
@@ -114,8 +100,8 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_SPEED,
-        translation_key=ATTR_SPEED,
+        key="speed",
+        translation_key="speed",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
@@ -124,8 +110,8 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_CLIMB,
-        translation_key=ATTR_CLIMB,
+        key="climb",
+        translation_key="climb",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
@@ -134,16 +120,16 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_TOTAL_SATELLITES,
-        translation_key=ATTR_TOTAL_SATELLITES,
+        key="total_satellites",
+        translation_key="total_satellites",
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=count_total_satellites_fn,
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
-        key=ATTR_USED_SATELLITES,
-        translation_key=ATTR_USED_SATELLITES,
+        key="used_satellites",
+        translation_key="used_satellites",
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=count_used_satellites_fn,

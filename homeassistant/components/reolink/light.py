@@ -36,11 +36,11 @@ class ReolinkLightEntityDescription(
 ):
     """A class that describes light entities."""
 
-    get_brightness_fn: Callable[[Host, int], int | None] | None = None
-    get_color_temp_fn: Callable[[Host, int], int | None] | None = None
-    is_on_fn: Callable[[Host, int], bool]
-    set_color_temp_fn: Callable[[Host, int, int], Any] | None = None
-    turn_on_off_fn: Callable[[Host, int, bool, int | None], Any]
+    get_brightness_fn: Callable[[Host, int, int | None], int | None] | None = None
+    get_color_temp_fn: Callable[[Host, int, int | None], int | None] | None = None
+    is_on_fn: Callable[[Host, int, int | None], bool]
+    set_color_temp_fn: Callable[[Host, int, int | None, int], Any] | None = None
+    turn_on_off_fn: Callable[[Host, int, int | None, bool, int | None], Any]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,14 +60,14 @@ LIGHT_ENTITIES = (
         cmd_key="GetWhiteLed",
         cmd_id=[291, 289, 438],
         translation_key="floodlight",
-        supported=lambda api, ch: api.supported(ch, "floodLight"),
-        is_on_fn=lambda api, ch: api.whiteled_state(ch),
-        turn_on_off_fn=lambda api, ch, state, bright: api.set_whiteled(
+        supported=lambda api, ch, sub: api.supported(ch, "floodLight", sub),
+        is_on_fn=lambda api, ch, sub: api.whiteled_state(ch),
+        turn_on_off_fn=lambda api, ch, sub, state, bright: api.set_whiteled(
             ch, state=state, brightness=bright
         ),
-        get_brightness_fn=lambda api, ch: api.whiteled_brightness(ch),
-        get_color_temp_fn=lambda api, ch: api.whiteled_color_temperature(ch),
-        set_color_temp_fn=lambda api, ch, value: api.baichuan.set_floodlight(
+        get_brightness_fn=lambda api, ch, sub: api.whiteled_brightness(ch),
+        get_color_temp_fn=lambda api, ch, sub: api.whiteled_color_temperature(ch),
+        set_color_temp_fn=lambda api, ch, sub, value: api.baichuan.set_floodlight(
             ch, color_temp=value
         ),
     ),
@@ -77,9 +77,11 @@ LIGHT_ENTITIES = (
         cmd_id=208,
         translation_key="status_led",
         entity_category=EntityCategory.CONFIG,
-        supported=lambda api, ch: api.supported(ch, "power_led"),
-        is_on_fn=lambda api, ch: api.status_led_enabled(ch),
-        turn_on_off_fn=lambda api, ch, state, bright: api.set_status_led(ch, state),
+        supported=lambda api, ch, sub: api.supported(ch, "power_led", sub),
+        is_on_fn=lambda api, ch, sub: api.status_led_enabled(ch),
+        turn_on_off_fn=lambda api, ch, sub, state, bright: api.set_status_led(
+            ch, state
+        ),
     ),
 )
 
@@ -105,10 +107,11 @@ async def async_setup_entry(
     reolink_data: ReolinkData = config_entry.runtime_data
 
     entities: list[ReolinkLightEntity | ReolinkHostLightEntity] = [
-        ReolinkLightEntity(reolink_data, channel, entity_description)
+        ReolinkLightEntity(reolink_data, channel, sub_channel, entity_description)
         for entity_description in LIGHT_ENTITIES
         for channel in reolink_data.host.api.channels
-        if entity_description.supported(reolink_data.host.api, channel)
+        for sub_channel in reolink_data.host.api.sub_channels(channel)
+        if entity_description.supported(reolink_data.host.api, channel, sub_channel)
     ]
     entities.extend(
         ReolinkHostLightEntity(reolink_data, entity_description)
@@ -128,11 +131,12 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkLightEntityDescription,
     ) -> None:
         """Initialize Reolink light entity."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
 
         if (
             entity_description.set_color_temp_fn is not None
@@ -153,7 +157,9 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
     @override
     def is_on(self) -> bool:
         """Return true if light is on."""
-        return self.entity_description.is_on_fn(self._host.api, self._channel)
+        return self.entity_description.is_on_fn(
+            self._host.api, self._channel, self._sub_channel
+        )
 
     @property
     @override
@@ -162,7 +168,7 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
         assert self.entity_description.get_brightness_fn is not None
 
         bright_pct = self.entity_description.get_brightness_fn(
-            self._host.api, self._channel
+            self._host.api, self._channel, self._sub_channel
         )
         if not bright_pct:
             return None
@@ -175,14 +181,16 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
         """Return the color temperature of this light in kelvin."""
         assert self.entity_description.get_color_temp_fn is not None
 
-        return self.entity_description.get_color_temp_fn(self._host.api, self._channel)
+        return self.entity_description.get_color_temp_fn(
+            self._host.api, self._channel, self._sub_channel
+        )
 
     @raise_translated_error
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
         await self.entity_description.turn_on_off_fn(
-            self._host.api, self._channel, False, None
+            self._host.api, self._channel, self._sub_channel, False, None
         )
         self.async_write_ha_state()
 
@@ -194,7 +202,7 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
             color_temp := kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
         ) is not None and self.entity_description.set_color_temp_fn is not None:
             await self.entity_description.set_color_temp_fn(
-                self._host.api, self._channel, color_temp
+                self._host.api, self._channel, self._sub_channel, color_temp
             )
 
         brightness_pct: int | None = None
@@ -204,7 +212,7 @@ class ReolinkLightEntity(ReolinkChannelCoordinatorEntity, LightEntity):
             brightness_pct = round(color_util.brightness_to_value((1, 100), brightness))
 
         await self.entity_description.turn_on_off_fn(
-            self._host.api, self._channel, True, brightness_pct
+            self._host.api, self._channel, self._sub_channel, True, brightness_pct
         )
         self.async_write_ha_state()
 

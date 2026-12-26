@@ -645,6 +645,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
             CONF_IMPORT_PLUGINS: True,
         },
+        version=2,
     )
     mock_config_entry.add_to_hass(hass)
     return mock_config_entry

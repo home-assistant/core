@@ -9,7 +9,7 @@ from homeassistant.components.device_tracker import (
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -178,7 +178,7 @@ class OwnTracksEntity(TrackerEntity, RestoreEntity):
                 attr.get(EntityStateAttribute.LONGITUDE),
             ),
             "gps_accuracy": attr.get(TrackerEntityStateAttribute.GPS_ACCURACY),
-            "battery": attr.get(ATTR_BATTERY_LEVEL),
+            "battery": attr.get("battery_level"),
             "source_type": attr.get(DeviceTrackerEntityStateAttribute.SOURCE_TYPE),
             "attributes": attributes,
         }

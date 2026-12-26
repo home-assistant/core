@@ -4,11 +4,12 @@ from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusConnection
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.intesis_modbus.const import DOMAIN
+from homeassistant.components.intesis_modbus.const import CONF_MODEL, DOMAIN
 from homeassistant.core import HomeAssistant
 
 from . import MOCK_ENTRY_DATA, MOCK_ENTRY_OPTIONS, SINGLE_UNIT_REGISTERS
@@ -32,12 +33,26 @@ def registers() -> dict[int, int]:
 
 
 @pytest.fixture
-def mock_connection(registers: dict[int, int]) -> MockModbusConnection:
-    """A fake Modbus connection seeded as a healthy MHI single-unit gateway."""
+def gateway_registers() -> dict[int, int]:
+    """Every register of the healthy gateway: an MHI one unless a test says so."""
+    return SINGLE_UNIT_REGISTERS
+
+
+@pytest.fixture
+def mock_connection(
+    gateway_registers: dict[int, int], registers: dict[int, int]
+) -> MockModbusConnection:
+    """A fake Modbus connection seeded as a healthy single-unit gateway.
+
+    A gateway refuses a read of a register its manual does not document, so
+    the fake one does too.
+    """
     connection = MockModbusConnection()
     unit = connection.for_unit(1)
-    for address, value in (SINGLE_UNIT_REGISTERS | registers).items():
+    for address, value in (gateway_registers | registers).items():
         unit.holding[address] = value
+    for address in set(range(100)) - set(gateway_registers) - set(registers):
+        unit.fail_read(address, IllegalDataAddressError())
     return connection
 
 
@@ -63,7 +78,7 @@ def mock_config_entry(
         entry_id="01JTESTINTESISSINGLE000000",
         data=entry_data,
         options=entry_options,
-        title="INMBSMHI001R000",
+        title=entry_data[CONF_MODEL],
         minor_version=2,
     )
 

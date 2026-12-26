@@ -148,7 +148,8 @@ async def test_ptz_preset_select(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
 
-    entity_id = f"{Platform.SELECT}.{TEST_CAM_NAME}_ptz_preset"
+    lens = "" if sub_channel is None else f"_lens_{sub_channel}"
+    entity_id = f"{Platform.SELECT}.{TEST_CAM_NAME}{lens}_ptz_preset"
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNKNOWN
     assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [

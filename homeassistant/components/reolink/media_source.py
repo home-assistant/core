@@ -177,6 +177,9 @@ class ReolinkVODMediaSource(MediaSource):
                     continue
 
                 device = device_reg.async_get(entity.device_id)
+                if isinstance(device, dr.ChildDeviceEntry):
+                    # lens child device, use the camera device
+                    device = device_reg.async_get(device.parent_device_id)
                 ch_id = entity.unique_id.split("_")[1]
                 if ch_id in channels or device is None:
                     continue

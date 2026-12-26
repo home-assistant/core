@@ -157,4 +157,5 @@ def mock_ring_event_listener_class():
         "homeassistant.components.ring.coordinator.RingEventListener", autospec=True
     ) as mock_ring_listener:
         mock_ring_listener.return_value.started = True
+        mock_ring_listener.return_value.connected = True
         yield mock_ring_listener

@@ -8,7 +8,7 @@ from pytest_homeassistant.common import patch_yaml_files
 
 from homeassistant.components.python_script.const import DOMAIN, FOLDER
 from homeassistant.components.python_script.helpers import execute
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
@@ -156,6 +156,59 @@ raise Exception('boom')
 
     assert type(task.exception()) is HomeAssistantError
     assert "Error executing script (Exception): boom" in str(task.exception())
+
+
+async def test_execute_service_translated_error_with_response(
+    hass: HomeAssistant,
+) -> None:
+    """Test a service's translated error keeps its message."""
+    source = """
+hass.services.call("test_do_not", "exist", {}, blocking=True)
+    """
+
+    task = hass.async_add_executor_job(execute, hass, "test.py", source, {}, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert type(task.exception()) is HomeAssistantError
+    assert str(task.exception()) == (
+        "Error executing script (ServiceNotFound): Action test_do_not.exist not found"
+    )
+
+
+async def test_execute_service_translated_error_chain(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a service's chained translated errors keep their messages in the log."""
+
+    async def raise_chained_translated_errors(call: ServiceCall) -> None:
+        cause = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/error"},
+        ) from cause
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_chained_translated_errors
+    )
+    source = """
+hass.services.call("test_domain", "test_service", {}, blocking=True)
+    """
+
+    hass.async_add_executor_job(execute, hass, "test.py", source, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Error executing script" in caplog.text
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: no space left on the device"
+        in caplog.text
+    )
+    assert "HomeAssistantError: Cannot write /config/error" in caplog.text
+    assert "str() failed" not in caplog.text
 
 
 async def test_accessing_async_methods(

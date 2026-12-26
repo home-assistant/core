@@ -37,16 +37,6 @@ def mock_udp_endpoint() -> Generator[LocalEndpoint]:
 
 
 @pytest.fixture
-def mock_has_devices() -> Generator[AsyncMock]:
-    """Return a mock has_devices function."""
-    with patch(
-        "homeassistant.components.weatherflow.config_flow.WeatherFlowListener.on",
-        return_value=True,
-    ) as mock_has_devices:
-        yield mock_has_devices
-
-
-@pytest.fixture
 def mock_stop() -> Generator[AsyncMock]:
     """Return a fixture to handle the stop of udp."""
 

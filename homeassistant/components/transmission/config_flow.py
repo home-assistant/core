@@ -106,6 +106,9 @@ class TransmissionFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=DATA_SCHEMA,
             errors=errors,
+            description_placeholders={
+                "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
+            },
         )
 
     async def async_step_reauth(
@@ -142,6 +145,7 @@ class TransmissionFlowHandler(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "username": reauth_entry.data[CONF_USERNAME],
                 "name": reauth_entry.title,
+                "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
             },
             step_id="reauth_confirm",
             data_schema=probatio.Schema(

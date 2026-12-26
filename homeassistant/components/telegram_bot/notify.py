@@ -67,10 +67,14 @@ class TelegramBotNotifyEntity(TelegramBotEntity, NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
-        kwargs: dict[str, Any] = {
+        service_kwargs: dict[str, Any] = {
             TelegramBotServiceArgument.MESSAGE_THREAD_ID: self.message_thread_id,
             TelegramBotServiceArgument.TITLE: title,
         }
-        await self.service.send_message(message, self.chat_id, self._context, **kwargs)
+        await self.service.send_message(
+            message, self.chat_id, self._context, **service_kwargs
+        )

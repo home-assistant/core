@@ -40,8 +40,14 @@
       "energy_consumption": {
         "name": "Energy consumption (today)"
       },
+      "fan_speed": {
+        "name": "Fan speed"
+      },
       "heat_energy_consumption": {
         "name": "Heat energy consumption (last hour)"
+      },
+      "heat_exchanger_temperature": {
+        "name": "Heat exchanger temperature"
       },
       "inside_temperature": {
         "name": "Inside temperature"

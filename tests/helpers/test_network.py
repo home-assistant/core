@@ -457,6 +457,33 @@ async def test_get_cloud_url(hass: HomeAssistant) -> None:
         _get_cloud_url(hass)
 
 
+@pytest.mark.parametrize(
+    "malformed_url",
+    [
+        pytest.param("http://example.com::8123", id="double_colon_port"),
+        pytest.param("http://:8123", id="missing_host"),
+        pytest.param("http://[::1", id="unmatched_bracket"),
+        pytest.param("http://example.com:8123\\", id="backslash"),
+    ],
+)
+async def test_get_url_malformed_configured_url(
+    hass: HomeAssistant, malformed_url: str
+) -> None:
+    """Test a malformed configured URL is treated as not configured."""
+    hass.config.api = Mock(use_ssl=False, port=8123, local_ip="192.168.123.123")
+    hass.config.internal_url = malformed_url
+    hass.config.external_url = malformed_url
+
+    assert _get_internal_url(hass) == "http://192.168.123.123:8123"
+    assert get_url(hass) == "http://192.168.123.123:8123"
+
+    with pytest.raises(NoURLAvailableError):
+        _get_external_url(hass)
+
+    with pytest.raises(NoURLAvailableError):
+        get_url(hass, allow_internal=False)
+
+
 async def test_get_external_url_cloud_fallback(hass: HomeAssistant) -> None:
     """Test getting an external instance URL with cloud fallback."""
     assert hass.config.external_url is None

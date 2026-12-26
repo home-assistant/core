@@ -11,6 +11,8 @@ CONF_DEVICE_TYPE = "device_type"
 class LEDIrDeviceType(StrEnum):
     """LED Infrared device types."""
 
+    GENERIC_6_KEY = "generic_6_key"
+    GENERIC_8_KEY = "generic_8_key"
     GENERIC_10_KEY = "generic_10_key"
     GENERIC_10_KEY_B708 = "generic_10_key_b708"
     GENERIC_13_KEY = "generic_13_key"

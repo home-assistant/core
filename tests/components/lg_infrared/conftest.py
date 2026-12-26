@@ -80,6 +80,7 @@ def mock_config_entry(
     device_name = DEVICE_TYPE_NAMES[device_type]
     return MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         entry_id=ENTRY_ID,
         title=f"LG {device_name} via Test IR emitter",
         data=data,

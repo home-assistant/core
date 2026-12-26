@@ -8,6 +8,7 @@ import probatio
 from pybraendstofpriser import Braendstofpriser, Flist
 
 from homeassistant.config_entries import (
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -358,6 +359,13 @@ class FuelpricesDkStationSubentryFlow(ConfigSubentryFlow):
         title = (
             f"{self.user_input[CONF_COMPANY]} - {self.user_input[CONF_STATION]['name']}"
         )
+
+        entry = self._get_entry()
+        if entry.state is ConfigEntryState.SETUP_ERROR:
+            # The flow manager saves the subentry after this step returns.
+            self.hass.loop.call_soon(
+                self.hass.config_entries.async_schedule_reload, entry.entry_id
+            )
 
         return self.async_create_entry(
             title=title,

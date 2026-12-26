@@ -1,7 +1,7 @@
 """Utility functions for the MQTT integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from functools import lru_cache
 import logging
 import os
@@ -40,16 +40,19 @@ from .const import (
     ATTR_QOS,
     ATTR_RETAIN,
     ATTR_TOPIC,
+    CONF_BROKER,
     CONF_CERTIFICATE,
     CONF_CLIENT_CERT,
     CONF_CLIENT_KEY,
+    CONF_SOCKET,
+    CONF_USE_UNIX_SOCKET,
     DEFAULT_ENCODING,
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
     YAML_ISSUE_PREFIXES,
 )
-from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, ReceiveMessage
+from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, KeptDevices, ReceiveMessage
 
 AVAILABILITY_TIMEOUT = 50.0
 
@@ -58,6 +61,14 @@ TEMP_DIR_NAME = f"home-assistant-{DOMAIN}"
 _VALID_QOS_SCHEMA = probatio.All(probatio.Coerce(int), probatio.In([0, 1, 2]))
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def get_broker_address(config: Mapping[str, Any]) -> str:
+    """Return the broker host, or the socket path if the unix socket is used."""
+    address: str = config[
+        CONF_SOCKET if config.get(CONF_USE_UNIX_SOCKET) else CONF_BROKER
+    ]
+    return address
 
 
 class EnsureJobAfterCooldown:
@@ -487,12 +498,18 @@ def learn_more_url(platform: str) -> str:
 
 
 async def async_cleanup_device_registry(
-    hass: HomeAssistant, device_id: str | None, config_entry_id: str | None
+    hass: HomeAssistant,
+    device_id: str | None,
+    config_entry_id: str | None,
+    *,
+    cleanup_parent_device: bool = True,
 ) -> None:
     """Clean up the device registry after MQTT removal.
 
-    Remove MQTT from the device registry entry if there are no remaining
-    entities, including disabled entities, triggers, tags or child devices.
+    Remove the device if it has no remaining entities, including disabled
+    entities, triggers, tags or child devices.
+    Without cleanup_parent_device, the parent device of a removed child device
+    is kept.
     """
     # Local import to avoid circular dependencies
     from . import device_trigger, tag  # noqa: PLC0415
@@ -513,10 +530,55 @@ async def async_cleanup_device_registry(
         and not tag.async_has_tags(hass, device_id)
     ):
         device_registry.async_remove_device(device_id)
-        if isinstance(device, dr.ChildDeviceEntry):
+        if cleanup_parent_device and isinstance(device, dr.ChildDeviceEntry):
             await async_cleanup_device_registry(
                 hass, device.parent_device_id, config_entry_id
             )
+
+
+async def async_cleanup_removed_component_device(
+    hass: HomeAssistant,
+    device_id: str | None,
+    config_entry_id: str | None,
+    kept_devices: KeptDevices | None,
+) -> None:
+    """Clean up the previous device of a component removed or moved by discovery.
+
+    A component omitted or moved by a device discovery payload only cleans up its
+    child device when the payload omits it too, and keeps the parent device, so a
+    device that is kept is never removed and created again while the components of
+    the payload are processed. The registered device is used, as the component may
+    not have accepted its last discovery payload.
+    """
+    if (
+        kept_devices is None
+        or device_id is None
+        or (device := dr.async_get(hass).async_get(device_id)) is None
+    ):
+        await async_cleanup_device_registry(hass, device_id, config_entry_id)
+        return
+    if not isinstance(device, dr.ChildDeviceEntry):
+        if device.id != kept_devices.parent_device_id:
+            await async_cleanup_device_registry(hass, device_id, config_entry_id)
+        return
+    if device.parent_device_id != kept_devices.parent_device_id:
+        await async_cleanup_device_registry(hass, device_id, config_entry_id)
+    elif kept_devices.child_identifiers.isdisjoint(
+        id_ for domain, id_ in device.identifiers if domain == DOMAIN
+    ):
+        await async_cleanup_device_registry(
+            hass, device_id, config_entry_id, cleanup_parent_device=False
+        )
+
+
+async def async_hassio_socket_available(
+    hass: HomeAssistant, discovery: Mapping[str, Any]
+) -> bool:
+    """Return if the Mosquitto app advertises a unix socket Home Assistant can reach."""
+    return bool(
+        (socket_path := discovery.get(CONF_SOCKET))
+        and await hass.async_add_executor_job(Path(socket_path).is_socket)
+    )
 
 
 @callback
