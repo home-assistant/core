@@ -108,13 +108,25 @@ class Data:
         assert self._data is not None
         return self._data["users"]
 
+    @callback
+    def async_get_login(self, username: str) -> dict[str, str] | None:
+        """Return the stored login that a username is checked against."""
+        username = self.normalize_username(username)
+        found = None
+
+        # The last match, like validate_login.
+        for user in self.users:
+            if self.normalize_username(user["username"]) == username:
+                found = user
+
+        return found
+
     def validate_login(self, username: str, password: str) -> None:
         """Validate a username and password.
 
         Raises InvalidAuth if auth invalid.
         """
         username = self.normalize_username(username)
-        dummy = b"$2b$12$CiuFGszHx9eNHxPuQcwBWez4CwDTOcLTX5CbOpV6gef2nYuXkY7BO"
         found = None
 
         # Compare all users to avoid timing attacks.
@@ -122,12 +134,21 @@ class Data:
             if self.normalize_username(user["username"]) == username:
                 found = user
 
-        if found is None:
+        self.validate_password(found, password)
+
+    def validate_password(self, login: dict[str, str] | None, password: str) -> None:
+        """Validate a password against a stored login.
+
+        Raises InvalidAuth if auth invalid.
+        """
+        dummy = b"$2b$12$CiuFGszHx9eNHxPuQcwBWez4CwDTOcLTX5CbOpV6gef2nYuXkY7BO"
+
+        if login is None:
             # check a hash to make timing the same as if user was found
             bcrypt.checkpw(b"foo", dummy)
             raise InvalidAuth
 
-        user_hash = base64.b64decode(found["password"])
+        user_hash = base64.b64decode(login["password"])
 
         # bcrypt.checkpw is timing-safe
         # With bcrypt 5.0 passing a password longer than 72 bytes raises a ValueError.
@@ -300,9 +321,19 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
+        login = self.data.async_get_login(username)
+        stored = None if login is None else dict(login)
+
         await self.hass.async_add_executor_job(
-            self.data.validate_login, username, password
+            self.data.validate_password, stored, password
         )
+
+        # The password was checked against the stored entry as it was before the
+        # executor job. If there was none, or it changed meanwhile, the check is
+        # stale.
+        current = self.data.async_get_login(username)
+        if login is None or current is not login or current != stored:
+            raise InvalidAuth
 
     async def async_add_auth(self, username: str, password: str) -> None:
         """Call add_auth on data."""
@@ -311,6 +342,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         await self.hass.async_add_executor_job(self.data.add_auth, username, password)
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_remove_auth(self, username: str) -> None:
@@ -320,6 +352,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.async_remove_auth(username)
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_change_password(self, username: str, new_password: str) -> None:
@@ -331,6 +364,7 @@ class HassAuthProvider(AuthProvider):
         await self.hass.async_add_executor_job(
             self.data.change_password, username, new_password
         )
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_change_username(
@@ -342,6 +376,10 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.change_username(credential.data["username"], new_username)
+        # The store only revokes for the exact stored data, which may hold a
+        # username that is not normalized.
+        self._async_revoke_new_credentials(credential.data["username"])
+        self._async_revoke_new_credentials(new_username)
         self.hass.auth.async_update_user_credentials_data(
             credential, {**credential.data, "username": new_username}
         )
@@ -366,6 +404,17 @@ class HassAuthProvider(AuthProvider):
         # Create new credentials.
         return self.async_create_credentials({"username": username})
 
+    @callback
+    def _async_revoke_new_credentials(self, username: str) -> None:
+        """Revoke the new credentials issued for a changed login."""
+        if self.data is None:
+            return
+
+        # New credentials are issued for the normalized username.
+        self.store.async_revoke_new_credentials(
+            self.type, self.id, {"username": self.data.normalize_username(username)}
+        )
+
     @override
     async def async_user_meta_for_credentials(
         self, credentials: Credentials
@@ -380,6 +429,7 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
+        self._async_revoke_new_credentials(credentials.data["username"])
         try:
             self.data.async_remove_auth(credentials.data["username"])
             await self.data.async_save()

@@ -7,7 +7,7 @@ from unittest.mock import PropertyMock, patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 
-from homeassistant.auth import auth_store
+from homeassistant.auth import auth_store, models
 from homeassistant.core import HomeAssistant
 
 MOCK_STORAGE_DATA = {
@@ -333,6 +333,87 @@ async def test_add_remove_user_affects_tokens(
     assert store.async_get_refresh_token(refresh_token.id) is None
     assert store.async_get_refresh_token_by_token(refresh_token.token) is None
     assert user.refresh_tokens == {}
+
+
+def _new_credentials(
+    store: auth_store.AuthStore,
+    username: str = "test-user",
+    auth_provider_type: str = "test",
+    auth_provider_id: str | None = None,
+) -> models.Credentials:
+    """Return tracked new credentials."""
+    credentials = models.Credentials(
+        auth_provider_type=auth_provider_type,
+        auth_provider_id=auth_provider_id,
+        data={"username": username},
+    )
+    store.async_track_new_credentials(credentials)
+    return credentials
+
+
+@pytest.mark.usefixtures("hass_storage")
+async def test_revoke_new_credentials(hass: HomeAssistant) -> None:
+    """Test only the new credentials of the login are revoked."""
+    store = auth_store.AuthStore(hass)
+    await store.async_load()
+    first = _new_credentials(store)
+    second = _new_credentials(store)
+    other_login = _new_credentials(store, username="other-user")
+    other_type = _new_credentials(store, auth_provider_type="other")
+    other_id = _new_credentials(store, auth_provider_id="other")
+    untracked = models.Credentials(
+        auth_provider_type="test", auth_provider_id=None, data={"username": "test-user"}
+    )
+
+    store.async_revoke_new_credentials("test", None, {"username": "test-user"})
+
+    assert store.async_new_credentials_revoked(first)
+    assert store.async_new_credentials_revoked(second)
+    assert not store.async_new_credentials_revoked(other_login)
+    assert not store.async_new_credentials_revoked(other_type)
+    assert not store.async_new_credentials_revoked(other_id)
+    assert not store.async_new_credentials_revoked(untracked)
+
+
+@pytest.mark.usefixtures("hass_storage")
+async def test_remove_credentials_revokes_new_credentials(hass: HomeAssistant) -> None:
+    """Test removing credentials revokes the new credentials of the same login."""
+    store = auth_store.AuthStore(hass)
+    await store.async_load()
+    first = _new_credentials(store)
+    second = _new_credentials(store)
+    other_login = _new_credentials(store, username="other-user")
+    await store.async_create_user("Test User", credentials=first)
+
+    # Stored credentials are no longer new credentials that can be revoked.
+    store.async_revoke_new_credentials("test", None, {"username": "other-user"})
+    assert not store.async_new_credentials_revoked(first)
+    assert store.async_new_credentials_revoked(other_login)
+    assert not store.async_new_credentials_revoked(second)
+
+    await store.async_remove_credentials(first)
+
+    assert store.async_new_credentials_revoked(second)
+
+
+@pytest.mark.usefixtures("hass_storage")
+async def test_update_credentials_data_revokes_new_credentials(
+    hass: HomeAssistant,
+) -> None:
+    """Test new credentials of both the old and the new login are revoked."""
+    store = auth_store.AuthStore(hass)
+    await store.async_load()
+    stored = _new_credentials(store)
+    await store.async_create_user("Test User", credentials=stored)
+    old_login = _new_credentials(store)
+    new_login = _new_credentials(store, username="renamed")
+    other_login = _new_credentials(store, username="other-user")
+
+    store.async_update_user_credentials_data(stored, {"username": "renamed"})
+
+    assert store.async_new_credentials_revoked(old_login)
+    assert store.async_new_credentials_revoked(new_login)
+    assert not store.async_new_credentials_revoked(other_login)
 
 
 async def test_set_expiry_date(

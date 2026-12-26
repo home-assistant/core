@@ -203,6 +203,51 @@ async def test_auth_code_of_first_sign_in_redeemed_twice(
     assert len(await hass.auth.async_get_users()) == len(users) + 1
 
 
+async def test_auth_code_of_removed_login(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a code whose login was removed after it was checked creates no user."""
+    client = await async_setup_auth(hass, aiohttp_client)
+    resp = await client.post(
+        "/auth/login_flow",
+        json={
+            "client_id": CLIENT_ID,
+            "handler": ["insecure_example", None],
+            "redirect_uri": CLIENT_REDIRECT_URI,
+        },
+    )
+    step = await resp.json()
+    resp = await client.post(
+        f"/auth/login_flow/{step['flow_id']}",
+        json={
+            "client_id": CLIENT_ID,
+            "username": "test-user",
+            "password": "test-pass",
+        },
+    )
+    code = (await resp.json())["result"]
+    users = await hass.auth.async_get_users()
+
+    hass.auth._store.async_revoke_new_credentials(
+        "insecure_example", None, {"username": "test-user"}
+    )
+    resp = await client.post(
+        "/auth/token",
+        data={
+            "client_id": CLIENT_ID,
+            "grant_type": "authorization_code",
+            "code": code,
+        },
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "error": "invalid_grant",
+        "error_description": "Sign in again",
+    }
+    assert await hass.auth.async_get_users() == users
+
+
 async def test_auth_code_checks_local_only_user(
     hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
 ) -> None:
