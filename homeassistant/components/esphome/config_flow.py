@@ -416,6 +416,11 @@ class EsphomeFlowHandler(ConfigFlow, domain=DOMAIN):
         if entry.state is ConfigEntryState.LOADED and entry.runtime_data.available:
             raise AbortFlow("already_configured")
         configured_psk: str | None = entry.data.get(CONF_NOISE_PSK)
+        # Only a MAC address reported by the device itself, at the discovered
+        # address, confirms it can be reached there. The one from the discovery
+        # (zeroconf) says nothing about that: the announced address may be one
+        # the device does not accept connections on.
+        self._device_mac = None
         await self._fetch_device_info(host, port or configured_port, configured_psk)
         updates: dict[str, Any] = {}
         if self._device_mac == formatted_mac:
