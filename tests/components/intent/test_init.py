@@ -10,7 +10,10 @@ from homeassistant.components import conversation
 from homeassistant.components.button import ButtonService
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
+    CoverDeviceClass,
+    CoverEntityFeature,
     CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -26,6 +29,13 @@ from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
+
+TILT_ONLY_FEATURES = (
+    CoverEntityFeature.OPEN_TILT
+    | CoverEntityFeature.CLOSE_TILT
+    | CoverEntityFeature.STOP_TILT
+    | CoverEntityFeature.SET_TILT_POSITION
+)
 
 
 async def test_http_handle_intent(
@@ -374,6 +384,197 @@ async def test_turn_on_off_intent_cover(
     assert call.domain == "cover"
     assert call.service == CoverService.CLOSE
     assert call.data == {"entity_id": cover.entity_id}
+
+
+@pytest.mark.parametrize(
+    (
+        "supported_features",
+        "expected_open_service",
+        "expected_close_service",
+        "unexpected_services",
+    ),
+    [
+        pytest.param(
+            TILT_ONLY_FEATURES,
+            CoverService.OPEN_TILT,
+            CoverService.CLOSE_TILT,
+            (CoverService.OPEN, CoverService.CLOSE),
+            id="tilt_only",
+        ),
+        pytest.param(
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | TILT_ONLY_FEATURES,
+            CoverService.OPEN,
+            CoverService.CLOSE,
+            (CoverService.OPEN_TILT, CoverService.CLOSE_TILT),
+            id="lift_and_tilt",
+        ),
+    ],
+)
+async def test_turn_on_off_intent_cover_services(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    supported_features: CoverEntityFeature,
+    expected_open_service: CoverService,
+    expected_close_service: CoverService,
+    unexpected_services: tuple[CoverService, ...],
+) -> None:
+    """Covers that support lift use the lift services, tilt-only covers use tilt."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    cover = entity_registry.async_get_or_create("cover", "test", "cover_uid")
+    hass.states.async_set(
+        cover.entity_id,
+        CoverState.CLOSED,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+        },
+    )
+    open_calls = async_mock_service(hass, COVER_DOMAIN, expected_open_service)
+    close_calls = async_mock_service(hass, COVER_DOMAIN, expected_close_service)
+    unexpected_calls = [
+        async_mock_service(hass, COVER_DOMAIN, service)
+        for service in unexpected_services
+    ]
+
+    await intent.async_handle(
+        hass, "test", "HassTurnOn", {"name": {"value": cover.entity_id}}
+    )
+    await intent.async_handle(
+        hass, "test", "HassTurnOff", {"name": {"value": cover.entity_id}}
+    )
+
+    assert len(open_calls) == 1
+    assert open_calls[0].data == {"entity_id": cover.entity_id}
+    assert len(close_calls) == 1
+    assert close_calls[0].data == {"entity_id": cover.entity_id}
+    for calls in unexpected_calls:
+        assert not calls
+
+
+@pytest.mark.parametrize(
+    (
+        "supported_features",
+        "expected_service",
+        "expected_position_argument",
+        "unexpected_service",
+    ),
+    [
+        pytest.param(
+            TILT_ONLY_FEATURES,
+            CoverService.SET_TILT_POSITION,
+            CoverServiceArgument.TILT_POSITION,
+            CoverService.SET_POSITION,
+            id="tilt_only",
+        ),
+        pytest.param(
+            CoverEntityFeature.SET_POSITION | TILT_ONLY_FEATURES,
+            CoverService.SET_POSITION,
+            CoverServiceArgument.POSITION,
+            CoverService.SET_TILT_POSITION,
+            id="lift_and_tilt",
+        ),
+        pytest.param(
+            CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.STOP
+            | TILT_ONLY_FEATURES,
+            CoverService.SET_POSITION,
+            CoverServiceArgument.POSITION,
+            CoverService.SET_TILT_POSITION,
+            id="lift_and_tilt_no_set_position",
+        ),
+    ],
+)
+async def test_set_position_intent_cover_services(
+    hass: HomeAssistant,
+    supported_features: CoverEntityFeature,
+    expected_service: CoverService,
+    expected_position_argument: CoverServiceArgument,
+    unexpected_service: CoverService,
+) -> None:
+    """Covers that support lift set the lift position, tilt-only covers set tilt."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    entity_id = f"{COVER_DOMAIN}.bathroom_blinds"
+    hass.states.async_set(
+        entity_id,
+        CoverState.CLOSED,
+        attributes={
+            EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.BLIND,
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+        },
+    )
+    expected_calls = async_mock_service(hass, COVER_DOMAIN, expected_service)
+    unexpected_calls = async_mock_service(hass, COVER_DOMAIN, unexpected_service)
+
+    response = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_SET_POSITION,
+        {"name": {"value": "bathroom blinds"}, "position": {"value": 50}},
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(expected_calls) == 1
+    assert expected_calls[0].data == {
+        "entity_id": entity_id,
+        expected_position_argument: 50,
+    }
+    assert not unexpected_calls
+
+
+@pytest.mark.parametrize(
+    (
+        "supported_features",
+        "expected_service",
+        "unexpected_service",
+    ),
+    [
+        pytest.param(
+            TILT_ONLY_FEATURES,
+            CoverService.STOP_TILT,
+            CoverService.STOP,
+            id="tilt_only",
+        ),
+        pytest.param(
+            CoverEntityFeature.STOP | TILT_ONLY_FEATURES,
+            CoverService.STOP,
+            CoverService.STOP_TILT,
+            id="lift_and_tilt",
+        ),
+    ],
+)
+async def test_stop_moving_intent_cover_services(
+    hass: HomeAssistant,
+    supported_features: CoverEntityFeature,
+    expected_service: CoverService,
+    unexpected_service: CoverService,
+) -> None:
+    """Covers that support lift use the lift service, tilt-only covers use tilt."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    entity_id = f"{COVER_DOMAIN}.bathroom_blinds"
+    hass.states.async_set(
+        entity_id,
+        CoverState.OPENING,
+        attributes={
+            EntityStateAttribute.DEVICE_CLASS: CoverDeviceClass.BLIND,
+            EntityStateAttribute.SUPPORTED_FEATURES: supported_features,
+        },
+    )
+    calls = async_mock_service(hass, COVER_DOMAIN, expected_service)
+    unexpected_calls = async_mock_service(hass, COVER_DOMAIN, unexpected_service)
+
+    response = await intent.async_handle(
+        hass, "test", intent.INTENT_STOP_MOVING, {"name": {"value": "bathroom blinds"}}
+    )
+    await hass.async_block_till_done()
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    assert calls[0].data == {"entity_id": entity_id}
+    assert not unexpected_calls
 
 
 async def test_turn_on_off_intent_lock(
