@@ -4,8 +4,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, override
 
-from infrared_protocols.commands.gree_ac import GreeAcCommand
-
 from homeassistant.components.infrared import (
     InfraredEmitterConsumerEntity,
     InfraredReceivedSignal,
@@ -128,7 +126,7 @@ class GreeAcSwitch(
             await self._send_command(
                 self.entity_description.set_value_fn(
                     self._runtime_data.ac_state, is_on
-                ).to_command()
+                ).to_command(self._runtime_data.model)
             )
             self._record_state(is_on)
         self._attr_is_on = is_on
@@ -163,7 +161,7 @@ class GreeAcSwitchWithReceiver(GreeAcSwitch, InfraredReceiverConsumerEntity):
     @callback
     def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
-        command = GreeAcCommand.from_raw_timings(signal.timings)
+        command = self._runtime_data.decode_timings(signal.timings)
         if command is None:
             return False
         if not self._runtime_data.apply_received_command(command):

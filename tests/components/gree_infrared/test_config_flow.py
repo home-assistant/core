@@ -15,8 +15,11 @@ from homeassistant.components.gree_infrared.const import (
     CONF_INFRARED_EMITTER_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DOMAIN,
+    MODEL_GENERIC,
+    MODEL_YAP1F,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.const import CONF_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
@@ -29,8 +32,14 @@ class TestInfraredConsumerConfigFlow(InfraredReceiverConsumerConfigFlowTests):
     EMITTER_KEY = CONF_INFRARED_EMITTER_ENTITY_ID
     RECEIVER_KEY = CONF_INFRARED_RECEIVER_ENTITY_ID
     ENTRY_TITLE = "Gree AC via Test IR emitter"
-    USER_INPUT = {CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY]}
-    RECONFIGURE_INPUT = {CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY]}
+    USER_INPUT = {
+        CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        CONF_MODEL: MODEL_GENERIC,
+    }
+    RECONFIGURE_INPUT = {
+        CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        CONF_MODEL: MODEL_GENERIC,
+    }
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
@@ -98,9 +107,12 @@ async def test_reconfigure_flow_change_hvac_modes(
         HVACMode.COOL,
         HVACMode.DRY,
     ]
+    model_key = next(k for k in result["data_schema"].schema if k == CONF_MODEL)
+    assert model_key.default() == MODEL_GENERIC
 
     user_input = {
         CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
+        CONF_MODEL: MODEL_GENERIC,
         CONF_HVAC_MODES: [HVACMode.FAN_ONLY],
     }
     result = await hass.config_entries.flow.async_configure(
@@ -146,3 +158,70 @@ async def test_reconfigure_flow_requires_hvac_mode(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("mock_infrared_emitter_entity")
+async def test_user_flow_with_yap1f_model(hass: HomeAssistant) -> None:
+    """Test creating an entry with the YAP1F remote model."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
+            CONF_MODEL: MODEL_YAP1F,
+            CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_MODEL] == MODEL_YAP1F
+
+
+async def test_reconfigure_flow_change_model_from_legacy_entry(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Test reconfiguring a legacy entry (no model) to YAP1F and back."""
+    assert CONF_MODEL not in init_integration.data
+    assert init_integration.runtime_data.model == MODEL_GENERIC
+
+    result = await init_integration.start_reconfigure_flow(hass)
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_MODEL) is None
+    model_key = next(k for k in result["data_schema"].schema if k == CONF_MODEL)
+    assert model_key.default() == MODEL_GENERIC
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
+            CONF_MODEL: MODEL_YAP1F,
+            CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert init_integration.data[CONF_MODEL] == MODEL_YAP1F
+    assert init_integration.runtime_data.model == MODEL_YAP1F
+
+    result = await init_integration.start_reconfigure_flow(hass)
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_MODEL)
+        == MODEL_YAP1F
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
+            CONF_MODEL: MODEL_GENERIC,
+            CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert init_integration.data[CONF_MODEL] == MODEL_GENERIC
+    assert init_integration.runtime_data.model == MODEL_GENERIC

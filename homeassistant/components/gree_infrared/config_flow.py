@@ -6,6 +6,7 @@ import probatio
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.components.infrared import InfraredConsumerConfigFlow
+from homeassistant.const import CONF_MODEL
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -19,6 +20,8 @@ from .const import (
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEFAULT_HVAC_MODES,
     DOMAIN,
+    MODEL_GENERIC,
+    MODEL_YAP1F,
 )
 
 _HVAC_MODE_OPTIONS = [
@@ -44,6 +47,13 @@ class GreeIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
         return probatio.Schema(
             {
                 **self._async_infrared_entity_fields(),
+                probatio.Required(CONF_MODEL, default=MODEL_GENERIC): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[MODEL_GENERIC, MODEL_YAP1F],
+                        translation_key=CONF_MODEL,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 probatio.Required(
                     CONF_HVAC_MODES, default=DEFAULT_HVAC_MODES
                 ): probatio.All(

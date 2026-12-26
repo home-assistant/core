@@ -5,20 +5,50 @@ from dataclasses import dataclass, field, replace
 from typing import Self
 
 from infrared_protocols.commands.gree_ac import (
+    MAX_TEMP,
     MIN_TEMP,
     GreeAcCommand,
     GreeAcFanSpeed,
     GreeAcMode,
+    GreeYap1fCommand,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
 )
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import CONF_MODEL, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import CONF_HVAC_MODES, DEFAULT_HVAC_MODES, HA_MODE_TO_LIB
+from .const import (
+    CONF_HVAC_MODES,
+    DEFAULT_HVAC_MODES,
+    HA_MODE_TO_LIB,
+    MODEL_GENERIC,
+    MODEL_YAP1F,
+)
 
 PLATFORMS = [Platform.CLIMATE, Platform.SWITCH]
+
+type GreeCommand = GreeAcCommand | GreeYap1fCommand
+
+
+def fahrenheit_to_celsius(temperature: int) -> int:
+    """Convert a whole-degree Fahrenheit setpoint to clamped whole Celsius."""
+    return max(
+        MIN_TEMP,
+        min(
+            MAX_TEMP,
+            round(
+                TemperatureConverter.convert(
+                    temperature,
+                    UnitOfTemperature.FAHRENHEIT,
+                    UnitOfTemperature.CELSIUS,
+                )
+            ),
+        ),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,24 +68,61 @@ class GreeAcState:
     blow: bool = False
     swing_v: bool = False
     swing_h: bool = False
+    swing_v_position: GreeYap1fVerticalSwing | None = None
+    swing_h_position: GreeYap1fHorizontalSwing | None = None
+    received_fahrenheit_temperature: int | None = None
 
     @classmethod
-    def from_command(cls, command: GreeAcCommand) -> Self:
+    def from_command(cls, command: GreeCommand) -> Self:
         """Build the state a received frame describes."""
+        temperature = command.temperature
+        swing_v_position: GreeYap1fVerticalSwing | None = None
+        swing_h_position: GreeYap1fHorizontalSwing | None = None
+        received_fahrenheit_temperature: int | None = None
+        if isinstance(command, GreeYap1fCommand):
+            swing_v_position = command.swing_v_position
+            swing_h_position = command.swing_h_position
+            if command.is_fahrenheit:
+                received_fahrenheit_temperature = temperature
+                temperature = fahrenheit_to_celsius(temperature)
         return cls(
             power=command.power,
             mode=command.mode,
-            temperature=command.temperature,
+            temperature=temperature,
             fan=command.fan,
             turbo=command.turbo,
             display=command.display,
             blow=command.blow,
             swing_v=command.swing_v,
             swing_h=command.swing_h,
+            swing_v_position=swing_v_position,
+            swing_h_position=swing_h_position,
+            received_fahrenheit_temperature=received_fahrenheit_temperature,
         )
 
-    def to_command(self) -> GreeAcCommand:
+    def to_command(self, model: str = MODEL_GENERIC) -> GreeCommand:
         """Build the frame carrying this state."""
+        if model == MODEL_YAP1F:
+            is_fahrenheit = self.received_fahrenheit_temperature is not None
+            temperature = (
+                self.received_fahrenheit_temperature
+                if self.received_fahrenheit_temperature is not None
+                else self.temperature
+            )
+            return GreeYap1fCommand(
+                power=self.power,
+                mode=self.mode,
+                temperature=temperature,
+                is_fahrenheit=is_fahrenheit,
+                fan=self.fan,
+                swing_v=self.swing_v,
+                swing_h=self.swing_h,
+                swing_v_position=self.swing_v_position,
+                swing_h_position=self.swing_h_position,
+                turbo=self.turbo,
+                display=self.display,
+                blow=self.blow,
+            )
         return GreeAcCommand(
             power=self.power,
             mode=self.mode,
@@ -81,10 +148,21 @@ class GreeIrRuntimeData:
 
     configured_modes: tuple[GreeAcMode, ...]
     ac_state: GreeAcState
+    model: str = MODEL_GENERIC
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @callback
-    def apply_received_command(self, command: GreeAcCommand) -> bool:
+    def decode_timings(self, timings: list[int]) -> GreeCommand | None:
+        """Decode raw IR timings according to the configured remote model."""
+        if self.model == MODEL_YAP1F:
+            return GreeYap1fCommand.from_raw_timings(timings)
+        # Reject complete 4-burst YAP1F frames before generic decoding.
+        if GreeYap1fCommand.from_raw_timings(timings) is not None:
+            return None
+        return GreeAcCommand.from_raw_timings(timings)
+
+    @callback
+    def apply_received_command(self, command: GreeCommand) -> bool:
         """Record a frame the remote sent, reporting whether it addresses this unit.
 
         Kept here rather than on the climate entity because a frame the receiver
@@ -117,6 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GreeIrConfigEntry) -> No
     entry.runtime_data = GreeIrRuntimeData(
         configured_modes=configured_modes,
         ac_state=GreeAcState(mode=configured_modes[0]),
+        model=entry.data.get(CONF_MODEL, MODEL_GENERIC),
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
