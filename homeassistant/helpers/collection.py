@@ -30,6 +30,8 @@ from .typing import ConfigType, VolDictType
 STORAGE_VERSION = 1
 SAVE_DELAY = 10
 
+_LOGGER = logging.getLogger(__name__)
+
 CHANGE_ADDED = "added"
 CHANGE_UPDATED = "updated"
 CHANGE_REMOVED = "removed"
@@ -263,7 +265,15 @@ class StorageCollection[_ItemT, _StoreT: SerializedStorageCollection](
 
     async def async_load(self) -> None:
         """Load the storage Manager."""
-        if not (raw_storage := await self._async_load_data()):
+        if (raw_storage := await self._async_load_data()) is None:
+            return
+
+        if not isinstance(raw_storage, dict) or raw_storage.get("items") is None:
+            _LOGGER.warning(
+                "Storage collection %s has no 'items', skipping stored items; "
+                "saving the collection will overwrite the stored data",
+                self.store.key,
+            )
             return
 
         for item in raw_storage["items"]:
