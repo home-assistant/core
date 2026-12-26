@@ -107,3 +107,29 @@ async def test_reauth_started_on_login_error(
     flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
     assert len(flows) == 1
     assert flows[0]["step_id"] == "reauth_confirm"
+
+
+async def test_mfa_session_refresh_is_persisted(
+    hass: HomeAssistant, config_entry: ConfigEntry, manager: VeSync
+) -> None:
+    """Store renewed MFA session credentials without reloading the entry."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            "session_token": "old-session",
+            "account_id": "account_id",
+            "country_code": "HU",
+            "current_region": "EU",
+        },
+    )
+    manager.output_credentials_dict.return_value = {
+        "token": "new-session",
+        "account_id": "account_id",
+        "country_code": "HU",
+        "current_region": "EU",
+    }
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    manager.update_all_devices = AsyncMock()
+    await coordinator._async_update_data()
+    assert config_entry.data["session_token"] == "new-session"

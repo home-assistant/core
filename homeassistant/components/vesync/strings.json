@@ -6,11 +6,27 @@
       "wrong_account": "The account you are trying to re-authenticate is different from the one configured"
     },
     "error": {
+      "account_locked": "VeSync reports that this account is locked",
       "api_response_error": "API response error",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_country": "Enter a two-letter country code",
+      "invalid_otp": "Invalid or expired authenticator code",
+      "mfa_failed": "Unable to complete two-factor authentication",
+      "rate_limited": "Too many attempts. Try again later.",
       "server_error": "Server error occurred"
     },
     "step": {
+      "mfa": {
+        "data": {
+          "country_code": "Account country code",
+          "otp_code": "Authenticator code"
+        },
+        "data_description": {
+          "country_code": "Enter the two-letter country code registered with your VeSync account.",
+          "otp_code": "Enter the current code from your authenticator app."
+        },
+        "description": "Enter the current code from your authenticator app and the two-letter country code associated with your VeSync account."
+      },
       "reauth_confirm": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",
@@ -42,7 +58,7 @@
           "password": "Password associated with your VeSync account",
           "username": "Email address associated with your VeSync account"
         },
-        "description": "Enter the account used in the vesync app. 2FA is not supported and must be disabled.",
+        "description": "Enter the account used in the VeSync app.",
         "title": "Enter username and password"
       }
     }

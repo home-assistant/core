@@ -23,6 +23,7 @@ from .const import (
     UPDATE_INTERVAL_FIRMWARE,
     VS_DISCOVERY,
 )
+from .session import persist_session
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +115,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
             if self.should_check_firmware():
                 await self.manager.check_firmware()
                 self.firmware_update_time = time.time()
+            persist_session(self.hass, self.config_entry, self.manager)
         except VeSyncLoginError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"

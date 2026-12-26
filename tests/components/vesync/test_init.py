@@ -525,3 +525,30 @@ async def test_device_check_finishing_while_unloading_does_nothing(
 
     assert _fan_entity(entity_registry, fan) is None
     assert not hass.config_entries.flow.async_progress()
+
+
+async def test_setup_restores_mfa_session(hass: HomeAssistant, manager: VeSync) -> None:
+    """Restore an MFA session without asking for a new code at startup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="account_id",
+        version=1,
+        minor_version=3,
+        data={
+            "username": "user",
+            "password": "example",
+            "session_token": "session-example",
+            "account_id": "account_id",
+            "country_code": "HU",
+            "current_region": "EU",
+        },
+    )
+    entry.add_to_hass(hass)
+    manager.output_credentials_dict.return_value = None
+    with patch("homeassistant.components.vesync.async_add_new_devices"):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    manager.set_credentials.assert_called_once_with(
+        "session-example", "account_id", "HU", "EU"
+    )
+    manager.login.assert_not_awaited()

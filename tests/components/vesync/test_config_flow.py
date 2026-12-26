@@ -4,7 +4,12 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pyvesync.utils.errors import VeSyncLoginError, VeSyncServerError
+from pyvesync.mfa import MFAInvalidCodeError
+from pyvesync.utils.errors import (
+    VeSyncLoginError,
+    VeSyncMFARequiredError,
+    VeSyncServerError,
+)
 
 from homeassistant.components.vesync import DOMAIN
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
@@ -385,3 +390,130 @@ async def test_reconfigure_flow_unmigrated_entry_wrong_account(
     mock_login.assert_not_called()
     assert entry.unique_id is None
     assert entry.data == {CONF_USERNAME: "user", CONF_PASSWORD: "pass"}
+
+
+async def test_mfa_setup_and_invalid_code(hass: HomeAssistant) -> None:
+    """An MFA account can retry a code and stores the resulting session."""
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch(
+        "pyvesync.vesync.VeSync.login",
+        side_effect=VeSyncMFARequiredError("Authenticator code required"),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
+        )
+    assert flow["step_id"] == "mfa"
+
+    flow = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"otp_code": "123456", "country_code": "HUN"}
+    )
+    assert flow["errors"] == {"country_code": "invalid_country"}
+
+    with patch(
+        "pyvesync.vesync.VeSync.login_with_otp",
+        side_effect=MFAInvalidCodeError("invalid code"),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        )
+    assert flow["errors"] == {"otp_code": "invalid_otp"}
+
+    credentials = {
+        "token": "sample-session",
+        "account_id": "TESTACCOUNTID",
+        "country_code": "HU",
+        "current_region": "EU",
+    }
+    with (
+        patch("pyvesync.vesync.VeSync.login_with_otp") as login_otp,
+        patch(
+            "pyvesync.vesync.VeSync.output_credentials_dict", return_value=credentials
+        ),
+        patch("homeassistant.components.vesync.async_setup_entry", return_value=None),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        )
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    assert flow["data"]["session_token"] == "sample-session"
+    assert "otp_code" not in flow["data"]
+    login_otp.assert_awaited_once_with("123456")
+
+
+@pytest.mark.parametrize("mode", ["reauth", "reconfigure"])
+async def test_mfa_updates_existing_entry(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mode: str
+) -> None:
+    """Reauthentication and reconfiguration retain the existing entry."""
+    if mode == "reauth":
+        flow = await config_entry.start_reauth_flow(hass)
+    else:
+        flow = await config_entry.start_reconfigure_flow(hass)
+    with patch(
+        "pyvesync.vesync.VeSync.login",
+        side_effect=VeSyncMFARequiredError("Authenticator code required"),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
+        )
+    assert flow["step_id"] == "mfa"
+    credentials = {
+        "token": "sample-session",
+        "account_id": "TESTACCOUNTID",
+        "country_code": "HU",
+        "current_region": "EU",
+    }
+    with (
+        patch("pyvesync.vesync.VeSync.login_with_otp"),
+        patch(
+            "pyvesync.vesync.VeSync.output_credentials_dict", return_value=credentials
+        ),
+        patch("homeassistant.components.vesync.async_setup_entry", return_value=None),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        )
+        await hass.async_block_till_done()
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == f"{mode}_successful"
+    assert config_entry.unique_id == "TESTACCOUNTID"
+    assert config_entry.data["session_token"] == "sample-session"
+    assert "otp_code" not in config_entry.data
+
+
+async def test_mfa_reauth_rejects_another_account(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Do not replace an existing entry with a different VeSync account."""
+    flow = await config_entry.start_reauth_flow(hass)
+    with patch(
+        "pyvesync.vesync.VeSync.login",
+        side_effect=VeSyncMFARequiredError("Authenticator code required"),
+    ):
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
+        )
+    with (
+        patch("pyvesync.vesync.VeSync.login_with_otp"),
+        patch(
+            "pyvesync.vesync.VeSync.account_id", new_callable=PropertyMock
+        ) as account,
+        patch(
+            "pyvesync.vesync.VeSync.output_credentials_dict",
+            return_value={
+                "token": "sample-session",
+                "account_id": "different",
+                "country_code": "HU",
+                "current_region": "EU",
+            },
+        ),
+    ):
+        account.return_value = "different"
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        )
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == "wrong_account"
+    assert "session_token" not in config_entry.data
