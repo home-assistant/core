@@ -8,7 +8,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SUBENTRY_TYPE_LOCATION
+from .const import CONF_TRACK_HOME, DOMAIN, SUBENTRY_TYPE_LOCATION
 from .coordinator import (
     ForecaAirQualityCoordinator,
     ForecaConfigEntry,
@@ -60,6 +60,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ForecaConfigEntry) -> No
     entry.runtime_data = coordinators
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # A settled home refreshes only the data entities listen to, so following
+    # starts once the entities exist.
+    for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_LOCATION):
+        if subentry.data.get(CONF_TRACK_HOME):
+            location = coordinators[subentry.subentry_id]
+            entry.async_on_unload(location.async_follow_home(hass))
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ForecaConfigEntry) -> None:
