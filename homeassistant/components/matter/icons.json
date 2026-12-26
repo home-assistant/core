@@ -341,6 +341,11 @@
       "visual_alarm_enabled": {
         "default": "mdi:alarm-light"
       }
+    },
+    "text": {
+      "user_label": {
+        "default": "mdi:label-outline"
+      }
     }
   },
   "services": {
