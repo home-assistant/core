@@ -2,6 +2,7 @@
 
 from aiolyric import Lyric
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -30,6 +31,7 @@ PLATFORMS = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TIME,
 ]
 
 
@@ -74,6 +76,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LyricConfigEntry) -> Non
     device_registry = dr.async_get(hass)
     for location in coordinator.data.locations:
         for device in location.devices:
+            if device.device_class != "Thermostat":
+                continue
             device_registry.async_get_or_create_from_info(
                 config_entry_id=entry.entry_id,
                 device_info=create_thermostat_device_info(device),
@@ -85,3 +89,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: LyricConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: LyricConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: LyricConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing devices that Lyric reports as not being a thermostat."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    return any(
+        device.device_class != "Thermostat"
+        and (dr.CONNECTION_NETWORK_MAC, device.mac_id) in device_entry.identifiers
+        for location in entry.runtime_data.data.locations
+        for device in location.devices
+    )

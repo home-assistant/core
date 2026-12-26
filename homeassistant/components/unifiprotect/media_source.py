@@ -82,16 +82,7 @@ EVENT_NAME_MAP = {
 
 async def async_get_media_source(hass: HomeAssistant) -> MediaSource:
     """Set up UniFi Protect media source."""
-    # Public-only entries carry no private bootstrap and the public API has
-    # no event media; include only full-access entries.
-    return ProtectMediaSource(
-        hass,
-        {
-            entry.runtime_data.api.bootstrap.nvr.id: entry.runtime_data
-            for entry in async_get_ufp_entries(hass)
-            if not entry.runtime_data.api.is_public_only
-        },
-    )
+    return ProtectMediaSource(hass)
 
 
 @callback
@@ -186,15 +177,25 @@ class ProtectMediaSource(MediaSource):
     name: str = "UniFi Protect"
     _registry: er.EntityRegistry | None
 
-    def __init__(
-        self, hass: HomeAssistant, data_sources: dict[str, ProtectData]
-    ) -> None:
+    def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the UniFi Protect media source."""
 
         super().__init__(DOMAIN)
         self.hass = hass
-        self.data_sources = data_sources
         self._registry = None
+
+    @property
+    def data_sources(self) -> dict[str, ProtectData]:
+        """Return the data of the loaded full-access entries by NVR ID.
+
+        Public-only entries carry no private bootstrap and the public API has
+        no event media.
+        """
+        return {
+            entry.runtime_data.api.bootstrap.nvr.id: entry.runtime_data
+            for entry in async_get_ufp_entries(self.hass)
+            if not entry.runtime_data.api.is_public_only
+        }
 
     @override
     async def async_resolve_media(self, item: MediaSourceItem) -> PlayMedia:

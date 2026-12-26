@@ -251,6 +251,17 @@
           "volt_free_heating": "Central heating"
         }
       },
+      "installation_profile": {
+        "name": "Purpose of use",
+        "state": {
+          "boiler": "Central heating",
+          "generic": "Standard",
+          "heating_rcc": "Heater",
+          "light": "Lamp",
+          "mini_pv": "Mini PV system",
+          "outdoor": "Outdoors"
+        }
+      },
       "motion_sensitivity": {
         "name": "Motion sensitivity",
         "state": {
@@ -401,6 +412,12 @@
       },
       "purity_rating": {
         "name": "Purity rating"
+      },
+      "reference_moving_time_bottom_to_top": {
+        "name": "Reference moving time bottom to top"
+      },
+      "reference_moving_time_top_to_bottom": {
+        "name": "Reference moving time top to bottom"
       },
       "siren_battery": {
         "name": "Siren battery"

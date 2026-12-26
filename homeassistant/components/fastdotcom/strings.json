@@ -11,6 +11,9 @@
       "download": {
         "name": "Download"
       },
+      "loaded_ping": {
+        "name": "Loaded ping"
+      },
       "unloaded_ping": {
         "name": "Unloaded ping"
       },

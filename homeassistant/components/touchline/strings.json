@@ -55,6 +55,17 @@
           }
         }
       }
+    },
+    "sensor": {
+      "error": {
+        "name": "Error",
+        "state": {
+          "high_limit_dew_point": "High limit dew point",
+          "high_limit_supply_water": "High limit supply water",
+          "no_error": "No error",
+          "rf_communication_interrupted": "RF communication interrupted"
+        }
+      }
     }
   },
   "exceptions": {
