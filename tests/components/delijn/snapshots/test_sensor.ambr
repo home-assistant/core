@@ -1,5 +1,72 @@
 # serializer version: 1
-# name: test_sensor
+# name: test_sensor[device]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='stop' title='Brugsepoort (Begijnhoflaan), Gent'>,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': <DeviceEntryType.SERVICE: 'service'>,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'delijn',
+        '200455',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'De Lijn',
+    'model': None,
+    'model_id': '200455',
+    'name': 'Brugsepoort (Begijnhoflaan), Gent',
+    'name_by_user': None,
+    'serial_number': None,
+    'sw_version': None,
+    'via_device_id': None,
+  })
+# ---
+# name: test_sensor[sensor.brugsepoort_begijnhoflaan_gent-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='stop' title='Brugsepoort (Begijnhoflaan), Gent'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('delijn', '200455')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.brugsepoort_begijnhoflaan_gent',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': 'mdi:bus',
+    'original_name': None,
+    'platform': 'delijn',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '200455_next_departure',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.brugsepoort_begijnhoflaan_gent-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by data.delijn.be',
@@ -18,7 +85,7 @@
           'direction': 'TERUG',
           'due_at_realtime': '2026-12-02T14:01:37+00:00',
           'due_at_schedule': '2026-12-02T13:57:00+00:00',
-          'due_in_min': 1,
+          'due_in_min': 31,
           'final_destination': 'Gent Sint-Pietersstation',
           'is_realtime': True,
           'line_desc': 'Sint-Pietersstation - Rabot - Muide - Lange Steenstraat',
@@ -40,7 +107,7 @@
           'direction': 'HEEN',
           'due_at_realtime': None,
           'due_at_schedule': '2026-12-02T14:10:00+00:00',
-          'due_in_min': 10,
+          'due_in_min': 40,
           'final_destination': 'Zelzate',
           'is_realtime': False,
           'line_desc': 'Gent - Zelzate',
@@ -56,6 +123,28 @@
           'line_number_public': '12a',
           'line_transport_type': 'BUS',
           'passage': 1,
+        }),
+        dict({
+          'cancelled': True,
+          'direction': None,
+          'due_at_realtime': None,
+          'due_at_schedule': None,
+          'due_in_min': None,
+          'final_destination': None,
+          'is_realtime': False,
+          'line_desc': None,
+          'line_number': 'N1',
+          'line_number_colourBack': None,
+          'line_number_colourBackBorder': None,
+          'line_number_colourBackBorderHex': None,
+          'line_number_colourBackHex': None,
+          'line_number_colourFront': None,
+          'line_number_colourFrontBorder': None,
+          'line_number_colourFrontBorderHex': None,
+          'line_number_colourFrontHex': None,
+          'line_number_public': None,
+          'line_transport_type': None,
+          'passage': 2,
         }),
       ]),
       'stopname': 'Brugsepoort (Begijnhoflaan), Gent',
