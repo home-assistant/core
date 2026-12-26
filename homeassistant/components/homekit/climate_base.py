@@ -29,12 +29,15 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
+    UnitOfTemperature,
 )
 from homeassistant.core import State, callback
 from homeassistant.util.percentage import percentage_to_ordered_list_item
+from homeassistant.util.unit_conversion import TemperatureDeltaConverter
 
 from .accessories import HomeAccessory
 from .climate_util import (
+    clamp_temperature_to_state,
     fan_mode_to_speed,
     fan_speed_to_mode,
     get_fan_modes_and_speeds,
@@ -232,13 +235,28 @@ class HomeKitClimateAccessory(HomeAccessory):
         Fills the unchanged side from the current characteristic value and
         enforces the deadband, so the entity always gets a consistent pair.
         """
+        min_temp = cool_char.properties[PROP_MIN_VALUE]
+        max_temp = cool_char.properties[PROP_MAX_VALUE]
+        margin = 0.0
+        if (state := self.hass.states.get(self.entity_id)) is not None:
+            # Clamp to the entity's own limits, not the ones rounded for
+            # HomeKit. Those show its native limits rounded by up to half a
+            # degree, and climate.set_temperature clamps each setpoint to the
+            # native limit, so keep the deadband half a degree inside them.
+            min_temp, max_temp = get_temperature_range_from_state(
+                state, self._unit, min_temp, max_temp, round_to_step=False
+            )
+            margin = TemperatureDeltaConverter.convert(
+                0.5, self._unit, UnitOfTemperature.CELSIUS
+            )
         high, low = resolve_target_temp_range(
             cool_char.value,
             heat_char.value,
             new_high,
             new_low,
-            cool_char.properties[PROP_MIN_VALUE],
-            cool_char.properties[PROP_MAX_VALUE],
+            min_temp,
+            max_temp,
+            margin,
         )
         return {
             ClimateServiceArgument.TARGET_TEMP_HIGH: self._temperature_to_states(high),
@@ -251,7 +269,10 @@ class HomeKitClimateAccessory(HomeAccessory):
 
     def _temperature_to_states(self, temp: float) -> float:
         """Convert a temperature in the HomeKit unit to the entity's unit."""
-        return temperature_to_states(temp, self._unit)
+        return clamp_temperature_to_state(
+            self.hass.states.get(self.entity_id),
+            temperature_to_states(temp, self._unit),
+        )
 
     def _fan_speed_params(self, speed: int) -> dict[str, Any] | None:
         """Return the set_fan_mode data for a HomeKit rotation speed."""

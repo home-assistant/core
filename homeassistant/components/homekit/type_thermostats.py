@@ -42,6 +42,7 @@ from homeassistant.util.enum import try_parse_enum
 from .accessories import TYPES, HomeAccessory
 from .climate_base import HomeKitClimateAccessory
 from .climate_util import (
+    clamp_temperature_to_state,
     get_temperature_range_from_state,
     temperature_attribute_to_homekit,
 )
@@ -687,7 +688,10 @@ class WaterHeater(HomeAccessory):
     def set_target_temperature(self, value: float) -> None:
         """Set target temperature to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set target temperature to %.1f°C", self.entity_id, value)
-        temperature = temperature_to_states(value, self._unit)
+        temperature = clamp_temperature_to_state(
+            self.hass.states.get(self.entity_id),
+            temperature_to_states(value, self._unit),
+        )
         params: dict[str, Any] = {
             TargetKey.ENTITY_ID: self.entity_id,
             WaterHeaterServiceArgument.TEMPERATURE: temperature,

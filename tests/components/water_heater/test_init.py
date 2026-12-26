@@ -685,6 +685,46 @@ async def test_set_temperature_service_converts_to_native_unit(
 
 
 @pytest.mark.parametrize(
+    ("service_temperature", "expected_temperature"),
+    [
+        # 65.52 °C is shown as 150 °F, which converts to 65.56 °C
+        (150.0, 65.52),
+        # 40.02 °C is shown as 104 °F, which converts to 40.0 °C
+        (104.0, 40.02),
+        # A value within the native range is only converted
+        (122.0, 50.0),
+        # A value past the shown limit is passed on unchanged, as before
+        (152.6, 67.0),
+        (100.4, 38.0),
+    ],
+)
+async def test_set_temperature_service_clamps_shown_limit_to_native(
+    hass: HomeAssistant, service_temperature: float, expected_temperature: float
+) -> None:
+    """Test a shown limit that converts past the native limit is clamped to it."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockWaterHeaterEntity()
+    entity.hass = hass
+    entity._attr_min_temp = 40.02
+    entity._attr_max_temp = 65.52
+    entity.async_set_temperature = AsyncMock()
+
+    await _async_service_temperature_set(
+        entity,
+        ServiceCall(
+            hass,
+            DOMAIN,
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: service_temperature},
+        ),
+    )
+
+    assert entity.async_set_temperature.mock_calls == [
+        call(temperature=pytest.approx(expected_temperature))
+    ]
+
+
+@pytest.mark.parametrize(
     ("member", "native_value", "state_attribute", "expected_state_value"),
     DEPRECATED_MEMBERS,
 )
