@@ -36,7 +36,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.util import dt as dt_util
 
-from .const import ATTR_MANUFACTURER, DOMAIN
+from .const import ATTR_MANUFACTURER, DOMAIN, WLAN_MODEL
 from .coordinator import UnifiDataUpdateCoordinator
 
 if TYPE_CHECKING:
@@ -270,7 +270,7 @@ def async_wlan_device_info_fn(hub: UnifiHub, obj_id: str) -> DeviceInfo:
         entry_type=DeviceEntryType.SERVICE,
         identifiers={(DOMAIN, wlan.id)},
         manufacturer=ATTR_MANUFACTURER,
-        model="UniFi WLAN",
+        model=WLAN_MODEL,
         name=wlan.name,
     )
 
