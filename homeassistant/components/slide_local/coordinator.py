@@ -25,21 +25,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
-from homeassistant.helpers.update_coordinator import (
-    DataUpdateCoordinator,
-    UpdateFailed,
-    UpdateFailedUnreachable,
-)
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_INVERT_POSITION, DEFAULT_OFFSET, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 type SlideConfigEntry = ConfigEntry[SlideCoordinator]
-
-
-class SlideMacMismatch(UpdateFailed):
-    """The configured host belongs to a different Slide."""
 
 
 class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -58,7 +50,7 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.slide = SlideLocalApi()
         self.api_version = config_entry.data[CONF_API_VERSION]
-        self.mac = format_mac(config_entry.unique_id or config_entry.data[CONF_MAC])
+        self.mac = config_entry.data[CONF_MAC]
         self.host = config_entry.data[CONF_HOST]
         self.password = (
             config_entry.data[CONF_PASSWORD] if self.api_version == 1 else ""
@@ -68,10 +60,6 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Validate that the configured Slide responds at its host."""
         try:
             await self._async_read_slide_info()
-        except UpdateFailedUnreachable:
-            if self.last_update_success:
-                await self.async_refresh()
-            raise
         except UpdateFailed as error:
             self.async_set_update_error(error)
             raise
@@ -80,12 +68,12 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Read and validate the configured Slide."""
         try:
             data = await self.slide.slide_info(self.host)
-        except (ClientConnectionError, ClientTimeoutError) as ex:
-            raise UpdateFailedUnreachable(
-                translation_domain=DOMAIN,
-                translation_key="update_error",
-            ) from ex
-        except (AuthenticationFailed, DigestAuthCalcError) as ex:
+        except (
+            ClientConnectionError,
+            AuthenticationFailed,
+            ClientTimeoutError,
+            DigestAuthCalcError,
+        ) as ex:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
@@ -98,7 +86,7 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         if (mac := format_mac(str(data["mac"]))) != self.mac:
-            raise SlideMacMismatch(
+            raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error_mac_mismatch",
                 translation_placeholders={

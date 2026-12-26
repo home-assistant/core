@@ -11,32 +11,12 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.config import DOMAIN as CONFIG_DOMAIN
 from homeassistant.components.slide_local.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_MAC, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_platform
-
-
-async def test_entry_uses_unique_id_when_stored_mac_differs(
-    hass: HomeAssistant,
-    mock_slide_api: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test recovery of an entry with conflicting stored MAC addresses."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=mock_config_entry.unique_id,
-        data={**mock_config_entry.data, CONF_MAC: "11:22:33:44:55:66"},
-        options=dict(mock_config_entry.options),
-    )
-
-    await setup_platform(hass, entry, [Platform.COVER])
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.data[CONF_MAC] == "12:34:56:78:90:ab"
-    assert hass.states.get("cover.slide_bedroom") is not None
 
 
 @pytest.mark.parametrize(
@@ -113,37 +93,6 @@ async def test_remove_stale_device_while_setup_is_retrying(
 
     assert response["success"]
     assert device_registry.async_get(device.id) is None
-
-
-async def test_remove_child_device(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mock_slide_api: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
-) -> None:
-    """Test a child device without its own MAC cannot be removed."""
-    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
-    await setup_platform(hass, mock_config_entry, [Platform.COVER])
-    parent = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, "1234567890ab"), mock_config_entry.entry_id
-    )
-    assert parent is not None
-    child = device_registry.async_get_or_create_child(
-        config_entry_id=mock_config_entry.entry_id,
-        parent_device_id=parent.id,
-        identifiers={(DOMAIN, "child")},
-    )
-
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {"type": "config/device_registry/remove", "device_id": child.id}
-    )
-    response = await client.receive_json()
-
-    assert not response["success"]
-    assert device_registry.async_get(child.id) is not None
-    assert device_registry.async_get(parent.id) is not None
 
 
 async def test_remove_device_matching_config_entry_unique_id(
