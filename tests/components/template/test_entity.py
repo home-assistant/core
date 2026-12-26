@@ -706,8 +706,13 @@ async def test_entity_id_changed_before_templates_start(
     assert "Error handling entity_id change" not in caplog.text
 
 
-def _trigger_config(name: str) -> dict:
-    config = _config("sensor", name=name, state="{{ 1 }}", icon="{{ 'mdi:stove' }}")
+def _trigger_config() -> dict:
+    config = _config(
+        "sensor",
+        name="{{ trigger.event.data.name }}",
+        state="{{ 1 }}",
+        icon="{{ 'mdi:stove' }}",
+    )
     config["template"]["trigger"] = {"platform": "event", "event_type": "test_event"}
     return config
 
@@ -720,14 +725,14 @@ def _trigger_config(name: str) -> dict:
     ("config", "custom_name", "friendly_name", "original_name"),
     [
         pytest.param(
-            _trigger_config("{{ trigger.event.data.name }}"),
+            _trigger_config(),
             None,
             "Kitchen",
             "Kitchen",
             id="trigger",
         ),
         pytest.param(
-            _trigger_config("{{ trigger.event.data.name }}"),
+            _trigger_config(),
             "My kitchen",
             "My kitchen",
             None,
@@ -786,8 +791,7 @@ async def test_restored_name(
 
     @callback
     def state_changed(event: Event[EventStateChangedData]) -> None:
-        if (state := event.data["new_state"]) is not None:
-            friendly_names.add(state.attributes.get("friendly_name"))
+        friendly_names.add(event.data["new_state"].attributes.get("friendly_name"))
 
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_updated)
     hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
