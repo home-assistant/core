@@ -23,7 +23,6 @@ from .const import (
     ATTR_PARAM,
     ATTR_UNIQUE_ID,
     DATA_HOMEMATIC,
-    DOMAIN,
     HM_ATTRIBUTE_SUPPORT,
 )
 
@@ -198,18 +197,16 @@ class HMDevice(Entity):
         """Generate a data dictionary from the HomeMatic device metadata."""
 
 
-class HMHub(Entity):
+class HMHub:
     """The HomeMatic hub. (CCU2/HomeGear)."""
-
-    _attr_should_poll = False
 
     def __init__(self, hass: HomeAssistant, homematic: HMConnection, name: str) -> None:
         """Initialize HomeMatic hub."""
         self.hass = hass
-        self.entity_id = f"{DOMAIN}.{name.lower()}"
+        self.name = name
+        self.sensor_unique_id = f"{name}_service_messages"
         self._homematic = homematic
         self._variables: dict[str, Any] = {}
-        self._name = name
         self._state: int | None = None
         self._listeners: list[Callable[[], None]] = []
 
@@ -221,28 +218,14 @@ class HMHub(Entity):
         self.hass.add_job(self._update_variables, None)
 
     @property
-    @override
-    def name(self) -> str:
-        """Return the name of the device."""
-        return self._name
-
-    @property
-    @override
-    def state(self) -> int | None:
-        """Return the state of the entity."""
+    def service_messages(self) -> int | None:
+        """Return the number of service messages."""
         return self._state
 
     @property
-    @override
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the state attributes."""
+    def variables(self) -> dict[str, Any]:
+        """Return the system variables."""
         return self._variables.copy()
-
-    @property
-    @override
-    def icon(self) -> str:
-        """Return the icon to use in the frontend, if any."""
-        return "mdi:gradient-vertical"
 
     def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call the listener when the state or a variable changes."""
@@ -250,14 +233,13 @@ class HMHub(Entity):
         return partial(self._listeners.remove, listener)
 
     def _state_changed(self) -> None:
-        """Write the state and call the listeners."""
-        self.schedule_update_ha_state()
+        """Call the listeners."""
         for listener in list(self._listeners):
             listener()
 
     def _update_hub(self, now):
         """Retrieve latest state."""
-        service_message = self._homematic.getServiceMessages(self._name)
+        service_message = self._homematic.getServiceMessages(self.name)
         state = None if service_message is None else len(service_message)
 
         # state have change?
@@ -267,7 +249,7 @@ class HMHub(Entity):
 
     def _update_variables(self, now):
         """Retrieve all variable data and update hmvariable states."""
-        variables = self._homematic.getAllSystemVariables(self._name)
+        variables = self._homematic.getAllSystemVariables(self.name)
         if variables is None:
             return
 

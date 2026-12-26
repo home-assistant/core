@@ -6,9 +6,11 @@ from typing import Any
 
 import probatio
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import config_validation as cv
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util.async_ import run_callback_threadsafe
 
@@ -134,24 +136,40 @@ def _hm_service_virtualkey(service: ServiceCall) -> None:
     hmdevice.actionNodeData(param, True, channel)
 
 
-def _service_handle_value(service: ServiceCall) -> None:
+async def _service_handle_value(service: ServiceCall) -> None:
     """Service to call setValue method for HomeMatic system variable."""
-    entity_hubs = service.hass.data[DATA_HUBS]
+    hass = service.hass
+    hubs = hass.data[DATA_HUBS]
     entity_ids: list[str] | None = service.data.get(CommonServiceArgument.ENTITY_ID)
     name = service.data[HomematicServiceArgument.NAME]
     value = service.data[HomematicServiceArgument.VALUE]
 
     if entity_ids:
-        entities = [entity for entity in entity_hubs if entity.entity_id in entity_ids]
-    else:
-        entities = entity_hubs
+        entity_registry = er.async_get(hass)
+        hubs_by_entity_id = {
+            entity_registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, hub.sensor_unique_id
+            ): hub
+            for hub in hubs
+        }
+        for entity_id in entity_ids:
+            if entity_id not in hubs_by_entity_id:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="hub_not_found",
+                    translation_placeholders={"entity_id": entity_id},
+                )
+        hubs = [hubs_by_entity_id[entity_id] for entity_id in entity_ids]
 
-    if not entities:
+    if not hubs:
         _LOGGER.error("No HomeMatic hubs available")
         return
 
-    for hub in entities:
-        hub.hm_set_variable(name, value)
+    def set_variable() -> None:
+        for hub in hubs:
+            hub.hm_set_variable(name, value)
+
+    await hass.async_add_executor_job(set_variable)
 
 
 def _service_handle_device(service: ServiceCall) -> None:

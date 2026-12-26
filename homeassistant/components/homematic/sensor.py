@@ -364,20 +364,20 @@ class HMHubSensor(SensorEntity):
     def __init__(self, hub: HMHub) -> None:
         """Initialize the sensor."""
         self._hub = hub
-        self._attr_unique_id = f"{hub.name}_service_messages"
+        self._attr_unique_id = hub.sensor_unique_id
         self._attr_translation_placeholders = {"hub": hub.name}
 
     @property
     @override
     def native_value(self) -> int | None:
         """Return the number of service messages."""
-        return self._hub.state
+        return self._hub.service_messages
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the system variables of the hub."""
-        return self._hub.extra_state_attributes
+        return self._hub.variables
 
     @override
     async def async_added_to_hass(self) -> None:
