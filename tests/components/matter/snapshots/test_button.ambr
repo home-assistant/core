@@ -4431,7 +4431,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_load_control-entry]
+# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_load_control_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4441,11 +4441,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.white_series_onoff_switch_identify_load_control',
+    'entity_id': 'button.white_series_onoff_switch_load_control_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4453,12 +4453,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (Load Control)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (Load Control)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -4468,14 +4468,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_load_control-state]
+# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_load_control_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Identify (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.white_series_onoff_switch_identify_load_control',
+    'entity_id': 'button.white_series_onoff_switch_load_control_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -7632,7 +7632,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_identify_1-entry]
+# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_bottom_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -7642,11 +7642,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.multicolor_ceiling_light_identify_1',
+    'entity_id': 'button.multicolor_ceiling_light_bottom_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -7654,12 +7654,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (1)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (1)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -7669,21 +7669,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_identify_1-state]
+# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_bottom_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Identify (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.multicolor_ceiling_light_identify_1',
+    'entity_id': 'button.multicolor_ceiling_light_bottom_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_identify_2-entry]
+# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_top_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -7693,11 +7693,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.multicolor_ceiling_light_identify_2',
+    'entity_id': 'button.multicolor_ceiling_light_top_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -7705,12 +7705,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (2)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (2)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -7720,14 +7720,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_identify_2-state]
+# name: test_buttons[nanoleaf_nl77k1][button.multicolor_ceiling_light_top_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Identify (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Top Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.multicolor_ceiling_light_identify_2',
+    'entity_id': 'button.multicolor_ceiling_light_top_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
