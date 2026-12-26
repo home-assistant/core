@@ -359,6 +359,33 @@ async def test_suspended_during_batch(
     client.user.login.assert_not_called()
 
 
+async def test_suspended_during_login(
+    hass: HomeAssistant, client: MagicMock, entry: MockConfigEntry
+) -> None:
+    """Test suspending during a login stops the retry and logs out."""
+
+    def _suspend(username: str, password: str) -> bool:
+        entry.runtime_data.suspended = True
+        return True
+
+    client.sms.delete_sms.side_effect = ResponseErrorLoginRequiredException(
+        "Login required", 100003
+    )
+    client.user.login.side_effect = _suspend
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await _call(
+            hass,
+            HuaweiLteService.DELETE_SMS,
+            entry.entry_id,
+            {HuaweiLteServiceArgument.SMS_ID: 1},
+        )
+
+    assert exc_info.value.translation_key == "router_suspended"
+    client.sms.delete_sms.assert_called_once_with(1)
+    client.user.logout.assert_called_once()
+
+
 @pytest.mark.parametrize(
     ("action", "data"),
     [

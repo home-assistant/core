@@ -173,6 +173,9 @@ def _call_router[_T](router: Router, func: Callable[[], _T]) -> _T:
             router.config_entry.data.get(CONF_USERNAME, ""),
             router.config_entry.data.get(CONF_PASSWORD, ""),
         )
+        if router.suspended:
+            router.logout()  # Suspended while logging in, do not leave a session
+        _raise_if_suspended(router)
         return func()
 
 
