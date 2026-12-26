@@ -55,6 +55,7 @@ async def async_setup_entry(
         )
         for location in coordinator.data.locations
         for device in location.devices
+        if device.device_class == "Thermostat"
         for device_binary_sensor in DEVICE_BINARY_SENSORS
         if device_binary_sensor.suitable_fn(device)
     )

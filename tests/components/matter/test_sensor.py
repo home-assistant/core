@@ -752,6 +752,7 @@ async def test_evse_session_energy_discharged_null_at_startup(
     assert state.state == "unknown"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
@@ -818,6 +819,44 @@ async def test_evse_sensor(
     state = hass.states.get("sensor.evse_user_max_charge_current")
     assert state
     assert state.state == "63.0"
+
+    # EnergyEvseSessionDuration
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == "0.0"
+
+    set_node_attribute(matter_node, 1, 153, 65, 5400)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == "90.0"
+
+    set_node_attribute(matter_node, 1, 153, 65, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_duration")
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    # EnergyEvseSessionEnergyCharged
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == "0.0"
+
+    set_node_attribute(matter_node, 1, 153, 66, 12345000)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == "12.345"
+
+    set_node_attribute(matter_node, 1, 153, 66, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("sensor.evse_session_energy_charged")
+    assert state
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_water_heater"])

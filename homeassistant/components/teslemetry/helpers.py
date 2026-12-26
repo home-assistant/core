@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from ipaddress import IPv4Network
+from ipaddress import IPv4Address, IPv4Network
 from typing import TYPE_CHECKING, Any, cast
 
 from aiohttp import ClientError
@@ -21,7 +21,7 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallError,
     PowerwallNotSupportedError,
 )
-from tesla_fleet_api.teslemetry import EnergySite, Vehicle
+from tesla_fleet_api.teslemetry import POWERWALL_INTERNAL_NETWORK, EnergySite, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
@@ -92,6 +92,20 @@ async def async_call_with_token_refresh[_T](
 
 class GatewayMismatchError(PowerwallConnectionError):
     """The address answers as another gateway than the energy site's own."""
+
+
+def is_unbridged_internal_gateway(host: str, networks: list[IPv4Network]) -> bool:
+    """Return whether host is on the Powerwall internal network and HA is not."""
+    try:
+        address = IPv4Address(host)
+    except ValueError:
+        return False
+    if address not in POWERWALL_INTERNAL_NETWORK:
+        return False
+    return not any(
+        network.subnet_of(POWERWALL_INTERNAL_NETWORK) and address in network
+        for network in networks
+    )
 
 
 def check_gateway_din(din: str, gateway_din: str | None) -> None:
@@ -171,12 +185,20 @@ async def async_verify_local_gateway(
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        check_gateway_din(await client.connect(), gateway_din)
+        din = await client.connect()
+        # The part number tells a leader Powerwall from a Backup Gateway.
+        LOGGER.debug(
+            "Powerwall at %s accepted the password, part number %s",
+            host,
+            din.split("-", 1)[0],
+        )
+        check_gateway_din(din, gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()
         except PowerwallAuthenticationError as err:
             raise PowerwallKeyRejectedError from err
+        LOGGER.info("Powerwall at %s verified for local control", host)
 
 
 async def async_get_ble_parent(hass: HomeAssistant) -> TeslaBluetooth:
@@ -299,6 +321,20 @@ async def handle_energy_site_command(
             translation_domain=DOMAIN,
             translation_key="local_command_failed",
         ) from e
+
+
+async def handle_config_json_command(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    command: Awaitable[dict[str, Any]],
+) -> None:
+    """Handle a gateway config.json write, which is not applied if the file changed meanwhile."""
+    result = await handle_energy_site_command(hass, entry, command)
+    if not result["response"]["applied"]:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="config_not_applied",
+        )
 
 
 async def handle_vehicle_command(

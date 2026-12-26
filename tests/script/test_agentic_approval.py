@@ -53,8 +53,9 @@ QUALITY_SCALE_PASSED = (
 )
 QUALITY_SCALE_NOT_APPLICABLE = (
     "<!-- quality-scale-reviewer-not-applicable -->\n## Quality scale review\n\n"
-    f"✅ Not applicable at {HEAD}: this pull request touches no integration with a"
-    " quality_scale.yaml."
+    f"✅ LGTM.\n\n<details><summary>Metadata</summary>\n\ncommit: {HEAD}\n"
+    "checked: none (this pull request touches no integration with a"
+    " quality_scale.yaml)\n</details>"
 )
 QUALITY_SCALE_PASSED_EARLIER = QUALITY_SCALE_PASSED.replace(HEAD, REVIEWED)
 # gh-aw adds this when its threat detection flags the output in warn mode.

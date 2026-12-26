@@ -32,6 +32,11 @@
         }
       }
     },
+    "event": {
+      "sms_received": {
+        "default": "mdi:message-text"
+      }
+    },
     "select": {
       "preferred_network_mode": {
         "default": "mdi:antenna"
@@ -187,6 +192,15 @@
     }
   },
   "services": {
+    "delete_sms": {
+      "service": "mdi:message-minus"
+    },
+    "get_sms_list": {
+      "service": "mdi:message-text"
+    },
+    "mark_sms_read": {
+      "service": "mdi:message-check"
+    },
     "resume_integration": {
       "service": "mdi:play-pause"
     },

@@ -21,9 +21,7 @@
     "start_time_description": "The time this schedule begins, e.g. 01:05 for 1:05 AM.",
     "vehicle": "Vehicle",
     "vehicle_to_remove_schedule": "Vehicle to remove schedule from.",
-    "vehicle_to_schedule": "Vehicle to schedule.",
-    "wake_up_failed": "Failed to wake up vehicle: {message}",
-    "wake_up_timeout": "Timed out trying to wake up vehicle"
+    "vehicle_to_schedule": "Vehicle to schedule."
   },
   "config": {
     "abort": {
@@ -515,6 +513,12 @@
       "charge_state_charge_limit_soc": {
         "name": "Charge limit"
       },
+      "max_site_meter_power_ac": {
+        "name": "Grid import limit"
+      },
+      "min_site_meter_power_ac": {
+        "name": "Grid export limit"
+      },
       "off_grid_vehicle_charging_reserve_percent": {
         "name": "Off-grid reserve"
       }
@@ -937,6 +941,9 @@
       "drive_state_speed": {
         "name": "Speed"
       },
+      "energy_left": {
+        "name": "Energy left"
+      },
       "energy_remaining": {
         "name": "Energy remaining"
       },
@@ -1246,6 +1253,9 @@
       "total_home_usage": {
         "name": "Home usage"
       },
+      "total_pack_energy": {
+        "name": "Total pack energy"
+      },
       "total_solar_generation": {
         "name": "Solar generated"
       },
@@ -1319,6 +1329,9 @@
       "guest_mode_enabled": {
         "name": "Guest mode"
       },
+      "on_grid_solar_curtailment_enabled": {
+        "name": "Solar curtailment"
+      },
       "user_settings_storm_mode_enabled": {
         "name": "Storm watch"
       },
@@ -1368,6 +1381,9 @@
     },
     "command_reason": {
       "message": "Command was rejected: {reason}"
+    },
+    "config_not_applied": {
+      "message": "The Powerwall gateway configuration changed while the setting was being saved, try again"
     },
     "driver_temperature_unknown": {
       "message": "The driver temperature is not known yet, wait for the vehicle to report it and try again"
@@ -1440,12 +1456,6 @@
     },
     "update_failed_missing_scopes": {
       "message": "Tesla authorization is missing the permissions to read vehicle data"
-    },
-    "wake_up_failed": {
-      "message": "Failed to wake up vehicle: {message}"
-    },
-    "wake_up_timeout": {
-      "message": "Timed out trying to wake up vehicle"
     }
   },
   "issues": {
@@ -1505,6 +1515,26 @@
               "host": "The address of your Powerwall system on your local network."
             },
             "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Enter its current local network address.",
+            "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
+          },
+          "host_internal": {
+            "data": {
+              "host": "[%key:common::config_flow::data::host%]"
+            },
+            "data_description": {
+              "host": "[%key:component::teslemetry::issues::gateway_not_found::fix_flow::step::host::data_description::host%]"
+            },
+            "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Tesla only reported an address on the Powerwall's internal network, so the Powerwall may be off your home network. Reconnect it to your home network in the Tesla app, or enter its local network address below. The internal address reported by Tesla only works if Home Assistant can reach that network.",
+            "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
+          },
+          "host_off_network": {
+            "data": {
+              "host": "[%key:common::config_flow::data::host%]"
+            },
+            "data_description": {
+              "host": "[%key:component::teslemetry::issues::gateway_not_found::fix_flow::step::host::data_description::host%]"
+            },
+            "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Tesla did not report a local network address, so the Powerwall may be off your home network. Reconnect it to your home network in the Tesla app, or enter its local network address below.",
             "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
           }
         }

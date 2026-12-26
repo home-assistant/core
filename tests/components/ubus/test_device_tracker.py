@@ -2,17 +2,16 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from typing import Any
 from unittest.mock import MagicMock, patch
 
-from aioubus import UbusConnectionError, UbusNoDataError, parse_dnsmasq_leases
+from aioubus import UbusConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
-from homeassistant.components.ubus.const import DOMAIN
-from homeassistant.components.ubus.coordinator import LEASE_REREAD_INTERVAL, UbusData
+from homeassistant.components.ubus.const import CONF_DHCP_SOFTWARE, DOMAIN
+from homeassistant.components.ubus.coordinator import UbusData
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -45,31 +44,36 @@ from .conftest import (
     MAC_PHONE,
     MOCK_CONFIG,
     MOCK_HOST,
-    authorized_on_all_interfaces,
+    wifi_presence,
 )
 
 
 @pytest.mark.parametrize(
-    ("dhcp_software", "expected_names"),
+    ("hostnames", "expected_names"),
     [
         pytest.param(
-            "dnsmasq", {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}, id="dnsmasq"
+            {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"},
+            {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"},
+            id="hostnames",
         ),
         pytest.param(
-            "odhcpd", {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}, id="odhcpd"
+            {MAC_PHONE: None, MAC_LAPTOP: None},
+            {MAC_PHONE: MAC_PHONE, MAC_LAPTOP: MAC_LAPTOP},
+            id="no_hostnames",
         ),
-        pytest.param("none", {MAC_PHONE: MAC_PHONE, MAC_LAPTOP: MAC_LAPTOP}, id="none"),
     ],
 )
-async def test_only_authorized_clients_are_tracked(
+async def test_wifi_clients_are_tracked(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    hostnames: dict[str, str | None],
     expected_names: dict[str, str],
 ) -> None:
-    """Test that authorized clients become entities and names resolve per backend."""
+    """Test Wi-Fi clients become entities on devices named after their hostname."""
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(hostnames)
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -80,7 +84,6 @@ async def test_only_authorized_clients_are_tracked(
     )
 
     assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP}
-    assert MAC_GUEST not in {e.unique_id for e in entries}
     assert {e.original_name for e in entries} == {None}
     devices = {e.unique_id: device_registry.async_get(e.device_id) for e in entries}
     assert {mac: device.name for mac, device in devices.items()} == expected_names
@@ -90,13 +93,13 @@ async def test_only_authorized_clients_are_tracked(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_client_present_when_authorized_on_one_interface(
+async def test_client_present(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a client appears to be "home" when authorized on at least one interface."""
+    """Test a connected client is "home"."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -127,6 +130,7 @@ async def test_client_present_when_authorized_on_one_interface(
             {CONF_SSL: True, CONF_VERIFY_SSL: True},
             id="ssl_verified",
         ),
+        pytest.param({CONF_DHCP_SOFTWARE: "odhcpd"}, {}, id="dhcp_software_ignored"),
     ],
 )
 async def test_setup_scanner_imports_yaml(
@@ -156,6 +160,7 @@ async def test_setup_scanner_imports_yaml(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].source == SOURCE_IMPORT
+    assert entries[0].version == 2
     assert entries[0].data == {**MOCK_CONFIG, **expected}
 
 
@@ -189,23 +194,15 @@ async def test_setup_scanner_creates_issue_on_cannot_connect(
     assert issue.translation_placeholders == {"host": MOCK_HOST}
 
 
-@pytest.mark.parametrize(
-    ("dhcp_software", "method"),
-    [
-        pytest.param("dnsmasq", "get_dnsmasq_leases", id="dnsmasq"),
-        pytest.param("odhcpd", "get_odhcpd_ipv4_leases", id="odhcpd"),
-    ],
-)
-async def test_missing_leases_keep_existing_device_name(
+async def test_missing_hostnames_keep_existing_device_name(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
-    method: str,
 ) -> None:
-    """Test a failed lease read names only new devices after their MAC."""
-    getattr(mock_ubus_client.return_value, method).side_effect = UbusNoDataError(
-        "no data"
+    """Test clients without a hostname name only new devices after their MAC."""
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_PHONE: None, MAC_LAPTOP: None}
     )
     mock_config_entry.add_to_hass(hass)
     device_registry.async_get_or_create(
@@ -229,58 +226,8 @@ async def test_missing_leases_keep_existing_device_name(
     assert laptop.name == MAC_LAPTOP
 
 
-async def test_lease_read_error_falls_back_to_mac_names(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test clients are named by MAC while the leases cannot be read."""
-    get_leases = mock_ubus_client.return_value.get_dnsmasq_leases
-    get_leases.side_effect = UbusNoDataError("no data")
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    phone = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), mock_config_entry.entry_id
-    )
-    assert phone is not None
-    assert phone.name == MAC_PHONE
-    laptop = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP), mock_config_entry.entry_id
-    )
-    assert laptop is not None
-    assert laptop.name == MAC_LAPTOP
-
-    # The hostnames are picked up on the next update once the read works.
-    get_leases.side_effect = None
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert device_registry.async_get(phone.id).name == "my-phone"
-    assert device_registry.async_get(laptop.id).name == "my-laptop"
-
-
 @pytest.mark.parametrize(
     "enabled", [pytest.param(False, id="disabled"), pytest.param(True, id="enabled")]
-)
-@pytest.mark.parametrize(
-    "initial_leases",
-    [
-        pytest.param({"side_effect": UbusNoDataError("no data")}, id="read_error"),
-        pytest.param({"return_value": ()}, id="no_leases"),
-        pytest.param(
-            {
-                "return_value": parse_dnsmasq_leases(
-                    "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 * *"
-                )
-            },
-            id="unknown_hostname",
-        ),
-    ],
 )
 async def test_device_renamed_when_hostname_appears(
     hass: HomeAssistant,
@@ -290,16 +237,15 @@ async def test_device_renamed_when_hostname_appears(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     monkeypatch: pytest.MonkeyPatch,
-    initial_leases: dict[str, Any],
     enabled: bool,
 ) -> None:
     """Test a client without a known hostname is renamed once it has one."""
     monkeypatch.setattr(
         UbusScannerEntity, "_attr_entity_registry_enabled_default", enabled
     )
-    get_leases = mock_ubus_client.return_value.get_dnsmasq_leases
-    leases = get_leases.return_value
-    get_leases.configure_mock(**initial_leases)
+    get_presence = mock_ubus_client.return_value.get_presence
+    named = get_presence.return_value
+    get_presence.return_value = wifi_presence({MAC_PHONE: None, MAC_LAPTOP: None})
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -316,22 +262,14 @@ async def test_device_renamed_when_hostname_appears(
     assert phone is not None
     assert phone.name == MAC_PHONE
 
-    get_leases.configure_mock(side_effect=None, return_value=leases)
-    freezer.tick(LEASE_REREAD_INTERVAL)
+    get_presence.return_value = named
+    freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     phone = device_registry.async_get(phone.id)
     assert phone is not None
     assert phone.name == "my-phone"
-
-    # The leases are not reread once every client has a hostname.
-    read_count = get_leases.call_count
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert get_leases.call_count == read_count
 
 
 async def test_disabled_trackers_not_recreated(
@@ -394,45 +332,8 @@ async def test_other_entry_device_removal_keeps_tracking(
     assert mock_init.call_count == 2
 
 
-async def test_lease_reread_throttled_for_clients_without_hostname(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the leases are reread for new clients, else only periodically."""
-    get_leases = mock_ubus_client.return_value.get_dnsmasq_leases
-    get_leases.return_value = parse_dnsmasq_leases(
-        "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"
-        "1600000000 11:22:33:44:55:66 192.168.1.11 * *"
-    )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert get_leases.call_count == 1
-
-    for _ in range(3):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-    assert get_leases.call_count == 1
-
-    freezer.tick(LEASE_REREAD_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert get_leases.call_count == 2
-
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_PHONE, MAC_LAPTOP, MAC_GUEST)
-    )
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert get_leases.call_count == 3
-
-
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_empty_lease_reread_keeps_known_hostnames(
+async def test_known_hostname_kept_without_lease(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
@@ -440,22 +341,18 @@ async def test_empty_lease_reread_keeps_known_hostnames(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a lease reread without a known client keeps its hostname."""
+    """Test a client keeps its hostname once its lease is gone."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # A new client without a hostname triggers a reread, which is empty.
-    get_leases = mock_ubus_client.return_value.get_dnsmasq_leases
-    get_leases.return_value = ()
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_PHONE, MAC_LAPTOP, MAC_GUEST)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_PHONE: None, MAC_LAPTOP: "my-laptop"}
     )
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert get_leases.call_count == 2
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
@@ -504,15 +401,15 @@ async def test_roaming_client_keeps_one_tracker(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    router_clients = mock_ubus_client.return_value.get_hostapd_clients
-    ap_clients = mock_ap_client.get_hostapd_clients
+    router_clients = mock_ubus_client.return_value.get_presence
+    ap_clients = mock_ap_client.get_presence
 
     # Seen by both while it roams, then only by the access point.
-    ap_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    ap_clients.return_value = wifi_presence({MAC_PHONE: None})
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    router_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    router_clients.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_HOME
     # The access point has no hostname, which must not rename the device.
@@ -525,7 +422,7 @@ async def test_roaming_client_keeps_one_tracker(
         mock_config_entry.entry_id
     )
 
-    ap_clients.side_effect = authorized_on_all_interfaces()
+    ap_clients.return_value = wifi_presence({})
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
@@ -543,9 +440,7 @@ async def test_client_first_seen_by_other_entry(
     """Test the entry which sees a client first owns its tracker."""
     await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
 
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_GUEST
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_GUEST: None})
     await _async_poll(hass, freezer)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_GUEST
@@ -556,9 +451,9 @@ async def test_client_first_seen_by_other_entry(
     )
 
     # Roaming to the router keeps the tracker with the access point.
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_GUEST)
+    mock_ap_client.get_presence.return_value = wifi_presence({})
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_GUEST: None}
     )
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_HOME
@@ -596,12 +491,10 @@ async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
     mock_ap_entry.add_to_hass(hass)
     # No poll in between: the entry set up last must not wait for one.
     entries = [mock_config_entry, mock_ap_entry]
@@ -632,9 +525,7 @@ async def test_unload_and_remove_owner(
 ) -> None:
     """Test another entry takes over a client only once its owner is removed."""
     await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
     await _async_poll(hass, freezer)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -687,22 +578,19 @@ async def test_unreachable_entry(
     assert phone is not None
     assert laptop is not None
 
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
-        "boom"
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    mock_ubus_client.return_value.get_presence.side_effect = UbusConnectionError("boom")
     await _async_poll(hass, freezer)
     assert hass.states.get(phone).state == STATE_HOME
     assert hass.states.get(laptop).state == STATE_UNAVAILABLE
 
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    mock_ap_client.get_presence.return_value = wifi_presence({})
     await _async_poll(hass, freezer)
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
 
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.side_effect = None
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
     await _async_poll(hass, freezer)
     assert hass.states.get(phone).state == STATE_NOT_HOME
@@ -730,23 +618,21 @@ async def test_entry_retrying_setup(
     assert phone is not None
     assert laptop is not None
 
-    mock_ap_client.list_hostapd_interfaces.side_effect = UbusConnectionError("boom")
+    mock_ap_client.get_presence.side_effect = UbusConnectionError("boom")
     mock_ap_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_ap_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_ap_entry.state is ConfigEntryState.SETUP_RETRY
 
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
     await _async_poll(hass, freezer)
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
     assert hass.states.get(laptop).state == STATE_HOME
 
-    mock_ap_client.list_hostapd_interfaces.side_effect = None
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
+    mock_ap_client.get_presence.side_effect = None
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
     assert await hass.config_entries.async_reload(mock_ap_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(phone).state == STATE_HOME
@@ -770,14 +656,12 @@ async def test_update_entity_refreshes_all_entries(
     assert phone is not None
 
     # The phone roamed to the access point and left the router.
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
-    router_calls = mock_ubus_client.return_value.get_hostapd_clients.call_count
-    ap_calls = mock_ap_client.get_hostapd_clients.call_count
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    router_calls = mock_ubus_client.return_value.get_presence.call_count
+    ap_calls = mock_ap_client.get_presence.call_count
 
     await hass.services.async_call(
         "homeassistant",
@@ -786,8 +670,8 @@ async def test_update_entity_refreshes_all_entries(
         blocking=True,
     )
 
-    assert mock_ubus_client.return_value.get_hostapd_clients.call_count > router_calls
-    assert mock_ap_client.get_hostapd_clients.call_count > ap_calls
+    assert mock_ubus_client.return_value.get_presence.call_count > router_calls
+    assert mock_ap_client.get_presence.call_count > ap_calls
     assert hass.states.get(phone).state == STATE_HOME
 
 
@@ -825,12 +709,12 @@ async def test_retrying_entry_leaves(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
     assert phone is not None
-    mock_ap_client.list_hostapd_interfaces.side_effect = UbusConnectionError("boom")
+    mock_ap_client.get_presence.side_effect = UbusConnectionError("boom")
     mock_ap_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_ap_entry.entry_id)
     await hass.async_block_till_done()
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
     await _async_poll(hass, freezer)
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
@@ -850,8 +734,8 @@ async def test_no_trackers_added_while_unloading(
 ) -> None:
     """Test an entry which is unloading doesn't add trackers."""
     await _async_setup_entries(hass, mock_config_entry)
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_GUEST)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_GUEST: None}
     )
 
     mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
@@ -882,12 +766,10 @@ async def test_deleted_tracker_recreated_on_its_device(
     )
     assert entity_id is not None
     device_id = entity_registry.async_get(entity_id).device_id
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces(MAC_LAPTOP)
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
     )
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
     await _async_poll(hass, freezer)
 
     entity_registry.async_remove(entity_id)
@@ -918,11 +800,9 @@ async def test_deleted_trackers_share_one_recheck(
         entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
         for mac in (MAC_PHONE, MAC_LAPTOP)
     ]
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        authorized_on_all_interfaces()
-    )
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE, MAC_LAPTOP
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence({})
+    mock_ap_client.get_presence.return_value = wifi_presence(
+        {MAC_PHONE: None, MAC_LAPTOP: None}
     )
     await _async_poll(hass, freezer)
 
@@ -954,11 +834,9 @@ async def test_deleted_tracker_waits_for_retrying_owner(
     )
     assert entity_id is not None
     device_id = entity_registry.async_get(entity_id).device_id
-    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
-        MAC_PHONE
-    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
     router = mock_ubus_client.return_value
-    router.list_hostapd_interfaces.side_effect = UbusConnectionError("boom")
+    router.get_presence.side_effect = UbusConnectionError("boom")
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -971,7 +849,7 @@ async def test_deleted_tracker_waits_for_retrying_owner(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
 
-    router.list_hostapd_interfaces.side_effect = None
+    router.get_presence.side_effect = None
     assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     entry = entity_registry.async_get(entity_id)

@@ -50,6 +50,7 @@ async def test_valid_state(
     assert state.attributes["updated"] == "2017-08-03 03:00:00"
     assert state.attributes["sites"] == 2
     assert state.attributes["friendly_name"] == "Merton Air Quality"
+    assert state.attributes["options"] == ["Low", "Moderate", "High", "Very high"]
 
     entity_entry = entity_registry.async_get("sensor.merton_air_quality")
     assert entity_entry is not None
@@ -122,6 +123,46 @@ async def test_update_failure_keeps_last_data(
     assert setup_entry.runtime_data.data is data_before
 
 
+async def test_connection_error_logs_unavailable_once(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_london_air_client: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection error logs unavailable once and recovered once."""
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+
+    mock_london_air_client.async_update.side_effect = LondonAirConnectionError(
+        "Request to London Air API failed"
+    )
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert caplog.text.count("london_air is unavailable") == 1
+
+    mock_london_air_client.async_update.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+    assert caplog.text.count("Fetching london_air data recovered") == 1
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert caplog.text.count("Fetching london_air data recovered") == 1
+
+
 @pytest.mark.parametrize(
     ("locations", "entity_id"),
     [
@@ -158,6 +199,32 @@ async def test_site_without_pollutants(hass: HomeAssistant) -> None:
     assert site["pollutants"] == [NO_SPECIES_DATA]
     assert site["pollutants_status"] == "no_species_data"
     assert site["number_of_pollutants"] == 0
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [pytest.param(["Sutton"], id="highest-band")],
+)
+@pytest.mark.usefixtures("setup_entry")
+async def test_highest_band_state(hass: HomeAssistant) -> None:
+    """Test that the highest band publishes without tripping the enum check."""
+    state = hass.states.get("sensor.sutton_air_quality")
+    assert state is not None
+    assert state.state == "Very high"
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [pytest.param(["Bexley"], id="empty-status")],
+)
+@pytest.mark.usefixtures("setup_entry")
+async def test_empty_status_publishes_unknown(hass: HomeAssistant) -> None:
+    """Test that an empty status publishes unknown while keeping site attributes."""
+    state = hass.states.get("sensor.bexley_air_quality")
+    assert state is not None
+    assert state.state == "unknown"
+    assert state.attributes["sites"] == 1
+    assert state.attributes["data"][0]["site_code"] == "BE1"
 
 
 @pytest.mark.usefixtures("setup_entry")

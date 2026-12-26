@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import CONF_DHCP_SOFTWARE, DOMAIN
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator, async_get_ubus_data
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -99,6 +99,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     entry.async_on_unload(coordinator.async_add_listener(data.async_update))
     data.async_update()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1:
+        # Names are read from whichever lease store the router has.
+        data = {k: v for k, v in entry.data.items() if k != CONF_DHCP_SOFTWARE}
+        hass.config_entries.async_update_entry(
+            entry, data=data, version=2, minor_version=1
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
