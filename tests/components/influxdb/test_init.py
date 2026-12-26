@@ -420,6 +420,9 @@ async def test_event_listener(
     """Test the event listener."""
     await _setup(hass, mock_client, config_ext, get_write_api)
 
+    # A long list of timestamps followed by a list of floats
+    history = f"{[1796252400] * 5000} {[1.5, 2.5]}"
+
     # map of HA State to valid influxdb [state, value] fields
     valid = {
         "1": [None, 1],
@@ -439,6 +442,9 @@ async def test_event_listener(
             "last_seen": "Last seen 23 minutes ago",
             "updated_at": dt.datetime(2017, 1, 1, 0, 0),
             "multi_periods": "0.120.240.2023873",
+            "price": "23.5 EUR",
+            "version": "1.2.3",
+            "history": history,
         }
         body = [
             {
@@ -457,6 +463,10 @@ async def test_event_listener(
                     "updated_at_str": "2017-01-01 00:00:00",
                     "updated_at": 20170101000000,
                     "multi_periods_str": "0.120.240.2023873",
+                    "price_str": "23.5 EUR",
+                    "price": 23.5,
+                    "version_str": "1.2.3",
+                    "history_str": history,
                 },
             }
         ]
