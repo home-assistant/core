@@ -17,7 +17,12 @@ from homeassistant.components.modbus.const import (
 )
 from homeassistant.components.modbus.schemas import CONFIG_SCHEMA
 from homeassistant.components.modbus.services import ModbusService
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, FlowType
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    FlowType,
+)
 from homeassistant.const import (
     CONF_ADDRESS,
     CONF_DELAY,
@@ -37,7 +42,9 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
-async def test_user_flow_adds_connection_and_sensor(hass: HomeAssistant) -> None:
+async def test_user_flow_adds_connection_and_sensor(
+    hass: HomeAssistant, mock_pymodbus: AsyncMock
+) -> None:
     """A user can configure a connection and its first sensor from the UI."""
     with patch("homeassistant.components.modbus.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_init(
@@ -281,3 +288,70 @@ async def test_reload_keeps_config_entry_hubs(
 
     assert "yaml_hub" in hass.data[DATA_MODBUS_HUBS]
     assert hass.states.get("sensor.temperature")
+
+
+async def test_user_flow_cannot_connect(
+    hass: HomeAssistant, mock_pymodbus: AsyncMock
+) -> None:
+    """The flow recovers once the device is reachable."""
+    mock_pymodbus.connect.return_value = False
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    for user_input in ({"next_step_id": TCP}, {CONF_HOST: "192.0.2.10"}):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_pymodbus.connect.return_value = True
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.0.2.10"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_edit_entity(hass: HomeAssistant) -> None:
+    """Editing an entity keeps its unique ID."""
+    entity = {
+        CONF_ENTITY_PLATFORM: "sensor",
+        CONF_NAME: "Temperature",
+        CONF_ADDRESS: 1,
+        "unique_id": "abc",
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "hub"},
+        subentries_data=[
+            {
+                "data": {CONF_ENTITIES: [entity]},
+                "subentry_type": SUBENTRY_TYPE_DEVICE,
+                "title": "Boiler",
+                "unique_id": None,
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+    [subentry_id] = entry.subentries
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_DEVICE),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": subentry_id},
+    )
+    for user_input in (
+        {"next_step_id": "edit"},
+        {CONF_ENTITIES: "0"},
+        {CONF_TITLE: "Temperature", CONF_ADDRESS: 7},
+        {"next_step_id": "finish"},
+    ):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], user_input
+        )
+
+    assert result["reason"] == "reconfigure_successful"
+    [saved] = entry.subentries[subentry_id].data[CONF_ENTITIES]
+    assert saved[CONF_ADDRESS] == 7
+    assert saved["unique_id"] == "abc"

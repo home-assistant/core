@@ -140,8 +140,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> No
         # YAML remains authoritative until the user removes it. The imported
         # entry is ready to take over on the first restart without YAML.
         return
-    if entry.data[CONF_NAME] in hass.data.get(DATA_MODBUS_HUBS, {}):
-        raise ConfigEntryError(f"Hub name {entry.data[CONF_NAME]} is already in use")
     hub_config = dict(entry.data)
     for platform, conf_key in PLATFORMS:
         hub_config[conf_key] = [
@@ -149,6 +147,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> No
             for _, config in async_get_platform_configs(entry, platform, conf_key)
         ]
     hub = ModbusHub(hass, hub_config)
+    if any(
+        hub.name == other.name or hub.endpoint == other.endpoint
+        for other in hass.data.get(DATA_MODBUS_HUBS, {}).values()
+    ):
+        raise ConfigEntryError(f"Hub {hub.name} conflicts with an active hub")
     if not await hub.async_setup():
         raise ConfigEntryError("Unable to initialize the Modbus connection")
 

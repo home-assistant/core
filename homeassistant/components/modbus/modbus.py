@@ -265,6 +265,18 @@ class ModbusHub:
         log_text = f"Pymodbus: {self.name}: {text}"
         LOGGER.error(log_text)
 
+    async def async_test_connection(self) -> bool:
+        """Return if the device accepts a connection."""
+        client = None
+        try:
+            client = self._pb_class[self._config_type](**self._pb_params)
+            return bool(await client.connect())
+        except ModbusException, OSError:
+            return False
+        finally:
+            if client:
+                client.close()
+
     async def async_pb_connect(self) -> None:
         """Connect to device, async."""
         while True:

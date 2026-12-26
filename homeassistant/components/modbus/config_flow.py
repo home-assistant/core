@@ -32,7 +32,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import callback
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+)
 from homeassistant.util.ulid import ulid_now
 
 from . import ModbusConfigEntry, async_is_yaml_managed
@@ -63,6 +67,7 @@ from .const import (
     UDP,
     DataType,
 )
+from .modbus import ModbusHub
 from .schemas import CONFIG_SCHEMA, PLATFORM_SCHEMAS
 
 NETWORK_CONNECTION_SCHEMA = probatio.Schema(
@@ -176,6 +181,17 @@ def _entity_schema(platform: Platform) -> probatio.Schema:
     return probatio.Schema(schema)
 
 
+def _form_values(entity: dict[str, Any]) -> dict[str, Any]:
+    """Convert a stored entity back to form values."""
+    values = {**entity, CONF_TITLE: entity[CONF_NAME]}
+    # The count of numeric types is set by the validator and rejected as input
+    if values.get(CONF_DATA_TYPE) != DataType.STRING:
+        values.pop(CONF_COUNT, None)
+    if CONF_TARGET_TEMP in values:
+        values[CONF_TARGET_TEMP] = values[CONF_TARGET_TEMP][0]
+    return values
+
+
 class ModbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a Modbus connection config flow."""
 
@@ -263,6 +279,22 @@ class ModbusConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             match[CONF_HOST] = normalized[CONF_HOST]
         self._async_abort_entries_match(match)
+        hub = ModbusHub(self.hass, normalized)
+        if any(
+            hub.endpoint == other.endpoint
+            for other in self.hass.data.get(DATA_MODBUS_HUBS, {}).values()
+        ):
+            return self.async_abort(reason="already_configured")
+        if not await hub.async_test_connection():
+            return self.async_show_form(
+                step_id=normalized[CONF_TYPE],
+                data_schema=(
+                    SERIAL_CONNECTION_SCHEMA
+                    if normalized[CONF_TYPE] == SERIAL
+                    else NETWORK_CONNECTION_SCHEMA
+                ),
+                errors={"base": "cannot_connect"},
+            )
         names = {
             *self.hass.data.get(DATA_MODBUS_HUBS, {}),
             *(entry.data[CONF_NAME] for entry in self._async_current_entries()),
@@ -312,6 +344,7 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
         """Initialize the device flow."""
         self._name = ""
         self._entities: list[dict[str, Any]] = []
+        self._index: int | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -336,7 +369,9 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
         subentry = self._get_reconfigure_subentry()
         self._name = subentry.title
         self._entities = list(subentry.data[CONF_ENTITIES])
-        return await self.async_step_platform()
+        return self.async_show_menu(
+            step_id="reconfigure", menu_options=["platform", "edit"]
+        )
 
     async def async_step_platform(
         self, user_input: dict[str, Any] | None = None
@@ -345,6 +380,64 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
         return self.async_show_menu(
             step_id="platform",
             menu_options=[platform.value for platform in PLATFORM_SCHEMAS],
+        )
+
+    def _async_step_platform(
+        self, platform: Platform, user_input: dict[str, Any] | None
+    ) -> SubentryFlowResult:
+        """Validate and store a platform entity."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            entity_input = dict(user_input)
+            entity_input[CONF_NAME] = entity_input.pop(CONF_TITLE)
+            try:
+                data = PLATFORM_SCHEMAS[platform](entity_input)
+            except probatio.Invalid:
+                errors["base"] = "invalid_device"
+            else:
+                entity = {CONF_ENTITY_PLATFORM: platform.value, **data}
+                if self._index is None:
+                    entity[CONF_UNIQUE_ID] = ulid_now()
+                    self._entities.append(entity)
+                else:
+                    entity[CONF_UNIQUE_ID] = self._entities[self._index][CONF_UNIQUE_ID]
+                    self._entities[self._index] = entity
+                    self._index = None
+                return self._show_next_menu()
+        schema = _entity_schema(platform)
+        values = user_input
+        if values is None and self._index is not None:
+            values = _form_values(self._entities[self._index])
+        if values is not None:
+            schema = self.add_suggested_values_to_schema(schema, values)
+        return self.async_show_form(
+            step_id=platform.value, data_schema=schema, errors=errors
+        )
+
+    async def async_step_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Choose the entity to edit."""
+        if user_input is not None:
+            self._index = int(user_input[CONF_ENTITIES])
+            platform = Platform(self._entities[self._index][CONF_ENTITY_PLATFORM])
+            return self._async_step_platform(platform, None)
+        options = [
+            SelectOptionDict(
+                value=str(index),
+                label=f"{entity[CONF_NAME]} ({entity[CONF_ENTITY_PLATFORM]})",
+            )
+            for index, entity in enumerate(self._entities)
+        ]
+        return self.async_show_form(
+            step_id="edit",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_ENTITIES): SelectSelector(
+                        SelectSelectorConfig(options=options)
+                    )
+                }
+            ),
         )
 
     async def async_step_next(
@@ -412,25 +505,3 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Configure a climate entity."""
         return self._async_step_platform(Platform.CLIMATE, user_input)
-
-    def _async_step_platform(
-        self, platform: Platform, user_input: dict[str, Any] | None
-    ) -> SubentryFlowResult:
-        """Validate and store a platform entity."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            user_input = dict(user_input)
-            user_input[CONF_NAME] = user_input.pop(CONF_TITLE)
-            try:
-                data = PLATFORM_SCHEMAS[platform](user_input)
-            except probatio.Invalid:
-                errors["base"] = "invalid_device"
-            else:
-                data[CONF_UNIQUE_ID] = data.get(CONF_UNIQUE_ID) or ulid_now()
-                self._entities.append({CONF_ENTITY_PLATFORM: platform.value, **data})
-                return self._show_next_menu()
-        return self.async_show_form(
-            step_id=platform.value,
-            data_schema=_entity_schema(platform),
-            errors=errors,
-        )
