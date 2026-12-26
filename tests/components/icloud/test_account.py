@@ -12,6 +12,7 @@ from pyicloud.const import AppleAuthError
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAcceptTermsException,
+    PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
@@ -777,6 +778,62 @@ async def test_polling_survives_authentication_error(
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.iphone_battery").state == "50"
+
+
+async def test_explicit_lock_at_login(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """An account lock cannot be recovered with a second login."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        entry = await _set_up_entry(hass)
+        await _poll(hass, freezer)
+
+    login.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert len(_reauth_flows(hass)) == 1
+
+
+async def test_explicit_lock_reading_devices(hass: HomeAssistant) -> None:
+    """Do not replace a session when the first devices read reports a lock."""
+    api = MagicMock(requires_2fa=False)
+    type(api).devices = PropertyMock(
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response))
+    )
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService", return_value=api
+    ) as login:
+        await _set_up_entry(hass)
+
+    login.assert_called_once()
+    api.authenticate.assert_not_called()
+    assert len(_reauth_flows(hass)) == 1
+
+
+async def test_explicit_lock_during_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Stop silent recovery when Apple locks an active account."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.authenticate.side_effect = PyiCloudAccountLockedException(
+        -20209, Mock(spec=Response)
+    )
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        await _poll(hass, freezer)
+        await _poll(hass, freezer)
+
+    login.assert_not_called()
+    service.authenticate.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert len(_reauth_flows(hass)) == 1
 
 
 async def test_failed_login_is_not_retried_under_the_user(

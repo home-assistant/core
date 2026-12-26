@@ -12,6 +12,7 @@ from pyicloud.const import AppleAuthError
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAcceptTermsException,
+    PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
@@ -174,6 +175,11 @@ def _is_auth_failure(err: BaseException) -> bool:
     ):
         return True
     return isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err)
+
+
+def _can_recover_session(err: BaseException) -> bool:
+    """A locked Apple Account cannot be recovered by signing in again."""
+    return _is_auth_failure(err) and not isinstance(err, PyiCloudAccountLockedException)
 
 
 def is_2fa_status(err: PyiCloudAPIResponseException) -> bool:
@@ -378,7 +384,7 @@ class IcloudAccount:
         caller then leaves setup without handling the error again.
         """
         if (
-            not _is_auth_failure(err)
+            not _can_recover_session(err)
             or _is_setup_mfa_challenge(err)
             or self._reauth_pending()
         ):
@@ -896,7 +902,7 @@ class IcloudAccount:
                 # A poll running alongside this one already replaced the
                 # session; acting on this stale failure would discard it.
                 return
-            if not _is_auth_failure(err):
+            if not _can_recover_session(err):
                 raise
             if self._reauth_pending():
                 if self.requires_verification_code and _is_setup_mfa_challenge(err):

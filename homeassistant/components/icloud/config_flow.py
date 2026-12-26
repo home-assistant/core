@@ -432,6 +432,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return self._show_setup_form(
                 user_input, {"base": "cannot_connect"}, step_id
             )
+        except PyiCloudAccountLockedException as error:
+            return self._simple_login_error_form(error, user_input, step_id)
         except (
             PyiCloud2FARequiredException,
             PyiCloudAuthRequiredException,
