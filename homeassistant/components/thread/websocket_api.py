@@ -1,14 +1,21 @@
 """The thread websocket API."""
 
-from typing import Any
+import asyncio
+import logging
+from typing import Any, cast
 
 import probatio
-from python_otbr_api.tlv_parser import TLVError
+from python_otbr_api import tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType, TLVError
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 
 from . import dataset_store, discovery
+from .border_router import ThreadBorderRouter, async_get_border_routers
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @callback
@@ -18,6 +25,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_delete_dataset)
     websocket_api.async_register_command(hass, ws_discover_routers)
     websocket_api.async_register_command(hass, ws_get_dataset)
+    websocket_api.async_register_command(hass, ws_list_border_routers)
     websocket_api.async_register_command(hass, ws_list_datasets)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
     websocket_api.async_register_command(hass, ws_set_preferred_dataset)
@@ -180,6 +188,52 @@ async def ws_list_datasets(
     ]
 
     connection.send_result(msg["id"], {"datasets": result})
+
+
+async def _async_border_router_info(
+    domain: str, border_router: ThreadBorderRouter
+) -> dict[str, Any] | None:
+    """Return information about a border router, or None if it can't be read."""
+    try:
+        border_agent_id = await border_router.async_get_border_agent_id()
+        extended_address = await border_router.async_get_extended_address()
+        dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
+        dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+    except (HomeAssistantError, TLVError) as err:
+        _LOGGER.warning("Failed to read a %s border router: %s", domain, err)
+        return None
+    channel = cast(tlv_parser.Channel | None, dataset.get(MeshcopTLVType.CHANNEL))
+    extended_pan_id = dataset.get(MeshcopTLVType.EXTPANID)
+    return {
+        "border_agent_id": border_agent_id.hex(),
+        "channel": channel.channel if channel else None,
+        "extended_address": extended_address.hex() if extended_address else None,
+        "extended_pan_id": extended_pan_id.data.hex() if extended_pan_id else None,
+        "source": domain,
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/list_border_routers",
+    }
+)
+@websocket_api.async_response
+async def ws_list_border_routers(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Get a list of the border routers Home Assistant manages."""
+    # Read concurrently, an unreachable router only answers after its timeout
+    infos = await asyncio.gather(
+        *(
+            _async_border_router_info(domain, border_router)
+            for domain, border_router in async_get_border_routers(hass)
+        )
+    )
+    connection.send_result(
+        msg["id"], {"border_routers": [info for info in infos if info is not None]}
+    )
 
 
 @websocket_api.require_admin
