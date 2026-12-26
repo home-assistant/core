@@ -103,17 +103,6 @@ def pywemo_device_fixture(
         yield pywemo_device
 
 
-@pytest.fixture(name="pywemo_dli_device")
-def pywemo_dli_device_fixture(
-    pywemo_registry: MagicMock, pywemo_model: str
-) -> Generator[pywemo.WeMoDevice]:
-    """Fixture for Digital Loggers emulated instances."""
-    with create_pywemo_device(pywemo_registry, pywemo_model) as pywemo_dli_device:
-        pywemo_dli_device.model_name = "DLI emulated Belkin Socket"
-        pywemo_dli_device.serial_number = "1234567891"
-        yield pywemo_dli_device
-
-
 @pytest.fixture(name="wemo_entity_suffix")
 def wemo_entity_suffix_fixture() -> str:
     """Fixture to select a specific entity for wemo_entity."""
@@ -150,11 +139,3 @@ async def async_wemo_entity_fixture(
 ) -> er.RegistryEntry | None:
     """Fixture for a Wemo entity in hass."""
     return await async_create_wemo_entity(hass, pywemo_device, wemo_entity_suffix)
-
-
-@pytest.fixture(name="wemo_dli_entity")
-async def async_wemo_dli_entity_fixture(
-    hass: HomeAssistant, pywemo_dli_device: pywemo.WeMoDevice, wemo_entity_suffix: str
-) -> er.RegistryEntry | None:
-    """Fixture for a Wemo entity in hass."""
-    return await async_create_wemo_entity(hass, pywemo_dli_device, wemo_entity_suffix)

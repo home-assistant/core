@@ -35,7 +35,11 @@ async def async_get_triggers(
         CONF_DEVICE_ID: device_id,
     }
 
-    coordinator = async_get_coordinator(hass, device_id)
+    try:
+        coordinator = async_get_coordinator(hass, device_id)
+    except KeyError:
+        # Power switch and bridge light devices have no coordinator
+        return []
     triggers = []
 
     # Check for long press support.
