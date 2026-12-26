@@ -18,7 +18,12 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
     get_multiprotocol_addon_manager,
     is_multiprotocol_url,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.components.thread import (
+    DatasetChangeRefused,
+    async_check_not_stopping,
+    async_get_store,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
@@ -97,7 +102,8 @@ def _handle_otbr_error[**_P, _R](
         try:
             return await func(self, *args, **kwargs)
         except python_otbr_api.PendingDatasetConflictError as exc:
-            raise HomeAssistantError(
+            # Refused before the write was sent.
+            raise DatasetChangeRefused(
                 translation_domain=DOMAIN, translation_key="pending_dataset_in_place"
             ) from exc
         except python_otbr_api.PendingDatasetRejectedError as exc:
@@ -186,20 +192,55 @@ class OTBRData:
 
     @_handle_otbr_error
     async def set_channel(
-        self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
+        self,
+        hass: HomeAssistant,
+        channel: int,
+        delay: float = PENDING_DATASET_DELAY_TIMER / 1000,
     ) -> None:
-        """Set current channel."""
+        """Change the channel with a pending dataset built from the active one.
+
+        Refused through a router behind the stored dataset, with a
+        DatasetChangeRefused, as before any write. Hold the dataset lock.
+        """
         if not await self.api.registers_pending_dataset_with_leader():
-            raise HomeAssistantError(
+            raise DatasetChangeRefused(
                 translation_domain=DOMAIN,
                 translation_key="pending_dataset_unsupported",
             )
-        if (dataset := await self.get_active_dataset()) is None:
-            raise HomeAssistantError(
+        if (dataset_tlvs := await self.api.get_active_dataset_tlvs()) is None:
+            raise DatasetChangeRefused(
                 translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        try:
+            dataset = parse_dataset(dataset_tlvs)
+        except HomeAssistantError as err:
+            raise DatasetChangeRefused(
+                translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+            ) from err
+        if MeshcopTLVType.EXTPANID not in dataset:
+            raise DatasetChangeRefused(
+                translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+            )
+        # A router behind the stored dataset, or at its timestamp with another
+        # one, missed a change.
+        if (await async_get_store(hass)).async_would_discard(dataset):
+            raise DatasetChangeRefused(
+                translation_domain=DOMAIN, translation_key="router_dataset_outdated"
             )
         dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
         pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
+        # Unloaded or set up again during the reads: nothing would read the
+        # router back.
+        entry = hass.config_entries.async_get_entry(self.entry_id)
+        if (
+            entry is None
+            or entry.state is not ConfigEntryState.LOADED
+            or getattr(entry, "runtime_data", None) is not self
+        ):
+            raise DatasetChangeRefused(
+                translation_domain=DOMAIN, translation_key="router_reloaded"
+            )
+        async_check_not_stopping(hass)
         await self.api.set_pending_dataset_tlvs(
             bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
         )
