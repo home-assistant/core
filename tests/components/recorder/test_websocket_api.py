@@ -2421,7 +2421,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2444,7 +2443,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2471,7 +2469,6 @@ async def test_list_statistic_ids(
             {
                 "statistic_id": "sensor.test",
                 "display_unit_of_measurement": display_unit,
-                "has_mean": has_mean,
                 "mean_type": mean_type,
                 "has_sum": has_sum,
                 "name": None,
@@ -2494,7 +2491,6 @@ async def test_list_statistic_ids(
             {
                 "statistic_id": "sensor.test",
                 "display_unit_of_measurement": display_unit,
-                "has_mean": has_mean,
                 "mean_type": mean_type,
                 "has_sum": has_sum,
                 "name": None,
@@ -2603,7 +2599,6 @@ async def test_list_statistic_ids_unit_change(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": statistics_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -2625,7 +2620,6 @@ async def test_list_statistic_ids_unit_change(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": display_unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -3071,7 +3065,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3100,7 +3093,6 @@ async def test_update_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": new_display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3185,7 +3177,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3218,7 +3209,6 @@ async def test_update_statistics_metadata_error(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3332,7 +3322,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3384,7 +3373,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3438,7 +3426,6 @@ async def test_change_statistics_unit(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3466,7 +3453,6 @@ async def test_change_statistics_unit_errors(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": "kW",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3882,7 +3868,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "test:total_gas",
             "display_unit_of_measurement": unit,
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": "Total imported energy",
@@ -3914,7 +3899,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": attributes["unit_of_measurement"],
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -3942,7 +3926,6 @@ async def test_get_statistics_metadata(
         {
             "statistic_id": "sensor.test",
             "display_unit_of_measurement": attributes["unit_of_measurement"],
-            "has_mean": has_mean,
             "mean_type": mean_type,
             "has_sum": has_sum,
             "name": None,
@@ -4054,7 +4037,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_1,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4069,7 +4051,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4144,7 +4125,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_2,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4159,7 +4139,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4219,7 +4198,6 @@ async def test_import_statistics(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": unit_3,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4234,7 +4212,6 @@ async def test_import_statistics(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4385,6 +4362,36 @@ async def test_import_statistics_requires_metadata_key(
     import_mock.assert_not_called()
 
 
+@pytest.mark.usefixtures("recorder_mock")
+async def test_import_statistics_rejects_has_mean(
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test importing statistics fails with the removed has_mean key."""
+    client = await hass_ws_client()
+
+    with patch.object(Recorder, "async_import_statistics") as import_mock:
+        await client.send_json_auto_id(
+            {
+                "type": "recorder/import_statistics",
+                "metadata": {
+                    "has_mean": False,
+                    "has_sum": True,
+                    "mean_type": int(StatisticMeanType.NONE),
+                    "name": "Total imported energy",
+                    "source": "test",
+                    "statistic_id": "test:total_energy_import",
+                    "unit_class": "energy",
+                    "unit_of_measurement": "kWh",
+                },
+                "stats": [{"start": dt_util.utcnow().isoformat(), "sum": 2}],
+            }
+        )
+        response = await client.receive_json()
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
+    import_mock.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("source", "statistic_id"),
     [
@@ -4474,7 +4481,6 @@ async def test_adjust_sum_statistics_energy(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4489,7 +4495,6 @@ async def test_adjust_sum_statistics_energy(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4671,7 +4676,6 @@ async def test_adjust_sum_statistics_gas(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": "m³",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4686,7 +4690,6 @@ async def test_adjust_sum_statistics_gas(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
@@ -4886,7 +4889,6 @@ async def test_adjust_sum_statistics_errors(
     assert statistic_ids == [
         {
             "display_unit_of_measurement": state_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "statistic_id": statistic_id,
@@ -4901,7 +4903,6 @@ async def test_adjust_sum_statistics_errors(
         statistic_id: (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": "Total imported energy",
