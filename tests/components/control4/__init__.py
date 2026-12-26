@@ -14,16 +14,12 @@ def mock_director_variables(
     """Make the director report the given variables, as pyControl4 returns them."""
 
     def get_all_item_variable_value(variable_names: set[str]) -> list[dict[str, Any]]:
-        response = [
+        return [
             {"id": item_id, "varName": name, "value": value}
             for item_id, item_variables in variables.items()
             for name, value in item_variables.items()
             if name in variable_names
         ]
-        if not response:
-            # pyControl4 raises ValueError when no item has any of the variables.
-            raise ValueError("Empty response received from Director!")
-        return response
 
     mock_c4_director.get_all_item_variable_value.side_effect = (
         get_all_item_variable_value

@@ -57,8 +57,8 @@ def mock_light_variables(
 
     def get_all_item_variable_value(variable_names: set[str]) -> list[dict[str, Any]]:
         if not variable_names & reported_names:
-            # pyControl4 raises ValueError when no item has any of the variables.
-            raise ValueError("Empty response received from Director!")
+            # pyControl4 returns an empty list when no item has the variables.
+            return []
         return light_variables
 
     mock_c4_director.get_all_item_variable_value.side_effect = (
