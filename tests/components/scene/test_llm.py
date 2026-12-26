@@ -1,5 +1,7 @@
 """Tests for the scene LLM tools."""
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
@@ -24,6 +26,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 EXPECTED_SCENES = [
@@ -123,6 +126,9 @@ async def test_async_get_tools(
     assert [tool.name for tool in tools.tools] == [
         "scene__list_scenes",
         "scene__get_config",
+        "scene__create_scene",
+        "scene__update_scene",
+        "scene__delete_scene",
     ]
 
 
@@ -264,3 +270,79 @@ async def test_get_config_not_found(
         await tool.async_call(
             hass, llm.ToolInput(tool.name, {"entity_id": entity_id}), llm_context
         )
+
+
+async def test_edit_scene(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Create, read, update and delete through the API."""
+    hass.config.config_dir = str(tmp_path)
+    # Saving reloads the scenes from the configuration.
+    (tmp_path / "configuration.yaml").write_text("scene: !include scenes.yaml\n")
+    path = tmp_path / "scenes.yaml"
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, "llm", {})
+    await hass.async_block_till_done()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    async def call(tool: str, args: JsonObjectType) -> JsonObjectType:
+        result = await api.async_call_tool(llm.ToolInput(f"scene__{tool}", args))
+        await hass.async_block_till_done()
+        return result.data
+
+    config = {"name": "Moon", "entities": {"light.tv": "off"}}
+    with pytest.raises((HomeAssistantError, probatio.Invalid), match="required key"):
+        await call("create_scene", {"config": json.dumps({"name": "Moon"})})
+    assert not path.exists()
+
+    created = await call(
+        "create_scene", {"config": json.dumps({"id": "original", **config})}
+    )
+    stored = {"id": created["scene_id"], **config}
+    assert stored["id"] != "original"
+    assert created["entity_id"] == "scene.moon"
+    assert yaml_util.parse_yaml(path.read_text()) == [stored]
+    assert hass.states.get("scene.moon") is not None
+
+    target = {"entity_id": "scene.moon"}
+    read = await call("get_config", target)
+    assert read["config"] == stored
+    revision = {**target, "config_version": read["config_version"]}
+
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "scene.unknown"}
+    with pytest.raises(HomeAssistantError, match="not editable"):
+        await call("update_scene", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not editable"):
+        await call("delete_scene", unknown)
+
+    updated = {**stored, "icon": "mdi:moon-full"}
+    await call("update_scene", {**revision, "config": json.dumps(updated)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("update_scene", {**revision, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("delete_scene", revision)
+    assert yaml_util.parse_yaml(path.read_text()) == [updated]
+
+    read = await call("get_config", target)
+    assert read["config"] == updated
+    deleted = await call(
+        "delete_scene", {**target, "config_version": read["config_version"]}
+    )
+    assert deleted["deleted_config"] == updated
+    assert yaml_util.parse_yaml(path.read_text()) == []
+    assert entity_registry.async_get("scene.moon") is None
+
+    # Without the include, the saved scene never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call("create_scene", {"config": json.dumps(config)})
+    assert list(created) == ["scene_id"]
