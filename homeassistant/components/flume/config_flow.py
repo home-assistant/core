@@ -15,7 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import DOMAIN, LOGGER
 from .util import FLUME_ERRORS, InvalidUsername, async_create_client
 
 # If flume ever implements a login page for oauth
@@ -45,6 +45,9 @@ async def _async_validate_input(
         return {CONF_PASSWORD: "invalid_auth"}
     except FLUME_ERRORS:
         return {"base": "cannot_connect"}
+    except Exception:  # noqa: BLE001
+        LOGGER.exception("Unexpected error validating Flume credentials")
+        return {"base": "unknown"}
     return {} if devices else {"base": "cannot_connect"}
 
 

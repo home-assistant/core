@@ -48,7 +48,7 @@ SENSOR_DEVICE = {
     "connected": True,
 }
 DEVICE_LIST = [BRIDGE_DEVICE, SENSOR_DEVICE]
-NOTIFICATIONS_URL = "https://api.flumewater.com/users/test-user-id/notifications?limit=50&offset=0&sort_direction=ASC"
+NOTIFICATIONS_URL = "https://api.flumewater.com/users/test-user-id/notifications?limit=50&offset=0&sort_direction=DESC"
 NOTIFICATION = {
     "id": 111111,
     "device_id": "6248148189204194987",

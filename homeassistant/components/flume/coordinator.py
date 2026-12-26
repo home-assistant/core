@@ -145,10 +145,12 @@ class FlumeNotificationDataUpdateCoordinator(FlumeCoordinator[set[tuple[str, str
 
     @override
     async def _async_update_data(self) -> set[tuple[str, str]]:
-        """Return active device and rule pairs until the user deletes the alert."""
-        runtime = self.config_entry.runtime_data
+        """Return active device and rule pairs from the newest 50 notifications."""
+        client = self.config_entry.runtime_data.client
         self.notifications = await self._async_poll(
-            partial(runtime.client.list_notifications, read=None, limit=50)
+            partial(
+                client.list_notifications, read=None, sort_direction="DESC", limit=50
+            )
         )
         return {
             (str(item.device_id), item.extra.event_rule_name)

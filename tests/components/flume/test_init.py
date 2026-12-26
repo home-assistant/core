@@ -95,12 +95,30 @@ async def test_reauth_when_unauthorized(
     assert flows[0]["step_id"] == "reauth_confirm"
 
 
-@pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
+@pytest.mark.usefixtures("access_token", "device_list")
+@pytest.mark.parametrize(
+    "page",
+    [
+        [{**NOTIFICATIONS_LIST[0], "id": i} for i in range(50, 0, -1)],
+        NOTIFICATIONS_LIST[0],
+    ],
+)
 async def test_list_notifications_service(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    page: list[dict] | dict,
 ) -> None:
-    """Test the list notifications service."""
+    """Return the newest 50 notifications or a single notification."""
+    next_url = NOTIFICATIONS_URL.replace("offset=0", "offset=50")
+    aioclient_mock.get(
+        NOTIFICATIONS_URL,
+        json={
+            "data": page,
+            "pagination": {"next": next_url if isinstance(page, list) else None},
+        },
+    )
+    aioclient_mock.get(next_url, json={"data": [{"id": 222222}]})
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is config_entries.ConfigEntryState.LOADED
@@ -115,7 +133,8 @@ async def test_list_notifications_service(
         blocking=True,
         return_response=True,
     )
-    assert response == {"notifications": NOTIFICATIONS_LIST}
+    assert len(calls_to(aioclient_mock, NOTIFICATIONS_URL)) == 1
+    assert response == {"notifications": page if isinstance(page, list) else [page]}
 
 
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")

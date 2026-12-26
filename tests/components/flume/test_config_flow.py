@@ -27,11 +27,20 @@ from .conftest import (
     DEVICE_LIST,
     DEVICE_LIST_URL,
     TOKEN_URL,
+    USER_ID,
     calls_to,
     encode_access_token,
     mock_login,
     sequence,
 )
+
+VALIDATION_ERRORS = [
+    ({"exc": TimeoutError()}, "cannot_connect"),
+    (
+        {"json": {"data": [], "pagination": {"next": f"/users/{USER_ID}/devices"}}},
+        "unknown",
+    ),
+]
 
 
 @contextmanager
@@ -157,11 +166,13 @@ async def test_form_invalid_auth(
     assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.usefixtures("access_token", "device_list_timeout")
-async def test_form_cannot_connect(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+@pytest.mark.usefixtures("access_token")
+@pytest.mark.parametrize(("failure", "error"), VALIDATION_ERRORS)
+async def test_form_validation_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, failure: dict, error: str
 ) -> None:
-    """Test we handle cannot connect error."""
+    """Let the user retry discovery after a timeout or a pagination loop."""
+    aioclient_mock.get(DEVICE_LIST_URL, **failure)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -177,7 +188,7 @@ async def test_form_cannot_connect(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
+    assert result2["errors"] == {"base": error}
 
     with _patch_device_list(aioclient_mock):
         result3 = await hass.config_entries.flow.async_configure(
@@ -311,11 +322,14 @@ async def test_form_no_devices(
     assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(("failure", "error"), VALIDATION_ERRORS)
 async def test_reauth_with_cached_token(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     tmp_path: Path,
+    failure: dict,
+    error: str,
 ) -> None:
     """Only publish a new password grant after successful device validation."""
     path = tmp_path / "FLUME_TOKEN_FILE-test-username"
@@ -333,14 +347,12 @@ async def test_reauth_with_cached_token(
     aioclient_mock.post(TOKEN_URL, json={"data": [replacement]})
     aioclient_mock.get(
         DEVICE_LIST_URL,
-        side_effect=sequence(
-            {"exc": TimeoutError()}, {"json": {"data": [BRIDGE_DEVICE]}}
-        ),
+        side_effect=sequence(failure, {"json": {"data": [BRIDGE_DEVICE]}}),
     )
     failed = await hass.config_entries.flow.async_configure(
         flow["flow_id"], {CONF_PASSWORD: "new-password"}
     )
-    assert failed["errors"] == {"base": "cannot_connect"}
+    assert failed["errors"] == {"base": error}
     assert json.loads(await hass.async_add_executor_job(path.read_text)) == saved
     assert config_entry.state is config_entries.ConfigEntryState.LOADED
 
