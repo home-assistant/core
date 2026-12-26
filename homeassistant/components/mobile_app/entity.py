@@ -3,7 +3,6 @@
 import logging
 from typing import override
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_NAME,
     CONF_UNIQUE_ID,
@@ -16,6 +15,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_SENSOR_ATTRIBUTES,
     ATTR_SENSOR_DEVICE_CLASS,
@@ -39,7 +39,7 @@ class MobileAppEntity(RestoreEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, config: dict, entry: ConfigEntry) -> None:
+    def __init__(self, config: dict, entry: MobileAppConfigEntry) -> None:
         """Initialize the entity."""
         self._config = config
         self._entry = entry

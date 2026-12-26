@@ -4,11 +4,11 @@
 from collections import Counter
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_APP_DATA,
     ATTR_APP_ID,
@@ -31,7 +31,7 @@ from .const import (
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MobileAppConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     data = entry.data

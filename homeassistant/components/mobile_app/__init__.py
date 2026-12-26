@@ -12,7 +12,6 @@ from homeassistant.components.webhook import (
     async_register as webhook_register,
     async_unregister as webhook_unregister,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import (
@@ -33,6 +32,7 @@ from . import (  # noqa: F401
     sensor as sensor_pre_import,
     websocket_api,
 )
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_DEVICE_ID,
     ATTR_DEVICE_NAME,
@@ -46,6 +46,7 @@ from .const import (
     DATA_DEVICES,
     DATA_LIVE_ACTIVITY_CLEANUP_CANCEL,
     DATA_LIVE_ACTIVITY_TOKENS,
+    DATA_NATIVE_AUDIO,
     DATA_PENDING_UPDATES,
     DATA_PUSH_CHANNEL,
     DATA_REGISTRATION_LOCK,
@@ -59,6 +60,7 @@ from .const import (
 from .helpers import async_is_local_only_user
 from .http_api import RegistrationsView
 from .live_activity.store import async_cleanup_expired_live_activity_tokens
+from .native_audio import NativeAudioChannel
 from .timers import async_handle_timer_event
 from .util import async_create_cloud_hook, async_retire_webhook, supports_push
 from .webhook import handle_webhook
@@ -66,6 +68,7 @@ from .webhook import handle_webhook
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.DEVICE_TRACKER,
+    Platform.MEDIA_PLAYER,
     Platform.NOTIFY,
     Platform.SENSOR,
 ]
@@ -90,6 +93,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DATA_LIVE_ACTIVITY_TOKENS: app_config[DATA_LIVE_ACTIVITY_TOKENS],
         DATA_LIVE_ACTIVITY_CLEANUP_CANCEL: None,
         DATA_PUSH_CHANNEL: {},
+        DATA_NATIVE_AUDIO: {},
         DATA_STORE: store,
         DATA_PENDING_UPDATES: {sensor_type: {} for sensor_type in SENSOR_TYPES},
         DATA_REGISTRATION_LOCK: asyncio.Lock(),
@@ -127,7 +131,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def _async_setup_cloudhook(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: MobileAppConfigEntry,
     user_id: str,
     webhook_id: str,
 ) -> None:
@@ -198,13 +202,16 @@ async def _async_setup_cloudhook(
     entry.async_on_unload(cloud.async_listen_connection_change(hass, manage_cloudhook))
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: MobileAppConfigEntry) -> None:
     """Set up a mobile_app entry."""
     registration = entry.data
 
     webhook_id = registration[CONF_WEBHOOK_ID]
 
     hass.data[DOMAIN][DATA_CONFIG_ENTRIES][webhook_id] = entry
+    audio_channel = NativeAudioChannel(hass)
+    entry.runtime_data = audio_channel
+    hass.data[DOMAIN][DATA_NATIVE_AUDIO][webhook_id] = audio_channel
 
     device_registry = dr.async_get(hass)
 
@@ -225,6 +232,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     async def _async_unload_webhook() -> None:
         # The entry data may have a new webhook ID by now if the app registered again
         webhook_unregister(hass, webhook_id)
+        audio_channel.disconnect()
+        del hass.data[DOMAIN][DATA_NATIVE_AUDIO][webhook_id]
         del hass.data[DOMAIN][DATA_CONFIG_ENTRIES][webhook_id]
         del hass.data[DOMAIN][DATA_DEVICES][webhook_id]
         await hass_notify.async_reload(hass, DOMAIN)
@@ -245,12 +254,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass_notify.async_reload(hass, DOMAIN)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: MobileAppConfigEntry) -> None:
     """Unload a mobile app entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_remove_entry(hass: HomeAssistant, entry: MobileAppConfigEntry) -> None:
     """Cleanup when entry is removed."""
     await async_retire_webhook(hass, entry.data)
 
