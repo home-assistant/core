@@ -2,12 +2,11 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from copy import deepcopy
 import logging
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import CoverState
 from homeassistant.components.light import ColorMode
@@ -708,19 +707,10 @@ async def test_entity_id_changed_before_templates_start(
     assert "Error handling entity_id change" not in caplog.text
 
 
-def _trigger_config(name: str, state: str = "{{ 1 }}") -> dict:
-    config = _config("sensor", name=name, state=state)
+def _trigger_config(name: str) -> dict:
+    config = _config("sensor", name=name, state="{{ 1 }}")
     config["template"]["trigger"] = {"platform": "event", "event_type": "test_event"}
     return config
-
-
-async def _setup(hass: HomeAssistant, config: dict) -> None:
-    """Set up the template integration and fire the trigger."""
-    assert await async_setup_component(hass, DOMAIN, config)
-    await hass.async_start()
-    await hass.async_block_till_done()
-    hass.bus.async_fire("test_event", {"name": "Kitchen"})
-    await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize(
@@ -728,187 +718,64 @@ async def _setup(hass: HomeAssistant, config: dict) -> None:
     [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
 )
 @pytest.mark.parametrize(
-    ("custom_name", "friendly_name"),
+    ("config", "custom_name", "friendly_name", "restored_name"),
     [
-        pytest.param(None, "Kitchen", id="original_name"),
-        pytest.param("My kitchen", "My kitchen", id="custom_name"),
-    ],
-)
-@pytest.mark.parametrize(
-    "config",
-    [
-        pytest.param(_trigger_config("{{ trigger.event.data.name }}"), id="trigger"),
         pytest.param(
-            _trigger_config("{{ trigger.event.data.name }}", "{{ none }}"),
-            id="trigger_unknown_state",
+            _trigger_config("{{ trigger.event.data.name }}"),
+            None,
+            "Kitchen",
+            "Kitchen",
+            id="trigger",
         ),
         pytest.param(
-            _config("sensor", name="{{ 'Kitchen' }}", state="{{ 1 }}"), id="state"
+            _trigger_config("{{ trigger.event.data.name }}"),
+            "My kitchen",
+            "My kitchen",
+            None,
+            id="trigger_custom_name",
+        ),
+        pytest.param(
+            _config("sensor", name="{{ 'Kitchen' }}", state="{{ 1 }}"),
+            "My kitchen",
+            "My kitchen",
+            "Kitchen",
+            id="state_custom_name",
         ),
     ],
 )
-async def test_templated_name_does_not_change_registry(
+async def test_custom_name_not_restored_as_original_name(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     config: dict,
     custom_name: str | None,
     friendly_name: str,
+    restored_name: str | None,
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
 ) -> None:
-    """Test an unchanged templated name is kept when the entity is added again."""
-    await _setup(hass, config)
+    """Test a custom name does not become the original name of an entity."""
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    hass.bus.async_fire("test_event", {"name": "Kitchen"})
+    await hass.async_block_till_done()
     entity_registry.async_update_entity("sensor.test", name=custom_name)
     await hass.async_block_till_done()
-    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+    original_names = []
+
+    @callback
+    def registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        original_names.append(entity_registry.async_get("sensor.test").original_name)
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_updated)
 
     await apply_config(hass, config)
 
+    assert "My kitchen" not in original_names
+    assert entity_registry.async_get("sensor.test").original_name == restored_name
     assert hass.states.get("sensor.test").attributes["friendly_name"] == friendly_name
-    assert entity_registry.async_get("sensor.test").original_name == "Kitchen"
 
     hass.bus.async_fire("test_event", {"name": "Kitchen"})
     await hass.async_block_till_done()
-
-    assert hass.states.get("sensor.test").attributes["friendly_name"] == friendly_name
-    assert not [
-        update for update in updates if "original_name" in update.data["changes"]
-    ]
-
-
-@pytest.mark.parametrize(
-    "apply_config",
-    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
-)
-@pytest.mark.parametrize(
-    ("old_config", "new_config", "disabled_by"),
-    [
-        pytest.param(
-            {"availability": "{{ false }}"},
-            {"availability": "{{ false }}"},
-            None,
-            id="unavailable",
-        ),
-        pytest.param({}, {}, er.RegistryEntryDisabler.USER, id="disabled"),
-        pytest.param(
-            {"name": "{{ 'invalid' | int }}"},
-            {"availability": "{{ false }}"},
-            None,
-            id="no_registered_name",
-        ),
-    ],
-)
-async def test_changed_name_template_without_rendering(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    old_config: dict[str, str],
-    new_config: dict[str, str],
-    disabled_by: er.RegistryEntryDisabler | None,
-    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
-) -> None:
-    """Test a new name reaches the registry if no state is restored."""
-    await _setup(
-        hass,
-        _config(
-            "sensor", **{"name": "{{ 'Kitchen' }}", "state": "{{ 1 }}"} | old_config
-        ),
-    )
-    entity_registry.async_update_entity("sensor.test", disabled_by=disabled_by)
-
-    await apply_config(
-        hass,
-        _config("sensor", name="{{ 'New Kitchen' }}", state="{{ 1 }}", **new_config),
-    )
-
-    assert entity_registry.async_get("sensor.test").original_name == "New Kitchen"
-
-
-@pytest.mark.parametrize(
-    "apply_config",
-    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
-)
-async def test_registered_name_shown_until_name_is_rendered(
-    hass: HomeAssistant,
-    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
-) -> None:
-    """Test the restored name is shown until the name template is rendered."""
-    config = _config(
-        "sensor",
-        name="{{ this.attributes.get('room', 'Unknown') }}",
-        state="{{ 1 }}",
-        attributes={"room": "Kitchen"},
-    )
-    await _setup(hass, config)
-    assert hass.states.get("sensor.test").attributes["friendly_name"] == "Kitchen"
-    events = async_capture_events(hass, EVENT_STATE_CHANGED)
-    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
-
-    await apply_config(hass, config)
-
-    names = {
-        state.attributes.get("friendly_name")
-        for event in events
-        if (state := event.data["new_state"])
-    }
-    assert names == {"Kitchen"}
-    assert not [
-        update for update in updates if "original_name" in update.data["changes"]
-    ]
-
-
-@pytest.mark.parametrize(
-    "apply_config",
-    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
-)
-async def test_registered_name_kept_while_source_is_unavailable(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
-) -> None:
-    """Test an unavailable source does not change a name that it no longer renders."""
-    config = _config(
-        "sensor",
-        name="{{ states('sensor.source') }}",
-        state="{{ 1 }}",
-        availability="{{ has_value('sensor.source') }}",
-    )
-    hass.states.async_set("sensor.source", "Kitchen")
-    await _setup(hass, config)
-    await _reload(hass, {"template": []})
-    hass.states.async_set("sensor.source", STATE_UNAVAILABLE)
-
-    await apply_config(hass, config)
-
-    assert hass.states.get("sensor.test").state == STATE_UNAVAILABLE
-    assert entity_registry.async_get("sensor.test").original_name == "Kitchen"
-
-
-async def test_restored_name_does_not_change_suggested_entity_id(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test the restored name does not become the base of the entity ID."""
-    config = _trigger_config("{{ trigger.event.data.name }}")
-    del config["template"]["sensor"]["default_entity_id"]
-    await _setup(hass, config)
-    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
-
-    await _reload(hass, config)
-
-    entry = entity_registry.async_get("sensor.template_unique_1")
-    assert entry.original_name == "Kitchen"
-    assert entity_registry.async_regenerate_entity_id(entry) == entry.entity_id
-    assert not updates
-
-
-async def test_name_kept_when_unique_id_is_added(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test the name is restored for an entity registered for the first time."""
-    config = _trigger_config("{{ trigger.event.data.name }}")
-    old_config = deepcopy(config)
-    del old_config["template"]["sensor"]["unique_id"]
-    await _setup(hass, old_config)
-
-    await _reload(hass, config)
 
     assert entity_registry.async_get("sensor.test").original_name == "Kitchen"
 
@@ -938,29 +805,14 @@ async def test_device_name_not_restored_as_original_name(
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    # The templates are not rendered again before the start
+    hass.set_state(CoreState.not_running)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
     state = hass.states.get("sensor.device_kitchen")
     assert state.attributes["friendly_name"] == "Device Kitchen"
-    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
-
-    await hass.config_entries.async_reload(config_entry.entry_id)
-    await hass.async_block_till_done()
-
     entry = entity_registry.async_get("sensor.device_kitchen")
     assert entry.original_name == "Kitchen"
-    assert not updates
-
-
-async def test_custom_name_not_restored_as_original_name(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test a custom name does not replace an unknown original name."""
-    config = _trigger_config("{{ 'invalid' | int }}")
-    await _setup(hass, config)
-    entity_registry.async_update_entity("sensor.test", name="My kitchen")
-    await hass.async_block_till_done()
-
-    await _reload(hass, config)
-
-    state = hass.states.get("sensor.test")
-    assert state.attributes["friendly_name"] == "My kitchen"
-    assert entity_registry.async_get("sensor.test").original_name is None
