@@ -2,12 +2,14 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import suppress
 import copy
 from dataclasses import dataclass, replace
 from io import BytesIO
 import json
 from pathlib import Path, PurePath, PureWindowsPath
 from queue import SimpleQueue
+import sys
 import tarfile
 import threading
 from typing import IO, Any, cast
@@ -34,7 +36,13 @@ from homeassistant.util.async_iterator import (
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import BUF_SIZE, LOGGER, SECURETAR_CREATE_VERSION
-from .models import AddonInfo, AgentBackup, Folder, InvalidBackupFilename
+from .models import (
+    AddonInfo,
+    AgentBackup,
+    BackupReaderWriterError,
+    Folder,
+    InvalidBackupFilename,
+)
 
 
 class DecryptError(HomeAssistantError):
@@ -70,6 +78,40 @@ class BackupEmpty(DecryptError):
 def make_backup_dir(path: Path) -> None:
     """Create a backup directory if it does not exist."""
     path.mkdir(exist_ok=True)
+
+
+async def async_write_archive(
+    hass: HomeAssistant, tar_file_path: Path, **arguments: Any
+) -> None:
+    """Write the archive of a backup in a separate process.
+
+    A process loses all its locks on a file when it closes the file. If this process
+    read the config dir, SQLite would lose its locks on the databases which are open.
+    """
+    arguments["tar_file_path"] = str(tar_file_path)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-P",  # Don't import modules of this integration instead of standard modules
+        Path(__file__).with_name("write_archive.py"),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, stderr = await process.communicate(json.dumps(arguments).encode())
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        if process.returncode:
+            # Don't leave an incomplete backup
+            with suppress(OSError):
+                await hass.async_add_executor_job(tar_file_path.unlink)
+    if process.returncode:
+        raise BackupReaderWriterError(
+            f"Error writing {tar_file_path} (exit code {process.returncode}): "
+            f"{stderr.decode(errors='replace').strip()}"
+        )
 
 
 def read_backup(backup_path: Path) -> AgentBackup:

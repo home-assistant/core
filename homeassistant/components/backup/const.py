@@ -17,7 +17,7 @@ EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
     "**/.DS_Store",
     ".HA_RESTORE",
-    # Reading a live -shm in this process drops SQLite's locks on it (SIGBUS)
+    # Not needed, SQLite creates it again when the database is opened
     "**/*.db-shm",
     "*.log.*",
     "*.log",

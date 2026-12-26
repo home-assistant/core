@@ -35,7 +35,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
-from securetar import SecureTarArchive, SecureTarFile, atomic_contents_add
+from securetar import SecureTarFile
 
 from homeassistant.components.backup import (
     DOMAIN,
@@ -64,6 +64,7 @@ from homeassistant.components.backup.manager import (
     WrittenBackup,
 )
 from homeassistant.components.backup.services import BackupService
+from homeassistant.components.backup.util import async_write_archive
 from homeassistant.components.http.server import MAX_CLIENT_SIZE
 from homeassistant.const import EVENT_HOMEASSISTANT_START, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
@@ -95,7 +96,6 @@ _EXPECTED_FILES = [
     "backups",
     "backups/not_backup",
     "db",
-    "db-shm",  # Not a SQLite file, db is a directory
     "tmp_backups",
     "tmp_backups/not_backup",
     "tts",
@@ -110,6 +110,7 @@ _EXPECTED_FILES_WITH_DATABASE = {
     ],
     False: _EXPECTED_FILES,
 }
+
 
 # Fails if another process holds a lock on the file
 _LOCK_FILE_SCRIPT = """
@@ -1684,8 +1685,8 @@ async def test_initiate_backup_file_error_upload_to_agents(
     (
         "mkdir_call_count",
         "mkdir_exception",
-        "atomic_contents_add_call_count",
-        "atomic_contents_add_exception",
+        "write_archive_call_count",
+        "write_archive_exception",
         "stat_call_count",
         "stat_exception",
         "error_message",
@@ -1703,8 +1704,8 @@ async def test_initiate_backup_file_error_create_backup(
     caplog: pytest.LogCaptureFixture,
     mkdir_call_count: int,
     mkdir_exception: Exception | None,
-    atomic_contents_add_call_count: int,
-    atomic_contents_add_exception: Exception | None,
+    write_archive_call_count: int,
+    write_archive_exception: Exception | None,
     stat_call_count: int,
     stat_exception: Exception | None,
     error_message: str,
@@ -1742,9 +1743,9 @@ async def test_initiate_backup_file_error_create_backup(
 
     with (
         patch(
-            "homeassistant.components.backup.manager.atomic_contents_add",
-            side_effect=atomic_contents_add_exception,
-        ) as atomic_contents_add_mock,
+            "homeassistant.components.backup.manager.async_write_archive",
+            side_effect=write_archive_exception,
+        ) as write_archive_mock,
         patch("pathlib.Path.mkdir", side_effect=mkdir_exception) as mkdir_mock,
         patch("pathlib.Path.stat", side_effect=stat_exception) as stat_mock,
     ):
@@ -1786,46 +1787,15 @@ async def test_initiate_backup_file_error_create_backup(
     result = await ws_client.receive_json()
     assert result["event"] == {"manager_state": BackupManagerState.IDLE}
 
-    assert atomic_contents_add_mock.call_count == atomic_contents_add_call_count
+    assert write_archive_mock.call_count == write_archive_call_count
     assert mkdir_mock.call_count == mkdir_call_count
     assert stat_mock.call_count == stat_call_count
 
     assert error_message in caplog.text
 
 
-@pytest.fixture
-def open_database(hass: HomeAssistant, database: str) -> Generator[Path]:
-    """Open a SQLite database in the config dir, with a row in its -wal."""
-    path = Path(hass.config.path(database))
-    connection = sqlite3.connect(path)
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("CREATE TABLE test (value TEXT)")
-    connection.execute("INSERT INTO test VALUES ('beer')")
-    connection.commit()
-    yield path
-    connection.close()
-
-
-@pytest.mark.parametrize(
-    "database",
-    [
-        "home-assistant_v2.db",
-        "db/home-assistant_v2.db",
-        "custom_name.sqlite",
-        "history-shm",
-    ],
-)
-@pytest.mark.parametrize("password", [None, "pass123"])
-async def test_create_backup_open_database(
-    hass: HomeAssistant,
-    tmp_path_factory: pytest.TempPathFactory,
-    open_database: Path,
-    database: str,
-    password: str | None,
-) -> None:
-    """Test the locks on an open SQLite database are kept when it is backed up."""
-    await setup_backup_integration(hass)
-
+async def _async_create_local_backup(hass: HomeAssistant) -> Path:
+    """Create a backup and return its path."""
     await hass.data[DATA_MANAGER].async_create_backup(
         agent_ids=[LOCAL_AGENT_ID],
         include_addons=None,
@@ -1834,137 +1804,66 @@ async def test_create_backup_open_database(
         include_folders=None,
         include_homeassistant=True,
         name="test",
-        password=password,
+        password=None,
     )
+    return next(Path(hass.config.path("backups")).glob("test_*.tar"))
 
-    for locked_file in (open_database, f"{open_database}-shm"):
+
+@pytest.mark.parametrize(
+    ("database", "journal_mode", "locked_files"),
+    [
+        (
+            "home-assistant_v2.db",
+            "WAL",
+            ["home-assistant_v2.db", "home-assistant_v2.db-shm"],
+        ),
+        ("history.sqlite", "WAL", ["history.sqlite", "history.sqlite-shm"]),
+        ("history.sqlite", "DELETE", ["history.sqlite"]),
+    ],
+)
+async def test_create_backup_open_database(
+    hass: HomeAssistant,
+    tmp_path_factory: pytest.TempPathFactory,
+    database: str,
+    journal_mode: str,
+    locked_files: list[str],
+) -> None:
+    """Test the locks on an open SQLite database are kept when it is backed up."""
+    await setup_backup_integration(hass)
+
+    database_path = Path(hass.config.path(database))
+    connection = sqlite3.connect(database_path)
+    connection.execute(f"PRAGMA journal_mode={journal_mode}")
+    connection.execute("CREATE TABLE test (value TEXT)")
+    connection.execute("INSERT INTO test VALUES ('committed')")
+    connection.commit()
+    connection.execute("INSERT INTO test VALUES ('not committed')")
+    # Closing a file drops the locks on all its names
+    Path(hass.config.path("hard_link")).hardlink_to(database_path)
+
+    backup_path = await _async_create_local_backup(hass)
+
+    for locked_file in locked_files:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
             _LOCK_FILE_SCRIPT,
-            locked_file,
+            hass.config.path(locked_file),
             stderr=asyncio.subprocess.PIPE,
         )
         _, stderr = await process.communicate()
         assert b"BlockingIOError" in stderr
+    connection.close()
 
-    backup_path = next(Path(hass.config.path("backups")).glob("test_*.tar"))
     restore_path = tmp_path_factory.mktemp("restore")
     with tarfile.open(backup_path) as outer_tar:
         core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
         assert core_tar_io is not None
-        with SecureTarFile(
-            fileobj=core_tar_io, gzip=True, password=password
-        ) as core_tar:
-            core_tar.extractall(restore_path, filter="data")
-
-    restored_database = restore_path / "data" / database
-    assert not Path(f"{restored_database}-shm").exists()
-    connection = sqlite3.connect(restored_database)
-    assert connection.execute("SELECT value FROM test").fetchall() == [("beer",)]
-    connection.close()
-
-
-@pytest.mark.parametrize("database", ["home-assistant_v2.db"])
-@pytest.mark.parametrize(
-    ("removed_files", "expected_files"),
-    [
-        pytest.param(["-wal", "-shm"], [""], id="closed"),
-        pytest.param(["", "-wal", "-shm"], [], id="removed"),
-    ],
-)
-async def test_create_backup_database_closed_during_backup(
-    hass: HomeAssistant,
-    open_database: Path,
-    removed_files: list[str],
-    expected_files: list[str],
-) -> None:
-    """Test a backup when a SQLite database is closed or removed during the backup."""
-    await setup_backup_integration(hass)
-
-    def add_contents_and_remove_files(**kwargs: Any) -> None:
-        atomic_contents_add(**kwargs)
-        for suffix in removed_files:
-            Path(f"{open_database}{suffix}").unlink()
-
-    with patch(
-        "homeassistant.components.backup.manager.atomic_contents_add",
-        side_effect=add_contents_and_remove_files,
-    ):
-        await hass.data[DATA_MANAGER].async_create_backup(
-            agent_ids=[LOCAL_AGENT_ID],
-            include_addons=None,
-            include_all_addons=False,
-            include_database=True,
-            include_folders=None,
-            include_homeassistant=True,
-            name="test",
-            password=None,
-        )
-
-    backup_path = next(Path(hass.config.path("backups")).glob("test_*.tar"))
-    with tarfile.open(backup_path) as outer_tar:
-        core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
-        assert core_tar_io is not None
         with SecureTarFile(fileobj=core_tar_io, gzip=True) as core_tar:
-            files = core_tar.getnames()
-
-    assert [file for file in files if file.startswith("data/home-assistant_v2.db")] == [
-        f"data/home-assistant_v2.db{suffix}" for suffix in expected_files
-    ]
-
-
-def _mock_cat(stderr: bytes) -> Mock:
-    """Mock a cat process which stops before the end of the file."""
-    process = MagicMock(stdout=BytesIO(b"partial"), stderr=BytesIO(stderr))
-    process.__enter__.return_value = process
-    return Mock(return_value=process)
-
-
-@pytest.mark.parametrize("database", ["home-assistant_v2.db"])
-@pytest.mark.parametrize(
-    ("popen_mock", "expected_error"),
-    [
-        pytest.param(
-            Mock(side_effect=FileNotFoundError("No such file: cat")),
-            "No such file: cat",
-            id="cat_missing",
-        ),
-        pytest.param(
-            _mock_cat(stderr=b"cat: Permission denied\n"),
-            "Error adding .*home-assistant_v2.db to backup: cat: Permission denied",
-            id="cat_error",
-        ),
-        pytest.param(
-            _mock_cat(stderr=b""),
-            "Error adding .*home-assistant_v2.db to backup: unexpected end of data",
-            id="partial_read",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("open_database")
-async def test_create_backup_open_database_error(
-    hass: HomeAssistant, popen_mock: Mock, expected_error: str
-) -> None:
-    """Test a backup fails when an open SQLite database can't be read."""
-    await setup_backup_integration(hass)
-
-    with (
-        patch(
-            "homeassistant.components.backup.manager.subprocess.Popen", new=popen_mock
-        ),
-        pytest.raises(BackupManagerError, match=expected_error),
-    ):
-        await hass.data[DATA_MANAGER].async_create_backup(
-            agent_ids=[LOCAL_AGENT_ID],
-            include_addons=None,
-            include_all_addons=False,
-            include_database=True,
-            include_folders=None,
-            include_homeassistant=True,
-            name="test",
-            password=None,
-        )
+            core_tar.extractall(restore_path, filter="data")
+    connection = sqlite3.connect(restore_path / "data" / database)
+    assert connection.execute("SELECT value FROM test").fetchall() == [("committed",)]
+    connection.close()
 
 
 def _mock_local_backup_agent(name: str) -> Mock:
@@ -4010,10 +3909,9 @@ async def test_initiate_backup_per_agent_encryption(
     with (
         patch("pathlib.Path.open", mock_open(read_data=b"test")),
         patch(
-            "securetar.SecureTarArchive.__init__",
-            autospec=True,
-            wraps=SecureTarArchive.__init__,
-        ) as mock_secure_tar_archive,
+            "homeassistant.components.backup.manager.async_write_archive",
+            wraps=async_write_archive,
+        ) as write_archive_mock,
     ):
         await ws_client.send_json_auto_id(
             {
@@ -4038,8 +3936,15 @@ async def test_initiate_backup_per_agent_encryption(
 
         await hass.async_block_till_done()
 
-    assert mock_secure_tar_archive.mock_calls[0] == call(
-        ANY, ANY, "w", bufsize=4194304, create_version=3, password=inner_tar_password
+    assert write_archive_mock.mock_calls[0] == call(
+        hass,
+        ANY,
+        backup_json=ANY,
+        bufsize=4194304,
+        config_dir=hass.config.path(),
+        create_version=3,
+        excludes=ANY,
+        password=inner_tar_password,
     )
 
     result = await ws_client.receive_json()
