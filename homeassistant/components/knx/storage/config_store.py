@@ -37,9 +37,8 @@ from ..repairs import (
 )
 from . import migration
 from .const import CONF_DATA, CONF_ENTITY
-from .entity_store_schema import KnxEntityData
+from .entity_store_schema import EntityRegistryOptions, KnxEntityData
 from .entity_store_validation import (
-    EntityRegistryOptions,
     EntityStoreValidationException,
     async_validate_registry_options,
     validate_entity_data,
@@ -329,7 +328,7 @@ class KNXConfigStore:
         Raise EntityStoreValidationException before anything is created if the
         registry options can't be applied.
         """
-        area, device_class = await async_validate_registry_options(
+        options = await async_validate_registry_options(
             self.hass, platform, registry_options, data
         )
         platform_controller = self._platform_controllers[platform]
@@ -346,13 +345,13 @@ class KNXConfigStore:
         if entity_id is None:
             return None
         updates: dict[str, Any] = {}
-        if device_class is not None:
-            updates["device_class"] = device_class
-        if area is not None:
+        if options.device_class is not None:
+            updates["device_class"] = options.device_class
+        if options.area is not None:
             area_id = (
-                area
-                if isinstance(area, str)
-                else _async_get_or_create_area(self.hass, area)
+                options.area
+                if isinstance(options.area, str)
+                else _async_get_or_create_area(self.hass, options.area)
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):

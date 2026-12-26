@@ -41,8 +41,8 @@ from .storage.const import (
     CONF_GA_WRITE,
     CONF_REGISTRY,
 )
+from .storage.entity_store_schema import EntityRegistryOptions
 from .storage.entity_store_validation import (
-    EntityRegistryOptions,
     EntityStoreValidationException,
     async_validate_registry_options,
     validate_entity_data,

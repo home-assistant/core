@@ -47,6 +47,7 @@ from homeassistant.components.knx.storage.entity_store_schema import (
 )
 from homeassistant.components.knx.storage.entity_store_validation import (
     EntityStoreValidationException,
+    ValidatedRegistryOptions,
     async_validate_registry_options,
     validate_entity_data,
 )
@@ -749,7 +750,7 @@ async def test_create_entity_area_deleted_meanwhile(
 
     async def _delete_area_after_validation(
         *args: Any,
-    ) -> tuple[str | None, str | None]:
+    ) -> ValidatedRegistryOptions:
         result = await async_validate_registry_options(*args)
         area_registry.async_delete(kitchen.id)
         return result
