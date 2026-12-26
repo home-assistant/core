@@ -1,0 +1,6 @@
+{
+  "domain": "chargeprices_dk",
+  "name": "Chargeprices.dk",
+  "integration_type": "virtual",
+  "supported_by": "fuelprices_dk"
+}

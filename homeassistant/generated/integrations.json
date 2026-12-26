@@ -2245,6 +2245,17 @@
       "config_flow": false,
       "iot_class": "local_polling"
     },
+    "chargeprices_dk": {
+      "name": "Chargeprices.dk",
+      "integration_type": "virtual",
+      "categories": [
+        "local_services"
+      ],
+      "connectivity": [
+        "cloud"
+      ],
+      "supported_by": "fuelprices_dk"
+    },
     "chef_iq": {
       "name": "Chef iQ",
       "integration_type": "device",
