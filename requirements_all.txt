@@ -261,7 +261,7 @@ aiodns==4.0.4
 aioeafm==0.1.2
 
 # homeassistant.components.rainforest_eagle
-aioeagle==1.1.1
+aioeagle==1.2.0
 
 # homeassistant.components.ecosmart
 aioecosmart==0.1.0
