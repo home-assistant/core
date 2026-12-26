@@ -370,7 +370,12 @@ def _async_setup_rpc_entry(
     coordinator = config_entry.runtime_data.rpc
     assert coordinator
     climate_key_ids = get_rpc_key_ids(coordinator.device.status, "thermostat")
-    blutrv_key_ids = get_rpc_key_ids(coordinator.device.status, BLU_TRV_IDENTIFIER)
+    skipped_blutrv_keys = config_entry.runtime_data.rpc_blu_trv_skipped_keys
+    blutrv_key_ids = [
+        id_
+        for id_ in get_rpc_key_ids(coordinator.device.status, BLU_TRV_IDENTIFIER)
+        if f"{BLU_TRV_IDENTIFIER}:{id_}" not in skipped_blutrv_keys
+    ]
 
     climate_ids = []
     for id_ in climate_key_ids:

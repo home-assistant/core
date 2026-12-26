@@ -105,6 +105,7 @@ class ShellyEntryData:
     rpc: ShellyRpcCoordinator | None = None
     rpc_poll: ShellyRpcPollingCoordinator | None = None
     rpc_blu_trv_update: ShellyBluTrvUpdateCoordinator | None = None
+    rpc_blu_trv_skipped_keys: set[str] = field(default_factory=set)
     rpc_script_events: dict[int, list[str]] | None = None
     rpc_ledstrip_effects: dict[str, ShellyLedStripEffect] | None = None
     rpc_ledstrip_palettes: dict[str, str] | None = None

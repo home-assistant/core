@@ -195,6 +195,7 @@ def async_setup_rpc_attribute_entities(
         polling_coordinator = config_entry.runtime_data.rpc_poll
         assert polling_coordinator
 
+    skipped_blu_trv_keys = config_entry.runtime_data.rpc_blu_trv_skipped_keys
     entities = []
     for description in sensors:
         legacy_ids = description.legacy_ids or {}
@@ -202,6 +203,7 @@ def async_setup_rpc_attribute_entities(
             (key, legacy_ids.get(component, description.key))
             for component in description.components
             for key in get_rpc_key_instances(coordinator.device.status, component)
+            if key not in skipped_blu_trv_keys
         ]
 
         for key, attribute in key_instances:

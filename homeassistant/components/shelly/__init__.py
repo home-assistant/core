@@ -77,19 +77,18 @@ from .repairs import (
 )
 from .services import async_setup_services
 from .utils import (
+    async_claim_blu_trv_devices,
     async_migrate_rpc_ircode_unique_ids,
     async_migrate_rpc_sensor_description_unique_ids,
     async_migrate_rpc_virtual_components_unique_ids,
     get_coap_context,
     get_device_entry_gen,
     get_http_port,
-    get_rpc_key_ids,
     get_rpc_key_instances,
     get_rpc_scripts_event_types,
     get_ws_context,
     is_rpc_ble_scanner_supported,
     remove_empty_sub_devices,
-    remove_stale_blu_trv_devices,
 )
 from .views import StorageProxyView
 
@@ -369,7 +368,6 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
                 runtime_data.rpc_ledstrip_palettes = (
                     await device.ledstrip_list_palettes()
                 )
-            remove_stale_blu_trv_devices(hass, device, entry)
         except (DeviceConnectionError, MacAddressMismatchError, RpcCallError) as err:
             await device.shutdown()
             raise ConfigEntryNotReady(
@@ -398,6 +396,9 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
 
         runtime_data.rpc = ShellyRpcCoordinator(hass, entry, device)
         runtime_data.rpc.async_setup()
+        runtime_data.rpc_blu_trv_skipped_keys = async_claim_blu_trv_devices(
+            hass, device, entry
+        )
 
         if (
             is_rpc_ble_scanner_supported(entry)
@@ -414,7 +415,10 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
                 )
 
         runtime_data.rpc_poll = ShellyRpcPollingCoordinator(hass, entry, device)
-        if get_rpc_key_ids(device.status, BLU_TRV_IDENTIFIER):
+        if (
+            set(get_rpc_key_instances(device.status, BLU_TRV_IDENTIFIER))
+            - runtime_data.rpc_blu_trv_skipped_keys
+        ):
             runtime_data.rpc_blu_trv_update = ShellyBluTrvUpdateCoordinator(
                 hass, entry, device
             )
