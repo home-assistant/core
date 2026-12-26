@@ -40,7 +40,9 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -4823,7 +4825,10 @@ async def test_entry_disable_entity_state(
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry is not None
     assert entity_entry.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
-    assert hass.states.get(entity_id) is None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
 
     assert await manager.async_set_disabled_by(entry.entry_id, None)
     await hass.async_block_till_done()
