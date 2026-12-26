@@ -6,7 +6,6 @@ import logging
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import CoverState
 from homeassistant.components.light import ColorMode
@@ -21,7 +20,7 @@ from homeassistant.core import (
     callback,
     split_entity_id,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 
@@ -735,6 +734,18 @@ def _trigger_config(name: str) -> dict:
             id="trigger_custom_name",
         ),
         pytest.param(
+            _config(
+                "sensor",
+                name="{{ this.attributes.get('room', 'Unknown') }}",
+                state="{{ 1 }}",
+                attributes={"room": "Kitchen"},
+            ),
+            None,
+            "Kitchen",
+            "Kitchen",
+            id="state_this",
+        ),
+        pytest.param(
             _config("sensor", name="{{ 'Kitchen' }}", state="{{ 1 }}"),
             "My kitchen",
             "My kitchen",
@@ -760,59 +771,28 @@ async def test_custom_name_not_restored_as_original_name(
     await hass.async_block_till_done()
     entity_registry.async_update_entity("sensor.test", name=custom_name)
     await hass.async_block_till_done()
-    original_names = []
+    original_names = set()
+    friendly_names = set()
 
     @callback
     def registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
-        original_names.append(entity_registry.async_get("sensor.test").original_name)
+        original_names.add(entity_registry.async_get("sensor.test").original_name)
+
+    @callback
+    def state_changed(event: Event[EventStateChangedData]) -> None:
+        if (state := event.data["new_state"]) is not None:
+            friendly_names.add(state.attributes.get("friendly_name"))
 
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_updated)
+    hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
 
     await apply_config(hass, config)
 
     assert "My kitchen" not in original_names
     assert entity_registry.async_get("sensor.test").original_name == restored_name
-    assert hass.states.get("sensor.test").attributes["friendly_name"] == friendly_name
+    assert friendly_names == {friendly_name}
 
     hass.bus.async_fire("test_event", {"name": "Kitchen"})
     await hass.async_block_till_done()
 
     assert entity_registry.async_get("sensor.test").original_name == "Kitchen"
-
-
-async def test_device_name_not_restored_as_original_name(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test the device name does not become part of the original name."""
-    device_config_entry = MockConfigEntry()
-    device_config_entry.add_to_hass(hass)
-    device = device_registry.async_get_or_create(
-        config_entry_id=device_config_entry.entry_id,
-        identifiers={("test", "device")},
-        name="Device",
-    )
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            "template_type": "sensor",
-            "name": "{{ 'Kitchen' }}",
-            "state": "{{ 1 }}",
-            "device_id": device.id,
-        },
-    )
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    await hass.config_entries.async_unload(config_entry.entry_id)
-    # The templates are not rendered again before the start
-    hass.set_state(CoreState.not_running)
-
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    state = hass.states.get("sensor.device_kitchen")
-    assert state.attributes["friendly_name"] == "Device Kitchen"
-    entry = entity_registry.async_get("sensor.device_kitchen")
-    assert entry.original_name == "Kitchen"

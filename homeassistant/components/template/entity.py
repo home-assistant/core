@@ -463,14 +463,14 @@ class AbstractTemplateEntity(Entity):
                 or attr not in last_state.attributes
             ):
                 continue
-            value = last_state.attributes[attr]
-            # The friendly name can be a custom name or include the device name
+            # The friendly name is the custom name if there is one
             if (
                 conf_key == CONF_NAME
-                and (entry := self.registry_entry) is not None
-                and (entry.name is not None or entry.device_id is not None)
+                and self.registry_entry is not None
+                and self.registry_entry.name is not None
             ):
-                value = entry.original_name
+                continue
+            value = last_state.attributes[attr]
             self.restore_attribute(conf_key, _attr, value)
 
         self._attr_extra_state_attributes = {}
