@@ -3,12 +3,15 @@
 from typing import Any, override
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
-from homeassistant.const import CONF_NAME
+from homeassistant.const import CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import CONF_FANS
 from .entity import ModbusToggleEntity
 from .modbus import ModbusHub
@@ -27,6 +30,21 @@ async def async_setup_platform(
         return
     hub = get_hub(hass, discovery_info[CONF_NAME])
     async_add_entities(ModbusFan(hass, hub, config) for config in fans)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus fans from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.FAN, CONF_FANS
+    ):
+        async_add_entities(
+            [ModbusFan(hass, entry.runtime_data, config)],
+            config_subentry_id=subentry_id,
+        )
 
 
 class ModbusFan(ModbusToggleEntity, FanEntity):

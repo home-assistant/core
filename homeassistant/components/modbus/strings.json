@@ -9,6 +9,247 @@
     "tcp_host_description": "The hostname or IP address of the device or its Modbus TCP gateway.",
     "tcp_port_description": "The Modbus TCP port to connect to."
   },
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_connection": "The connection settings are not valid."
+    },
+    "step": {
+      "rtuovertcp": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "timeout": "[%key:component::modbus::config::step::tcp::data::timeout%]"
+        },
+        "data_description": {
+          "host": "[%key:component::modbus::config::step::tcp::data_description::host%]",
+          "port": "[%key:component::modbus::config::step::tcp::data_description::port%]",
+          "timeout": "[%key:component::modbus::config::step::tcp::data_description::timeout%]"
+        },
+        "title": "Configure Modbus RTU over TCP"
+      },
+      "serial": {
+        "data": {
+          "baudrate": "Baud rate",
+          "bytesize": "Data bits",
+          "method": "Method",
+          "parity": "Parity",
+          "port": "Serial port",
+          "stopbits": "Stop bits",
+          "timeout": "Timeout"
+        },
+        "data_description": {
+          "baudrate": "Match the baud rate configured on the device.",
+          "bytesize": "Match the data bits configured on the device.",
+          "method": "Select RTU unless the device is configured for ASCII.",
+          "parity": "Match the parity configured on the device.",
+          "port": "Select a local serial port or a port shared through a serial proxy.",
+          "stopbits": "Match the stop bits configured on the device.",
+          "timeout": "Seconds to wait for a response."
+        },
+        "title": "Configure serial Modbus"
+      },
+      "tcp": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "timeout": "Timeout"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of the device or Modbus gateway.",
+          "port": "The Modbus TCP port, normally 502.",
+          "timeout": "Seconds to wait for a response."
+        },
+        "title": "Configure Modbus TCP"
+      },
+      "udp": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "timeout": "[%key:component::modbus::config::step::tcp::data::timeout%]"
+        },
+        "data_description": {
+          "host": "[%key:component::modbus::config::step::tcp::data_description::host%]",
+          "port": "[%key:component::modbus::config::step::tcp::data_description::port%]",
+          "timeout": "[%key:component::modbus::config::step::tcp::data_description::timeout%]"
+        },
+        "title": "Configure Modbus UDP"
+      },
+      "user": {
+        "menu_options": {
+          "rtuovertcp": "Modbus RTU over TCP",
+          "serial": "Serial port (Modbus RTU)",
+          "tcp": "Modbus TCP",
+          "udp": "Modbus UDP"
+        },
+        "title": "Choose connection type"
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "abort": {
+        "yaml_managed": "This hub is still configured in YAML. Remove it from configuration.yaml and restart Home Assistant before adding devices."
+      },
+      "entry_type": "Modbus device",
+      "error": {
+        "invalid_device": "The device settings are not valid."
+      },
+      "initiate_flow": {
+        "user": "Add Modbus device"
+      },
+      "step": {
+        "binary_sensor": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "input_type": "Input type",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus binary sensor"
+        },
+        "climate": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "input_type": "Register type",
+            "target_temp_register": "Target temperature register",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus climate"
+        },
+        "cover": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "input_type": "Input type",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus cover"
+        },
+        "edit": {
+          "data": {
+            "entities": "Entity"
+          },
+          "data_description": {
+            "entities": "The entity to change."
+          },
+          "title": "Edit entity"
+        },
+        "fan": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "command_off": "[%key:component::modbus::config_subentries::device::step::switch::data::command_off%]",
+            "command_on": "[%key:component::modbus::config_subentries::device::step::switch::data::command_on%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
+            "write_type": "[%key:component::modbus::config_subentries::device::step::switch::data::write_type%]"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus fan"
+        },
+        "light": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "command_off": "[%key:component::modbus::config_subentries::device::step::switch::data::command_off%]",
+            "command_on": "[%key:component::modbus::config_subentries::device::step::switch::data::command_on%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
+            "write_type": "[%key:component::modbus::config_subentries::device::step::switch::data::write_type%]"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus light"
+        },
+        "next": {
+          "menu_options": {
+            "finish": "Finish",
+            "platform": "Add another entity"
+          },
+          "title": "Entity added"
+        },
+        "platform": {
+          "menu_options": {
+            "binary_sensor": "Binary sensor",
+            "climate": "Climate",
+            "cover": "Cover",
+            "fan": "Fan",
+            "light": "Light",
+            "sensor": "Sensor",
+            "switch": "Switch"
+          },
+          "title": "Choose entity type"
+        },
+        "reconfigure": {
+          "menu_options": {
+            "edit": "Edit an entity",
+            "platform": "Add an entity"
+          },
+          "title": "Reconfigure device"
+        },
+        "sensor": {
+          "data": {
+            "address": "Register address",
+            "count": "Register count",
+            "data_type": "Data type",
+            "device_address": "Unit ID",
+            "input_type": "Register type",
+            "title": "Name",
+            "unit_of_measurement": "Unit of measurement"
+          },
+          "data_description": {
+            "address": "The register address from the device documentation.",
+            "device_address": "The Modbus unit ID, usually 1."
+          },
+          "title": "Configure Modbus sensor"
+        },
+        "switch": {
+          "data": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
+            "command_off": "Off value",
+            "command_on": "On value",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
+            "write_type": "Write type"
+          },
+          "data_description": {
+            "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
+          },
+          "title": "Configure Modbus switch"
+        },
+        "user": {
+          "data": {
+            "title": "[%key:common::config_flow::data::name%]"
+          },
+          "data_description": {
+            "title": "The name of the device that groups the entities."
+          },
+          "title": "Name the device"
+        }
+      }
+    }
+  },
   "exceptions": {
     "device_in_use": {
       "message": "Modbus device {endpoint} is already in use with different link settings: {existing_params} against {params}."

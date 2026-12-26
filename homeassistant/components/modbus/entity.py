@@ -13,6 +13,7 @@ from homeassistant.const import (
     CONF_COMMAND_ON,
     CONF_COUNT,
     CONF_DELAY,
+    CONF_DEVICE,
     CONF_DEVICE_CLASS,
     CONF_NAME,
     CONF_SCAN_INTERVAL,
@@ -88,6 +89,7 @@ class ModbusBaseEntity(Entity):
         self._attr_unique_id = entry.get(CONF_UNIQUE_ID)
         self._attr_name = entry[CONF_NAME]
         self._attr_device_class = entry.get(CONF_DEVICE_CLASS)
+        self._attr_device_info = entry.get(CONF_DEVICE)
 
         self._min_value = entry.get(CONF_MIN_VALUE)
         self._max_value = entry.get(CONF_MAX_VALUE)

@@ -119,6 +119,15 @@ def entity_unit_id(entity_config: dict[str, Any]) -> int:
     return int(entity_config.get(CONF_DEVICE_ADDRESS, 1))
 
 
+def _entry_hubs(hass: HomeAssistant) -> dict[str, ModbusHub]:
+    """Return the live hubs owned by config entries."""
+    return {
+        entry.runtime_data.name: entry.runtime_data
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if hasattr(entry, "runtime_data")
+    }
+
+
 async def async_modbus_setup(
     hass: HomeAssistant,
     config: ConfigType,
@@ -129,7 +138,10 @@ async def async_modbus_setup(
 
     # Hubs are stored as they are created, so a failure part way through leaves
     # unusable ones behind. Drop them, so their presence means they are usable.
-    hass.data.pop(DATA_MODBUS_HUBS, None)
+    if hubs := _entry_hubs(hass):
+        hass.data[DATA_MODBUS_HUBS] = hubs
+    else:
+        hass.data.pop(DATA_MODBUS_HUBS, None)
     return False
 
 
@@ -144,16 +156,25 @@ async def _async_modbus_setup(
         if not config[DOMAIN]:
             return False
     if DATA_MODBUS_HUBS in hass.data and config[DOMAIN] == []:
-        hubs = hass.data[DATA_MODBUS_HUBS]
-        for hub in hubs.values():
-            if not await hub.async_setup():
-                return False
         hub_collect = hass.data[DATA_MODBUS_HUBS]
+        for hub in list(hub_collect.values()):
+            if not hub.entry_id and not await hub.async_setup():
+                return False
     else:
-        hass.data[DATA_MODBUS_HUBS] = hub_collect = {}
+        hass.data[DATA_MODBUS_HUBS] = hub_collect = _entry_hubs(hass)
 
-    for conf_hub in config[DOMAIN]:
+    for conf_hub in list(config[DOMAIN]):
         my_hub = ModbusHub(hass, conf_hub)
+        # A config entry owns its hub even while it is still setting up
+        if any(
+            my_hub.name == other.name or my_hub.endpoint == other.endpoint
+            for other in _entry_hubs(hass).values()
+        ):
+            LOGGER.error(
+                "Modbus hub %s conflicts with a config entry, not loaded", my_hub.name
+            )
+            config[DOMAIN].remove(conf_hub)
+            continue
         hub_collect[conf_hub[CONF_NAME]] = my_hub
 
         # modbus needs to be activated before components are loaded
@@ -170,8 +191,9 @@ async def _async_modbus_setup(
 
     async def async_stop_modbus(event: Event) -> None:
         """Stop Modbus service."""
-        for client in hub_collect.values():
-            await client.async_close()
+        for client in list(hub_collect.values()):
+            if not client.entry_id:
+                await client.async_close()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_stop_modbus)
 
@@ -208,6 +230,7 @@ class ModbusHub:
             "timeout": client_config[CONF_TIMEOUT],
             "retries": 3,
         }
+        self.entry_id: str | None = None
         # The endpoint is keyed like `ModbusParams.endpoint`, so that a hub and
         # a shared connection to one device can be told apart from two devices
         if self._config_type == SERIAL:
@@ -264,6 +287,18 @@ class ModbusHub:
         self._last_log_error = text
         log_text = f"Pymodbus: {self.name}: {text}"
         LOGGER.error(log_text)
+
+    async def async_test_connection(self) -> bool:
+        """Return if the device accepts a connection."""
+        client = None
+        try:
+            client = self._pb_class[self._config_type](**self._pb_params)
+            return bool(await client.connect())
+        except ModbusException, OSError:
+            return False
+        finally:
+            if client:
+                client.close()
 
     async def async_pb_connect(self) -> None:
         """Connect to device, async."""

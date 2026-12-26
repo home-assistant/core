@@ -8,7 +8,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .connection import async_get_connection_info
-from .const import DATA_MODBUS_HUBS
+from .const import DATA_MODBUS_HUBS, DOMAIN
 
 TYPE_LIST_CONNECTIONS: Final = "modbus/connections/list"
 
@@ -37,6 +37,11 @@ def websocket_list_connections(
     shared connection, so it is listed separately even when it addresses a
     device a config entry also talks to.
     """
+    entry_hubs = {
+        entry.runtime_data: entry.entry_id
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+        if hasattr(entry, "runtime_data")
+    }
     connection.send_result(
         msg["id"],
         {
@@ -53,8 +58,8 @@ def websocket_list_connections(
                 {
                     "endpoint": list(hub.endpoint),
                     "connected": hub.connected,
-                    "source": SOURCE_YAML,
-                    "units": {name: hub.units},
+                    "source": SOURCE_CONFIG_ENTRY if hub in entry_hubs else SOURCE_YAML,
+                    "units": {entry_hubs.get(hub, name): hub.units},
                 }
                 for name, hub in hass.data.get(DATA_MODBUS_HUBS, {}).items()
             ]

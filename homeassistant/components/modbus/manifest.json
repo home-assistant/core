@@ -3,8 +3,10 @@
   "name": "Modbus",
   "categories": ["diy_makers"],
   "codeowners": [],
+  "config_flow": true,
   "connectivity": ["modbus"],
   "documentation": "https://www.home-assistant.io/integrations/modbus",
+  "integration_type": "hub",
   "iot_class": "local_polling",
   "loggers": ["pymodbus"],
   "requirements": [

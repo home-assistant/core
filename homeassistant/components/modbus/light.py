@@ -8,12 +8,15 @@ from homeassistant.components.light import (
     LightEntityStateAttribute,
     LightServiceArgument,
 )
-from homeassistant.const import CONF_LIGHTS, CONF_NAME
+from homeassistant.const import CONF_LIGHTS, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import (
     CALL_TYPE_REGISTER_HOLDING,
     CALL_TYPE_WRITE_REGISTER,
@@ -45,6 +48,21 @@ async def async_setup_platform(
         return
     hub = get_hub(hass, discovery_info[CONF_NAME])
     async_add_entities(ModbusLight(hass, hub, config) for config in lights)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus lights from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.LIGHT, CONF_LIGHTS
+    ):
+        async_add_entities(
+            [ModbusLight(hass, entry.runtime_data, config)],
+            config_subentry_id=subentry_id,
+        )
 
 
 class ModbusLight(ModbusToggleEntity, LightEntity):
