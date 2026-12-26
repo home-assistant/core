@@ -1112,7 +1112,7 @@ def _suggestion(
         platform_options=platforms,
         suggestions={
             platform: PlatformSuggestion(
-                knx={"ga_switch": {"write": address}, "invert": False},
+                knx={"ga_switch": {"write": address}, "sync_state": True},
                 registry=SuggestedRegistryOptions(device_class=device_classes[platform])
                 if device_classes and platform in device_classes
                 else SuggestedRegistryOptions(),
@@ -1417,7 +1417,7 @@ async def test_create_entity_from_suggestion(
             id="suggested_address_replaced",
         ),
         pytest.param(
-            {"knx": {"invert": True}},
+            {"knx": {"sync_state": "init"}},
             "switch.suggested_a",
             "outlet",
             id="other_suggested_option_replaced",
