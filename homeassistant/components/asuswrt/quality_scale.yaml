@@ -1,0 +1,100 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: This integration does not register any custom service actions.
+  appropriate-polling: done
+  brands: done
+  common-modules:
+    status: todo
+    comment: This integration creates its coordinators in router.py and has no base entity in entity.py.
+  config-flow-test-coverage: todo
+  config-flow:
+    status: todo
+    comment: This integration is missing data descriptions for most config flow and options flow fields.
+  dependency-transparency:
+    status: todo
+    comment: The aioasuswrt 1.5.4 release has no matching tag in its repository.
+  docs-actions:
+    status: exempt
+    comment: This integration does not register any custom service actions.
+  docs-conditions:
+    status: exempt
+    comment: This integration does not provide any conditions.
+  docs-high-level-description:
+    status: todo
+    comment: The documentation does not describe ASUS routers or the ASUSWRT firmware and has no link to ASUS.
+  docs-installation-instructions:
+    status: todo
+    comment: The documentation has no prerequisites section explaining how to prepare the router for each protocol.
+  docs-removal-instructions: todo
+  docs-triggers:
+    status: exempt
+    comment: This integration does not provide any triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: todo
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup:
+    status: todo
+    comment: This integration raises ConfigEntryNotReady for authentication errors instead of ConfigEntryAuthFailed.
+  unique-config-entry:
+    status: todo
+    comment: This integration replaces the existing entry instead of aborting when the same router is set up again.
+
+  # Silver
+  action-exceptions:
+    status: exempt
+    comment: This integration does not register any custom service actions and only has read-only platforms.
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: todo
+  entity-unavailable:
+    status: todo
+    comment: This integration keeps device trackers and the connected devices sensor available when the router cannot be reached.
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: This integration logs at error level and once per coordinator instead of once at info level.
+  parallel-updates: todo
+  reauthentication-flow: todo
+  test-coverage: done
+
+  # Gold
+  devices:
+    status: todo
+    comment: This integration names the router device after its host instead of the router name or model.
+  diagnostics:
+    status: todo
+    comment: This integration does not redact the router host and the client IP addresses in the diagnostics.
+  discovery-update-info: todo
+  discovery: todo
+  docs-data-update: todo
+  docs-examples: todo
+  docs-known-limitations: todo
+  docs-supported-devices: todo
+  docs-supported-functions:
+    status: todo
+    comment: The documentation lists the sensors but describes some of them incorrectly.
+  docs-troubleshooting: todo
+  docs-use-cases: todo
+  dynamic-devices: done
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations: todo
+  icon-translations:
+    status: todo
+    comment: This integration sets the device tracker icon with the icon property instead of icon translations.
+  reconfiguration-flow: done
+  repair-issues:
+    status: exempt
+    comment: This integration does not have any cases where a repair issue is needed.
+  stale-devices: done
+
+  # Platinum
+  async-dependency: done
+  inject-websession: done
+  strict-typing: done
