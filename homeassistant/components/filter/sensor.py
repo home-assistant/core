@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 import logging
+import math
 from numbers import Number
 import statistics
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import probatio
 
@@ -32,6 +33,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -45,7 +47,7 @@ from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.reload import async_setup_reload_service
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, StateType
@@ -61,6 +63,7 @@ from .const import (
     CONF_FILTER_UPPER_BOUND,
     CONF_FILTER_WINDOW_SIZE,
     CONF_FILTERS,
+    CONF_MAX_SUB_INTERVAL,
     CONF_TIME_SMA_TYPE,
     DEFAULT_FILTER_RADIUS,
     DEFAULT_FILTER_TIME_CONSTANT,
@@ -90,6 +93,11 @@ FILTER_SCHEMA = probatio.Schema(
     {probatio.Optional(CONF_FILTER_PRECISION): probatio.Coerce(int)}
 )
 
+# A zero max_sub_interval turns the option off, as in the derivative integration
+MAX_SUB_INTERVAL_SCHEMA = probatio.All(
+    cv.time_period, cv.positive_timedelta, lambda value: value or None
+)
+
 FILTER_OUTLIER_SCHEMA = FILTER_SCHEMA.extend(
     {
         probatio.Required(CONF_FILTER_NAME): FILTER_NAME_OUTLIER,
@@ -111,6 +119,7 @@ FILTER_LOWPASS_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Optional(
             CONF_FILTER_TIME_CONSTANT, default=DEFAULT_FILTER_TIME_CONSTANT
         ): probatio.Coerce(int),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -131,6 +140,7 @@ FILTER_TIME_SMA_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Required(CONF_FILTER_WINDOW_SIZE): probatio.All(
             cv.time_period, cv.positive_timedelta
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -149,6 +159,7 @@ FILTER_TIME_THROTTLE_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Required(CONF_FILTER_WINDOW_SIZE): probatio.All(
             cv.time_period, cv.positive_timedelta
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -222,6 +233,10 @@ async def async_setup_entry(
         filter_config[CONF_FILTER_WINDOW_SIZE] = timedelta(
             **filter_config[CONF_FILTER_WINDOW_SIZE]
         )
+    if CONF_MAX_SUB_INTERVAL in filter_config:
+        filter_config[CONF_MAX_SUB_INTERVAL] = (
+            timedelta(**filter_config[CONF_MAX_SUB_INTERVAL]) or None
+        )
 
     filters = [
         FILTERS[filter_config.pop(CONF_FILTER_NAME)](entity=entity_id, **filter_config)
@@ -267,6 +282,10 @@ class SensorFilter(SensorEntity):
         self._attr_extra_state_attributes = {
             FilterEntityStateAttribute.ENTITY_ID: entity_id
         }
+        # All are keyed by the position of the filter in the chain
+        self._refresh_inputs: dict[int, tuple[_State, State]] = {}
+        self._refresh_timers: dict[int, CALLBACK_TYPE] = {}
+        self._refresh_due: dict[int, float] = {}
 
     @callback
     def _update_filter_sensor_state_event(
@@ -281,6 +300,9 @@ class SensorFilter(SensorEntity):
         self, new_state: State | None, update_ha: bool = True
     ) -> None:
         """Process device state changes."""
+        if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            self._async_stop_refresh()
+
         if new_state is None:
             _LOGGER.warning(
                 "While updating filter %s, the new_state is None", self.name
@@ -303,18 +325,58 @@ class SensorFilter(SensorEntity):
 
         temp_state = _State(new_state.last_updated, new_state.state)
 
+        # A filter that skips the value, like a throttle, would otherwise leave
+        # the numeric filters after it refreshing while the source is invalid
+        if not isinstance(FilterState(temp_state).state, Number):
+            for index, filt in enumerate(self._filters):
+                if filt.only_numbers:
+                    self._async_cancel_refresh(index)
+
         # Reset before filtering so the new unit's first reading is kept
         if self._attr_native_unit_of_measurement != new_state.attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
         ):
+            self._async_stop_refresh()
             for filt in self._filters:
                 filt.reset()
             self._attr_native_unit_of_measurement = new_state.attributes.get(
                 EntityStateAttribute.UNIT_OF_MEASUREMENT
             )
 
+        if not self._async_run_filters(
+            temp_state, new_state, schedule_refresh=update_ha
+        ):
+            return
+
+        self._async_set_source_attributes(new_state)
+
+        if update_ha:
+            self.async_write_ha_state()
+
+    @callback
+    def _async_set_source_attributes(self, source: State) -> None:
+        """Copy the attributes of the source reading the new value came from."""
+        self._attr_icon = source.attributes.get(EntityStateAttribute.ICON, ICON)
+        self._attr_device_class = source.attributes.get(
+            EntityStateAttribute.DEVICE_CLASS
+        )
+        self._attr_state_class = source.attributes.get(
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        )
+
+    @callback
+    def _async_run_filters(
+        self,
+        temp_state: _State,
+        source: State,
+        start: int = 0,
+        *,
+        schedule_refresh: bool = True,
+    ) -> bool:
+        """Run the filters from position start and return if there is a new value."""
+        source_value = temp_state.state
         try:
-            for filt in self._filters:
+            for index, filt in enumerate(self._filters[start:], start):
                 filtered_state = filt.filter_state(copy(temp_state))
                 _LOGGER.debug(
                     "%s(%s=%s) -> %s",
@@ -323,34 +385,91 @@ class SensorFilter(SensorEntity):
                     temp_state.state,
                     "skip" if filt.skip_processing else filtered_state.state,
                 )
+                if filt.max_sub_interval is not None:
+                    if filt.refresh_needed:
+                        self._refresh_inputs[index] = (temp_state, source)
+                        if schedule_refresh:
+                            self._async_schedule_refresh(index)
+                    else:
+                        self._async_cancel_refresh(index)
                 if filt.skip_processing:
-                    return
+                    return False
                 temp_state = filtered_state
         except ValueError:
+            self._async_stop_refresh()
             _LOGGER.error(
                 "Could not convert state: %s (%s) to number",
-                new_state.state,
-                type(new_state.state),
+                source_value,
+                type(source_value),
             )
-            return
+            return False
 
         self._state = temp_state.state
+        return True
 
-        self._attr_icon = new_state.attributes.get(EntityStateAttribute.ICON, ICON)
-        self._attr_device_class = new_state.attributes.get(
-            EntityStateAttribute.DEVICE_CLASS
+    @callback
+    def _async_schedule_refresh(self, index: int) -> None:
+        """Start, or restart, the refresh timer of the filter at position index."""
+        max_sub_interval = self._filters[index].max_sub_interval
+        if TYPE_CHECKING:
+            assert max_sub_interval is not None
+        if cancel := self._refresh_timers.pop(index, None):
+            cancel()
+        self._refresh_due[index] = (
+            self.hass.loop.time() + max_sub_interval.total_seconds()
         )
-        self._attr_state_class = new_state.attributes.get(
-            SensorEntityCapabilityAttribute.STATE_CLASS
+        self._refresh_timers[index] = async_call_later(
+            self.hass, max_sub_interval, partial(self._async_refresh, index)
         )
 
-        if update_ha:
+    @callback
+    def _async_refresh(self, index: int, now: datetime) -> None:
+        """Repeat the last input of the filters that are due, in chain order."""
+        due = self._refresh_due[index]
+        updated = False
+        # Timers due together fire in any order, but an earlier filter's refresh
+        # already re-arms the later ones, so they must not also refresh on their own
+        for position in sorted(
+            position for position, when in self._refresh_due.items() if when <= due
+        ):
+            # Re-armed by an earlier refresh in this loop, or stopped
+            if self._refresh_due.get(position, math.inf) > due:
+                continue
+            _LOGGER.debug(
+                "%s: Refreshing filter %s as max_sub_interval has passed",
+                self.entity_id,
+                self._filters[position].name,
+            )
+            temp_state, source = self._refresh_inputs[position]
+            # Filters before this one got no new input, so they must not run again
+            if self._async_run_filters(_State(now, temp_state.state), source, position):
+                self._async_set_source_attributes(source)
+                updated = True
+        if updated:
             self.async_write_ha_state()
+
+    @callback
+    def _async_cancel_refresh(self, index: int) -> None:
+        """Cancel the refresh timer of the filter at position index."""
+        if cancel := self._refresh_timers.pop(index, None):
+            cancel()
+        self._refresh_inputs.pop(index, None)
+        self._refresh_due.pop(index, None)
+
+    @callback
+    def _async_stop_refresh(self) -> None:
+        """Cancel all refresh timers and forget the inputs they would repeat."""
+        for cancel in self._refresh_timers.values():
+            cancel()
+        self._refresh_timers.clear()
+        self._refresh_inputs.clear()
+        self._refresh_due.clear()
 
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         last_replayed: datetime | None = None
+        self.async_on_remove(self._async_stop_refresh)
 
         if "recorder" in self.hass.config.components:
             history_list = []
@@ -412,12 +531,25 @@ class SensorFilter(SensorEntity):
             for state in history_list:
                 if state.state not in [STATE_UNKNOWN, STATE_UNAVAILABLE, None]:
                     self._update_filter_sensor_state(state, False)
+                else:
+                    # As when it happens live, inputs from before it are not repeated
+                    self._async_stop_refresh()
             if history_list:
                 last_replayed = history_list[-1].last_updated
 
         @callback
         def _async_hass_started(hass: HomeAssistant) -> None:
             """Delay source entity tracking."""
+            # A source that stays steady sends no event to start the timers
+            if (
+                source_state := hass.states.get(self._entity)
+            ) is not None and source_state.state not in (
+                STATE_UNKNOWN,
+                STATE_UNAVAILABLE,
+            ):
+                for index in self._refresh_inputs:
+                    self._async_schedule_refresh(index)
+
             self.async_on_remove(
                 async_track_state_change_event(
                     self.hass, [self._entity], self._update_filter_sensor_state_event
@@ -494,6 +626,7 @@ class Filter:
         window_size: int | timedelta,
         entity: str,
         precision: int | None,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize common attributes.
 
@@ -514,11 +647,27 @@ class Filter:
         self._window_size = window_size
         self._store_raw = False
         self._only_numbers = True
+        self._max_sub_interval = max_sub_interval
 
     @property
     def window_size(self) -> int | timedelta:
         """Return window size."""
         return self._window_size
+
+    @property
+    def max_sub_interval(self) -> timedelta | None:
+        """Return how long the input may be quiet before the filter is refreshed."""
+        return self._max_sub_interval
+
+    @property
+    def refresh_needed(self) -> bool:
+        """Return whether repeating the last input can change the output."""
+        return True
+
+    @property
+    def only_numbers(self) -> bool:
+        """Return whether the filter accepts only numbers."""
+        return self._only_numbers
 
     @property
     def name(self) -> str:
@@ -677,27 +826,45 @@ class LowPassFilter(Filter, SensorEntity):
         entity: str,
         time_constant: int,
         precision: int = DEFAULT_PRECISION,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter."""
         super().__init__(
-            FILTER_NAME_LOWPASS, window_size, precision=precision, entity=entity
+            FILTER_NAME_LOWPASS,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_constant = time_constant
+        self._unrounded: float | None = None
+
+    @override
+    def reset(self) -> None:
+        """Reset filter."""
+        super().reset()
+        self._unrounded = None
 
     @override
     def _filter_state(self, new_state: FilterState) -> FilterState:
         """Implement the low pass filter."""
 
-        if not self.states:
-            return new_state
+        if self.states:
+            new_weight = 1.0 / self._time_constant
+            prev_weight = 1.0 - new_weight
+            # Refreshes repeat the same input, so a rounded previous value could
+            # stop the output short of it; without refreshes keep the old results
+            if self.max_sub_interval is not None and self._unrounded is not None:
+                prev_state_value = self._unrounded
+            else:
+                # We can cast safely here thanks to self._only_numbers = True
+                prev_state_value = cast(float, self.states[-1].state)
+            new_state_value = cast(float, new_state.state)
+            new_state.state = (
+                prev_weight * prev_state_value + new_weight * new_state_value
+            )
 
-        new_weight = 1.0 / self._time_constant
-        prev_weight = 1.0 - new_weight
-        # We can cast safely here thanks to self._only_numbers = True
-        prev_state_value = cast(float, self.states[-1].state)
-        new_state_value = cast(float, new_state.state)
-        new_state.state = prev_weight * prev_state_value + new_weight * new_state_value
-
+        self._unrounded = cast(float, new_state.state)
         return new_state
 
 
@@ -715,13 +882,18 @@ class TimeSMAFilter(Filter, SensorEntity):
         entity: str,
         type: str,  # pylint: disable=redefined-builtin
         precision: int = DEFAULT_PRECISION,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter.
 
         :param type: type of algorithm used to connect discrete values
         """
         super().__init__(
-            FILTER_NAME_TIME_SMA, window_size, precision=precision, entity=entity
+            FILTER_NAME_TIME_SMA,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_window = window_size
         self.last_leak: FilterState | None = None
@@ -809,15 +981,34 @@ class TimeThrottleFilter(Filter, SensorEntity):
     """
 
     def __init__(
-        self, *, window_size: timedelta, entity: str, precision: int | None = None
+        self,
+        *,
+        window_size: timedelta,
+        entity: str,
+        precision: int | None = None,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter."""
         super().__init__(
-            FILTER_NAME_TIME_THROTTLE, window_size, precision=precision, entity=entity
+            FILTER_NAME_TIME_THROTTLE,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_window = window_size
         self._last_emitted_at: datetime | None = None
         self._only_numbers = False
+
+    @property
+    @override
+    def refresh_needed(self) -> bool:
+        """Return whether a held back reading is still waiting to be emitted.
+
+        Repeating a reading that was emitted would restart the window and hold
+        back the next real reading.
+        """
+        return self.skip_processing
 
     @override
     def _filter_state(self, new_state: FilterState) -> FilterState:
