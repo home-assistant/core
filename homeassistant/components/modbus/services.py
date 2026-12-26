@@ -133,10 +133,10 @@ async def _async_stop_hub(service: ServiceCall) -> None:
     await hub.async_close()
 
 
-def _endpoint(hub: Mapping[str, Any]) -> tuple[bool, str | None, str | int]:
+def _endpoint(hub: Mapping[str, Any]) -> tuple[str, str | None, str | int]:
     """Return the endpoint of a hub."""
     return (
-        hub[CONF_TYPE] == SERIAL,
+        hub[CONF_TYPE],
         hub[CONF_HOST].lower() if hub[CONF_TYPE] != SERIAL else None,
         hub[CONF_PORT],
     )

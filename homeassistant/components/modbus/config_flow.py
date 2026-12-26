@@ -106,7 +106,6 @@ def _entity_schema(platform: Platform) -> probatio.Schema:
         probatio.Optional(CONF_DEVICE_ADDRESS, default=1): probatio.All(
             probatio.Coerce(int), probatio.Range(min=1)
         ),
-        probatio.Optional(CONF_UNIQUE_ID): str,
     }
     if platform in {Platform.SENSOR, Platform.CLIMATE}:
         schema[
