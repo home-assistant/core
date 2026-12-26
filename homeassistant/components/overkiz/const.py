@@ -8,6 +8,7 @@ from typing import Final
 from pyoverkiz.enums import (
     MeasuredValueType,
     OverkizCommandParam,
+    OverkizState,
     Server,
     UIClass,
     UIWidget,
@@ -200,14 +201,38 @@ OVERKIZ_UNIT_TO_HA: dict[str, str] = {
 }
 
 
+TIME_PROGRAM_STATES: dict[int, OverkizState] = {
+    1: OverkizState.CORE_TIME_PROGRAM_1,
+    2: OverkizState.CORE_TIME_PROGRAM_2,
+    3: OverkizState.CORE_TIME_PROGRAM_3,
+    4: OverkizState.CORE_TIME_PROGRAM_4,
+}
+TIME_PROGRAM_DAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+TIME_PROGRAM_PERIODS_PER_DAY = 3
+
+
 class OverkizService(StrEnum):
     """Store keys for Overkiz services."""
 
+    GET_TIME_PROGRAMS = "get_time_programs"
     SET_COVER_POSITION_AND_TILT = "set_cover_position_and_tilt"
+    SET_TIME_PROGRAM = "set_time_program"
 
 
 class OverkizServiceArgument(StrEnum):
     """Store keys for Overkiz service arguments."""
 
+    END = "end"
     POSITION = "position"
+    PROGRAM = "program"
+    SCHEDULE = "schedule"
+    START = "start"
     TILT_POSITION = "tilt_position"

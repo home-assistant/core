@@ -1,3 +1,8 @@
+get_time_programs:
+  target:
+    entity:
+      integration: overkiz
+      domain: climate
 set_cover_position_and_tilt:
   target:
     entity:
@@ -21,3 +26,26 @@ set_cover_position_and_tilt:
           min: 0
           max: 100
           unit_of_measurement: "%"
+set_time_program:
+  target:
+    entity:
+      integration: overkiz
+      domain: climate
+  fields:
+    program:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    schedule:
+      required: true
+      example: |
+        monday:
+          - start: "06:00"
+            end: "08:00"
+          - start: "17:00"
+            end: "22:00"
+      selector:
+        object:
