@@ -1,6 +1,74 @@
 # serializer version: 1
 # name: test_diagnostics
   dict({
+    'apps': dict({
+      'com.lametric.clock': dict({
+        'title': 'Clock',
+        'version': '2.8.10',
+        'widgets': dict({
+          '1_com.lametric.clock': dict({
+            'index': 0,
+            'title': 'Clock',
+            'visible': True,
+          }),
+        }),
+      }),
+      'com.lametric.countdown': dict({
+        'title': 'Timer',
+        'version': '1.2.1',
+        'widgets': dict({
+          '6_com.lametric.countdown': dict({
+            'index': 5,
+            'title': 'Timer',
+            'visible': False,
+          }),
+        }),
+      }),
+      'com.lametric.custommessage': dict({
+        'title': 'Message Board',
+        'version': '1.2.11',
+        'widgets': dict({
+          '3_com.lametric.custommessage': dict({
+            'index': 2,
+            'title': 'Message Board',
+            'visible': False,
+          }),
+        }),
+      }),
+      'com.lametric.radio': dict({
+        'title': 'Radio',
+        'version': '1.4.33',
+        'widgets': dict({
+          '4_com.lametric.radio': dict({
+            'index': 3,
+            'title': 'Radio',
+            'visible': False,
+          }),
+        }),
+      }),
+      'com.lametric.stopwatch': dict({
+        'title': 'Stopwatch',
+        'version': '1.2.0',
+        'widgets': dict({
+          '5_com.lametric.stopwatch': dict({
+            'index': 4,
+            'title': 'Stopwatch',
+            'visible': False,
+          }),
+        }),
+      }),
+      'com.lametric.weather': dict({
+        'title': 'Weather',
+        'version': '1.2.3',
+        'widgets': dict({
+          '2_com.lametric.weather': dict({
+            'index': 1,
+            'title': 'Weather',
+            'visible': False,
+          }),
+        }),
+      }),
+    }),
     'audio': dict({
       'available': True,
       'volume': 100,

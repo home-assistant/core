@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from demetriek import LaMetricDevice
+from demetriek import LaMetricDevice, step_widget
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
@@ -23,6 +23,8 @@ class LaMetricButtonEntityDescription(ButtonEntityDescription):
     """Class describing LaMetric button entities."""
 
     press_fn: Callable[[LaMetricDevice], Awaitable[Any]]
+    # Moves through the apps in order: 1 for the next app, -1 for the previous.
+    app_step: int | None = None
 
 
 BUTTONS = [
@@ -31,12 +33,14 @@ BUTTONS = [
         translation_key="app_next",
         entity_category=EntityCategory.CONFIG,
         press_fn=lambda api: api.app_next(),
+        app_step=1,
     ),
     LaMetricButtonEntityDescription(
         key="app_previous",
         translation_key="app_previous",
         entity_category=EntityCategory.CONFIG,
         press_fn=lambda api: api.app_previous(),
+        app_step=-1,
     ),
     LaMetricButtonEntityDescription(
         key="dismiss_current",
@@ -88,4 +92,15 @@ class LaMetricButtonEntity(LaMetricEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Send out a command to LaMetric."""
-        await self.entity_description.press_fn(self.coordinator.lametric)
+        if (step := self.entity_description.app_step) is None:
+            await self.entity_description.press_fn(self.coordinator.lametric)
+            return
+
+        # The device reports the previous app for a moment after switching,
+        # and does not say which app it switched to. Work out the app before
+        # pressing, so a poll during the press does not move it on once more.
+        async with self.coordinator.apps_lock:
+            widget = step_widget(self.coordinator.apps, step)
+            await self.entity_description.press_fn(self.coordinator.lametric)
+            if widget is not None:
+                self.coordinator.async_set_visible_widget(widget)

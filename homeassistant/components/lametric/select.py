@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, override
 
 from demetriek import (
+    AppWidget,
     BrightnessMode,
     Device,
     DisplayScreensaverModes,
@@ -13,6 +14,8 @@ from demetriek import (
     DisplayScreensaverWhenDark,
     LaMetricDevice,
     ScreensaverMode,
+    visible_widget,
+    widgets_in_order,
 )
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
@@ -68,6 +71,10 @@ async def async_setup_entry(
     screensaver = coordinator.data.display.screensaver
     if coordinator.data.model != "sa5" and screensaver and screensaver.modes:
         entities.append(LaMetricScreensaverModeSelect(coordinator))
+
+    # Like its screensaver, the SKY is not known to support apps.
+    if coordinator.data.model != "sa5":
+        entities.append(LaMetricAppSelect(coordinator))
 
     async_add_entities(entities)
 
@@ -191,3 +198,74 @@ class LaMetricScreensaverModeSelect(LaMetricEntity, SelectEntity):
         self.coordinator.async_set_updated_data(
             replace(self.coordinator.data, display=display)
         )
+
+
+class LaMetricAppSelect(LaMetricEntity, SelectEntity):
+    """Representation of the LaMetric app select.
+
+    It lists each widget, as the device switches between widgets rather than
+    apps; an app like the clock can have several.
+    """
+
+    _attr_translation_key = "app"
+
+    def __init__(self, coordinator: LaMetricDataUpdateCoordinator) -> None:
+        """Initiate the LaMetric app select."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.data.serial_number}-app"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the apps of the device are known."""
+        return super().available and self.coordinator.apps_available is True
+
+    @property
+    def _widgets(self) -> dict[str, AppWidget]:
+        """Return the widgets, keyed by option, in order.
+
+        Widgets go by their own name, or the title of their app when they have
+        none. Should a name be taken already, the widget gets the first free
+        number added, also when another widget is named like that.
+        """
+        apps = self.coordinator.apps
+        widgets: dict[str, AppWidget] = {}
+        for widget in widgets_in_order(apps):
+            app = apps[widget.package]
+            title = app.widgets[widget.widget_id].title or app.title
+            option = title
+            number = 1
+            while option in widgets:
+                number += 1
+                option = f"{title} {number}"
+            widgets[option] = widget
+        return widgets
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return the widgets that can be shown."""
+        return list(self._widgets)
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the widget on screen."""
+        visible = visible_widget(self.coordinator.apps)
+        for option, widget in self._widgets.items():
+            if widget == visible:
+                return option
+        return None
+
+    @lametric_exception_handler
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Show the selected widget."""
+        widget = self._widgets[option]
+        async with self.coordinator.apps_lock:
+            await self.coordinator.lametric.activate_widget(
+                package=widget.package, widget_id=widget.widget_id
+            )
+            # The device reports the previous widget for a moment after
+            # switching.
+            self.coordinator.async_set_visible_widget(widget)
