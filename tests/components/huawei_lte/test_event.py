@@ -235,6 +235,16 @@ SINGLE = _message(4, "2026-01-03 10:00:00")
             [([2, 3], "Message 2Message 3")],
             id="deleted_while_held",
         ),
+        pytest.param(
+            [[PART_2, PART_1], [_message(2, "2026-01-03 10:00:00"), PART_2]],
+            [([3], "Message 2Message 3"), ([2], "Message 2")],
+            id="index_reused_while_held",
+        ),
+        pytest.param(
+            [[PART_1], [_message(2, "2026-01-03 10:00:00")]],
+            [([], "Message 2"), ([2], "Message 2")],
+            id="all_indexes_reused_while_held",
+        ),
     ],
 )
 async def test_multipart_messages(
@@ -264,6 +274,25 @@ async def test_multipart_messages(
         and "sms_ids" in event.data["new_state"].attributes
         and event.data["old_state"].state != event.data["new_state"].state
     ] == expected
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_multipart_part_at_full_page_cutoff(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a part is not dropped when a held part is the oldest of a full page."""
+    client = magic_client()
+    client.sms.get_sms_list.return_value = _inbox(*FULL_PAGE[1:], OLD)
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+    client.sms.get_sms_list.return_value = _inbox(*FULL_PAGE[1:], PART_1)
+    await _poll(hass, freezer)
+
+    for _ in range(2):
+        client.sms.get_sms_list.return_value = _inbox(*FULL_PAGE[2:], PART_2, PART_1)
+        await _poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).attributes["sms_ids"] == [2, 3]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

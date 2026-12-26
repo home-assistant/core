@@ -42,6 +42,11 @@ def _identity(message: dict[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
+def _sender_and_date(message: dict[str, Any]) -> tuple[str, str]:
+    """Return what the parts of a long message have in common."""
+    return (message.get("Phone") or "", message.get("Date") or "")
+
+
 class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
     """Huawei LTE SMS received event."""
 
@@ -107,7 +112,14 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         # Deleting from a full page pulls older messages into it
         if len(previous) >= SMS_LIST_PAGE_SIZE:
             oldest = min(message.get("Date") or "" for message in previous)
-            new = [message for message in new if (message.get("Date") or "") > oldest]
+            # Parts of a held message share its date, which may be the oldest
+            held = {_sender_and_date(part) for part in self._pending_parts}
+            new = [
+                message
+                for message in new
+                if (message.get("Date") or "") > oldest
+                or (is_multipart_sms(message) and _sender_and_date(message) in held)
+            ]
 
         new = [
             message
@@ -116,25 +128,39 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         ]
         parts = [message for message in new if is_multipart_sms(message)]
         # Hold a long message until a poll brings no more parts of it
-        arriving = {(part.get("Phone"), part["Date"]) for part in parts}
+        arriving = {_sender_and_date(part) for part in parts}
         complete = [
             part
             for part in self._pending_parts
-            if (part.get("Phone"), part["Date"]) not in arriving
+            if _sender_and_date(part) not in arriving
         ]
         self._pending_parts = [
             part for part in self._pending_parts if part not in complete
         ] + parts
         singles = [message for message in new if not is_multipart_sms(message)]
 
+        # A deleted part's index may now belong to another message
+        current = {message["Index"]: _sender_and_date(message) for message in messages}
+        reused = {
+            int(part["Index"])
+            for part in complete
+            if current.get(part["Index"], _sender_and_date(part))
+            != _sender_and_date(part)
+        }
+        released = merge_sms_parts(complete)
+        for message in released:
+            message["PartIndexes"] = [
+                index for index in message["PartIndexes"] if index not in reused
+            ]
+
         for message in sorted(
-            merge_sms_parts(singles + complete),
+            merge_sms_parts(singles) + released,
             key=lambda x: (x.get("Date") or "", int(x["Index"])),
         ):
             self._trigger_event(
                 EVENT_TYPE_RECEIVED,
                 {
-                    "sms_id": int(message["Index"]),
+                    "sms_id": next(iter(message["PartIndexes"]), None),
                     "sms_ids": message["PartIndexes"],
                     "phone": message.get("Phone"),
                     "content": message.get("Content"),

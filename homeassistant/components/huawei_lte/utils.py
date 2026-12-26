@@ -53,7 +53,7 @@ def is_multipart_sms(message: dict[str, Any]) -> bool:
     """Tell whether a router message is a part of a long SMS."""
     # The library would make up the current time for a missing date
     return message.get("SmsType") == str(TypeEnum.MULTIPART.value) and bool(
-        message.get("Date")
+        (message.get("Date") or "").strip()
     )
 
 

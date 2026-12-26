@@ -181,6 +181,11 @@ def _message(
             id="undated",
         ),
         pytest.param(
+            [_message(1, "One", Date="   "), _message(2, "Two", Date="   ")],
+            [([1], "One", True), ([2], "Two", True)],
+            id="blank_date",
+        ),
+        pytest.param(
             [_message(1, "One"), _message(2, "Two", Phone="+0987654321")],
             [([1], "One", True), ([2], "Two", True)],
             id="other_sender",
