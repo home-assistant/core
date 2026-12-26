@@ -13,7 +13,11 @@ from pylondonair import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, SCAN_INTERVAL
 
@@ -47,7 +51,12 @@ class LondonAirCoordinator(DataUpdateCoordinator[LondonAirData]):
         """Fetch the latest data from the API."""
         try:
             return await self._client.async_update()
-        except (LondonAirConnectionError, LondonAirUpdateError) as error:
+        except LondonAirConnectionError as error:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="update_unreachable",
+            ) from error
+        except LondonAirUpdateError as error:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
