@@ -1,0 +1,35 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "waste_type": "Waste type",
+          "zip": "Postcode"
+        },
+        "data_description": {
+          "waste_type": "The type of waste collection to track.",
+          "zip": "The postcode of your address in the city of Zurich."
+        }
+      }
+    }
+  },
+  "selector": {
+    "waste_type": {
+      "options": {
+        "cardboard": "Cardboard",
+        "mobile": "Mobile recycling center",
+        "organic": "Organic waste",
+        "paper": "Paper",
+        "special": "Special waste",
+        "waste": "Waste"
+      }
+    }
+  }
+}
