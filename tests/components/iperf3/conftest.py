@@ -11,6 +11,8 @@ from homeassistant.components.iperf3.const import CONF_DURATION, DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PARALLEL, CONF_PORT, CONF_PROTOCOL
 from homeassistant.core import HomeAssistant
 
+from . import BlockingRun, make_result
+
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
@@ -58,3 +60,19 @@ async def mock_iperf3_client(hass: HomeAssistant) -> AsyncGenerator[AsyncMock]:
         client.run.side_effect = [download, upload]
 
         yield client
+
+
+@pytest.fixture
+def mock_client(iperf3: AsyncMock) -> AsyncMock:
+    """Return the iperf3 client mock, with the same result for every test."""
+    iperf3.run.side_effect = None
+    iperf3.run.return_value = make_result()
+    return iperf3
+
+
+@pytest.fixture
+def blocking_run(mock_client: AsyncMock) -> Generator[BlockingRun]:
+    """Make every iperf3 test block until released, also when a test fails."""
+    run = mock_client.run.side_effect = BlockingRun()
+    yield run
+    run.release.set()
