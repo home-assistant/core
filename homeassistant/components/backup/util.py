@@ -83,12 +83,27 @@ def make_backup_dir(path: Path) -> None:
 async def async_write_archive(
     hass: HomeAssistant, tar_file_path: Path, **arguments: Any
 ) -> None:
-    """Write the archive of a backup in a separate process.
+    """Write the archive of a backup.
+
+    Only a complete archive gets the name of a backup, whatever is killed. If an
+    incomplete one is left behind, the next backup in this directory removes it.
+    """
+    partial_path = tar_file_path.with_name("backup.partial")
+    try:
+        await _async_run_write_archive(tar_file_path=str(partial_path), **arguments)
+        await hass.async_add_executor_job(partial_path.replace, tar_file_path)
+    except BaseException:
+        with suppress(OSError):
+            await hass.async_add_executor_job(partial_path.unlink)
+        raise
+
+
+async def _async_run_write_archive(**arguments: Any) -> None:
+    """Write an archive in a separate process.
 
     A process loses all its locks on a file when it closes the file. If this process
     read the config dir, SQLite would lose its locks on the databases which are open.
     """
-    arguments["tar_file_path"] = str(tar_file_path)
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-P",  # Don't import modules of this integration instead of standard modules
@@ -109,13 +124,9 @@ async def async_write_archive(
         if process.returncode is None:
             process.kill()
             await process.wait()
-        if process.returncode:
-            # Don't leave an incomplete backup
-            with suppress(OSError):
-                await hass.async_add_executor_job(tar_file_path.unlink)
     if process.returncode:
         raise BackupReaderWriterError(
-            f"Error writing {tar_file_path} (exit code {process.returncode}): "
+            f"Error writing the archive (exit code {process.returncode}): "
             f"{stderr.decode(errors='replace').strip()}"
         )
 

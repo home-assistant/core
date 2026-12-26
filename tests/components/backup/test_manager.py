@@ -1812,13 +1812,21 @@ async def _async_create_local_backup(hass: HomeAssistant) -> Path:
 @pytest.mark.parametrize(
     ("database", "journal_mode", "locked_files"),
     [
-        (
+        pytest.param(
             "home-assistant_v2.db",
             "WAL",
             ["home-assistant_v2.db", "home-assistant_v2.db-shm"],
+            id="default_name",
         ),
-        ("history.sqlite", "WAL", ["history.sqlite", "history.sqlite-shm"]),
-        ("history.sqlite", "DELETE", ["history.sqlite"]),
+        pytest.param(
+            "history.sqlite",
+            "WAL",
+            ["history.sqlite", "history.sqlite-shm"],
+            id="custom_name",
+        ),
+        pytest.param(
+            "history.sqlite", "DELETE", ["history.sqlite"], id="rollback_journal"
+        ),
     ],
 )
 async def test_create_backup_open_database(

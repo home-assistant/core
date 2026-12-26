@@ -35,6 +35,8 @@ def write_archive(
         # in the tar file, so we need to prefix that path to the filters.
         return any(path.full_match(f"data/{exclude}") for exclude in excludes)
 
+    # A process which didn't stop could still write to an archive which was left behind
+    Path(tar_file_path).unlink(missing_ok=True)
     with SecureTarArchive(
         Path(tar_file_path),
         "w",
@@ -42,6 +44,10 @@ def write_archive(
         create_version=create_version,
         password=password,
     ) as outer_secure_tarfile:
+        # Started when the archive exists, otherwise it could be created after its removal
+        threading.Thread(
+            target=exit_with_home_assistant, args=(tar_file_path,), daemon=True
+        ).start()
         raw_bytes = backup_json.encode()
         fileobj = io.BytesIO(raw_bytes)
         tar_info = tarfile.TarInfo(name="./backup.json")
@@ -75,11 +81,6 @@ def exit_with_home_assistant(tar_file_path: str) -> None:
 
 if __name__ == "__main__":
     arguments = json.loads(sys.stdin.buffer.readline())
-    threading.Thread(
-        target=exit_with_home_assistant,
-        args=(arguments["tar_file_path"],),
-        daemon=True,
-    ).start()
     try:
         write_archive(**arguments)
     except (OSError, SecureTarError, tarfile.TarError) as err:
