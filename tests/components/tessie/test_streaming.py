@@ -2229,7 +2229,7 @@ async def test_manual_refresh_disabled_requester(
     set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.reset_mock()
-    for entity_id in [DOOR_LOCK, *requesters]:
+    for entity_id in (DOOR_LOCK, *requesters):
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
             HomeAssistantService.UPDATE_ENTITY,
