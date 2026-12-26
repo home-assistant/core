@@ -1,8 +1,9 @@
 """Data update coordinator for Peblar EV chargers."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any, Concatenate, override
 
 from peblar import (
@@ -13,6 +14,7 @@ from peblar import (
     PeblarError,
     PeblarEVInterface,
     PeblarMeter,
+    PeblarScheduledCharging,
     PeblarSystem,
     PeblarSystemInformation,
     PeblarUserConfiguration,
@@ -41,6 +43,7 @@ class PeblarRuntimeData:
     """Class to hold runtime data."""
 
     authorization_coordinator: PeblarAuthorizationDataUpdateCoordinator
+    charging_schedule_coordinator: PeblarChargingScheduleDataUpdateCoordinator
     data_coordinator: PeblarDataUpdateCoordinator
     last_known_charging_limit = 6
     system_information: PeblarSystemInformation
@@ -88,7 +91,8 @@ class PeblarData:
 
 
 def _coordinator_exception_handler[
-    _DataUpdateCoordinatorT: PeblarDataUpdateCoordinator
+    _DataUpdateCoordinatorT: PeblarChargingScheduleDataUpdateCoordinator
+    | PeblarDataUpdateCoordinator
     | PeblarVersionDataUpdateCoordinator
     | PeblarUserConfigurationDataUpdateCoordinator
     | PeblarAuthorizationDataUpdateCoordinator,
@@ -396,6 +400,35 @@ class PeblarDataUpdateCoordinator(DataUpdateCoordinator[PeblarData]):
         )
 
 
+class PeblarChargingScheduleDataUpdateCoordinator(
+    DataUpdateCoordinator[PeblarScheduledCharging]
+):
+    """Class to manage fetching the local charging schedule."""
+
+    config_entry: PeblarConfigEntry
+
+    def __init__(
+        self, hass: HomeAssistant, entry: PeblarConfigEntry, peblar: Peblar
+    ) -> None:
+        """Initialize the coordinator."""
+        self.peblar = peblar
+        self.update_lock = asyncio.Lock()
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=f"Peblar {entry.title} charging schedule",
+            update_interval=timedelta(minutes=5),
+        )
+
+    @_coordinator_exception_handler
+    @override
+    async def _async_update_data(self) -> PeblarScheduledCharging:
+        """Fetch the local charging schedule from the Peblar device."""
+        async with self.update_lock:
+            return await self.peblar.scheduled_charging()
+
+
 class PeblarUserConfigurationDataUpdateCoordinator(
     DataUpdateCoordinator[PeblarUserConfiguration]
 ):
@@ -406,6 +439,8 @@ class PeblarUserConfigurationDataUpdateCoordinator(
     ) -> None:
         """Initialize the coordinator."""
         self.peblar = peblar
+        self.time_zone: tzinfo = dt_util.DEFAULT_TIME_ZONE
+        self._time_zone_name: str | None = None
         super().__init__(
             hass,
             LOGGER,
@@ -418,4 +453,11 @@ class PeblarUserConfigurationDataUpdateCoordinator(
     @override
     async def _async_update_data(self) -> PeblarUserConfiguration:
         """Fetch data from the Peblar device."""
-        return await self.peblar.user_configuration()
+        configuration = await self.peblar.user_configuration()
+        if configuration.time_zone != self._time_zone_name:
+            self.time_zone = (
+                await dt_util.async_get_time_zone(configuration.time_zone)
+                or dt_util.DEFAULT_TIME_ZONE
+            )
+            self._time_zone_name = configuration.time_zone
+        return configuration

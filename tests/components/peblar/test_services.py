@@ -1,5 +1,7 @@
 """Tests for the Peblar integration services."""
 
+import asyncio
+from datetime import UTC, time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -8,6 +10,8 @@ from peblar import (
     PeblarConnectionError,
     PeblarError,
     PeblarRfidToken,
+    PeblarScheduledCharging,
+    PeblarScheduleSlot,
     PeblarVehicleToken,
 )
 import probatio
@@ -25,23 +29,27 @@ async def test_services_registered_on_setup(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
 ) -> None:
-    """Test that RFID services are registered when entry is loaded."""
+    """Test that services are registered when entry is loaded."""
     assert hass.services.has_service(DOMAIN, PeblarService.LIST_RFID_TOKENS)
     assert hass.services.has_service(DOMAIN, PeblarService.ADD_RFID_TOKEN)
     assert hass.services.has_service(DOMAIN, PeblarService.DELETE_RFID_TOKEN)
+    assert hass.services.has_service(DOMAIN, PeblarService.GET_CHARGING_SCHEDULE)
+    assert hass.services.has_service(DOMAIN, PeblarService.SET_CHARGING_SCHEDULE)
 
 
 async def test_services_survive_entry_unload(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
 ) -> None:
-    """Test RFID services stay registered when the last Peblar entry unloads."""
+    """Test services stay registered when the last Peblar entry unloads."""
     await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
 
     assert hass.services.has_service(DOMAIN, PeblarService.LIST_RFID_TOKENS)
     assert hass.services.has_service(DOMAIN, PeblarService.ADD_RFID_TOKEN)
     assert hass.services.has_service(DOMAIN, PeblarService.DELETE_RFID_TOKEN)
+    assert hass.services.has_service(DOMAIN, PeblarService.GET_CHARGING_SCHEDULE)
+    assert hass.services.has_service(DOMAIN, PeblarService.SET_CHARGING_SCHEDULE)
 
 
 async def test_list_rfid_tokens(
@@ -153,7 +161,11 @@ async def test_unloaded_config_entry_raises(
     assert excinfo.value.translation_key == "service_config_entry_not_loaded"
 
 
-SERVICE_CALLS: list[tuple[str, str, dict[str, Any]]] = [
+SCHEDULE_SERVICE_DATA = {
+    "monday": [{"start_time": "00:00", "current_limit": 6}],
+}
+
+RFID_SERVICE_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     (PeblarService.LIST_RFID_TOKENS, "rfid_tokens", {}),
     (
         PeblarService.ADD_RFID_TOKEN,
@@ -162,6 +174,21 @@ SERVICE_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ),
     (PeblarService.DELETE_RFID_TOKEN, "delete_rfid_token", {"uid": "AA:BB:CC:DD"}),
 ]
+
+SERVICE_CALLS: list[tuple[str, str, dict[str, Any]]] = [
+    *RFID_SERVICE_CALLS,
+    (PeblarService.GET_CHARGING_SCHEDULE, "scheduled_charging", {}),
+    (
+        PeblarService.SET_CHARGING_SCHEDULE,
+        "set_scheduled_charging",
+        SCHEDULE_SERVICE_DATA,
+    ),
+]
+
+RESPONSE_SERVICES = {
+    PeblarService.LIST_RFID_TOKENS,
+    PeblarService.GET_CHARGING_SCHEDULE,
+}
 
 
 @pytest.mark.parametrize(("service", "method_name", "service_data"), SERVICE_CALLS)
@@ -191,7 +218,7 @@ async def test_service_communication_error(
             service,
             {"config_entry_id": init_integration.entry_id, **service_data},
             blocking=True,
-            return_response=service == "list_rfid_tokens",
+            return_response=service in RESPONSE_SERVICES,
         )
 
     assert excinfo.value.translation_domain == DOMAIN
@@ -220,7 +247,7 @@ async def test_service_authentication_error(
             service,
             {"config_entry_id": init_integration.entry_id, **service_data},
             blocking=True,
-            return_response=service == "list_rfid_tokens",
+            return_response=service in RESPONSE_SERVICES,
         )
 
     assert excinfo.value.translation_domain == DOMAIN
@@ -255,7 +282,7 @@ async def test_invalid_config_entry_raises(
     assert excinfo.value.translation_key == "service_config_entry_not_found"
 
 
-@pytest.mark.parametrize(("service", "method_name", "service_data"), SERVICE_CALLS)
+@pytest.mark.parametrize(("service", "method_name", "service_data"), RFID_SERVICE_CALLS)
 @pytest.mark.parametrize("mock_peblar", [{"HwHasRfid": False}], indirect=True)
 async def test_charger_without_rfid_reader(
     hass: HomeAssistant,
@@ -498,3 +525,265 @@ async def test_authorize_charge_session_is_refused(
     assert excinfo.value.translation_domain == DOMAIN
     assert excinfo.value.translation_key == translation_key
     mock_peblar.rest_api.return_value.authorize_charge_session.assert_not_called()
+
+
+async def test_get_charging_schedule(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test get_charging_schedule returns every day in a readable form."""
+    mock_peblar.scheduled_charging.reset_mock()
+    result = await hass.services.async_call(
+        DOMAIN,
+        PeblarService.GET_CHARGING_SCHEDULE,
+        {"config_entry_id": init_integration.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert result == {
+        "monday": [
+            {"start_time": "00:00", "current_limit": 0},
+            {"start_time": "23:00", "current_limit": 10},
+        ],
+        "tuesday": [{"start_time": "01:00", "current_limit": 16}],
+        "wednesday": [],
+        "thursday": [{"start_time": "07:00", "current_limit": 6}],
+        "friday": [{"start_time": "00:00", "current_limit": 0}],
+        "saturday": [{"start_time": "09:00", "current_limit": 10}],
+        "sunday": [{"start_time": "00:00", "current_limit": 0}],
+    }
+    mock_peblar.scheduled_charging.assert_called_once_with()
+
+
+async def test_set_charging_schedule_keeps_other_days(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test setting days replaces them and sorts slots, keeping the rest."""
+    mock_peblar.scheduled_charging.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        PeblarService.SET_CHARGING_SCHEDULE,
+        {
+            "config_entry_id": init_integration.entry_id,
+            "monday": [
+                {"start_time": "23:00:00", "current_limit": 8},
+                {"start_time": "00:00", "current_limit": 32},
+            ],
+        },
+        blocking=True,
+    )
+
+    mock_peblar.set_scheduled_charging.assert_called_once_with(
+        PeblarScheduledCharging(
+            monday=[
+                PeblarScheduleSlot(current_limit=32, start_time=0),
+                PeblarScheduleSlot(current_limit=8, start_time=23 * 60),
+            ],
+            tuesday=[PeblarScheduleSlot(current_limit=16, start_time=60)],
+            wednesday=[],
+            thursday=[PeblarScheduleSlot(current_limit=6, start_time=420)],
+            friday=[PeblarScheduleSlot(current_limit=0, start_time=0)],
+            saturday=[PeblarScheduleSlot(current_limit=10, start_time=540)],
+            sunday=[PeblarScheduleSlot(current_limit=0, start_time=0)],
+        )
+    )
+    mock_peblar.scheduled_charging.assert_called_once_with()
+
+    state = hass.states.get("sensor.peblar_ev_charger_charging_schedule")
+    assert state
+    assert state.attributes["monday"] == [
+        {"start_time": "00:00", "current_limit": 32},
+        {"start_time": "23:00", "current_limit": 8},
+    ]
+
+
+async def test_set_charging_schedule_full_week(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test a full week is written without reading the current schedule."""
+    mock_peblar.scheduled_charging.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        PeblarService.SET_CHARGING_SCHEDULE,
+        {
+            "config_entry_id": init_integration.entry_id,
+            **{
+                day: [{"start_time": "00:00", "current_limit": 6}]
+                for day in (
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday",
+                )
+            },
+        },
+        blocking=True,
+    )
+
+    mock_peblar.set_scheduled_charging.assert_called_once_with(
+        PeblarScheduledCharging(
+            monday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            tuesday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            wednesday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            thursday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            friday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            saturday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+            sunday=[PeblarScheduleSlot(current_limit=6, start_time=0)],
+        )
+    )
+    mock_peblar.scheduled_charging.assert_not_called()
+
+
+async def test_set_charging_schedule_serializes_concurrent_updates(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test concurrent schedule updates do not overwrite each other."""
+    current_schedule: PeblarScheduledCharging = (
+        mock_peblar.scheduled_charging.return_value
+    )
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+    first_read = True
+
+    async def _read_schedule() -> PeblarScheduledCharging:
+        nonlocal first_read
+        schedule = current_schedule
+        if first_read:
+            first_read = False
+            read_started.set()
+            await release_read.wait()
+        return schedule
+
+    async def _write_schedule(schedule: PeblarScheduledCharging) -> None:
+        nonlocal current_schedule
+        await asyncio.sleep(0)
+        current_schedule = schedule
+
+    mock_peblar.scheduled_charging.reset_mock()
+    mock_peblar.scheduled_charging.side_effect = _read_schedule
+    mock_peblar.set_scheduled_charging.side_effect = _write_schedule
+
+    first = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            PeblarService.SET_CHARGING_SCHEDULE,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "monday": [{"start_time": "00:00", "current_limit": 16}],
+            },
+            blocking=True,
+        )
+    )
+    await read_started.wait()
+    second = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            PeblarService.SET_CHARGING_SCHEDULE,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "tuesday": [{"start_time": "00:00", "current_limit": 10}],
+            },
+            blocking=True,
+        )
+    )
+    try:
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert mock_peblar.scheduled_charging.call_count == 1
+    finally:
+        release_read.set()
+    await asyncio.gather(first, second)
+
+    assert current_schedule.monday == [
+        PeblarScheduleSlot(current_limit=16, start_time=0)
+    ]
+    assert current_schedule.tuesday == [
+        PeblarScheduleSlot(current_limit=10, start_time=0)
+    ]
+
+
+@pytest.mark.parametrize(
+    "mock_peblar", [{"ScheduledChargingAllowed": False}], indirect=True
+)
+@pytest.mark.parametrize(
+    ("service", "service_data", "return_response"),
+    [
+        (PeblarService.GET_CHARGING_SCHEDULE, {}, True),
+        (PeblarService.SET_CHARGING_SCHEDULE, SCHEDULE_SERVICE_DATA, False),
+    ],
+    ids=["get", "set"],
+)
+async def test_charging_schedule_is_refused(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+    service: str,
+    service_data: dict[str, Any],
+    return_response: bool,
+) -> None:
+    """Test a charger that does not allow scheduled charging is turned away."""
+    mock_peblar.scheduled_charging.reset_mock()
+    with pytest.raises(ServiceValidationError) as excinfo:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {"config_entry_id": init_integration.entry_id, **service_data},
+            blocking=True,
+            return_response=return_response,
+        )
+
+    assert excinfo.value.translation_domain == DOMAIN
+    assert excinfo.value.translation_key == "scheduled_charging_not_allowed"
+    mock_peblar.scheduled_charging.assert_not_called()
+    mock_peblar.set_scheduled_charging.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "day_data",
+    [
+        [{"start_time": "00:00:30", "current_limit": 6}],
+        [{"start_time": "00:00:00:00", "current_limit": 6}],
+        [{"start_time": time(0, 0, tzinfo=UTC), "current_limit": 6}],
+        [{"start_time": "00:00", "current_limit": -1}],
+        [{"start_time": "00:00", "current_limit": 33}],
+        [{"start_time": "00:00", "current_limit": 6.5}],
+    ],
+    ids=[
+        "seconds",
+        "extra time segment",
+        "time zone",
+        "negative limit",
+        "above maximum",
+        "fractional limit",
+    ],
+)
+async def test_set_charging_schedule_rejects_invalid_slots(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+    day_data: list[dict[str, Any]],
+) -> None:
+    """Test invalid schedule slots are rejected before reaching the charger."""
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            PeblarService.SET_CHARGING_SCHEDULE,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "monday": day_data,
+            },
+            blocking=True,
+        )
+
+    mock_peblar.set_scheduled_charging.assert_not_called()

@@ -151,6 +151,9 @@
           "solar_charging": "Solar charging"
         }
       },
+      "charging_schedule": {
+        "name": "Charging schedule"
+      },
       "cp_state": {
         "name": "State",
         "state": {
@@ -241,6 +244,9 @@
     "no_rfid_hardware": {
       "message": "{charger} has no RFID reader, so it has no standalone authorization list."
     },
+    "scheduled_charging_not_allowed": {
+      "message": "{charger} does not allow scheduled charging."
+    },
     "unknown_error": {
       "message": "An unknown error occurred while communicating with the Peblar EV charger: {error}"
     }
@@ -328,6 +334,16 @@
       },
       "name": "Delete autocharge vehicle"
     },
+    "get_charging_schedule": {
+      "description": "Returns the local charging schedule of the charger.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The Peblar EV charger to get the charging schedule for.",
+          "name": "Peblar EV charger"
+        }
+      },
+      "name": "Get charging schedule"
+    },
     "list_rfid_tokens": {
       "description": "Returns the RFID tokens configured in the charger's standalone authorization list.",
       "fields": {
@@ -347,6 +363,44 @@
         }
       },
       "name": "List autocharge vehicles"
+    },
+    "set_charging_schedule": {
+      "description": "Sets the local charging schedule of the charger. Each slot sets the charge current limit from its start time until the next slot starts; a limit of 0 stops charging. Days not passed keep their current schedule.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The Peblar EV charger to set the charging schedule for.",
+          "name": "Peblar EV charger"
+        },
+        "friday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::friday%]"
+        },
+        "monday": {
+          "description": "Charging slots for this day.",
+          "name": "[%key:common::time::monday%]"
+        },
+        "saturday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::saturday%]"
+        },
+        "sunday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::sunday%]"
+        },
+        "thursday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::thursday%]"
+        },
+        "tuesday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::tuesday%]"
+        },
+        "wednesday": {
+          "description": "[%key:component::peblar::services::set_charging_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::wednesday%]"
+        }
+      },
+      "name": "Set charging schedule"
     }
   }
 }
