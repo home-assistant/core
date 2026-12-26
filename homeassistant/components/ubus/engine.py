@@ -787,6 +787,23 @@ class PresenceEngine:
             self._async_handoff(mac, old, target), f"{DOMAIN}_handoff_{mac}"
         )
 
+    @callback
+    def _persisted_owner(self, mac: str, exclude_entry_id: str) -> str | None:
+        """Return the entry the registry says owns this MAC's tracker, if any.
+
+        The engine's in-memory owner is cold after a restart — or for an owner
+        entry that never loaded to seed its records — while the registry entry
+        names the owner regardless (§4, Ownership).
+        """
+        ent_reg = er.async_get(self._hass)
+        entity_id = ent_reg.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+        if entity_id is None or (entity := ent_reg.async_get(entity_id)) is None:
+            return None
+        owner = entity.config_entry_id
+        if owner is None or owner == exclude_entry_id:
+            return None
+        return owner
+
     async def _async_handoff(
         self, mac: str, old_entry_id: str | None, target: _Zone
     ) -> None:
@@ -803,6 +820,12 @@ class PresenceEngine:
         registry entry, and add-first would mint a second same-MAC device the
         transfer then collides with.
         """
+        if old_entry_id is None:
+            # Cold memory — a restart, or an owner that never loaded to seed
+            # its records: the registry still names the owner, and the device
+            # must travel with the tracker instead of being orphaned under the
+            # cold entry while the platform mints a replacement (§4).
+            old_entry_id = self._persisted_owner(mac, target.entry_id)
         if (
             old_entry_id is not None
             and (old := self._zones.get(old_entry_id)) is not None

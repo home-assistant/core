@@ -1118,6 +1118,59 @@ async def test_handoff_reparents_the_registry_entry_before_moving_the_device(
     assert moved_device.config_entry_id == "b"
 
 
+async def test_cold_handoff_moves_the_persisted_device(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A hand-off over cold memory moves the registry's device, not a replacement.
+
+    After a restart — or while the owner entry never loaded to seed its
+    records — the engine holds no in-memory owner, yet the registry still
+    names one: the device must travel with the tracker instead of being
+    orphaned under the cold entry while the platform mints a replacement
+    (§4, Ownership).
+    """
+    entry_a = MockConfigEntry(
+        domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"}
+    )
+    entry_b = MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    )
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id="a", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    entity = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_a, device_id=device.id
+    )
+
+    log: list[tuple[str, str, str]] = []
+    # Entry "a" never registers with the engine: the ownership memory is
+    # cold, and only the registry names its tracker.
+    coord_b = _register(
+        engine, "b", "zone.home", W180, "10.0.0.2", _FakeController("b", log)
+    )
+    await hass.async_block_till_done()
+
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    # The hand-off resolved "a" from the registry: no release — "a" has no
+    # live object — and the tracker and its device moved together, the same
+    # device re-owned rather than a replacement minted.
+    assert log == [("b", "create", MAC)]
+    moved = entity_registry.async_get(entity.entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == "b"
+    assert moved.device_id == device.id
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == "b"
+
+
 async def test_handoff_reconciles_a_same_mac_device_the_target_owns(
     hass: HomeAssistant,
     engine: PresenceEngine,
