@@ -1483,6 +1483,103 @@ async def test_general_diagnostics_sensors_disabled_by_default(
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize("attributes", [{"1/513/85": None, "1/513/86": None}])
+async def test_thermostat_suggestion_sensors_without_suggestion_at_setup(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the suggestion sensors exist before the first suggestion is received."""
+    entity_ids = [
+        "sensor.mock_thermostat_with_suggestions_suggestion_effective",
+        "sensor.mock_thermostat_with_suggestions_suggestion_expires",
+        "sensor.mock_thermostat_with_suggestions_suggestion_status",
+    ]
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state == STATE_UNKNOWN
+
+    set_node_attribute(
+        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 789004800, "3": 789008400}
+    )
+    set_node_attribute(matter_node, 1, 513, 86, 1)
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert [hass.states.get(entity_id).state for entity_id in entity_ids] == [
+        "2025-01-01T00:00:00+00:00",
+        "2025-01-01T01:00:00+00:00",
+        "demand_response_event",
+    ]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize("attributes", [{"1/29/0": [{"0": 114, "1": 2}]}])
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("key", ["effective", "expires", "status"])
+async def test_thermostat_suggestion_sensors_room_air_conditioner(
+    hass: HomeAssistant, key: str
+) -> None:
+    """Test the suggestion sensors are created for a room air conditioner."""
+    assert hass.states.get(f"sensor.mock_thermostat_with_suggestions_suggestion_{key}")
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize(
+    ("attributes", "expected_state"),
+    [
+        pytest.param({"1/513/86": None}, "following", id="following"),
+        pytest.param(
+            {"1/513/85": None, "1/513/86": None}, STATE_UNKNOWN, id="no_suggestion"
+        ),
+        pytest.param({"1/513/86": 0}, "other", id="reason_outside_bitmap"),
+        pytest.param({"1/513/86": 1 << 8}, "other", id="undefined_bit"),
+        pytest.param({"1/513/86": 1}, "demand_response_event", id="demand_response"),
+        pytest.param({"1/513/86": 2}, "ongoing_hold", id="ongoing_hold"),
+        pytest.param({"1/513/86": 4}, "schedule", id="schedule"),
+        pytest.param({"1/513/86": 8}, "occupancy", id="occupancy"),
+        pytest.param({"1/513/86": 16}, "vacation_mode", id="vacation_mode"),
+        pytest.param({"1/513/86": 32}, "time_of_use_cost_savings", id="time_of_use"),
+        pytest.param(
+            {"1/513/86": 64}, "pre_cooling_or_pre_heating", id="pre_conditioning"
+        ),
+        pytest.param(
+            {"1/513/85": None, "1/513/86": 128},
+            "conflicting_suggestions",
+            id="conflicting_suggestions",
+        ),
+        pytest.param({"1/513/86": 3}, "multiple", id="multiple_reasons"),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_suggestion_status_sensor(
+    hass: HomeAssistant, expected_state: str
+) -> None:
+    """Test the suggestion status sensor."""
+    state = hass.states.get("sensor.mock_thermostat_with_suggestions_suggestion_status")
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize("attributes", [{"1/513/85": None, "1/513/86": None}])
+async def test_thermostat_suggestion_status_follows_current_suggestion(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the status updates when only the current suggestion changes."""
+    set_node_attribute(
+        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 789004800, "3": 789008400}
+    )
+    await trigger_subscription_callback(hass, matter_client, attribute_path="1/513/85")
+
+    state = hass.states.get("sensor.mock_thermostat_with_suggestions_suggestion_status")
+    assert state
+    assert state.state == "following"
+
+
 @pytest.mark.parametrize(
     "node_fixture",
     ["mock_meter_identification"],

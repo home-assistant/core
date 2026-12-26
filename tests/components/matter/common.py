@@ -124,6 +124,7 @@ FIXTURES = [
     "mock_switch_unit",
     "mock_temperature_sensor",
     "mock_thermostat",
+    "mock_thermostat_with_suggestions",
     "mock_tv",
     "mock_vacuum_cleaner",
     "mock_valve",
