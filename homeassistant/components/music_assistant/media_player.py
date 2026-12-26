@@ -5,9 +5,11 @@ from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import timedelta
+import hashlib
 import os
 from typing import TYPE_CHECKING, Any, override
 
+from lru import LRU
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
 from music_assistant_models.enums import (
@@ -251,6 +253,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         self._attr_device_class = MediaPlayerDeviceClass.SPEAKER
         self._source_list_mapping: dict[str, str] = {}
         self._sound_mode_list_mapping: dict[str, str] = {}
+        self._browse_images: LRU[str, str] = LRU(5000)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -899,7 +902,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         media_content_id: str | None = None,
     ) -> BrowseMedia:
         """Implement the websocket media browsing helper."""
-        return await async_browse_media(
+        result = await async_browse_media(
             self.hass,
             self.mass,
             media_content_id,
@@ -907,13 +910,45 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.player_id,
             user_from_context(self._context),
         )
+        self._proxy_thumbnail(result)
+        for child in result.children or ():
+            self._proxy_thumbnail(child)
+        return result
 
     @override
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
         """Search media."""
-        return await async_search_media(
+        result = await async_search_media(
             self.mass, query, user_from_context(self._context)
         )
+        for item in result.result:
+            self._proxy_thumbnail(item)
+        return result
+
+    def _proxy_thumbnail(self, item: BrowseMedia) -> None:
+        """Route Music Assistant's local artwork through Home Assistant."""
+        if not (url := item.thumbnail) or not (server := self.mass.server_info):
+            return
+        prefix = f"{server.base_url}/imageproxy"
+        if not url.startswith((f"{prefix}/", f"{prefix}?")):
+            return
+
+        # Only resolve URLs returned by Music Assistant, never a URL from the request.
+        image_id = hashlib.sha256(url.encode()).hexdigest()
+        self._browse_images[image_id] = url
+        item.thumbnail = self.get_browse_image_url(HAMediaType.MUSIC, image_id)
+
+    @override
+    async def async_get_browse_image(
+        self,
+        media_content_type: str,
+        media_content_id: str,
+        media_image_id: str | None = None,
+    ) -> tuple[bytes | None, str | None]:
+        """Fetch artwork for a previously returned browse or search result."""
+        if (url := self._browse_images.get(media_content_id)) is None:
+            return None, None
+        return await self._async_fetch_image_from_cache(url)
 
     def _update_media_image_url(self, player: Player) -> None:
         """Update image URL."""
