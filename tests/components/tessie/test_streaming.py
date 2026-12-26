@@ -2106,3 +2106,86 @@ async def test_partial_poll_during_outage(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+
+
+async def test_retry_stops_when_locks_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Disabling the last lock releases the retry even during persistent failures."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    entry = await setup_platform(hass, [Platform.LOCK])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    mock_get_state.side_effect = TeslaFleetError
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once()
+    for entity_id in (DOOR_LOCK, CABLE_LOCK):
+        entity_registry.async_update_entity(
+            entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.reset_mock()
+    freezer.tick(TESSIE_SYNC_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()
+
+
+async def test_manual_refresh_survives_live_recovery(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Finishing reconnect recovery must not cancel a queued manual snapshot."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    entry = await setup_platform(hass, [Platform.LOCK])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    mock_get_state.side_effect = TeslaFleetError
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.reset_mock()
+    for _ in range(2):
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {TargetKey.ENTITY_ID: DOOR_LOCK},
+            blocking=True,
+        )
+    mock_get_state.assert_awaited_once()
+    stream.handle_message(
+        {
+            "createdAt": "2025-01-01T00:00:00Z",
+            "data": [
+                {"key": "Locked", "value": {"booleanValue": False}},
+                {
+                    "key": "ChargePortLatch",
+                    "value": {"chargePortLatchValue": "ChargePortLatchDisengaged"},
+                },
+            ],
+        }
+    )
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"]["timestamp"] = 1735689610000
+    mock_get_state.side_effect = None
+    mock_get_state.return_value = snapshot
+    mock_get_state.reset_mock()
+    freezer.tick(TESSIE_SYNC_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
+    mock_get_state.reset_mock()
+    freezer.tick(TESSIE_SYNC_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()

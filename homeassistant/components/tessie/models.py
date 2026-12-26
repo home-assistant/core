@@ -74,5 +74,7 @@ class TessieVehicleData:
         def _remove() -> None:
             if listener in self.rehydrate_listeners:
                 self.rehydrate_listeners.remove(listener)
+                if self.on_live_update is not None:
+                    self.on_live_update()
 
         return _remove

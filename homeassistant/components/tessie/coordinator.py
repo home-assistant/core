@@ -50,6 +50,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     config_entry: TessieConfigEntry
     last_refresh_started_at: float = 0.0
     _refreshing = False
+    _snapshot_unsub: CALLBACK_TYPE | None = None
 
     def __init__(
         self,
@@ -79,7 +80,18 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Deliver a manual update even if the coordinator debounces the request."""
         self._refresh_callbacks.add(listener)
         if not self._refreshing:
+            # Removing the last coordinator listener cancels debounced reads.
+            # Keep the manual request subscribed until the next refresh finishes.
+            if self._snapshot_unsub is None:
+                self._snapshot_unsub = self.async_add_listener(listener)
             await self.async_request_refresh()
+
+    @callback
+    def _release_snapshot(self) -> None:
+        """Remove the temporary listener before normal coordinator notification."""
+        if self._snapshot_unsub is not None:
+            self._snapshot_unsub()
+            self._snapshot_unsub = None
 
     @callback
     def async_on_refresh_finished(self, listener: CALLBACK_TYPE) -> bool:
@@ -93,6 +105,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @override
     def _async_refresh_finished(self) -> None:
         """Finish pending command and telemetry updates before notifying listeners."""
+        self._release_snapshot()
         callbacks, self._refresh_callbacks = self._refresh_callbacks, set()
         for listener in callbacks:
             listener()
@@ -107,6 +120,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except asyncio.CancelledError:
             # Only task cancellation skips the coordinator's refresh-finished hook.
             if (task := asyncio.current_task()) and task.cancelling():
+                self._release_snapshot()
                 self._refresh_callbacks.clear()
             raise
         except (InvalidToken, MissingToken) as e:
