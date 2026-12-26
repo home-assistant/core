@@ -1,5 +1,6 @@
 """The Nibe Heat Pump coordinator."""
 
+from datetime import date
 from typing import override
 
 from nibe.coil import Coil, CoilData
@@ -41,7 +42,7 @@ class CoilEntity(CoordinatorEntity[CoilCoordinator]):
     def _async_read_coil(self, data: CoilData):
         """Update state of entity based on coil data."""
 
-    async def _async_write_coil(self, value: float | str):
+    async def _async_write_coil(self, value: float | str | date):
         """Write coil and update state."""
         await self.coordinator.async_write_coil(self._coil, value)
 
