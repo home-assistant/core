@@ -1799,6 +1799,34 @@ async def test_rpc_device_virtual_enum_sensor(
     assert state.state == "two"
 
 
+async def test_rpc_device_virtual_enum_sensor_no_titles(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a virtual enum sensor without titles in meta.ui."""
+    config = deepcopy(mock_rpc_device.config)
+    config["enum:203"] = {
+        "name": "Virtual enum sensor",
+        "options": ["one", "two"],
+        "meta": {"ui": {"view": "label"}},
+    }
+    monkeypatch.setattr(mock_rpc_device, "config", config)
+
+    status = deepcopy(mock_rpc_device.status)
+    status["enum:203"] = {"value": "one"}
+    monkeypatch.setattr(mock_rpc_device, "status", status)
+
+    await init_integration(hass, 3)
+
+    assert (state := hass.states.get("sensor.test_name_virtual_enum_sensor"))
+    assert state.state == "one"
+    assert state.attributes.get(SensorEntityCapabilityAttribute.OPTIONS) == [
+        "one",
+        "two",
+    ]
+
+
 @pytest.mark.usefixtures("disable_async_remove_shelly_rpc_entities")
 async def test_rpc_remove_enum_virtual_sensor_when_mode_dropdown(
     hass: HomeAssistant,

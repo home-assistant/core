@@ -724,12 +724,16 @@ def async_remove_shelly_rpc_entities(
             entity_reg.async_remove(entity_id)
 
 
+def get_virtual_component_ui(component_config: dict[str, Any]) -> dict[str, Any]:
+    """Return the UI config dict of a virtual component."""
+    # The Wall Display sends no meta and firmware 2.2.0 can leave out the ui dict
+    return cast(dict[str, Any], (component_config.get("meta") or {}).get("ui") or {})
+
+
 def get_virtual_component_view(component_config: dict[str, Any]) -> str:
     """Return the view of a virtual component, the platform follows from it."""
-    # The Wall Display sends no meta and firmware 2.2.0 can leave out the view;
-    # without one only a button component gets an entity
-    ui = (component_config.get("meta") or {}).get("ui") or {}
-    view: str = ui.get("view", "button")
+    # Without a view, only a button component gets an entity
+    view: str = get_virtual_component_ui(component_config).get("view", "button")
     return view
 
 
@@ -761,7 +765,7 @@ def get_virtual_component_unit(config: dict[str, Any]) -> str | None:
 
     If the unit is not set, the device sends an empty string or the key may be absent.
     """
-    unit = config["meta"]["ui"].get("unit")
+    unit = get_virtual_component_ui(config).get("unit")
     return DEVICE_UNIT_MAP.get(unit, unit) if unit else None
 
 

@@ -412,6 +412,51 @@ async def test_rpc_virtual_number_without_view(
     assert hass.states.get("number.test_name_number_200") is None
 
 
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param(None, id="meta_none"),
+        pytest.param({}, id="meta_empty"),
+        pytest.param({"ui": None}, id="ui_none"),
+    ],
+)
+async def test_rpc_virtual_number_without_meta_ui(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    meta: dict[str, Any] | None,
+) -> None:
+    """Test a virtual number with missing or null meta does not break setup."""
+    config = deepcopy(mock_rpc_device.config)
+    config["number:200"] = {
+        "name": None,
+        "min": 0,
+        "max": 100,
+        "meta": meta,
+    }
+    config["number:203"] = {
+        "name": None,
+        "min": 0,
+        "max": 100,
+        "meta": {"ui": {"step": 1, "unit": "", "view": "field"}},
+    }
+    monkeypatch.setattr(mock_rpc_device, "config", config)
+
+    status = deepcopy(mock_rpc_device.status)
+    status["number:200"] = {"value": 12}
+    status["number:203"] = {"value": 34}
+    monkeypatch.setattr(mock_rpc_device, "status", status)
+
+    with patch_platforms([Platform.NUMBER, Platform.SENSOR]):
+        await init_integration(hass, 3)
+
+    assert "Error while setting up" not in caplog.text
+    assert hass.states.get("number.test_name_number_203")
+    assert hass.states.get("sensor.test_name_temperature")
+    assert hass.states.get("number.test_name_number_200") is None
+
+
 @pytest.mark.usefixtures("disable_async_remove_shelly_rpc_entities")
 async def test_rpc_remove_virtual_number_when_mode_label(
     hass: HomeAssistant,
