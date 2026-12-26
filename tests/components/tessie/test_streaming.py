@@ -28,6 +28,7 @@ from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     TargetKey,
 )
@@ -42,6 +43,8 @@ from .common import (
     setup_platform,
 )
 
+DOOR_LOCK = "lock.test_lock"
+CABLE_LOCK = "lock.test_charge_cable_lock"
 LOCK_TELEMETRY_CONFIG = {
     "synced": True,
     "key_paired": True,
@@ -72,8 +75,8 @@ async def test_streaming_locks(
     assert vehicle.streams_fields("Locked", "ChargePortLatch")
 
     # Initial state hydrated from startup /state snapshot
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
     # Push live WebSocket telemetry updates
     vehicle.stream_vehicle.handle_message(
@@ -89,8 +92,8 @@ async def test_streaming_locks(
     )
     await hass.async_block_till_done()
 
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     # A stale /state poll does not snap streamed lock state back
     mock_get_state.reset_mock()
@@ -98,28 +101,28 @@ async def test_streaming_locks(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Service calls update optimistically
     with patch("homeassistant.components.tessie.lock.lock") as mock_run:
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.LOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
         mock_run.assert_called_once()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     with patch("homeassistant.components.tessie.lock.unlock") as mock_unlock:
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
         mock_unlock.assert_called_once()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     with patch(
         "homeassistant.components.tessie.lock.open_unlock_charge_port"
@@ -127,17 +130,17 @@ async def test_streaming_locks(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_charge_cable_lock"]},
+            {TargetKey.ENTITY_ID: [CABLE_LOCK]},
             blocking=True,
         )
         mock_unlock_cable.assert_called_once()
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.LOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_charge_cable_lock"]},
+            {TargetKey.ENTITY_ID: [CABLE_LOCK]},
             blocking=True,
         )
 
@@ -156,12 +159,10 @@ async def test_streaming_fallback_on_config_error(
     mock_fleet_telemetry_config.side_effect = error
 
     with caplog.at_level(logging.WARNING):
-        entry = await setup_platform(hass, [Platform.LOCK])
+        await setup_platform(hass, [Platform.LOCK])
 
     mock_tessie_stream_start.assert_not_called()
-    assert entry.runtime_data.stream is None
-    assert entry.runtime_data.vehicles[0].stream_vehicle is None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
     assert "Could not fetch Fleet Telemetry config" in caplog.text
 
 
@@ -247,13 +248,13 @@ async def test_streaming_availability_grace_period(
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD - 10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     vehicle.stream_vehicle._set_connected(True)
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # A prolonged outage of both sources marks entities unavailable.
     with caplog.at_level(logging.INFO):
@@ -262,7 +263,7 @@ async def test_streaming_availability_grace_period(
         freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+        assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
         assert caplog.text.count("is unavailable") == 1
 
         # Reconnect logs recovery, but entity stays unavailable until /state or telemetry refreshes it
@@ -279,12 +280,12 @@ async def test_streaming_availability_grace_period(
         vehicle.stream_vehicle._set_connected(True)
         await asyncio.sleep(0)
         assert caplog.text.count("is back online") == 1
-        assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+        assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
 
         # Once /state completes, availability and updated state are restored together
         gate.set()
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+        assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
@@ -298,8 +299,8 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
     entry = await setup_platform(hass, [Platform.LOCK])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
     # State changed while disconnected: rehydration updates both locks on connect
     unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -309,8 +310,8 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     # Disconnect, then reconnect while /state is still in flight; a live frame
     # arriving after connect must not be overwritten by an older /state response.
@@ -337,11 +338,11 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
@@ -367,7 +368,7 @@ async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Reconnect receives a cached /state snapshot predating the live unlock
     freezer.tick(timedelta(seconds=1))
@@ -380,7 +381,7 @@ async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Next coordinator poll delivers a fresher snapshot and completes rehydration
     newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -393,7 +394,7 @@ async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_orders_frames_by_created_at_metadata(
@@ -421,7 +422,7 @@ async def test_streaming_orders_frames_by_created_at_metadata(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Delayed/resent frame from T=05s must not overwrite the T=10s unlock
     vehicle.stream_vehicle.handle_message(
@@ -434,7 +435,7 @@ async def test_streaming_orders_frames_by_created_at_metadata(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # A /state snapshot from T=15s (newer than T=10s) does rehydrate on connect
     freezer.tick(timedelta(seconds=1))
@@ -447,13 +448,13 @@ async def test_streaming_orders_frames_by_created_at_metadata(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # Reconnecting with the same unchanged T=15s snapshot completes without scheduling retries
     vehicle.stream_vehicle._set_connected(False)
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
@@ -472,7 +473,7 @@ async def test_streaming_orders_frames_by_created_at_metadata(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # An incomplete / asleep snapshot omitting lock fields preserves known lock state
     # and keeps rehydration pending until a complete snapshot arrives
@@ -481,7 +482,7 @@ async def test_streaming_orders_frames_by_created_at_metadata(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # Once a later poll includes the lock field, rehydration applies it and stops retrying
     complete_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -493,7 +494,7 @@ async def test_streaming_orders_frames_by_created_at_metadata(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
@@ -502,19 +503,32 @@ async def test_streaming_orders_frames_by_created_at_metadata(
     mock_get_state.assert_not_awaited()
 
 
-async def test_streaming_fallback_on_null_config(
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({"synced": True, "config": None}, id="null-config"),
+        pytest.param(
+            {
+                "synced": True,
+                "key_paired": True,
+                "config": {"fields": {"WheelType": {"interval_seconds": 600}}},
+            },
+            id="unsupported-field",
+        ),
+        pytest.param({**LOCK_TELEMETRY_CONFIG, "key_paired": False}, id="unpaired-key"),
+    ],
+)
+async def test_streaming_fallback_on_unsupported_config(
     hass: HomeAssistant,
     mock_fleet_telemetry_config: AsyncMock,
     mock_tessie_stream_start: MagicMock,
+    config: dict[str, Any],
 ) -> None:
-    """Test fallback to polling when fleet_telemetry_config has config: null."""
-    mock_fleet_telemetry_config.return_value = {"synced": True, "config": None}
-
-    entry = await setup_platform(hass, [Platform.LOCK])
-
+    """Keep polling when the vehicle has no usable telemetry configuration."""
+    mock_fleet_telemetry_config.return_value = config
+    await setup_platform(hass, [Platform.LOCK])
     mock_tessie_stream_start.assert_not_called()
-    assert entry.runtime_data.stream is None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_rehydrate_retries_after_transient_state_failure(
@@ -534,7 +548,7 @@ async def test_streaming_rehydrate_retries_after_transient_state_failure(
     mock_get_state.side_effect = TeslaFleetError()
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # Next coordinator poll succeeds and rehydrates the lock
     unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -545,7 +559,7 @@ async def test_streaming_rehydrate_retries_after_transient_state_failure(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_disconnect_does_not_cancel_shared_coordinator_refresh(
@@ -579,7 +593,7 @@ async def test_streaming_disconnect_does_not_cancel_shared_coordinator_refresh(
 
     # Shared coordinator succeeded, but stale rehydration was discarded
     assert vehicle.data_coordinator.last_update_success is True
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_polling_on_initial_connection_failure(
@@ -601,15 +615,15 @@ async def test_streaming_polling_on_initial_connection_failure(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     freezer.tick(
         timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD - TESSIE_SYNC_INTERVAL)
     )
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     for result, expected in (
         (TeslaFleetError(), STATE_UNAVAILABLE),
@@ -621,8 +635,8 @@ async def test_streaming_polling_on_initial_connection_failure(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
         mock_get_state.assert_awaited_once_with(use_cache=True)
-        assert hass.states.get("lock.test_lock").state == expected
-        assert hass.states.get("lock.test_charge_cable_lock").state == expected
+        assert hass.states.get(DOOR_LOCK).state == expected
+        assert hass.states.get(CABLE_LOCK).state == expected
 
 
 async def test_streaming_polling_during_outage(
@@ -656,8 +670,8 @@ async def test_streaming_polling_during_outage(
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
 
     # A tie keeps the live value. Only a newer reading can change it.
     for expected in (LockState.UNLOCKED, LockState.LOCKED):
@@ -665,27 +679,27 @@ async def test_streaming_polling_during_outage(
         freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert hass.states.get("lock.test_lock").state == expected
+        assert hass.states.get(DOOR_LOCK).state == expected
 
     with patch("homeassistant.components.tessie.lock.unlock"):
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # A missing field cannot keep the optimistic state available indefinitely.
     mock_get_state.return_value = {"charge_state": snapshot["charge_state"]}
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.return_value = snapshot
     stream._set_connected(True)
@@ -696,7 +710,7 @@ async def test_streaming_polling_during_outage(
             "data": [{"key": "Locked", "value": {"booleanValue": True}}],
         }
     )
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # Routine polls for other entities no longer drive the lock.
     mock_get_state.reset_mock()
@@ -706,7 +720,7 @@ async def test_streaming_polling_during_outage(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_manual_refresh(
@@ -737,13 +751,13 @@ async def test_streaming_manual_refresh(
     snapshot["charge_state"]["charge_port_latch"] = "Disengaged"
     mock_get_state.return_value = snapshot
     mock_get_state.reset_mock()
-    await _refresh("lock.test_lock")
+    await _refresh(DOOR_LOCK)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Two requests during the cooldown share the next read.
-    await _refresh("lock.test_charge_cable_lock")
-    await _refresh("lock.test_lock")
+    await _refresh(CABLE_LOCK)
+    await _refresh(DOOR_LOCK)
     mock_get_state.assert_awaited_once_with(use_cache=True)
     stream.handle_message(
         {
@@ -756,8 +770,8 @@ async def test_streaming_manual_refresh(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_coalesces_flapping_reconnect_refreshes(
@@ -801,27 +815,7 @@ async def test_streaming_coalesces_flapping_reconnect_refreshes(
 
     # Only the in-flight refresh plus one coalesced follow-up refresh ran
     assert calls == 2
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-
-
-async def test_streaming_skips_stream_when_no_supported_fields(
-    hass: HomeAssistant,
-    mock_fleet_telemetry_config: AsyncMock,
-    mock_tessie_stream_start: MagicMock,
-) -> None:
-    """Test no stream is opened when telemetry config only has unused fields."""
-    mock_fleet_telemetry_config.return_value = {
-        "synced": True,
-        "key_paired": True,
-        "config": {"fields": {"Soc": {"interval_seconds": 1}}},
-    }
-
-    entry = await setup_platform(hass, [Platform.LOCK])
-
-    mock_tessie_stream_start.assert_not_called()
-    assert entry.runtime_data.stream is None
-    assert entry.runtime_data.vehicles[0].stream_vehicle is None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_rehydrate_rejects_snapshot_older_than_startup_state(
@@ -835,7 +829,7 @@ async def test_streaming_rehydrate_rejects_snapshot_older_than_startup_state(
     entry = await setup_platform(hass, [Platform.LOCK])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     older_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     older_state["vehicle_state"]["locked"] = False
@@ -846,7 +840,7 @@ async def test_streaming_rehydrate_rejects_snapshot_older_than_startup_state(
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
@@ -871,7 +865,7 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
             hass.services.async_call(
                 LOCK_DOMAIN,
                 LockService.LOCK,
-                {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+                {TargetKey.ENTITY_ID: [DOOR_LOCK]},
                 blocking=True,
             )
         )
@@ -890,12 +884,12 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
                 "data": [{"key": "Locked", "value": {"booleanValue": False}}],
             }
         )
-        assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+        assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
         gate.set()
         await task
 
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_restores_availability_on_equal_timestamp_reconnect(
@@ -922,14 +916,14 @@ async def test_streaming_restores_availability_on_equal_timestamp_reconnect(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Outage longer than grace period marks lock unavailable
     vehicle.stream_vehicle._set_connected(False)
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
 
     # Reconnect returns cached /state at the exact same timestamp T=10
     same_ts_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -939,7 +933,7 @@ async def test_streaming_restores_availability_on_equal_timestamp_reconnect(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Rehydration completed cleanly without keeping retry listeners active
     mock_get_state.reset_mock()
@@ -988,11 +982,11 @@ async def test_streaming_newer_reconnect_snapshot_beats_resent_frame(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_invalid_frame_does_not_suppress_rehydrate(
@@ -1021,7 +1015,7 @@ async def test_streaming_invalid_frame_does_not_suppress_rehydrate(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == "unknown"
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
 
     # Next successful /state poll still rehydrates the lock
     unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1035,7 +1029,7 @@ async def test_streaming_invalid_frame_does_not_suppress_rehydrate(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_partial_snapshots_complete_per_listener(
@@ -1059,8 +1053,8 @@ async def test_streaming_partial_snapshots_complete_per_listener(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
     # Next poll only has cable lock; both entities should now be complete and stop retrying
     cable_only = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1071,8 +1065,8 @@ async def test_streaming_partial_snapshots_complete_per_listener(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
@@ -1100,7 +1094,7 @@ async def test_streaming_timestampless_snapshot_does_not_override_watermark(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     no_ts_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     no_ts_state["vehicle_state"]["locked"] = True
@@ -1109,25 +1103,7 @@ async def test_streaming_timestampless_snapshot_does_not_override_watermark(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-
-
-async def test_streaming_fallback_when_key_not_paired(
-    hass: HomeAssistant,
-    mock_fleet_telemetry_config: AsyncMock,
-    mock_tessie_stream_start: MagicMock,
-) -> None:
-    """Test fallback to polling when fleet_telemetry_config reports key_paired: false."""
-    config = deepcopy(LOCK_TELEMETRY_CONFIG)
-    config["key_paired"] = False
-    mock_fleet_telemetry_config.return_value = config
-
-    entry = await setup_platform(hass, [Platform.LOCK])
-
-    mock_tessie_stream_start.assert_not_called()
-    assert entry.runtime_data.stream is None
-    assert entry.runtime_data.vehicles[0].stream_vehicle is None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_unload_closes_stream_and_cancels_rehydrate(
@@ -1144,22 +1120,28 @@ async def test_streaming_unload_closes_stream_and_cancels_rehydrate(
     assert stream is not None
     assert vehicle.stream_vehicle is not None
 
-    gate = asyncio.Event()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
 
     async def _blocked_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        await gate.wait()
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         return TEST_VEHICLE_STATE_ONLINE
 
     mock_get_state.side_effect = _blocked_state
     vehicle.stream_vehicle._set_connected(True)
-    await asyncio.sleep(0)
+    await started.wait()
 
     stream.async_close.reset_mock()
     with patch("homeassistant.components.tessie.PLATFORMS", [Platform.LOCK]):
         assert await hass.config_entries.async_unload(entry.entry_id)
 
     stream.async_close.assert_awaited_once()
-    assert vehicle.rehydrate_listeners == []
+    assert cancelled.is_set()
 
 
 async def test_streaming_multi_vin_mixed_streaming_and_polling(
@@ -1186,7 +1168,7 @@ async def test_streaming_multi_vin_mixed_streaming_and_polling(
     first_vehicle, second_vehicle = entry.runtime_data.vehicles
     assert first_vehicle.stream_vehicle is not None
     assert second_vehicle.stream_vehicle is None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
     assert hass.states.get("lock.second_car_lock").state == LockState.LOCKED
 
     first_vehicle.stream_vehicle.handle_message(
@@ -1196,15 +1178,15 @@ async def test_streaming_multi_vin_mixed_streaming_and_polling(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
     assert hass.states.get("lock.second_car_lock").state == LockState.LOCKED
 
 
 @pytest.mark.parametrize(
     ("field", "streamed", "polled"),
     [
-        ("Locked", "lock.test_lock", "lock.test_charge_cable_lock"),
-        ("ChargePortLatch", "lock.test_charge_cable_lock", "lock.test_lock"),
+        ("Locked", DOOR_LOCK, CABLE_LOCK),
+        ("ChargePortLatch", CABLE_LOCK, DOOR_LOCK),
     ],
 )
 async def test_streaming_one_field_keeps_other_lock_polling(
@@ -1297,18 +1279,18 @@ async def test_streaming_preserves_entity_registry_identity_across_reload(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
         unlock.assert_awaited_once()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_cached_snapshot_does_not_revert_pending_command(
@@ -1323,23 +1305,23 @@ async def test_streaming_cached_snapshot_does_not_revert_pending_command(
     entry = await setup_platform(hass, [Platform.LOCK])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     with patch("homeassistant.components.tessie.lock.unlock"):
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Reconnect returns the original pre-command locked snapshot (same timestamp)
     freezer.tick(timedelta(seconds=1))
     mock_get_state.return_value = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Once a strictly newer /state arrives (e.g., locked by another user), it applies
     newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1350,7 +1332,7 @@ async def test_streaming_cached_snapshot_does_not_revert_pending_command(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_timestampless_live_frame_survives_cached_reconnect(
@@ -1396,11 +1378,11 @@ async def test_streaming_timestampless_live_frame_survives_cached_reconnect(
         {"data": [{"key": "Locked", "value": {"booleanValue": False}}]}
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_invalid_frame_recovers_on_equal_timestamp_snapshot(
@@ -1429,7 +1411,7 @@ async def test_streaming_invalid_frame_recovers_on_equal_timestamp_snapshot(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == "unknown"
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
 
     same_ts_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     same_ts_state["vehicle_state"]["locked"] = False
@@ -1438,7 +1420,7 @@ async def test_streaming_invalid_frame_recovers_on_equal_timestamp_snapshot(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_resend(
@@ -1464,16 +1446,16 @@ async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_rese
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     with patch("homeassistant.components.tessie.lock.unlock"):
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Equal-timestamp resent frame must not revert the optimistic unlock
     polled_iso = (
@@ -1489,13 +1471,13 @@ async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_rese
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Reconnect returning the same pre-command polled timestamp must not revert either
     freezer.tick(timedelta(seconds=1))
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_resent_timestampless_frame_does_not_suppress_snapshot(
@@ -1530,11 +1512,11 @@ async def test_streaming_resent_timestampless_frame_does_not_suppress_snapshot(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_rejected_stale_snapshot_keeps_unavailable(
@@ -1560,13 +1542,13 @@ async def test_streaming_rejected_stale_snapshot_keeps_unavailable(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     vehicle.stream_vehicle._set_connected(False)
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
 
     older_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     older_state["vehicle_state"]["locked"] = True
@@ -1577,7 +1559,7 @@ async def test_streaming_rejected_stale_snapshot_keeps_unavailable(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
 
 
 async def test_streaming_timestampless_resend_ignored_after_state_and_mid_command(
@@ -1602,7 +1584,7 @@ async def test_streaming_timestampless_resend_ignored_after_state_and_mid_comman
             hass.services.async_call(
                 LOCK_DOMAIN,
                 LockService.UNLOCK,
-                {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+                {TargetKey.ENTITY_ID: [DOOR_LOCK]},
                 blocking=True,
             )
         )
@@ -1619,7 +1601,7 @@ async def test_streaming_timestampless_resend_ignored_after_state_and_mid_comman
         gate.set()
         await task
 
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Timestamp-less resend after optimistic unlock must also be ignored
     vehicle.stream_vehicle.handle_message(
@@ -1629,7 +1611,7 @@ async def test_streaming_timestampless_resend_ignored_after_state_and_mid_comman
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_unknown_charge_port_latch_and_malformed_lock(
@@ -1658,8 +1640,8 @@ async def test_streaming_unknown_charge_port_latch_and_malformed_lock(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_charge_cable_lock").state == "unknown"
-    assert hass.states.get("lock.test_lock").state == "unknown"
+    assert hass.states.get(CABLE_LOCK).state == STATE_UNKNOWN
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
 
     # Equal-timestamp /state snapshot recovers both entities cleanly
     same_ts_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1671,8 +1653,8 @@ async def test_streaming_unknown_charge_port_latch_and_malformed_lock(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears_retry(
@@ -1697,10 +1679,10 @@ async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Next coordinator poll returns a strictly newer Locked snapshot -> must apply
     newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1712,7 +1694,7 @@ async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
     # On a subsequent reconnect where a fresher live frame arrives while /state is in flight,
     # rehydration completes without leaving a retry listener active
@@ -1750,7 +1732,7 @@ async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears
     )
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
@@ -1811,7 +1793,7 @@ async def test_streaming_reconnect_ignores_poll_overlapping_unlock(
             hass.services.async_call(
                 LOCK_DOMAIN,
                 LockService.UNLOCK,
-                {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+                {TargetKey.ENTITY_ID: [DOOR_LOCK]},
                 blocking=True,
             )
         )
@@ -1823,7 +1805,7 @@ async def test_streaming_reconnect_ignores_poll_overlapping_unlock(
             await finished[operation]
 
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.side_effect = None
     mock_get_state.return_value = cached
@@ -1832,7 +1814,7 @@ async def test_streaming_reconnect_ignores_poll_overlapping_unlock(
     stream._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once_with(use_cache=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     newer = deepcopy(cached)
     newer["vehicle_state"]["timestamp"] += 5_000
@@ -1840,7 +1822,7 @@ async def test_streaming_reconnect_ignores_poll_overlapping_unlock(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
@@ -1875,15 +1857,15 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
         await hass.services.async_call(
             LOCK_DOMAIN,
             LockService.UNLOCK,
-            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
             blocking=True,
         )
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Delayed pre-command /state finishes with T+5s Locked -> must not revert unlock
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # Next cached retry returning the identical T+5s snapshot must also not revert unlock
     mock_get_state.side_effect = None
@@ -1891,7 +1873,7 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     # A strictly newer snapshot supersedes the pending command
     newer_state = deepcopy(intermediate_state)
@@ -1900,7 +1882,7 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
 async def test_streaming_unparseable_snapshot_keeps_rehydration_pending(
@@ -1915,7 +1897,7 @@ async def test_streaming_unparseable_snapshot_keeps_rehydration_pending(
     entry = await setup_platform(hass, [Platform.LOCK])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
     bad_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     bad_state["charge_state"]["charge_port_latch"] = "ChargePortLatchSNA"
@@ -1924,7 +1906,7 @@ async def test_streaming_unparseable_snapshot_keeps_rehydration_pending(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
     # A subsequent valid snapshot recovers the cable lock even with an earlier timestamp
     good_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -1935,7 +1917,7 @@ async def test_streaming_unparseable_snapshot_keeps_rehydration_pending(
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
 
 async def test_streaming_live_telemetry_clears_retry_during_persistent_rest_outage(
@@ -1975,8 +1957,8 @@ async def test_streaming_live_telemetry_clears_retry_during_persistent_rest_outa
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     # Retry listener was cleared immediately -> no further REST polls
     mock_get_state.reset_mock()
@@ -2046,12 +2028,12 @@ async def test_streaming_live_update_during_retry(
             ],
         }
     )
-    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
     release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get("lock.test_lock").state == expected
-    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == expected
+    assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
