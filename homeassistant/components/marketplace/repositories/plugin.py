@@ -73,6 +73,19 @@ class PluginRepository(Repository):
 
     @property
     @override
+    def should_try_releases(self) -> bool:
+        """Return if the content comes from the assets of a release.
+
+        A card with content_in_root takes its files from the repository root,
+        the catalog path already skips the release probe for such a card.
+        """
+        if self.repository_manifest.content_in_root:
+            return False
+
+        return super().should_try_releases
+
+    @property
+    @override
     def localpath(self) -> str:
         """Return localpath."""
         return f"{self.marketplace.core.config_path}/www/community/{self.directory}"
