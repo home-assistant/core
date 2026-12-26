@@ -102,6 +102,12 @@ class EcobeeWeather(WeatherEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return if device is available."""
+        return self.data.last_update_success
+
+    @property
+    @override
     def condition(self) -> str | None:
         """Return the current condition."""
         try:

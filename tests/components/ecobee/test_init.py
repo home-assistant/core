@@ -15,6 +15,7 @@ from pyecobee import (
     EcobeeAuthUnknownError,
     EcobeeConnectionError,
     ExpiredTokenError,
+    InvalidTokenError,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -22,7 +23,13 @@ from typing_extensions import Sentinel as sentinel
 
 from homeassistant.components.ecobee.const import CONF_REFRESH_TOKEN, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 
 from . import GENERIC_THERMOSTAT_INFO
@@ -214,16 +221,17 @@ async def test_setup_no_reauth_on_unknown_error(hass: HomeAssistant) -> None:
 async def test_setup_recovers_from_expired_token_during_update(
     hass: HomeAssistant,
 ) -> None:
-    """update() catches ExpiredTokenError and triggers refresh() in the same setup pass."""
+    """update() catches ExpiredTokenError, refreshes, and retries update()."""
     entry = _api_key_entry(hass)
     ecobee = _build_mock_ecobee()
-    ecobee.update.side_effect = ExpiredTokenError("expired")
+    ecobee.update.side_effect = [ExpiredTokenError("expired"), True]
 
     assert await _setup_with_mock(hass, entry, ecobee) is True
     assert entry.state is ConfigEntryState.LOADED
     # refresh_tokens runs twice: once during async_setup_entry's refresh(), and
     # again from update()'s ExpiredTokenError branch.
     assert ecobee.refresh_tokens.call_count == 2
+    assert ecobee.update.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -295,7 +303,7 @@ async def test_runtime_refresh_persists_new_refresh_token(
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data[CONF_REFRESH_TOKEN] == "first-refresh-token"
 
-    ecobee.update.side_effect = ExpiredTokenError("expired")
+    ecobee.update.side_effect = [ExpiredTokenError("expired"), True]
     ecobee.config = {
         ECOBEE_USERNAME: "user@example.com",
         ECOBEE_PASSWORD: "test-password",
@@ -319,7 +327,7 @@ async def test_runtime_refresh_persists_new_refresh_token(
 async def test_setup_retries_on_connection_or_api_error(
     hass: HomeAssistant, exc: Exception
 ) -> None:
-    """Connection or API errors during initial update trigger SETUP_RETRY."""
+    """Connection or API errors during first refresh trigger SETUP_RETRY."""
     entry = _api_key_entry(hass)
     ecobee = _build_mock_ecobee()
     ecobee.update.side_effect = exc
@@ -327,3 +335,163 @@ async def test_setup_retries_on_connection_or_api_error(
     assert await _setup_with_mock(hass, entry, ecobee) is False
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert not _has_reauth_flow(hass)
+
+
+async def test_setup_triggers_reauth_on_invalid_token_with_username(
+    hass: HomeAssistant,
+) -> None:
+    """InvalidTokenError on a credentials entry triggers reauth."""
+    entry = _credentials_entry(hass)
+    ecobee = _build_mock_ecobee(
+        config={ECOBEE_USERNAME: "user@example.com", ECOBEE_PASSWORD: "test-password"}
+    )
+    ecobee.refresh_tokens.side_effect = InvalidTokenError("invalid_grant")
+
+    assert await _setup_with_mock(hass, entry, ecobee) is False
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _has_reauth_flow(hass)
+
+
+async def test_update_triggers_reauth_on_invalid_token_with_username(
+    hass: HomeAssistant,
+) -> None:
+    """InvalidTokenError during update on a credentials entry triggers reauth."""
+    entry = _credentials_entry(hass)
+    ecobee = _build_mock_ecobee(
+        config={
+            ECOBEE_USERNAME: "user@example.com",
+            ECOBEE_PASSWORD: "test-password",
+            ECOBEE_REFRESH_TOKEN: "test-refresh-token",
+        }
+    )
+    ecobee.update.side_effect = InvalidTokenError("invalid")
+
+    assert await _setup_with_mock(hass, entry, ecobee) is False
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _has_reauth_flow(hass)
+
+
+async def test_runtime_invalid_token_triggers_reauth(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """InvalidTokenError during runtime polling triggers reauth."""
+    entry = _credentials_entry(hass)
+    ecobee = _build_mock_ecobee(
+        config={
+            ECOBEE_USERNAME: "user@example.com",
+            ECOBEE_PASSWORD: "test-password",
+            ECOBEE_REFRESH_TOKEN: "test-refresh-token",
+        }
+    )
+
+    assert (
+        await _setup_with_mock(hass, entry, ecobee, platforms=[Platform.CLIMATE])
+        is True
+    )
+    assert not _has_reauth_flow(hass)
+
+    ecobee.update.side_effect = InvalidTokenError("invalid")
+
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert _has_reauth_flow(hass)
+
+    # Advancing through another polling interval must not retry rejected credentials
+    calls_after_reauth = ecobee.update.call_count
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert ecobee.update.call_count == calls_after_reauth
+
+
+async def test_runtime_update_failure_and_recovery_updates_availability(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Entities become unavailable on API failure or False return and recover."""
+    thermostat = {
+        **GENERIC_THERMOSTAT_INFO,
+        "runtime": {**GENERIC_THERMOSTAT_INFO["runtime"], "connected": True},
+    }
+    entry = _api_key_entry(hass)
+    ecobee = _build_mock_ecobee(thermostats=[thermostat])
+
+    assert (
+        await _setup_with_mock(
+            hass, entry, ecobee, platforms=[Platform.CLIMATE, Platform.NOTIFY]
+        )
+        is True
+    )
+
+    assert (state := hass.states.get("climate.ecobee")) is not None
+    assert state.state != STATE_UNAVAILABLE
+    assert (notify_state := hass.states.get("notify.ecobee")) is not None
+    assert notify_state.state != STATE_UNAVAILABLE
+
+    # API outage -> entities become unavailable
+    ecobee.update.side_effect = EcobeeConnectionError("outage")
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.ecobee").state == STATE_UNAVAILABLE
+    assert hass.states.get("notify.ecobee").state == STATE_UNAVAILABLE
+
+    # False return from update() -> still unavailable
+    ecobee.update.side_effect = None
+    ecobee.update.return_value = False
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.ecobee").state == STATE_UNAVAILABLE
+    assert hass.states.get("notify.ecobee").state == STATE_UNAVAILABLE
+
+    # Successful refresh -> recovers
+    ecobee.update.return_value = True
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.ecobee").state != STATE_UNAVAILABLE
+    assert hass.states.get("notify.ecobee").state != STATE_UNAVAILABLE
+
+    # Disconnected thermostat -> unavailable even when coordinator succeeds
+    thermostat["runtime"]["connected"] = False
+    freezer.tick(timedelta(seconds=300))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.ecobee").state == STATE_UNAVAILABLE
+    assert hass.states.get("notify.ecobee").state == STATE_UNAVAILABLE
+
+
+async def test_setup_expired_token_repeated_error_retries_setup(
+    hass: HomeAssistant,
+) -> None:
+    """A second ExpiredTokenError after refresh fails boundedly with SETUP_RETRY."""
+    entry = _api_key_entry(hass)
+    ecobee = _build_mock_ecobee()
+    ecobee.update.side_effect = ExpiredTokenError("still expired")
+
+    assert await _setup_with_mock(hass, entry, ecobee) is False
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert ecobee.refresh_tokens.call_count == 2
+    assert ecobee.update.call_count == 2
+
+
+async def test_setup_expired_token_failed_refresh_retries_setup(
+    hass: HomeAssistant,
+) -> None:
+    """refresh_tokens() returning False after ExpiredTokenError triggers SETUP_RETRY."""
+    entry = _api_key_entry(hass)
+    ecobee = _build_mock_ecobee()
+    ecobee.refresh_tokens.side_effect = [True, False]
+    ecobee.update.side_effect = ExpiredTokenError("expired")
+
+    assert await _setup_with_mock(hass, entry, ecobee) is False
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert ecobee.refresh_tokens.call_count == 2
+    assert ecobee.update.call_count == 1
