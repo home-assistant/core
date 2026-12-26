@@ -270,6 +270,35 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                 await self._async_remove_todo_lists_stale(stale_todo_lists)
             self.previous_todo_lists = current_todo_lists
 
+            # List items are primarily updated via pushed events, which can
+            # be missed (e.g. #181229), leaving entities stale until the
+            # next write. Poll the lists on each subsequent refresh as a
+            # fallback so external changes still converge. The first
+            # refresh is skipped since the initial sync already fetched them.
+            if self.data is not None:
+                for todo_list in self.api.todo_lists:
+                    try:
+                        # Fetch into the cache only: refresh_todo_list_items
+                        # also flips last_update_success and notifies
+                        # listeners mid-refresh, which would publish
+                        # entities as available before this refresh (and
+                        # its possible reauth) has finished.
+                        await self._fetch_todo_list_items(todo_list.id)
+                    except (HomeAssistantError, TimeoutError) as err:
+                        # _fetch_todo_list_items surfaces API failures as
+                        # HomeAssistantError (see alexa_api_call); it leaves
+                        # TimeoutError unwrapped. A timeout on one list must
+                        # not fail the whole refresh. An auth failure must
+                        # propagate so reauthentication is triggered instead
+                        # of polling stale lists forever.
+                        if isinstance(err.__cause__, CannotAuthenticate):
+                            raise ConfigEntryAuthFailed from err
+                        LOGGER.debug(
+                            "Failed to refresh list %s during poll",
+                            todo_list.id,
+                            exc_info=True,
+                        )
+
             return data
 
     async def _async_sync_on_device_list_change(self) -> None:
@@ -369,13 +398,25 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         The pulls are serialized, as an older answer landing last would leave
         the cache behind with nothing to repair it.
         """
+        await self._fetch_todo_list_items(list_id)
+
+        # Reading the list back proves the API answers again. This is done
+        # outside the fetch: the coordinator poll fetches without touching
+        # availability, so a successful list cannot publish entities as
+        # available before the refresh (and its possible reauth) finished.
+        self.last_update_success = True
+        self.async_update_listeners()
+
+    async def _fetch_todo_list_items(self, list_id: str) -> None:
+        """Fetch a to-do list's items into the cache without side effects.
+
+        Unlike refresh_todo_list_items, this neither changes
+        last_update_success nor notifies listeners. The coordinator poll
+        uses it so availability is only published once the refresh that
+        contains the poll has finished.
+        """
         async with self._todo_refresh_lock, alexa_api_call(self):
             self._todo_list_items[list_id] = await self.api.get_todo_list_items(list_id)
-
-            # Reading the list back proves the API answers again
-            self.last_update_success = True
-
-        self.async_update_listeners()
 
     async def todo_event_handler(self, list_event: AmazonListEvent) -> None:
         """Handle changes on To-Do lists.
