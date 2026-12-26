@@ -37,6 +37,7 @@ from awesomeversion import AwesomeVersion
 import probatio
 from xknxproject.models import DPTType, Function, KNXProject
 
+from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -51,6 +52,7 @@ from .const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 from .functional_blocks import (
     ConfigPath,
@@ -154,6 +156,8 @@ class FunctionEntity:
     required: tuple[str, ...]
     # roles of a platform schema without DPA annotations
     roles: RoleConfig = field(default_factory=dict)
+    # what the function type tells about the entity beyond its platform
+    device_class: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,7 +228,12 @@ FUNCTION_ENTITIES: Final[dict[str, FunctionEntity]] = {
     "FT-7": FunctionEntity(Platform.COVER, _COVER_DPAS, ("MoveUpDown",)),
     "FT-8": _CLIMATE,
     "FT-9": _CLIMATE,
-    "FT-10": FunctionEntity(Platform.SWITCH, _SWITCH_DPAS, ("SwitchOnOff",)),
+    "FT-10": FunctionEntity(
+        Platform.SWITCH,
+        _SWITCH_DPAS,
+        ("SwitchOnOff",),
+        device_class=SwitchDeviceClass.OUTLET,
+    ),
 }
 
 
@@ -372,6 +381,9 @@ def _build_platform_suggestion(
         entity.platform,
         PlatformSuggestion(
             knx=knx_config,
+            registry=SuggestedRegistryOptions(device_class=entity.device_class)
+            if entity.device_class
+            else SuggestedRegistryOptions(),
             matched_group_addresses=[
                 SuggestedGroupAddress(
                     address=address,
