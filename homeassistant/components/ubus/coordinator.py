@@ -384,6 +384,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         # Core's system option is the only switch; flipping it reloads (§4).
         self._polling: bool = not config_entry.pref_disable_polling
         self._expiry_unsub: CALLBACK_TYPE | None = None
+        self._last_presence: ClientPresence | None = None
         self._follow_up_pending = False
         self._follow_up_unsub: CALLBACK_TYPE | None = None
         self._keep_alive_unsub: CALLBACK_TYPE | None = None
@@ -559,11 +560,8 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         # Discard if the subentry was removed or the router replaced (rehost).
         if state is None or state.host is not host:
             return
-        # The live subentry is the authority until the next reconcile adopts
-        # a change: a poll can settle after the user removed or reconfigured
-        # the subentry but before the deferred reconcile runs, and the cached
-        # host still matches it. Obsolete sightings or failures against a
-        # removed or superseded subentry are discarded, not applied (§6).
+        # A poll can settle after its subentry was removed or reconfigured:
+        # obsolete outcomes are discarded, not applied (§6).
         subentry = self.config_entry.subentries.get(subentry_id)
         if subentry is None or (
             _signature(subentry.data, subentry.title, subentry.unique_id)
@@ -574,14 +572,9 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
             not isinstance(outcome, Exception)
             and outcome.signature != expected_signature
         ):
-            # This submit was skipped past an in-flight poll and the settle
-            # answered it under the superseded settings: either with the stale
-            # marker (a cross-signature skip) or with the running poll's stale
-            # fingerprint (§4, PollQueue). Discard it and chase, re-submitting
-            # now that the address has freed up, so live reconfiguration does
-            # not wait for the next interval round — and a superseded poll's
-            # failure is never applied to the new settings, which have not been
-            # polled.
+            # A superseded settle answered under the old settings: discard and
+            # chase, so reconfiguration does not wait for the next round
+            # (§4, PollQueue).
             self._async_chase_submit(subentry_id)
             return
         now = dt_util.utcnow()
@@ -680,6 +673,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         presence = ClientPresence(
             clients, self._compute_complete(now), witness_expires_at
         )
+        self._last_presence = presence
         self._engine.async_publish_zone(self, presence)
         self._async_arm_expiry(presence)
         self._async_check_unreachable(now)
@@ -779,6 +773,18 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._expiry_unsub = async_track_point_in_utc_time(
             self._hass, self._async_expiry, arm_at
         )
+
+    @callback
+    def async_refresh_expiry(self) -> None:
+        """Re-arm after an engine-wide deadline change (§8).
+
+        An attestation's window follows its zone however the device is
+        tracked, so a window change or a zone leaving moves deadlines this
+        zone armed for other zones' devices.
+        """
+        if self._shutdown or self._last_presence is None:
+            return
+        self._async_arm_expiry(self._last_presence)
 
     @callback
     def _async_expiry(self, now: datetime) -> None:

@@ -256,6 +256,7 @@ class PresenceEngine:
         self._entry_zone_ids[entry_id] = zone_id
         if previous is not None and previous != zone_id:
             self._retire_zone_id(previous)
+            self._refresh_expiry()
 
     @callback
     def async_zone_holder(
@@ -363,34 +364,23 @@ class PresenceEngine:
     def _seed_registry(self, entry_id: str) -> None:
         """Seed the merge from the entry's registry trackers and stand them up.
 
-        Bootstrapping from the registry (§4): a registered MAC absent
-        from every router's first table would never enter the merge, and
-        the never-seen / post-restart fallback would have nothing to
-        judge. Each registered MAC enters with an empty ``Seen(D)`` and
-        this entry as owner, so the fallback can attest its absence — or
-        home it on the first sighting — instead of leaving it unknown
-        until it is re-sighted.
+        A registered MAC absent from every router's table would never enter
+        the merge otherwise; seeding lets the fallback attest or home it
+        instead of leaving it unknown until a sighting (§4).
         """
         zone = self._zones[entry_id]
         registry_macs = set(self._registry_macs(entry_id))
         for mac in registry_macs:
             device = self._device(mac)
             if mac in self._pending_handoffs:
-                # A hand-off in flight directs the ownership transition and
-                # stands the entity up after the device transfer (§4).
+                # A hand-off in flight directs the ownership transition (§4).
                 continue
             if device.active is not None and device.active.entry_id == entry_id:
-                # Sighted under this entry before its controller registered:
-                # the replay below hands the ownership over through the
-                # hand-off, which moves the persisted device with the tracker
-                # — a direct assignment here would orphan it under the cold
-                # owner (§4, creation precedes reporting).
+                # Sighted before the controller registered: the replay's
+                # hand-off moves the record; assigning here orphans it (§4).
                 continue
-            # The registry names this entry as the tracker's owner: a record
-            # explicitly transferred here — a removal fallback, a later
-            # consolidation — must not stay under its old owner, or the
-            # stand-up below skips it and the tracker stands as a registry
-            # ghost until a sighting or a restart (§11).
+            # Re-own explicitly transferred trackers, or the stand-up below
+            # skips them as registry ghosts (§11).
             device.owner_entry_id = entry_id
         for mac, device in list(self._devices.items()):
             active = device.active
@@ -399,24 +389,17 @@ class PresenceEngine:
                 and active.entry_id == entry_id
                 and device.owner_entry_id != entry_id
             ):
-                # Sighted while this entry's platform was still coming up
-                # (§4, creation precedes reporting): the ownership move the
-                # sighting's arrival skipped is replayed through the hand-off
-                # now that the controller can direct it — a direct assignment
-                # here would orphan the persisted device under a cold owner.
+                # Sighted while the platform was coming up: replay the
+                # ownership move through the hand-off (§4).
                 self._direct_ownership(mac, device)
             if device.owner_entry_id != entry_id:
                 continue
             if mac in self._pending_handoffs:
-                # The hand-off stands the entity up after the device
-                # transfer; a stand-up now would race it (§4).
+                # A stand-up now would race the pending hand-off (§4).
                 continue
-            # Stand up the entry's registered trackers and the devices it
-            # currently holds an active, still-listed sighting of. Owned but
-            # stale — registry entry gone, sighting no longer listed — is
-            # left for the device's next spotting to recreate (R10): an
-            # unrelated reload must not resurrect a tracker the user
-            # deleted (§4, registry bootstrap).
+            # Stand up the entry's owned trackers; stale ones wait for the
+            # device's next spotting, so a reload cannot resurrect a tracker
+            # the user deleted (R10, §4).
             if mac in registry_macs or (
                 active is not None
                 and active.entry_id == entry_id
@@ -659,6 +642,18 @@ class PresenceEngine:
             self._publish_changes(changed)
         # Eviction runs last: _publish_changes indexes _devices by MAC.
         self._evict_records()
+        self._refresh_expiry()
+
+    @callback
+    def _refresh_expiry(self) -> None:
+        """Re-arm every loaded zone's expiry timer.
+
+        Attestation deadlines are engine-wide — an attestation's window
+        follows its zone however the device is tracked — so an evidence
+        change moves deadlines other zones armed (§8).
+        """
+        for zone in self._zones.values():
+            zone.coordinator.async_refresh_expiry()
 
     @callback
     def _evict_records(self) -> None:

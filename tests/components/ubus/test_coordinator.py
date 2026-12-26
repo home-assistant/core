@@ -898,6 +898,69 @@ async def test_zoneless_attestation_lapses_without_polling(
     assert verdicts[-1].available is False
 
 
+async def test_withdrawn_zone_finite_attestation_rearms_survivor(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A withdrawn zone's inert attestation becomes finite for the survivor (§9).
+
+    An attestation's window follows its zone: inert while the zone is
+    loaded, so it arms no timer. The withdrawal makes it finite at the
+    default window — a deadline the survivor holding the tracker must arm,
+    or the tracker stays not_home indefinitely: a polling-disabled survivor
+    runs no round that would notice.
+    """
+    entry_seen = _entry(
+        hass, zone_id="zone.home", host="10.0.0.1", pref_disable_polling=True
+    )
+    entry_hold = _entry(
+        hass, zone_id="zone.work", host="10.0.0.2", pref_disable_polling=True
+    )
+    # The survivor holds the tracker across the withdrawal.
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry_hold
+    )
+    coordinator_hold = _coordinator(hass, engine, entry_hold)
+    verdicts: list[PresenceVerdict] = []
+    engine.subscribe(MAC_PHONE, verdicts.append)
+
+    ok_client = mock_ubus_client.return_value
+    dead_client = MagicMock()
+    dead_client.close = AsyncMock()
+    dead_client.get_presence = AsyncMock(
+        side_effect=UbusConnectionError("the router is down")
+    )
+    mock_ubus_client.side_effect = lambda *args, **kwargs: (
+        dead_client if args[0] == "10.0.0.2" else ok_client
+    )
+
+    # The sighting zone's router answers twice: a sighting, then a replaced
+    # table attesting the absence under the sighting's zone — inert while
+    # the zone is loaded.
+    coordinator_seen = _coordinator(hass, engine, entry_seen)
+    ok_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    await _follow_up_round(hass, coordinator_seen)
+    assert verdicts[-1].state == STATE_HOME
+    ok_client.get_presence.return_value = wifi_presence({})
+    await _follow_up_round(hass, coordinator_seen)
+    assert verdicts[-1].state == STATE_NOT_HOME
+
+    # The survivor's zone never answers: it holds no deadline of its own.
+    await _follow_up_round(hass, coordinator_hold)
+
+    await coordinator_seen.async_shutdown()
+
+    # The withdrawal makes the attestation finite at the default window.
+    freezer.tick(timedelta(seconds=181))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert verdicts[-1].state is None
+    assert verdicts[-1].available is False
+
+
 async def test_sighting_expiry_ages_out_without_a_poll(
     hass: HomeAssistant,
     engine: PresenceEngine,

@@ -176,10 +176,8 @@ def transfer_registry_records(
     for entity in er.async_entries_for_config_entry(entity_registry, from_entry_id):
         if entity.platform == DOMAIN and entity.unique_id is not None:
             transfer_client_device(hass, entity.unique_id, from_entry_id, to_entry_id)
-    # The repair transfers run after the survivor has bootstrapped, so the
-    # re-parented records also need the engine — the adoption re-runs the
-    # bootstrap's registry seeding for it and is a no-op before any entry
-    # loads (the dedupe pass runs there).
+    # The survivor bootstrapped before these transfers ran, so the engine
+    # re-seeds the re-parented records (§11).
     hass.data[DATA_KEY].async_adopt_registry(to_entry_id)
 
 

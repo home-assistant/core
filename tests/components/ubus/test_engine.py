@@ -60,6 +60,9 @@ class _FakeCoordinator:
         self.config_entry = _FakeEntry(entry_id)
         self.router_addresses = {"sub": address}
 
+    def async_refresh_expiry(self) -> None:
+        """Accept the engine's expiry re-arm (timers are coordinator-level)."""
+
 
 class _FakeController:
     """Records the engine's creation directions for one entry, in order."""
