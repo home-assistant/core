@@ -48,6 +48,9 @@
     }
   },
   "exceptions": {
+    "command_failed": {
+      "message": "Command to Insteon device {address} failed ({status})."
+    },
     "not_loaded": {
       "message": "Insteon is not loaded."
     }

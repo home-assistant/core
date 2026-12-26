@@ -6,8 +6,10 @@ import logging
 from typing import Any, override
 
 from pyinsteon import devices
+from pyinsteon.constants import ResponseStatus
 
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
@@ -217,3 +219,16 @@ class InsteonEntity(Entity):
     async def _async_add_default_links(self):
         """Add default links between the device and the modem."""
         await self._insteon_device.async_add_default_links()
+
+    def _check_command_result(self, result: ResponseStatus) -> None:
+        """Raise HomeAssistantError if an Insteon command did not succeed."""
+        if result in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+            return
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={
+                "address": self.address,
+                "status": str(result),
+            },
+        )
