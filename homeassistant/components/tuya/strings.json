@@ -1482,6 +1482,9 @@
     "invalid_meal_plan_data": {
       "message": "Unable to parse meal plan data."
     },
+    "request_rejected": {
+      "message": "The Tuya cloud rejected a request while loading the devices (error {code})."
+    },
     "send_command_failed": {
       "message": "Failed to send the command to the Tuya cloud."
     }

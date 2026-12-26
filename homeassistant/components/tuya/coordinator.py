@@ -13,6 +13,7 @@ from tuya_sharing import (
     SharingDeviceListener,
     SharingTokenListener,
 )
+from tuya_sharing.exceptions import ApiRequestException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -29,6 +30,7 @@ from .const import (
     LOGGER,
     TUYA_CLIENT_ID,
     TUYA_DISCOVERY_NEW,
+    TUYA_ERROR_URI_PATH_INVALID,
     TUYA_HA_SIGNAL_UPDATE_ENTITY,
 )
 from .util import get_device_info
@@ -94,6 +96,17 @@ class DeviceListener(SharingDeviceListener):
             if "sign invalid" in str(exc):
                 msg = "Authentication failed. Please re-authenticate"
                 raise ConfigEntryAuthFailed(msg) from exc
+            # The Tuya cloud rejects some valid requests at random with this
+            # error, and the device cache update stops at the first one
+            if (
+                isinstance(exc, ApiRequestException)
+                and str(exc.error_code) == TUYA_ERROR_URI_PATH_INVALID
+            ):
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN,
+                    translation_key="request_rejected",
+                    translation_placeholders={"code": TUYA_ERROR_URI_PATH_INVALID},
+                ) from exc
             raise
 
         self.manager = manager
