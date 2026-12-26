@@ -70,7 +70,11 @@ def catch_vlc_errors[_VlcDeviceT: VlcDevice, **_P](
                 await func(self, *args, **kwargs)
             except CommandError as err:
                 if log:
-                    LOGGER.error("Command error: %s", err)
+                    if self._command_error_logged:
+                        LOGGER.debug("Command error: %s", err)
+                    else:
+                        LOGGER.error("Command error: %s", err)
+                        self._command_error_logged = True
                 else:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
@@ -90,6 +94,9 @@ def catch_vlc_errors[_VlcDeviceT: VlcDevice, **_P](
                         translation_key="connect_error",
                         translation_placeholders={"error": str(err)},
                     ) from err
+            else:
+                if log:
+                    self._command_error_logged = False
 
         return wrapper
 
@@ -116,6 +123,7 @@ class VlcDevice(MediaPlayerEntity):
         | MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.BROWSE_MEDIA
     )
+    _command_error_logged = False
     _volume_bkp = 0.0
     volume_level: int
 

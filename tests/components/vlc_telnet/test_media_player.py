@@ -1,6 +1,7 @@
 """Test the VLC media player Telnet integration."""
 
 from datetime import timedelta
+import logging
 from unittest.mock import MagicMock
 
 from aiovlc.exceptions import CommandError, ConnectError
@@ -161,3 +162,47 @@ async def test_update_logs_error_instead_of_raising(
     assert state
     assert state.state == expected_state
     assert expected_log in caplog.text
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_logs_lasting_command_error_once(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that async_update logs a lasting command error only once."""
+
+    async def poll() -> None:
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    def command_error_records(level: int) -> int:
+        return sum(
+            record.levelno == level
+            and record.getMessage() == "Command error: test error"
+            for record in caplog.records
+        )
+
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.vlc_telnet")
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    for _ in range(3):
+        await poll()
+
+    assert command_error_records(logging.ERROR) == 1
+    assert command_error_records(logging.DEBUG) == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "idle"
+
+    vlc_mock.status.side_effect = None
+    await poll()
+
+    assert command_error_records(logging.ERROR) == 1
+
+    vlc_mock.status.side_effect = CommandError("test error")
+    await poll()
+
+    assert command_error_records(logging.ERROR) == 2
