@@ -528,6 +528,7 @@ class _AgentPipelineProcessor:
             engine = self.response_audio.engine
         else:
             # Without an engine, only the agent could speak the response
+            self.cleanup()
             return
 
         async_text_to_speech(
