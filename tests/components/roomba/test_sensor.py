@@ -1,6 +1,7 @@
 """Tests for IRobotEntity usage in Roomba sensor platform."""
 
 import copy
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -110,6 +111,70 @@ async def test_robot_without_dock_has_no_dock_sensor(
             await hass.async_block_till_done()
 
     assert len(_dock_tank_level_entities(hass)) == 1
+
+
+TANK_LEVEL = "sensor.test_roomba_tank_level"
+DOCK_TANK_LEVEL = "sensor.test_roomba_dock_tank_level"
+
+
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        pytest.param(
+            {"dock": {"state": 301, "fwVer": "4.8.6"}},
+            {TANK_LEVEL: None, DOCK_TANK_LEVEL: None},
+            id="dock_without_tank",
+        ),
+        pytest.param(
+            {"tankLvl": 80, "dock": {}},
+            {TANK_LEVEL: "80", DOCK_TANK_LEVEL: None},
+            id="robot_tank",
+        ),
+        pytest.param(
+            {"dock": {"tankLvl": 99}},
+            {TANK_LEVEL: None, DOCK_TANK_LEVEL: "99"},
+            id="dock_tank",
+        ),
+    ],
+)
+async def test_tank_sensors_follow_reported_tanks(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_roomba: AsyncMock,
+    reported: dict[str, Any],
+    expected: dict[str, str | None],
+) -> None:
+    """Test tank sensors are only created for tanks the robot reports."""
+    mock_roomba.master_state["state"]["reported"].update(reported)
+    with patch("homeassistant.components.roomba.PLATFORMS", [Platform.SENSOR]):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert {
+        entity_id: getattr(hass.states.get(entity_id), "state", None)
+        for entity_id in expected
+    } == expected
+
+
+async def test_tank_sensor_added_when_reported_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_roomba: AsyncMock,
+) -> None:
+    """Test a tank missing from the first report gets its sensor once reported."""
+    with patch("homeassistant.components.roomba.PLATFORMS", [Platform.SENSOR]):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert hass.states.get(TANK_LEVEL) is None
+
+    mock_roomba.master_state["state"]["reported"]["tankLvl"] = 60
+    for call in mock_roomba.register_on_message_callback.call_args_list:
+        call.args[0]({"state": {"reported": {"tankLvl": 60}}})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(TANK_LEVEL).state == "60"
 
 
 @pytest.mark.parametrize(
