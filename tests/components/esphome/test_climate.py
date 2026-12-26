@@ -20,7 +20,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    FAN_AUTO,
     FAN_HIGH,
+    FAN_LOW,
+    FAN_MEDIUM,
+    FAN_MIDDLE,
     SWING_BOTH,
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
@@ -87,6 +91,46 @@ async def test_climate_entity(
         [call(key=1, target_temperature=25.0, device_id=0)]
     )
     mock_client.climate_command.reset_mock()
+
+
+async def test_climate_entity_fan_modes_order(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_generic_device_entry: MockGenericDeviceEntryType,
+) -> None:
+    """Test fan modes are listed in speed order, not ESPHome enum order."""
+    entity_info = [
+        ClimateInfo(
+            object_id="myclimate",
+            key=1,
+            name="my climate",
+            supported_modes=[ClimateMode.COOL],
+            supported_fan_modes=[
+                ClimateFanMode.AUTO,
+                ClimateFanMode.LOW,
+                ClimateFanMode.MEDIUM,
+                ClimateFanMode.HIGH,
+                ClimateFanMode.MIDDLE,
+            ],
+            supported_custom_fan_modes=["Turbo"],
+        )
+    ]
+    states = [ClimateState(key=1, mode=ClimateMode.COOL)]
+    await mock_generic_device_entry(
+        mock_client=mock_client,
+        entity_info=entity_info,
+        states=states,
+    )
+    state = hass.states.get("climate.test_my_climate")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
+        FAN_AUTO,
+        FAN_LOW,
+        FAN_MEDIUM,
+        FAN_MIDDLE,
+        FAN_HIGH,
+        "Turbo",
+    ]
 
 
 @pytest.mark.parametrize(
