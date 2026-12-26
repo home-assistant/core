@@ -1,5 +1,6 @@
 """Tests for Plex player playback methods/services."""
 
+from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from unittest.mock import Mock, patch
 
@@ -13,6 +14,7 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.components.plex.const import CONF_SERVER_IDENTIFIER, PLEX_URI_SCHEME
+from homeassistant.components.plex.server import PlexServer
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -265,3 +267,35 @@ async def test_media_player_playback(
         True,
     )
     assert playmedia_mock.called
+
+
+@pytest.mark.parametrize(
+    ("seek_position", "expected_offset"),
+    [(600, "600000"), (12.3456, "12345")],
+)
+async def test_media_player_seek(
+    hass: HomeAssistant,
+    setup_plex_server: Callable[..., Awaitable[PlexServer]],
+    requests_mock: requests_mock.Mocker,
+    player_plexhtpc_resources: str,
+    seek_position: float,
+    expected_offset: str,
+) -> None:
+    """Test seeking sends the offset as an integer number of milliseconds."""
+    requests_mock.get("http://1.2.3.6:32400/resources", text=player_plexhtpc_resources)
+    seek_mock = requests_mock.get("/player/playback/seekTo", status_code=HTTPStatus.OK)
+
+    await setup_plex_server()
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_SEEK,
+        {
+            TargetKey.ENTITY_ID: "media_player.plex_plex_htpc_for_mac_plex_htpc",
+            MediaPlayerServiceArgument.SEEK_POSITION: seek_position,
+        },
+        True,
+    )
+
+    assert seek_mock.call_count == 1
+    assert seek_mock.last_request.qs["offset"] == [expected_offset]
