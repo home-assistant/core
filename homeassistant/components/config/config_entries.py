@@ -600,34 +600,19 @@ async def config_entry_disable(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Disable config entry."""
+    """Enable or disable a config entry."""
     if (disabled_by := msg["disabled_by"]) is not None:
         disabled_by = config_entries.ConfigEntryDisabler(disabled_by)
 
     try:
-        success = await hass.config_entries.async_set_disabled_by(
-            msg["entry_id"], disabled_by
+        result = await hass.config_entries.async_set_disabled_by(
+            msg["entry_id"], disabled_by, include_restart_info=True
         )
-        # The entry may have been removed while it was reloading
-        entry = hass.config_entries.async_get_known_entry(msg["entry_id"])
-    except config_entries.OperationNotAllowed:
-        # Failed to unload the config entry
-        connection.send_result(msg["id"], {"require_restart": True})
-        return
     except config_entries.UnknownEntry:
         send_entry_not_found(connection, msg["id"])
         return
 
-    result = {
-        "require_restart": not success
-        and entry.state
-        not in (
-            config_entries.ConfigEntryState.SETUP_RETRY,
-            config_entries.ConfigEntryState.SETUP_ERROR,
-        )
-    }
-
-    connection.send_result(msg["id"], result)
+    connection.send_result(msg["id"], {"require_restart": result.require_restart})
 
 
 @websocket_api.require_admin

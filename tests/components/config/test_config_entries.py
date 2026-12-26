@@ -2488,15 +2488,11 @@ async def test_enable_entry_removed_during_reload(
     entry = MockConfigEntry(domain="test", disabled_by=core_ce.ConfigEntryDisabler.USER)
     entry.add_to_hass(hass)
 
-    async def remove_entry(
-        entry_id: str, disabled_by: core_ce.ConfigEntryDisabler | None
-    ) -> bool:
+    async def remove_entry(entry_id: str) -> bool:
         await hass.config_entries.async_remove(entry_id)
         return False
 
-    with patch.object(
-        hass.config_entries, "async_set_disabled_by", side_effect=remove_entry
-    ):
+    with patch.object(hass.config_entries, "async_reload", side_effect=remove_entry):
         await ws_client.send_json(
             {
                 "id": 5,

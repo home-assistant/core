@@ -1,5 +1,6 @@
 """LLM tools for the config integration."""
 
+import asyncio
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 import heapq
@@ -59,6 +60,7 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
+from homeassistant.setup import async_get_component_setup_result
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
@@ -401,6 +403,83 @@ class ReloadConfigEntryTool(Tool):
             result["reason"] = reason
 
         return ToolResult(data={"result": result})
+
+
+class SetConfigEntryEnabledTool(Tool):
+    """LLM tool to enable or disable a config entry."""
+
+    name = "config__set_config_entry_enabled"
+    title = "Enable or disable config entry"
+    description = (
+        "Enable or disable a config entry and its devices and entities without "
+        "deleting the configuration. Use config__get_config_entries to find the entry_id."
+    )
+    integration = DOMAIN
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entry_id", description="The config entry ID (e.g. 'hue:8K2M')."
+            ): _NON_EMPTY_STRING,
+            probatio.Required(
+                "enabled", description="True to enable the entry, false to disable it."
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the updated entry and whether Home Assistant needs a restart."""
+        args = self.parameters(tool_input.tool_args)
+        entry_id: str = args["entry_id"]
+        try:
+            entry = _resolve_short_entry_id(hass, entry_id)
+        except HomeAssistantError as err:
+            return _error_result(str(err))
+
+        if entry.source == config_entries.SOURCE_IGNORE:
+            return _error_result(f"Config entry '{entry_id}' is ignored.")
+
+        disabled_by = (
+            None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
+        )
+        try:
+            # The setter persists the flag before waiting for setup. Finish the
+            # reload even if the conversation ends while the entry is locked.
+            result = await asyncio.shield(
+                hass.async_create_task(
+                    hass.config_entries.async_set_disabled_by(
+                        entry.entry_id, disabled_by, include_restart_info=True
+                    )
+                )
+            )
+            # Component setup can take the entry lock, so wait for it first.
+            setup_failed = (
+                disabled_by is None
+                and entry.state is ConfigEntryState.NOT_LOADED
+                and await async_get_component_setup_result(hass, entry.domain) is False
+            )
+            async with entry.setup_lock:
+                entry = hass.config_entries.async_get_known_entry(entry.entry_id)
+        except config_entries.UnknownEntry:
+            return _error_result(f"Config entry '{entry_id}' not found.")
+
+        data = _format_config_entry(entry, entry_id)
+        if not entry.state.recoverable or (
+            entry.disabled_by is not None and entry.state is ConfigEntryState.LOADED
+        ):
+            data["require_restart"] = True
+        elif entry.state is ConfigEntryState.NOT_LOADED:
+            data["require_restart"] = entry.disabled_by is None and (
+                result.require_restart or setup_failed
+            )
+        else:
+            data["require_restart"] = result.require_restart
+        return ToolResult(data={"result": data})
 
 
 class SearchIntegrationsTool(Tool):
@@ -2420,6 +2499,7 @@ def async_get_tools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
+            SetConfigEntryEnabledTool(),
             SearchIntegrationsTool(),
             GetFlowsInProgressTool(),
             StartFlowTool(),

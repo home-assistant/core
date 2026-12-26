@@ -4654,6 +4654,98 @@ async def test_entry_reload_error(
     assert entry.state is state
 
 
+@pytest.mark.parametrize(
+    ("state", "success", "require_restart"),
+    [
+        (config_entries.ConfigEntryState.LOADED, True, False),
+        (config_entries.ConfigEntryState.NOT_LOADED, False, True),
+        (config_entries.ConfigEntryState.FAILED_UNLOAD, False, True),
+        (config_entries.ConfigEntryState.SETUP_RETRY, False, False),
+        (config_entries.ConfigEntryState.SETUP_ERROR, False, False),
+    ],
+)
+async def test_set_disabled_by_with_restart_info(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    state: config_entries.ConfigEntryState,
+    success: bool,
+    require_restart: bool,
+) -> None:
+    """Only some reload failures require a restart."""
+    entry = MockConfigEntry(
+        domain="comp", state=state, disabled_by=config_entries.ConfigEntryDisabler.USER
+    )
+    entry.add_to_hass(hass)
+
+    with patch.object(manager, "async_reload", return_value=success):
+        result = await manager.async_set_disabled_by(
+            entry.entry_id, None, include_restart_info=True
+        )
+
+    assert result.success is success
+    assert result.require_restart is require_restart
+
+
+async def test_disable_after_failed_component_setup_aborts_reauth(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Disabling an entry aborts reauth even when component setup failed."""
+    mock_integration(
+        hass, MockModule("test", async_setup=AsyncMock(return_value=False))
+    )
+    mock_platform(hass, "test.config_flow", None)
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    assert not await async_setup_component(hass, entry.domain, {})
+    entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    assert len(manager.flow.async_progress_by_handler(entry.domain)) == 1
+
+    await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+
+    assert manager.flow.async_progress_by_handler(entry.domain) == []
+
+
+async def test_set_disabled_by_reload_not_allowed(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Report a blocked reload only when restart information is requested."""
+    entry = MockConfigEntry(
+        domain="comp", state=config_entries.ConfigEntryState.FAILED_UNLOAD
+    )
+    entry.add_to_hass(hass)
+    hass.config.components.add("comp")
+
+    result = await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+    assert result.success is False
+    assert result.require_restart is True
+
+    result = await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+    assert result.success is True
+    assert result.require_restart is False
+
+    assert (
+        await manager.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+        is True
+    )
+    with pytest.raises(config_entries.OperationNotAllowed):
+        await manager.async_set_disabled_by(entry.entry_id, None)
+
+
 async def test_entry_disable_succeed(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
@@ -4898,14 +4990,17 @@ async def test_entry_enable_without_reload_support(
     mock_platform(hass, "comp.config_flow", None)
 
     # Enable
-    assert await manager.async_set_disabled_by(entry.entry_id, None)
+    assert await manager.async_set_disabled_by(entry.entry_id, None) is True
     assert len(async_setup.mock_calls) == 1
     assert len(async_setup_entry.mock_calls) == 1
     assert entry.state is config_entries.ConfigEntryState.LOADED
 
     # Disable
-    assert not await manager.async_set_disabled_by(
-        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    assert (
+        await manager.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+        is False
     )
     assert len(async_setup.mock_calls) == 1
     assert len(async_setup_entry.mock_calls) == 1
