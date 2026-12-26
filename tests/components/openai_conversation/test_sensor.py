@@ -12,16 +12,15 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     mock_restore_cache_with_extra_data,
+    snapshot_platform,
 )
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, conversation
-from homeassistant.components.sensor import (
-    SensorEntityCapabilityAttribute,
-    SensorStateClass,
-)
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, EntityCategory
+from homeassistant.components.openai_conversation.const import DOMAIN
+from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import create_message_item
 
@@ -65,28 +64,35 @@ async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None
         await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the token usage sensors of the conversation agent and the AI task."""
+    with patch(
+        "homeassistant.components.openai_conversation.PLATFORMS", [Platform.SENSOR]
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
     subentries = {
         subentry.subentry_type: subentry
         for subentry in mock_config_entry.subentries.values()
     }
-    sensors = er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
-    )
-    sensors = [entry for entry in sensors if entry.domain == "sensor"]
-    assert len(sensors) == 10
-
-    for subentry_type, device in (
+    for subentry_type, object_id in (
         ("conversation", "openai_conversation"),
         ("ai_task_data", "openai_ai_task"),
     ):
-        subentry = subentries[subentry_type]
+        subentry_id = subentries[subentry_type].subentry_id
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, subentry_id), mock_config_entry.entry_id
+        )
+        assert device is not None
         for key in (
             "input_tokens",
             "cached_input_tokens",
@@ -94,28 +100,10 @@ async def test_sensors(
             "output_tokens",
             "reasoning_tokens",
         ):
-            entry = entity_registry.async_get(f"sensor.{device}_{key}")
+            entry = entity_registry.async_get(f"sensor.{object_id}_{key}")
             assert entry is not None
-            assert entry.unique_id == f"{subentry.subentry_id}_{key}"
-            assert entry.config_subentry_id == subentry.subentry_id
-            assert entry.translation_key == key
-            assert entry.entity_category is EntityCategory.DIAGNOSTIC
-            # The sensors belong to the device of the agent or the task
-            assert (
-                entry.device_id
-                == entity_registry.async_get(
-                    f"{'conversation' if subentry_type == 'conversation' else 'ai_task'}"
-                    f".{device}"
-                ).device_id
-            )
-
-            state = hass.states.get(entry.entity_id)
-            assert state.state == "0"
-            assert (
-                state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
-                == SensorStateClass.TOTAL_INCREASING
-            )
-            assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "tokens"
+            assert entry.config_subentry_id == subentry_id
+            assert entry.device_id == device.id
 
 
 @pytest.mark.usefixtures("mock_init_component")

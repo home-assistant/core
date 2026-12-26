@@ -72,30 +72,35 @@ def mock_config_entry(
         subentries_data=[
             ConfigSubentryData(
                 data=mock_conversation_subentry_data,
+                subentry_id="ulid-conversation",
                 subentry_type="conversation",
                 title=DEFAULT_CONVERSATION_NAME,
                 unique_id=None,
             ),
             ConfigSubentryData(
                 data=RECOMMENDED_AI_TASK_OPTIONS,
+                subentry_id="ulid-ai-task",
                 subentry_type="ai_task_data",
                 title=DEFAULT_AI_TASK_NAME,
                 unique_id=None,
             ),
             ConfigSubentryData(
                 data=RECOMMENDED_EVALUATION_OPTIONS,
+                subentry_id="ulid-ai-task-evaluate",
                 subentry_type="ai_task_evaluate",
                 title=DEFAULT_EVALUATION_NAME,
                 unique_id=None,
             ),
             ConfigSubentryData(
                 data=mock_stt_subentry_data,
+                subentry_id="ulid-stt",
                 subentry_type="stt",
                 title=DEFAULT_STT_NAME,
                 unique_id=None,
             ),
             ConfigSubentryData(
                 data=RECOMMENDED_TTS_OPTIONS,
+                subentry_id="ulid-tts",
                 subentry_type="tts",
                 title=DEFAULT_TTS_NAME,
                 unique_id=None,
