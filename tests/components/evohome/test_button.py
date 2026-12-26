@@ -10,12 +10,14 @@ from evohomeasync2 import exceptions as evo_exc
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.evohome.const import DOMAIN
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
+from .conftest import setup_evohome
 from .const import TEST_INSTALLS
 
 
@@ -74,18 +76,44 @@ async def test_setup_platform(
 
 
 @pytest.mark.parametrize("install", ["default"])
+async def test_registered_entity_id_is_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config: dict[str, str],
+    install: str,
+) -> None:
+    """Test a button registered before it had a device keeps its entity_id."""
+
+    entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        "3432522_reset",
+        suggested_object_id="reset_my_home",
+    )
+
+    async for _ in setup_evohome(hass, config, install=install):
+        pass
+
+    entry = entity_registry.async_get("button.reset_my_home")
+    assert entry is not None
+    assert entry.device_id is not None
+    assert hass.states.get("button.reset_my_home") is not None
+    assert hass.states.get("button.my_home_reset_system") is None
+
+
+@pytest.mark.parametrize("install", ["default"])
 @pytest.mark.usefixtures("evohome")
 async def test_system_reset_button_press(
     hass: HomeAssistant,
     system_button_id: str,
 ) -> None:
-    """Test SERVICE_PRESS on the system reset button."""
+    """Test ButtonService.PRESS on the system reset button."""
 
     with patch("evohomeasync2.control_system.ControlSystem.reset") as mock_fcn:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: system_button_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: system_button_id},
             blocking=True,
         )
 
@@ -98,13 +126,13 @@ async def test_zone_reset_button_press(
     hass: HomeAssistant,
     zone_button_id: str,
 ) -> None:
-    """Test SERVICE_PRESS on a zone reset button."""
+    """Test ButtonService.PRESS on a zone reset button."""
 
     with patch("evohomeasync2.zone.Zone.reset") as mock_fcn:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: zone_button_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: zone_button_id},
             blocking=True,
         )
 
@@ -117,13 +145,13 @@ async def test_dhw_reset_button_press(
     hass: HomeAssistant,
     dhw_button_id: str,
 ) -> None:
-    """Test SERVICE_PRESS on the DHW reset button."""
+    """Test ButtonService.PRESS on the DHW reset button."""
 
     with patch("evohomeasync2.hotwater.HotWater.reset") as mock_fcn:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: dhw_button_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: dhw_button_id},
             blocking=True,
         )
 
@@ -136,7 +164,7 @@ async def test_button_press_api_call_failed(
     hass: HomeAssistant,
     system_button_id: str,
 ) -> None:
-    """Test SERVICE_PRESS raises HomeAssistantError if the vendor's API call fails."""
+    """Test ButtonService.PRESS raises HomeAssistantError if the vendor's API call fails."""
 
     with (
         patch(
@@ -147,9 +175,32 @@ async def test_button_press_api_call_failed(
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: system_button_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: system_button_id},
             blocking=True,
         )
 
-    assert exc_info.value.translation_key == "api_call_failed"
+    assert exc_info.value.translation_key == "api_request_failed"
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("button_fixture", "translation_key"),
+    [
+        pytest.param("system_button_id", "reset_system_mode", id="system"),
+        pytest.param("dhw_button_id", "clear_dhw_override", id="dhw"),
+        pytest.param("zone_button_id", "clear_zone_override", id="zone"),
+    ],
+)
+@pytest.mark.usefixtures("evohome")
+async def test_reset_button_translation_key(
+    entity_registry: er.EntityRegistry,
+    request: pytest.FixtureRequest,
+    button_fixture: str,
+    translation_key: str,
+) -> None:
+    """Test each reset button has the translation_key that its icon is keyed by."""
+
+    entry = entity_registry.async_get(request.getfixturevalue(button_fixture))
+    assert entry is not None
+    assert entry.translation_key == translation_key

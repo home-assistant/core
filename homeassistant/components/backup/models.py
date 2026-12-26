@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, dataclass
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Self, override
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -23,6 +23,14 @@ class Folder(StrEnum):
     ADDONS = "addons/local"
     SSL = "ssl"
     MEDIA = "media"
+
+    @classmethod
+    @override
+    def _missing_(cls, value: object) -> Folder | None:
+        """Accept the name newer Supervisors use for the local add-ons folder."""
+        if value == "apps/local":
+            return cls.ADDONS
+        return None
 
 
 @dataclass(frozen=True, kw_only=True)

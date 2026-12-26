@@ -4,17 +4,28 @@ from collections.abc import Callable
 from enum import StrEnum
 from itertools import chain
 import logging
-from typing import Any
+import math
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    CONF_NAME,
+    CONF_UNIQUE_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import ConditionsChecker
-from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.template import Template
 from homeassistant.helpers.trace import trace_get
-from homeassistant.helpers.typing import TemplateVarsType
+from homeassistant.helpers.typing import ConfigType, TemplateVarsType
+
+from .const import CONF_DEFAULT_ENTITY_ID, DEFAULT_NAMES
+
+if TYPE_CHECKING:
+    from .entity import AbstractTemplateEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,6 +33,42 @@ _LOGGER = logging.getLogger(__name__)
 # from cv.boolean and are used to produce logger errors for the user.
 RESULT_ON = ("1", "true", "yes", "on", "enable")
 RESULT_OFF = ("0", "false", "no", "off", "disable")
+
+
+def entity_config_identifier(platform: Platform, entity_config: ConfigType) -> str:
+    """Return the most specific user facing identifier for an entity config."""
+    default_name = DEFAULT_NAMES[platform]
+    if (
+        (name := entity_config.get(CONF_NAME))
+        and isinstance(name, Template)
+        and name.template != default_name
+    ):
+        return f"{CONF_NAME}: {name.template}"
+    if default_entity_id := entity_config.get(CONF_DEFAULT_ENTITY_ID):
+        return f"{CONF_DEFAULT_ENTITY_ID}: {default_entity_id}"
+    if unique_id := entity_config.get(CONF_UNIQUE_ID):
+        return f"{CONF_UNIQUE_ID}: {unique_id}"
+    return f"{CONF_NAME}: {default_name}"
+
+
+def entity_config_repair_identifier(
+    platform: Platform,
+    entity_config: ConfigType,
+    section_unique_id: str | None = None,
+) -> str:
+    """Return the most stable identifier of an entity config for a repair issue.
+
+    Entities can share a name but not a unique_id, so unlike
+    entity_config_identifier the unique_id and default_entity_id win over the name.
+    """
+    if unique_id := entity_config.get(CONF_UNIQUE_ID):
+        # Matches the unique_id the entity is created with
+        if section_unique_id:
+            unique_id = f"{section_unique_id}-{unique_id}"
+        return f"{CONF_UNIQUE_ID}: {unique_id}"
+    if default_entity_id := entity_config.get(CONF_DEFAULT_ENTITY_ID):
+        return f"{CONF_DEFAULT_ENTITY_ID}: {default_entity_id}"
+    return entity_config_identifier(platform, entity_config)
 
 
 class BlockedTemplateAttributes:
@@ -77,51 +124,35 @@ def validate_attributes(
     return validate
 
 
-def log_validation_error(
-    result: Any,
-    template: Template,
-    attribute: str,
-    entity_id: str | None,
-    exception: probatio.Invalid,
-):
-    """Log template entity validation error."""
-    logging.getLogger(
-        f"{__package__}.{entity_id.split('.', maxsplit=1)[0]}"
-        if entity_id
-        else __package__
-    ).error(
-        (
-            "Error validating template result '%s' "
-            "from template '%s' "
-            "for attribute '%s' in entity %s "
-            "validation message '%s'"
-        ),
-        result,
-        template,
-        attribute,
-        entity_id,
-        exception.msg,
-    )
-
-
 def log_validation_result_error(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     value: Any,
     expected: tuple[str, ...] | str,
+    *,
+    template: Template | None = None,
 ) -> None:
     """Log a template result error."""
+    if template is None:
+        template = entity.get_template(attribute)
 
     # in some cases, like `preview` entities, the entity_id does not exist.
     if entity.entity_id is None:
-        message = f"Received invalid {attribute}: {value} for entity {entity.name}, %s"
+        logger = logging.getLogger(__package__)
+        message = f"Received invalid {attribute}: {value} for entity {entity.name}"
     else:
+        domain = entity.entity_id.split(".", maxsplit=1)[0]
+        logger = logging.getLogger(f"{__package__}.{domain}")
         message = (
-            f"Received invalid {entity.entity_id.split('.')[0]} {attribute}"
-            f": {value} for entity {entity.entity_id}, %s"
+            f"Received invalid {domain} {attribute}"
+            f": {value} for entity {entity.entity_id}"
         )
 
-    _LOGGER.error(
+    if template is not None:
+        message = f"{message} from template '{template.template}'"
+
+    logger.error(
+        "%s, %s",
         message,
         expected
         if isinstance(expected, str)
@@ -141,7 +172,7 @@ def check_result_for_none(result: Any, **kwargs: Any) -> bool:
 
 
 def strenum[T: StrEnum](
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     state_enum: type[T],
     state_on: T | None = None,
@@ -206,7 +237,7 @@ def strenum[T: StrEnum](
 
 
 def boolean(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     as_true: tuple[str, ...] | None = None,
     as_false: tuple[str, ...] | None = None,
@@ -253,7 +284,7 @@ def boolean(
 
 
 def number(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     minimum: float | None = None,
     maximum: float | None = None,
@@ -277,24 +308,28 @@ def number(
         if check_result_for_none(result, **kwargs):
             return None
 
-        if (result_type := type(result)) is bool:
+        if type(result) is bool:
             log_validation_result_error(entity, attribute, result, message)
             return None
 
         if isinstance(result, (float, int)):
             value = result
-            if return_type is int and result_type is float:
-                value = int(value)
-            elif return_type is float and result_type is int:
-                value = float(value)
         else:
             try:
                 value = probatio.Coerce(float)(result)
-                if return_type is int:
-                    value = int(value)
             except probatio.Invalid:
                 log_validation_result_error(entity, attribute, result, message)
                 return None
+
+        # int() raises on NaN and infinity
+        if isinstance(value, float) and not math.isfinite(value):
+            log_validation_result_error(entity, attribute, result, message)
+            return None
+
+        if return_type is int and isinstance(value, float):
+            value = int(value)
+        elif return_type is float and isinstance(value, int):
+            value = float(value)
 
         if minimum is None and maximum is None:
             return value
@@ -317,7 +352,7 @@ def number(
 
 
 def list_of_strings(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     none_on_empty: bool = False,
     **kwargs: Any,
@@ -353,7 +388,7 @@ def list_of_strings(
 
 
 def item_in_list[T](
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     items: list[Any] | str | None,
     items_attribute: str | None = None,
@@ -407,7 +442,7 @@ def item_in_list[T](
 
 
 def url(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     **kwargs: Any,
 ) -> Callable[[Any], str | None]:
@@ -432,7 +467,7 @@ def url(
 
 
 def string(
-    entity: Entity,
+    entity: AbstractTemplateEntity,
     attribute: str,
     **kwargs: Any,
 ) -> Callable[[Any], str | None]:

@@ -13,9 +13,6 @@
           "on": "mdi:tumble-dryer-alert"
         }
       },
-      "keep_fresh_mode": {
-        "default": "mdi:creation"
-      },
       "remote_control": {
         "default": "mdi:remote-off",
         "state": {

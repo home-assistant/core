@@ -10,16 +10,16 @@ from boschshcpy import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -162,7 +162,7 @@ class ClimateControl(SHCEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             if hvac_mode not in self.hvac_modes:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -178,7 +178,7 @@ class ClimateControl(SHCEntity, ClimateEntity):
         # The SHC rejects setpoint writes while the room is in eco.
         if self._device.low:
             self._device.low = False
-        self._device.setpoint_temperature = kwargs[ATTR_TEMPERATURE]
+        self._device.setpoint_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
     @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -186,18 +186,15 @@ class ClimateControl(SHCEntity, ClimateEntity):
         if self._device.low:
             self._device.low = False
 
+        # Heating, cooling and off are one atomic write, as in the Bosch app.
         if hvac_mode == HVACMode.OFF:
-            self._device.summer_mode = True
+            self._device.set_hvac_control_mode("OFF")
             return
-
-        if self._device.summer_mode:
-            self._device.summer_mode = False
         if hvac_mode == HVACMode.COOL:
-            self._device.cooling_mode = True
+            self._device.set_hvac_control_mode("COOLING")
             return
 
-        if self._device.supports_cooling:
-            self._device.cooling_mode = False
+        self._device.set_hvac_control_mode("HEATING")
         self._device.operation_mode = (
             RoomClimateControlService.OperationMode.AUTOMATIC
             if hvac_mode == HVACMode.AUTO
@@ -219,8 +216,18 @@ class ClimateControl(SHCEntity, ClimateEntity):
 
     @override
     def turn_on(self) -> None:
-        """Turn the climate device on."""
-        self.set_hvac_mode(HVACMode.AUTO)
+        """Turn the climate device on, resuming its previous operation mode."""
+        if self.hvac_mode != HVACMode.OFF:
+            return
+        if self._device.low:
+            self._device.low = False
+        # Off only changes the control mode, so writing it back keeps the
+        # operation mode (automatic or manual) the room had before.
+        self._device.set_hvac_control_mode(
+            "COOLING"
+            if self._device.supports_cooling and self._device.cooling_mode
+            else "HEATING"
+        )
 
     @override
     def turn_off(self) -> None:
@@ -277,7 +284,7 @@ class HeatingCircuit(SHCEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             if hvac_mode not in self.hvac_modes:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -285,7 +292,7 @@ class HeatingCircuit(SHCEntity, ClimateEntity):
                     translation_placeholders={"hvac_mode": hvac_mode},
                 )
             self.set_hvac_mode(hvac_mode)
-        self._device.setpoint_temperature = kwargs[ATTR_TEMPERATURE]
+        self._device.setpoint_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
     @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:

@@ -13,7 +13,10 @@ from probatio.humanize import humanize_error
 from homeassistant.const import CONF_SELECTOR
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, selector, service
+from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA
 from homeassistant.util.yaml import load_yaml_dict
+
+from .field_visibility import visible_field_validator
 
 
 def exists(value: Any) -> Any:
@@ -52,6 +55,7 @@ CORE_INTEGRATION_NOT_TARGETED_FIELD_SCHEMA_DICT = {
     probatio.Optional("required"): bool,
     probatio.Optional("advanced"): bool,
     probatio.Optional(CONF_SELECTOR): selector.validate_selector,
+    probatio.Optional("visible"): VISIBLE_SCHEMA,
 }
 
 FIELD_FILTER_SCHEMA_DICT = {
@@ -88,6 +92,7 @@ def _section_schema(targeted: bool, custom: bool) -> probatio.Schema:
     """Return the section schema."""
     schema_dict = {
         probatio.Optional("collapsed"): bool,
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
         probatio.Required("fields"): probatio.Schema(
             {
                 str: _field_schema(targeted, custom),
@@ -114,6 +119,7 @@ def _service_schema(targeted: bool, custom: bool) -> probatio.Schema:
                 }
             ),
             unique_field_validator,
+            visible_field_validator,
         )
     }
 

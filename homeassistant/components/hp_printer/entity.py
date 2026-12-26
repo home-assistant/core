@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -25,6 +25,11 @@ class HpPrinterEntity(CoordinatorEntity[HpPrinterDataUpdateCoordinator]):
         device = coordinator.data.device
         model = device.make_and_model if device else None
         self._attr_device_info = DeviceInfo(
+            connections={
+                (CONNECTION_NETWORK_MAC, adapter.mac_address)
+                for adapter in coordinator.data.adapters
+                if adapter.mac_address
+            },
             identifiers={(DOMAIN, serial_number)},
             configuration_url=coordinator.client.base_url,
             manufacturer="HP",
@@ -32,4 +37,5 @@ class HpPrinterEntity(CoordinatorEntity[HpPrinterDataUpdateCoordinator]):
             model_id=device.product_number if device else None,
             name=model or coordinator.config_entry.title,
             serial_number=serial_number,
+            sw_version=device.firmware_revision if device else None,
         )

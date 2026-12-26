@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from solaredged import SolarEdge
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.solaredge_modbus.config_flow import SECTION_MORE_OPTIONS
 from homeassistant.components.solaredge_modbus.const import (
     CONF_BAUDRATE,
@@ -24,12 +25,16 @@ from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF, ConfigEnt
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .conftest import HOST, PORT, SERIAL_NUMBER, UNIT_ID, async_seed_unit, tcp_data
 
 TITLE = "SolarEdge SE10000H"
 SERIAL_PORT = "/dev/ttyUSB0"
+TEMPORARY_UNIT = (
+    "homeassistant.components.solaredge_modbus.config_flow.async_get_temporary_unit"
+)
 
 # An inverter announcing itself, as captured from a real one.
 DISCOVERY_HOST = "10.148.42.116"
@@ -168,6 +173,36 @@ async def test_user_flow_cannot_connect(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TITLE
+
+
+async def test_user_flow_link_settings_in_use(hass: HomeAssistant) -> None:
+    """A device in use over other link settings surfaces cannot_connect."""
+    flow_id = await _start_user_flow(hass, TYPE_TCP)
+
+    with patch(TEMPORARY_UNIT, side_effect=ModbusDeviceInUseError("in use")):
+        result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    # The other entry let go of the device.
+    result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TITLE
+
+
+async def test_user_flow_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+) -> None:
+    """Only the dedicated error stands for a device in use."""
+    flow_id = await _start_user_flow(hass, TYPE_TCP)
+
+    with (
+        patch(TEMPORARY_UNIT, side_effect=HomeAssistantError("other")),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(flow_id, _user_input())
 
 
 async def test_user_flow_partial_answer(

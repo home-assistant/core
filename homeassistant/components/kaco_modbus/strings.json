@@ -6,6 +6,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This address is already in use by another integration with different Modbus link settings.",
       "not_a_kaco_inverter": "That address answers, but the device is not a KACO inverter",
       "not_a_sunspec_inverter": "That address answers Modbus, but not as a SunSpec inverter",
       "unknown": "[%key:common::config_flow::error::unknown%]"
@@ -37,6 +38,11 @@
         },
         "description": "Enter the address of your KACO inverter. Modbus TCP must be enabled on the inverter, under its SunSpec or Modbus protocol settings."
       }
+    }
+  },
+  "device": {
+    "mppt": {
+      "name": "MPPT {number}"
     }
   },
   "entity": {

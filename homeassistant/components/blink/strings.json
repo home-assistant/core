@@ -58,9 +58,6 @@
     }
   },
   "exceptions": {
-    "cant_write": {
-      "message": "Can't write to file, check logs for details."
-    },
     "failed_arm": {
       "message": "Blink failed to arm camera."
     },
@@ -93,6 +90,14 @@
     }
   },
   "issues": {
+    "deprecated_camera_armed": {
+      "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7.0. Use the camera motion detection switch of the same camera instead.\n\nUpdate any dashboards or templates that use it, then disable `{entity_id}`.",
+      "title": "Blink camera armed binary sensor is deprecated"
+    },
+    "deprecated_camera_armed_used": {
+      "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7.0. Use the camera motion detection switch of the same camera instead.\n\nIt is still used in the following automations or scripts:\n{items}\n\nUpdate them and any dashboards or templates that use it, then disable `{entity_id}`.",
+      "title": "[%key:component::blink::issues::deprecated_camera_armed::title%]"
+    },
     "service_deprecation": {
       "fix_flow": {
         "step": {

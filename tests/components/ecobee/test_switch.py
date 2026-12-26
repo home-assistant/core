@@ -7,15 +7,14 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecobee.switch import DATE_FORMAT
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import GENERIC_THERMOSTAT_INFO_WITH_HEATPUMP
@@ -36,12 +35,15 @@ def data_fixture():
     return data
 
 
-async def test_ventilator_20min_attributes(hass: HomeAssistant) -> None:
+async def test_ventilator_20min_attributes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test the ventilator switch on home attributes are correct."""
-    await setup_platform(hass, SWITCH_DOMAIN)
+    config_entry = await setup_platform(hass, SWITCH_DOMAIN)
 
-    state = hass.states.get(VENTILATOR_20MIN_ID)
-    assert state.state == "off"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_ventilator_20min_when_on(hass: HomeAssistant, data) -> None:
@@ -97,8 +99,8 @@ async def test_turn_on_20min_ventilator(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: VENTILATOR_20MIN_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: VENTILATOR_20MIN_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -115,8 +117,8 @@ async def test_turn_off_20min_ventilator(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: VENTILATOR_20MIN_ID},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: VENTILATOR_20MIN_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -133,8 +135,8 @@ async def test_aux_heat_only_turn_on(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: DEVICE_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: DEVICE_ID},
             blocking=True,
         )
         mock_turn_on.assert_called_once_with(1, "auxHeatOnly")
@@ -147,8 +149,8 @@ async def test_aux_heat_only_turn_off(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: DEVICE_ID},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: DEVICE_ID},
             blocking=True,
         )
         mock_turn_off.assert_called_once_with(1, "auto")

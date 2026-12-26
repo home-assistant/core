@@ -42,7 +42,11 @@ from homeassistant.components.unifiprotect.data import ProtectData
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.setup import async_setup_component
 
@@ -81,10 +85,13 @@ async def test_setup_creates_nvr_device(
     """Test that setup creates the NVR device before loading platforms.
 
     This ensures that via_device references from camera/sensor entities
-    to the NVR device work correctly.
+    to the NVR device work correctly. The NVR entities only refer to the device,
+    so setup is the only source of its details.
     """
-    await hass.config_entries.async_setup(ufp.entry.entry_id)
-    await hass.async_block_till_done()
+    ufp.api.bootstrap.nvr.market_name = "UniFi NVR Pro"
+    with patch("homeassistant.components.unifiprotect.PLATFORMS", []):
+        await hass.config_entries.async_setup(ufp.entry.entry_id)
+        await hass.async_block_till_done()
 
     assert ufp.entry.state is ConfigEntryState.LOADED
 
@@ -309,31 +316,92 @@ async def test_setup_cloud_account(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
     cloud_account: CloudAccount,
-    hass_ws_client: WebSocketGenerator,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test setup of unifiprotect entry with cloud account."""
+    """Test a cloud account raises a repair issue per config entry."""
 
     bootstrap = ufp.api.bootstrap
     user = bootstrap.users[bootstrap.auth_user_id]
     user.cloud_account = cloud_account
     bootstrap.users[bootstrap.auth_user_id] = user
     ufp.api.get_bootstrap.return_value = bootstrap
-    ws_client = await hass_ws_client(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ufp.entry.data,
+        version=2,
+        unique_id="A1E00C826925",
+    )
+    other_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(ufp.entry.entry_id)
     await hass.async_block_till_done()
     assert ufp.entry.state is ConfigEntryState.LOADED
+    assert other_entry.state is ConfigEntryState.LOADED
 
-    await ws_client.send_json({"id": 1, "type": "repairs/list_issues"})
-    msg = await ws_client.receive_json()
+    for entry in (ufp.entry, other_entry):
+        issue = issue_registry.async_get_issue(DOMAIN, f"cloud_user_{entry.entry_id}")
+        assert issue is not None
+        assert issue.config_entry_id == entry.entry_id
+        assert issue.data == {"entry_id": entry.entry_id}
 
-    assert msg["success"]
-    assert len(msg["result"]["issues"]) > 0
-    issue = None
-    for i in msg["result"]["issues"]:
-        if i["issue_id"] == "cloud_user":
-            issue = i
-    assert issue is not None
+    await hass.config_entries.async_remove(other_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, f"cloud_user_{ufp.entry.entry_id}")
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"cloud_user_{other_entry.entry_id}"
+    )
+
+
+async def test_setup_cloud_account_resolved(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    cloud_account: CloudAccount,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the cloud account issue is deleted once a local user is used."""
+
+    bootstrap = ufp.api.bootstrap
+    user = bootstrap.users[bootstrap.auth_user_id]
+    user.cloud_account = cloud_account
+    await hass.config_entries.async_setup(ufp.entry.entry_id)
+    await hass.async_block_till_done()
+    issue_id = f"cloud_user_{ufp.entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    user.cloud_account = None
+    await hass.config_entries.async_reload(ufp.entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert ufp.entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_setup_public_only_deletes_cloud_user_issue(
+    hass: HomeAssistant,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test switching an entry to API-key-only deletes its cloud account issue."""
+    entry = ufp_public_only.entry
+    issue_id = f"cloud_user_{entry.entry_id}"
+    # Raised while the entry still signed in with the cloud account
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="cloud_user",
+        data={"entry_id": entry.entry_id},
+    )
+
+    await setup_public_only()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
 async def test_setup_failed_update(hass: HomeAssistant, ufp: MockUFPFixture) -> None:
@@ -369,6 +437,7 @@ async def test_setup_failed_update_reauth(
     await time_changed(hass, DEVICE_UPDATE_INTERVAL)
     assert ufp.api.update.call_count == AUTH_RETRIES + 1
     assert len(hass.config_entries.flow._progress) == 1
+    assert ufp.entry.runtime_data.last_public_update_success is False
 
 
 async def test_setup_failed_error(hass: HomeAssistant, ufp: MockUFPFixture) -> None:
@@ -759,6 +828,7 @@ async def test_public_only_setup(
     assert device.sw_version == "7.2.105"
     # Name always, model on firmware newer than 7.1.
     assert device.name == "Test NVR"
+    assert device.manufacturer == "Ubiquiti"
     assert device.model == "UNVR4"
     # Degraded identity: no market name / console url.
     assert device.configuration_url is None
@@ -768,24 +838,77 @@ async def test_public_only_setup(
     assert state.state == AlarmControlPanelState.DISARMED
 
 
+@pytest.mark.parametrize(
+    "state_callback",
+    ["devices_ws_state_subscription", "events_ws_state_subscription"],
+)
+async def test_public_only_ws_state_change_before_first_fetch(
+    hass: HomeAssistant,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+    state_callback: str,
+) -> None:
+    """A websocket that connects before the first fetch does not break setup."""
+    api = ufp_public_only.api
+    public_bootstrap = api.public_bootstrap
+    api.has_public_bootstrap = False
+    # The library raises while nothing was fetched yet.
+    del api.public_bootstrap
+
+    async def update_public() -> None:
+        getattr(ufp_public_only, state_callback)(WebsocketState.DISCONNECTED)
+        api.public_bootstrap = public_bootstrap
+        api.has_public_bootstrap = True
+
+    api.update_public.side_effect = update_public
+
+    await setup_public_only()
+
+    assert ufp_public_only.entry.state is ConfigEntryState.LOADED
+
+
+async def test_public_only_ws_state_change_without_nvr(
+    hass: HomeAssistant,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    """A websocket state change copes with a fetch that returned no NVR."""
+    api = ufp_public_only.api
+    api.public_bootstrap.nvr = None
+
+    async def update_public() -> None:
+        ufp_public_only.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
+
+    api.update_public.side_effect = update_public
+
+    await setup_public_only()
+
+    assert ufp_public_only.entry.state is ConfigEntryState.SETUP_RETRY
+
+
 async def test_public_only_setup_nameless_nvr(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     ufp_public_only: MockUFPFixture,
     setup_public_only: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
-    """A public NVR without name or type keeps a nameless device, not an empty name."""
+    """The device of a public NVR without name or type is named after the entry."""
     nvr = ufp_public_only.api.public_bootstrap.nvr
     nvr.name = nvr.device_type = nvr.type = None
     nvr.display_name = ""
 
     await setup_public_only()
+    # The registry itself names only a new device after the entry.
+    assert await hass.config_entries.async_unload(ufp_public_only.entry.entry_id)
+    hass.config_entries.async_update_entry(ufp_public_only.entry, title="Renamed")
+    await setup_public_only()
+    assert ufp_public_only.entry.state is ConfigEntryState.LOADED
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, UNIFI_MAC), ufp_public_only.entry.entry_id
     )
     assert device is not None
-    assert device.name is None
+    assert device.name == "Renamed"
 
 
 async def test_public_only_forwards_only_public_platforms(

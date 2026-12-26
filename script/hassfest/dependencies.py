@@ -144,6 +144,7 @@ IGNORE_VIOLATIONS = {
     ("labs", "backup"),
     # This would be a circular dep
     ("zha", "homeassistant_hardware"),
+    ("zha", "homeassistant_connect_zbt2"),
     ("zha", "homeassistant_sky_connect"),
     ("zha", "homeassistant_yellow"),
     ("homeassistant_sky_connect", "zha"),
@@ -318,9 +319,6 @@ def _check_circular_deps(
 
 def _validate_circular_dependencies(integrations: dict[str, Integration]) -> None:
     for integration in integrations.values():
-        if integration.domain in IGNORE_VIOLATIONS:
-            continue
-
         _check_circular_deps(
             integrations, integration.domain, integration, set(), deque()
         )

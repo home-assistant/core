@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 
 from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
-from pydaikin.exceptions import DaikinException
+from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -30,6 +30,7 @@ def mock_daikin():
     with patch("homeassistant.components.daikin.DaikinFactory") as Appliance:
         Appliance.side_effect = mock_daikin_factory
         type(Appliance).update_status = AsyncMock()
+        type(Appliance).enable_monitor_data = AsyncMock(return_value=False)
         type(Appliance).device_ip = PropertyMock(return_value=HOST)
         type(Appliance).inside_temperature = PropertyMock(return_value=22)
         type(Appliance).target_temperature = PropertyMock(return_value=22)
@@ -263,3 +264,20 @@ async def test_daikin_exception_retries(hass: HomeAssistant, mock_daikin) -> Non
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_daikin_unsupported_error(hass: HomeAssistant, mock_daikin) -> None:
+    """Test that a DaikinUnsupportedError during setup fails permanently."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC},
+    )
+    config_entry.add_to_hass(hass)
+
+    mock_daikin.side_effect = DaikinUnsupportedError("not supported")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.error_reason_translation_key == "unsupported_device"

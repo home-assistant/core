@@ -151,6 +151,7 @@ def mock_camera_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         data={**CREATE_ENTRY_DATA_AES_CAMERA},
         unique_id=MAC_ADDRESS3,
+        minor_version=5,
     )
 
 

@@ -8,10 +8,10 @@ from intellifire4py.control import IntelliFireController
 from intellifire4py.model import IntelliFirePollData
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -68,8 +68,8 @@ class IntellifireLight(IntellifireEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        if ATTR_BRIGHTNESS in kwargs:
-            light_level = int(kwargs[ATTR_BRIGHTNESS] / 85)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            light_level = int(kwargs[LightServiceArgument.BRIGHTNESS] / 85)
         else:
             light_level = 2
 

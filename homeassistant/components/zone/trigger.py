@@ -29,7 +29,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.automation import (
     DomainSpec,
-    move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.trigger import (
@@ -107,10 +107,10 @@ class LegacyZoneTrigger(Trigger):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config, migrating legacy format to options."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _LEGACY_OPTIONS_SCHEMA
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override
@@ -142,6 +142,8 @@ class LegacyZoneTrigger(Trigger):
         entity_id: list[str] = self._options[CONF_ENTITY_ID]
         zone_entity_id: str = self._options[CONF_ZONE]
         event: str = self._options[CONF_EVENT]
+        # Zone match per entity, an ambiguous location keeps the previous match
+        matches: dict[str, bool] = {}
 
         @callback
         def zone_automation_listener(zone_event: Event[EventStateChangedData]) -> None:
@@ -162,10 +164,19 @@ class LegacyZoneTrigger(Trigger):
                 )
                 return
 
+            previous_match = matches.pop(entity, False)
             from_match = (
-                condition.zone(self._hass, zone_state, from_s) if from_s else False
+                condition.zone(self._hass, zone_state, from_s, previous_match)
+                if from_s
+                else False
             )
-            to_match = condition.zone(self._hass, zone_state, to_s) if to_s else False
+            to_match = (
+                condition.zone(self._hass, zone_state, to_s, from_match)
+                if to_s
+                else False
+            )
+            if to_s:
+                matches[entity] = to_match
 
             if (event == EVENT_ENTER and not from_match and to_match) or (
                 event == EVENT_LEAVE and from_match and not to_match

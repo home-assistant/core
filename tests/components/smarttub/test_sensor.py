@@ -1,32 +1,34 @@
 """Test the SmartTub sensor platform."""
 
+from collections.abc import Generator
+from unittest.mock import patch
+
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 import smarttub
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
-@pytest.mark.parametrize(
-    ("entity_suffix", "expected_state"),
-    [
-        ("state", "normal"),
-        ("flow_switch", "open"),
-        ("ozone", "off"),
-        ("uv", "off"),
-        ("blowout_cycle", "inactive"),
-        ("cleanup_cycle", "inactive"),
-    ],
-)
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Limit the loaded platforms to sensor."""
+    with patch("homeassistant.components.smarttub.PLATFORMS", [Platform.SENSOR]):
+        yield
+
+
 async def test_sensor(
-    spa, setup_entry, hass: HomeAssistant, entity_suffix, expected_state
+    setup_entry,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
 ) -> None:
     """Test simple sensors."""
-
-    entity_id = f"sensor.{spa.brand}_{spa.model}_{entity_suffix}"
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == expected_state
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 # https://github.com/home-assistant/core/issues/102339

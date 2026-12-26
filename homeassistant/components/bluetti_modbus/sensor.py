@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast, override
 
-from bluetti_modbus_lib import InverterStatus, PvType
+from bluetti_modbus_lib import InverterStatus, PackChargingStatus, PvType
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -20,11 +20,14 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfFrequency,
     UnitOfPower,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
+from .const import DOMAIN
 from .coordinator import BluettiModbusConfigEntry
 from .entity import BluettiModbusEntity
 
@@ -39,6 +42,12 @@ _INVERTER_STATUS: dict[InverterStatus, str] = {
     InverterStatus.GridConnectedDischarging: "grid_connected_discharging",
     InverterStatus.InverterFault: "inverter_fault",
     InverterStatus.AbnormalOffGrid: "abnormal_off_grid",
+}
+
+_BATTERY_STATUS: dict[PackChargingStatus, str] = {
+    PackChargingStatus.Idle: "idle",
+    PackChargingStatus.Charging: "charging",
+    PackChargingStatus.Discharging: "discharging",
 }
 
 _PV_TYPE: dict[PvType, str] = {
@@ -66,6 +75,9 @@ class BluettiModbusSensorEntityDescription(SensorEntityDescription):
     """Describes a BLUETTI Modbus sensor."""
 
     value_fn: Callable[[Any], StateType] = _as_is
+    # The estimate is only kept up to date in this battery status; in any
+    # other it holds a stale value.
+    only_while: PackChargingStatus | None = None
 
 
 _PV_INPUT_DESCRIPTIONS = tuple(
@@ -108,6 +120,22 @@ _PV_INPUT_DESCRIPTIONS = tuple(
             suggested_display_precision=1,
         ),
     )
+)
+
+# Readings of the built-in battery, which is part of the power station rather
+# than a product of its own, so they go on a child device.
+BUILT_IN_BATTERY_KEYS = frozenset(
+    {
+        "b_v",
+        "b_c",
+        "b_soc",
+        "b_soh",
+        "b_cycle_count",
+        "b_cell_count",
+        "b_ntc_count",
+        "b_i_e",
+        "b_o_e",
+    }
 )
 
 SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
@@ -263,7 +291,6 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     *_PV_INPUT_DESCRIPTIONS,
     BluettiModbusSensorEntityDescription(
         key="b_v",
-        translation_key="battery_voltage",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -271,29 +298,68 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     ),
     BluettiModbusSensorEntityDescription(
         key="b_c",
-        translation_key="battery_current",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
     ),
     BluettiModbusSensorEntityDescription(
+        key="d_num_battery_packs",
+        translation_key="battery_pack_count",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_status",
+        translation_key="battery_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(_BATTERY_STATUS.values()),
+        value_fn=_BATTERY_STATUS.get,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_soc_total",
+        translation_key="total_battery_soc",
+        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_soh_total",
+        translation_key="total_battery_soh",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_time_to_full_total",
+        translation_key="time_to_full",
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        only_while=PackChargingStatus.Charging,
+    ),
+    BluettiModbusSensorEntityDescription(
+        key="b_time_to_empty_total",
+        translation_key="time_to_empty",
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        only_while=PackChargingStatus.Discharging,
+    ),
+    BluettiModbusSensorEntityDescription(
         key="b_soc",
-        translation_key="battery_soc",
+        translation_key="soc",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_soh",
-        translation_key="battery_soh",
+        translation_key="soh",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_cycle_count",
-        translation_key="battery_cycle_count",
+        translation_key="cycle_count",
         state_class=SensorStateClass.TOTAL_INCREASING,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -309,14 +375,14 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     ),
     BluettiModbusSensorEntityDescription(
         key="b_i_e",
-        translation_key="total_battery_charged_energy",
+        translation_key="total_charged_energy",
         native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_o_e",
-        translation_key="total_battery_discharged_energy",
+        translation_key="total_discharged_energy",
         native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -349,9 +415,25 @@ class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
         """Initialize a BLUETTI Modbus sensor."""
         super().__init__(entry=entry, field_name=description.key)
         self.entity_description = description
+        if description.key in BUILT_IN_BATTERY_KEYS:
+            self._attr_device_info = ChildDeviceInfo(
+                identifiers={(DOMAIN, f"{entry.runtime_data.serial}_battery")},
+                parent_device_id=entry.runtime_data.device_id,
+                translation_key="built_in_battery",
+            )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the last poll read the field."""
+        return super().available and self._field_name in self.coordinator.data
 
     @property
     @override
     def native_value(self) -> StateType:
         """Return the field's most recently read value."""
-        return self.entity_description.value_fn(self.coordinator.data[self._field_name])
+        data = self.coordinator.data
+        only_while = self.entity_description.only_while
+        if only_while is not None and data["b_status"] is not only_while:
+            return None
+        return self.entity_description.value_fn(data[self._field_name])

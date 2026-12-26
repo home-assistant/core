@@ -14,14 +14,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.netio.const import DOMAIN
 from homeassistant.components.netio.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -41,7 +40,8 @@ async def test_entities(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the switch entities and their states."""
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.netio.PLATFORMS", [Platform.SWITCH]):
+        await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
@@ -50,10 +50,15 @@ async def test_entities(
     ("service", "entity_id", "output_id", "action_name", "expected_state"),
     [
         pytest.param(
-            SERVICE_TURN_OFF, ENTITY_OUTPUT_1, 1, "OFF", STATE_OFF, id="turn_off"
+            SwitchService.TURN_OFF, ENTITY_OUTPUT_1, 1, "OFF", STATE_OFF, id="turn_off"
         ),
         pytest.param(
-            SERVICE_TURN_ON, "switch.powercable_fridge", 2, "ON", STATE_ON, id="turn_on"
+            SwitchService.TURN_ON,
+            "switch.powercable_fridge",
+            2,
+            "ON",
+            STATE_ON,
+            id="turn_on",
         ),
     ],
 )
@@ -74,7 +79,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -96,8 +101,8 @@ async def test_switch_optimistic_state_reconciled(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_OUTPUT_1},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_OUTPUT_1},
         blocking=True,
     )
     assert hass.states.get(ENTITY_OUTPUT_1).state == STATE_OFF
@@ -123,8 +128,8 @@ async def test_switch_action_error(
     with pytest.raises(HomeAssistantError, match="Error setting output 1"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_OUTPUT_1},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_OUTPUT_1},
             blocking=True,
         )
 

@@ -7,14 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from steamloop import HoldType
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -56,8 +50,8 @@ async def test_hold_switch_off(
 @pytest.mark.parametrize(
     ("service", "expected_hold_type"),
     [
-        (SERVICE_TURN_ON, HoldType.MANUAL),
-        (SERVICE_TURN_OFF, HoldType.SCHEDULE),
+        (SwitchService.TURN_ON, HoldType.MANUAL),
+        (SwitchService.TURN_OFF, HoldType.SCHEDULE),
     ],
 )
 async def test_hold_switch_service(
@@ -71,7 +65,7 @@ async def test_hold_switch_service(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.living_room_living_room_hold"},
+        {TargetKey.ENTITY_ID: "switch.living_room_living_room_hold"},
         blocking=True,
     )
 

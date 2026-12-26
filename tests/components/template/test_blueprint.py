@@ -125,6 +125,29 @@ def patch_invalid_blueprint_with_multiple_entities() -> Iterator[None]:
         yield
 
 
+def test_blueprint_yaml_keeps_root_keys() -> None:
+    """Test dumping a blueprint keeps the root keys as they are written."""
+    data = {
+        "blueprint": {"name": "Singular keys", "domain": DOMAIN},
+        "trigger": [{"trigger": "event", "event_type": "test_event"}],
+        "condition": [],
+        "action": [{"action": "test.automation"}],
+        "sensor": {"state": "{{ trigger.event.data.value }}"},
+    }
+    blueprint = Blueprint(data, schema=template.config.TEMPLATE_BLUEPRINT_SCHEMA)
+
+    assert list(blueprint.data) == [
+        "blueprint",
+        "sensor",
+        "triggers",
+        "actions",
+        "conditions",
+    ]
+    dumped = yaml_util.parse_yaml(blueprint.yaml())
+    assert list(dumped) == ["blueprint", "trigger", "condition", "action", "sensor"]
+    assert dumped == data
+
+
 async def test_inverted_binary_sensor(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:

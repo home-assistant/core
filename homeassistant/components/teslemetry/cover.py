@@ -17,17 +17,18 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from . import TeslemetryConfigEntry
+from .const import DOMAIN
 from .entity import (
     TeslemetryRootEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import handle_vehicle_command
-from .models import TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryVehicleData
 
 OPEN = 1
 CLOSED = 0
@@ -125,7 +126,9 @@ class TeslemetryWindowEntity(TeslemetryRootEntity, CoverEntity):
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
         await handle_vehicle_command(
-            self.api.window_control(command=WindowCommand.VENT)
+            self.hass,
+            self.config_entry,
+            self.api.window_control(command=WindowCommand.VENT),
         )
         self._attr_is_closed = False
         self.async_write_ha_state()
@@ -136,7 +139,9 @@ class TeslemetryWindowEntity(TeslemetryRootEntity, CoverEntity):
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
         await handle_vehicle_command(
-            self.api.window_control(command=WindowCommand.CLOSE)
+            self.hass,
+            self.config_entry,
+            self.api.window_control(command=WindowCommand.CLOSE),
         )
         self._attr_is_closed = True
         self.async_write_ha_state()
@@ -293,7 +298,9 @@ class TeslemetryChargePortEntity(
         """Open charge port."""
         self.raise_for_scope(Scope.VEHICLE_CHARGING_CMDS)
 
-        await handle_vehicle_command(self.api.charge_port_door_open())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.charge_port_door_open()
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -302,7 +309,9 @@ class TeslemetryChargePortEntity(
         """Close charge port."""
         self.raise_for_scope(Scope.VEHICLE_CHARGING_CMDS)
 
-        await handle_vehicle_command(self.api.charge_port_door_close())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.charge_port_door_close()
+        )
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -379,7 +388,9 @@ class TeslemetryFrontTrunkEntity(TeslemetryRootEntity, CoverEntity):
         """Open front trunk."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.actuate_trunk(Trunk.FRONT))
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.actuate_trunk(Trunk.FRONT)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -438,28 +449,51 @@ class TeslemetryRearTrunkEntity(TeslemetryRootEntity, CoverEntity):
     """Cover entity for the rear trunk."""
 
     api: Vehicle | VehicleRouter
+    vehicle: TeslemetryVehicleData
     _attr_device_class = CoverDeviceClass.DOOR
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+
+    async def _async_move(self, closed: bool) -> None:
+        """Move the rear trunk to the requested position."""
+        self.raise_for_scope(Scope.VEHICLE_CMDS)
+        # Vehicles without the command protocol report False, and None means unknown.
+        # A Bluetooth paired vehicle always has it.
+        directional = isinstance(self.api, VehicleRouter) or (
+            self.vehicle.config_entry.runtime_data.metadata_coordinator.data["vehicles"]
+            .get(self.vehicle.vin, {})
+            .get("proxy")
+            is True
+        )
+        if directional:
+            await handle_vehicle_command(
+                self.hass,
+                self.config_entry,
+                self.api.close_rear_trunk() if closed else self.api.open_rear_trunk(),
+            )
+        elif self.is_closed is None:
+            # actuate_trunk is a toggle, so it cannot reach a set position from an unknown one.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rear_trunk_state_unknown",
+            )
+        elif self.is_closed is not closed:
+            await handle_vehicle_command(
+                self.hass, self.config_entry, self.api.actuate_trunk(Trunk.REAR)
+            )
+        else:
+            return
+        self._attr_is_closed = closed
+        self.async_write_ha_state()
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open rear trunk."""
-        if self.is_closed is not False:
-            self.raise_for_scope(Scope.VEHICLE_CMDS)
-
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
-            self._attr_is_closed = False
-            self.async_write_ha_state()
+        await self._async_move(False)
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close rear trunk."""
-        if self.is_closed is not True:
-            self.raise_for_scope(Scope.VEHICLE_CMDS)
-
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
-            self._attr_is_closed = True
-            self.async_write_ha_state()
+        await self._async_move(True)
 
 
 class TeslemetryVehiclePollingRearTrunkEntity(
@@ -544,7 +578,9 @@ class TeslemetrySunroofEntity(TeslemetryVehiclePollingEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open sunroof."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.VENT))
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.sun_roof_control(SunRoofCommand.VENT)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -552,7 +588,11 @@ class TeslemetrySunroofEntity(TeslemetryVehiclePollingEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close sunroof."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.CLOSE))
+        await handle_vehicle_command(
+            self.hass,
+            self.config_entry,
+            self.api.sun_roof_control(SunRoofCommand.CLOSE),
+        )
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -560,7 +600,9 @@ class TeslemetrySunroofEntity(TeslemetryVehiclePollingEntity, CoverEntity):
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Close sunroof."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.STOP))
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.sun_roof_control(SunRoofCommand.STOP)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -578,7 +620,9 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.open_tonneau())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.open_tonneau()
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -586,7 +630,9 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.close_tonneau())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.close_tonneau()
+        )
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -594,7 +640,9 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.stop_tonneau())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.stop_tonneau()
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 

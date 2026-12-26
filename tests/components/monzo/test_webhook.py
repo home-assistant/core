@@ -30,7 +30,7 @@ from homeassistant.components.monzo.webhook import WEBHOOK_RETRY_DELAY
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.webhook import async_generate_path
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import OAuth2TokenRequestReauthError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.config_entry_oauth2_flow import (
@@ -169,7 +169,8 @@ async def test_account_discovered_during_initial_webhook_registration(
     monzo.user_account.accounts.return_value = [*TEST_ACCOUNTS, new_account]
     resource_discovered = asyncio.Event()
     hass.bus.async_listen_once(
-        er.EVENT_ENTITY_REGISTRY_UPDATED, lambda _: resource_discovered.set()
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        callback(lambda _: resource_discovered.set()),
     )
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)

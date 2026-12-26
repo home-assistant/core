@@ -1,6 +1,8 @@
 """The tests for the Input number component."""
 
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -8,18 +10,20 @@ import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockUser,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache,
     mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_number
 from homeassistant.components.input_number import DOMAIN
 from homeassistant.components.input_number.const import (
     InputNumberEntityStateAttribute,
     InputNumberService,
     InputNumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME, EntityStateAttribute
+from homeassistant.const import CONF_NAME, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
@@ -71,7 +75,7 @@ async def set_value(hass: HomeAssistant, entity_id: str, value: str) -> None:
     await hass.services.async_call(
         DOMAIN,
         InputNumberService.SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, InputNumberServiceArgument.VALUE: value},
+        {TargetKey.ENTITY_ID: entity_id, InputNumberServiceArgument.VALUE: value},
         blocking=True,
     )
 
@@ -82,7 +86,10 @@ async def increment(hass: HomeAssistant, entity_id: str) -> None:
     This is a legacy helper method. Do not use it for new tests.
     """
     await hass.services.async_call(
-        DOMAIN, InputNumberService.INCREMENT, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        DOMAIN,
+        InputNumberService.INCREMENT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
 
@@ -92,7 +99,10 @@ async def decrement(hass: HomeAssistant, entity_id: str) -> None:
     This is a legacy helper method. Do not use it for new tests.
     """
     await hass.services.async_call(
-        DOMAIN, InputNumberService.DECREMENT, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        DOMAIN,
+        InputNumberService.DECREMENT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
 
@@ -1071,3 +1081,40 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         await hass.async_block_till_done()
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(input_number, id="input_number"),
+        pytest.param(input_number.const, id="input_number.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(InputNumberServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(InputNumberService.DECREMENT, "SERVICE_", id="SERVICE_DECREMENT"),
+        pytest.param(InputNumberService.INCREMENT, "SERVICE_", id="SERVICE_INCREMENT"),
+        pytest.param(InputNumberService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_number, InputNumberService.RELOAD, "SERVICE_", "2028.2.0"
+    )

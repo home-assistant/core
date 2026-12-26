@@ -48,7 +48,7 @@ def mock_config_entry(
         domain=ollama.DOMAIN,
         data=mock_config_entry_data,
         version=3,
-        minor_version=2,
+        minor_version=3,
         subentries_data=[
             {
                 "data": {**TEST_OPTIONS, **mock_config_entry_options},
@@ -110,7 +110,7 @@ async def mock_init_component(hass: HomeAssistant, mock_config_entry: MockConfig
     with patch(
         "ollama.AsyncClient.list",
     ):
-        assert await async_setup_component(hass, ollama.DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
 

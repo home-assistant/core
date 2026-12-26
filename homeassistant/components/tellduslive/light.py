@@ -4,7 +4,7 @@ import logging
 from typing import Any, override
 
 from homeassistant.components import light
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -69,7 +69,7 @@ class TelldusLiveLight(TelldusLiveEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS, self._last_brightness)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, self._last_brightness)
         if brightness == 0:
             fallback_brightness = 100
             _LOGGER.debug(

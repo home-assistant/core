@@ -60,6 +60,43 @@ class WyomingConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_abort(reason="no_services")
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the host and port."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            service = await WyomingService.create(
+                user_input[CONF_HOST], user_input[CONF_PORT]
+            )
+            if service is None:
+                errors["base"] = "cannot_connect"
+            elif not service.get_name():
+                errors["base"] = "no_services"
+            else:
+                # Checked after the await to close a race with concurrent flows
+                self._async_abort_entries_match(
+                    {
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_PORT: user_input[CONF_PORT],
+                    }
+                )
+                if entry.update_listeners:
+                    return self.async_update_and_abort(entry, data_updates=user_input)
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=user_input
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+        )
+
     @override
     async def async_step_hassio(
         self, discovery_info: HassioServiceInfo
@@ -132,7 +169,19 @@ class WyomingConfigFlow(ConfigFlow, domain=DOMAIN):
         # The satellite will use its own MAC as the zeroconf name by default.
         unique_id = f"{discovery_info.name}_{self._name}"
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured()
+        # The service answered at the discovered address, so follow it when it
+        # changes (e.g. a new DHCP lease), unless another entry already uses
+        # that address. The entry's update listener reloads it.
+        updates: dict[str, Any] | None = {
+            CONF_HOST: service.host,
+            CONF_PORT: service.port,
+        }
+        if any(
+            entry.unique_id != unique_id
+            for entry in self._iter_entries(service.host, service.port)
+        ):
+            updates = None
+        self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
 
         self.context["title_placeholders"] = {"name": self._name}
 

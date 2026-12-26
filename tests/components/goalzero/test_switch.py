@@ -1,40 +1,40 @@
 """Switch tests for the Goalzero integration."""
 
-from pytest_homeassistant.common import async_load_fixture
+from unittest.mock import patch
+
+from pytest_homeassistant.common import async_load_fixture, snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.goalzero.const import DEFAULT_NAME, DOMAIN
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import async_init_integration
 
 
 async def test_switches_states(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test we get sensor data."""
-    await async_init_integration(hass, aioclient_mock)
+    with patch("homeassistant.components.goalzero.PLATFORMS", [Platform.SWITCH]):
+        entry = await async_init_integration(hass, aioclient_mock)
 
-    assert hass.states.get(f"switch.{DEFAULT_NAME}_usb_port_status").state == STATE_OFF
-    assert hass.states.get(f"switch.{DEFAULT_NAME}_ac_port_status").state == STATE_ON
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
     entity_id = f"switch.{DEFAULT_NAME}_12v_port_status"
-    assert hass.states.get(entity_id).state == STATE_OFF
     aioclient_mock.post(
         "http://1.2.3.4/state",
         text=await async_load_fixture(hass, "state_change.json", DOMAIN),
     )
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id]},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     assert hass.states.get(entity_id).state == STATE_ON
@@ -45,8 +45,8 @@ async def test_switches_states(
     )
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [entity_id]},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     assert hass.states.get(entity_id).state == STATE_OFF

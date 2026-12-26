@@ -23,7 +23,6 @@ from aioairzone.const import (
 )
 from aioairzone.exceptions import AirzoneError
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -112,7 +111,7 @@ class AirzoneHotWaterEntity(AirzoneEntity):
     def __init__(
         self,
         coordinator: AirzoneUpdateCoordinator,
-        entry: ConfigEntry,
+        entry: AirzoneConfigEntry,
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
@@ -157,15 +156,19 @@ class AirzoneWebServerEntity(AirzoneEntity):
     def __init__(
         self,
         coordinator: AirzoneUpdateCoordinator,
-        entry: ConfigEntry,
+        entry: AirzoneConfigEntry,
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
 
+        connections = set()
+
         mac = self.get_airzone_value(AZD_MAC)
+        if mac is not None:
+            connections.add((dr.CONNECTION_NETWORK_MAC, mac))
 
         self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+            connections=connections,
             identifiers={(DOMAIN, f"{entry.entry_id}_ws")},
             manufacturer=MANUFACTURER,
             model=self.get_airzone_value(AZD_MODEL),
@@ -186,7 +189,7 @@ class AirzoneZoneEntity(AirzoneEntity):
     def __init__(
         self,
         coordinator: AirzoneUpdateCoordinator,
-        entry: ConfigEntry,
+        entry: AirzoneConfigEntry,
         system_zone_id: str,
         zone_data: dict[str, Any],
     ) -> None:

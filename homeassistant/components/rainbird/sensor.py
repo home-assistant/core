@@ -38,16 +38,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up entry for a Rain Bird sensor."""
     data = config_entry.runtime_data
-    async_add_entities(
-        [
-            RainBirdSensor(
-                data.coordinator,
-                RAIN_DELAY_ENTITY_DESCRIPTION,
-            )
-        ]
-    )
+    entities: list[SensorEntity] = [
+        RainBirdSensor(
+            data.coordinator,
+            RAIN_DELAY_ENTITY_DESCRIPTION,
+        )
+    ]
     if (unique_id := data.coordinator.unique_id) is not None:
-        async_add_entities(
+        entities.extend(
             RainBirdProgramNextRunSensor(
                 data.schedule_coordinator,
                 unique_id,
@@ -56,6 +54,7 @@ async def async_setup_entry(
             )
             for program in range(data.model_info.model_info.max_programs)
         )
+    async_add_entities(entities)
 
 
 class RainBirdSensor(CoordinatorEntity[RainbirdUpdateCoordinator], SensorEntity):

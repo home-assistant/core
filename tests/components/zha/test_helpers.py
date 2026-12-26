@@ -11,6 +11,7 @@ from probatio import to_field_list
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zha.application.const import ATTR_TYPE, ZHA_GW_MSG
+from zha.zigbee.device import DeviceFirmwareInfoUpdatedEvent
 from zigpy.application import ControllerApplication
 import zigpy.device
 from zigpy.profiles import zha
@@ -55,6 +56,77 @@ from .conftest import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@pytest.mark.usefixtures("zigpy_app_controller_with_switches")
+async def test_device_events_unsubscribed_on_unload(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[Any, Any, None]],
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test retained ZHA devices cannot update HA after the entry is unloaded."""
+    await setup_zha()
+    gateway_proxy = get_zha_gateway_proxy(hass)
+    device_proxy = gateway_proxy.get_device_proxy(
+        zigpy.types.EUI64.convert("01:2d:6f:00:0a:90:69:e1")
+    )
+    assert device_proxy is not None
+    device = device_proxy.device
+    device_id = device_proxy.device_id
+    event = DeviceFirmwareInfoUpdatedEvent(
+        old_firmware_version=None, new_firmware_version="test-before-unload"
+    )
+    device.emit(event.event_type, event)
+    await hass.async_block_till_done()
+    assert device_registry.async_get(device_id).sw_version == "test-before-unload"
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    event = DeviceFirmwareInfoUpdatedEvent(
+        old_firmware_version="test-before-unload",
+        new_firmware_version="test-after-unload",
+    )
+    device.emit(event.event_type, event)
+    await hass.async_block_till_done()
+    assert device_registry.async_get(device_id).sw_version == "test-before-unload"
+
+
+@pytest.mark.usefixtures("zigpy_app_controller_with_switches")
+async def test_device_events_unsubscribed_on_removal(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[Any, Any, None]],
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test retained ZHA devices cannot update HA after device removal."""
+    await setup_zha()
+    gateway_proxy = get_zha_gateway_proxy(hass)
+    device_proxy = gateway_proxy.get_device_proxy(
+        zigpy.types.EUI64.convert("01:2d:6f:00:0a:90:69:e1")
+    )
+    assert device_proxy is not None
+    device = device_proxy.device
+    device_id = device_proxy.device_id
+    event = DeviceFirmwareInfoUpdatedEvent(
+        old_firmware_version=None, new_firmware_version="test-before-removal"
+    )
+    device.emit(event.event_type, event)
+    await hass.async_block_till_done()
+    assert device_registry.async_get(device_id).sw_version == "test-before-removal"
+
+    gateway_proxy.gateway.device_removed(device.device)
+    await hass.async_block_till_done()
+    assert gateway_proxy.get_device_proxy(device.ieee) is None
+    assert device_registry.async_get(device_id) is None
+
+    with patch.object(device_registry, "async_update_device") as update_device:
+        event = DeviceFirmwareInfoUpdatedEvent(
+            old_firmware_version="test-before-removal",
+            new_firmware_version="test-after-removal",
+        )
+        device.emit(event.event_type, event)
+        await hass.async_block_till_done()
+
+    update_device.assert_not_called()
 
 
 async def test_zcl_schema_conversions(hass: HomeAssistant) -> None:
@@ -219,10 +291,10 @@ def test_exclude_none_values(
         assert value == obj[key]
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_create_zha_config_remove_unused(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test creating ZHA config data with unused keys."""
     config_entry.add_to_hass(hass)
@@ -422,10 +494,10 @@ async def test_zha_group_proxy_no_device_for_group_without_entities(
     assert group_proxy.device_id is None
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_device_creation_with_entities(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test that a device is created for groups with entities."""
@@ -457,10 +529,10 @@ async def test_zha_group_device_creation_with_entities(
     assert device.via_device_id == coordinator_device.id
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_cleanup_on_removal(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -693,10 +765,10 @@ async def test_zha_group_device_reconciled_on_startup(
         assert entity_registry.async_get(entry.entity_id) is None
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_stale_entity_removed_on_startup(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
@@ -729,10 +801,10 @@ async def test_zha_group_stale_entity_removed_on_startup(
         assert entity_registry.async_get(entry.entity_id) is not None
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_entity_registry_disable_propagates(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test disabling a group entity in the registry disables the ZHA entity."""
@@ -1194,10 +1266,10 @@ async def test_zha_group_stale_legacy_entity_removed_on_startup(
     assert entity_registry.async_get(other_entry.entity_id) is not None
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_proxy_associated_entities(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test a group's entities are reported for each of its members."""
@@ -1223,10 +1295,10 @@ async def test_zha_group_proxy_associated_entities(
         )
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_zha_group_entity_reference_follows_entity_id_change(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test a renamed group entity is still reported for the group members."""

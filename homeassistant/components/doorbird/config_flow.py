@@ -11,7 +11,6 @@ import probatio
 
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -32,6 +31,7 @@ from .const import (
     DOMAIN,
     DOORBIRD_OUI,
 )
+from .models import DoorBirdConfigEntry
 from .util import get_mac_address_from_door_station_info
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,6 +44,7 @@ AUTH_VOL_DICT: VolDictType = {
     probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
 }
 AUTH_SCHEMA = probatio.Schema(AUTH_VOL_DICT)
+RECONFIGURE_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
 
 def _schema_with_defaults(
@@ -100,7 +101,7 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    reauth_entry: ConfigEntry
+    reauth_entry: DoorBirdConfigEntry
 
     def __init__(self) -> None:
         """Initialize the DoorBird config flow."""
@@ -108,7 +109,7 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_verify_existing_device_for_discovery(
         self,
-        existing_entry: ConfigEntry,
+        existing_entry: DoorBirdConfigEntry,
         host: str,
         macaddress: str,
     ) -> None:
@@ -158,8 +159,8 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         existing_data = self.reauth_entry.data
         placeholders: dict[str, str] = {
-            CONF_NAME: existing_data[CONF_NAME],
-            CONF_HOST: existing_data[CONF_HOST],
+            "name": existing_data[CONF_NAME],
+            "host": existing_data[CONF_HOST],
         }
         self.context["title_placeholders"] = placeholders
         if user_input is not None:
@@ -178,6 +179,36 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
             step_id="reauth_confirm",
             data_schema=AUTH_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the device host."""
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            info, errors = await self._async_validate_or_error(
+                {**reconfigure_entry.data, **user_input}
+            )
+            if not errors:
+                await self.async_set_unique_id(info["mac_addr"])
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                # The update listener is only registered after a successful setup
+                if reconfigure_entry.update_listeners:
+                    return self.async_update_and_abort(
+                        reconfigure_entry, data_updates=user_input
+                    )
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates=user_input
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                RECONFIGURE_SCHEMA, user_input or reconfigure_entry.data
+            ),
             errors=errors,
         )
 
@@ -233,7 +264,10 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
 
             # All checks passed or no change needed, abort
             # if already configured with potential IP update
-            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+            # The update listener reloads a loaded entry
+            self._abort_if_unique_id_configured(
+                updates={CONF_HOST: host}, reload_on_update=False
+            )
 
         self._async_abort_entries_match({CONF_HOST: host})
 
@@ -244,8 +278,8 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
         friendly_hostname = discovery_info.name.removesuffix(chop_ending)
 
         self.context["title_placeholders"] = {
-            CONF_NAME: friendly_hostname,
-            CONF_HOST: host,
+            "name": friendly_hostname,
+            "host": host,
         }
         self.discovery_schema = _schema_with_defaults(host=host, name=friendly_hostname)
 
@@ -272,7 +306,7 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: DoorBirdConfigEntry,
     ) -> OptionsFlowHandler:
         """Get the options flow for this handler."""
         return OptionsFlowHandler()

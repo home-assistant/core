@@ -161,7 +161,6 @@ def create_tibber_home(
     home.has_active_subscription = True
     home.has_real_time_consumption = False
     home.last_data_timestamp = None
-    home.update_info = AsyncMock(return_value=None)
     home.update_info_and_price_info = AsyncMock(return_value=None)
     home.current_price_data = MagicMock(
         return_value=(current_price, dt_util.utcnow(), 0.4)
@@ -182,18 +181,23 @@ def create_tibber_home(
     home.month_cons = 222.2
     home.hourly_consumption_data = []
     home.hourly_production_data = []
-    home.info = {
-        "viewer": {
-            "home": {
-                "appNickname": "Home",
-                "address": {"address1": "Street 1"},
-                "meteringPointData": {
-                    "gridCompany": "GridCo",
-                    "estimatedAnnualConsumption": 12000,
-                },
+    home.info = {}
+
+    async def update_info() -> None:
+        home.info = {
+            "viewer": {
+                "home": {
+                    "appNickname": "Home",
+                    "address": {"address1": "Street 1"},
+                    "meteringPointData": {
+                        "gridCompany": "GridCo",
+                        "estimatedAnnualConsumption": 12000,
+                    },
+                }
             }
         }
-    }
+
+    home.update_info = AsyncMock(side_effect=update_info)
     return home
 
 
@@ -252,6 +256,17 @@ def tibber_client_cls() -> AsyncGenerator[MagicMock]:
 def tibber_mock(tibber_client_cls: MagicMock) -> MagicMock:
     """Return the patched Tibber client instance."""
     return tibber_client_cls.return_value
+
+
+@pytest.fixture
+def realtime_home(tibber_mock: MagicMock) -> MagicMock:
+    """Return a home with a running realtime subscription."""
+    home = create_tibber_home()
+    home.has_real_time_consumption = True
+    home.rt_subscription_running = True
+    home.rt_subscribe = AsyncMock()
+    tibber_mock.get_homes.return_value = [home]
+    return home
 
 
 @pytest.fixture

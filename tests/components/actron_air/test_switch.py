@@ -7,12 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -58,8 +54,8 @@ async def test_switch_toggles(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id]},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     mock_method.assert_awaited_once_with(True)
@@ -67,8 +63,8 @@ async def test_switch_toggles(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [entity_id]},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     mock_method.assert_awaited_once_with(False)
@@ -97,10 +93,14 @@ async def test_turbo_mode_not_supported(
 @pytest.mark.parametrize(
     ("entity_id", "method", "service"),
     [
-        ("switch.test_system_away_mode", "set_away_mode", SERVICE_TURN_ON),
-        ("switch.test_system_continuous_fan", "set_continuous_mode", SERVICE_TURN_OFF),
-        ("switch.test_system_quiet_mode", "set_quiet_mode", SERVICE_TURN_ON),
-        ("switch.test_system_turbo_mode", "set_turbo_mode", SERVICE_TURN_OFF),
+        ("switch.test_system_away_mode", "set_away_mode", SwitchService.TURN_ON),
+        (
+            "switch.test_system_continuous_fan",
+            "set_continuous_mode",
+            SwitchService.TURN_OFF,
+        ),
+        ("switch.test_system_quiet_mode", "set_quiet_mode", SwitchService.TURN_ON),
+        ("switch.test_system_turbo_mode", "set_turbo_mode", SwitchService.TURN_OFF),
     ],
 )
 async def test_switch_api_error(
@@ -123,6 +123,6 @@ async def test_switch_api_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [entity_id]},
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )

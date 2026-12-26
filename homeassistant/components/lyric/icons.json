@@ -9,6 +9,16 @@
       "setpoint_status": {
         "default": "mdi:thermostat"
       }
+    },
+    "switch": {
+      "emergency_heat": {
+        "default": "mdi:heat-wave"
+      }
+    },
+    "time": {
+      "hold_until": {
+        "default": "mdi:timer-pause"
+      }
     }
   },
   "services": {

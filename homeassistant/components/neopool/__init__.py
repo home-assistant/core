@@ -2,9 +2,9 @@
 
 from neopool_modbus import NeoPoolModbusClient
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -37,7 +37,7 @@ def _async_build_client(
             build_modbus_params(entry.data),
             entry.data.get(CONF_UNIT_ID, DEFAULT_UNIT_ID),
         )
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         # The device is already in use over different link settings, which one
         # shared connection cannot honour. Retrying cannot clear this; it needs
         # the entry reconfigured, so fail setup instead of scheduling retries.
