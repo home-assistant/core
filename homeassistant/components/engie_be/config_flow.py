@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, override
 from aioengiebelgium import (
     AuthFlow,
     EngieBeAuthenticationError,
+    EngieBeCaptchaRequiredError,
     EngieBeClient,
     EngieBeCommunicationError,
     EngieBeError,
@@ -86,6 +87,8 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
                 mfa_method,
                 auth_session=session,
             )
+        except EngieBeCaptchaRequiredError:
+            return {"base": "captcha_required"}
         except EngieBeAuthenticationError:
             return {"base": "invalid_auth"}
         except EngieBeCommunicationError:
@@ -195,6 +198,10 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
                 tokens = await login.auth_flow.async_submit_mfa(user_input["code"])
             except EngieBeMfaError:
                 errors["base"] = "invalid_mfa_code"
+            except EngieBeCaptchaRequiredError:
+                return await self._async_return_to_credentials(
+                    {"base": "captcha_required"}
+                )
             except EngieBeAuthenticationError:
                 return await self._async_return_to_credentials({"base": "invalid_auth"})
             except EngieBeCommunicationError:

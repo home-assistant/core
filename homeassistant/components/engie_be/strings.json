@@ -6,6 +6,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "captcha_required": "ENGIE Belgium asked for a captcha, which Home Assistant cannot solve. This can happen if ENGIE Belgium flags the public IP address used by your Home Assistant server, for example if it connects through a VPN. Try again with the server connected to another network.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_mfa_code": "Invalid verification code. Please try again.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
