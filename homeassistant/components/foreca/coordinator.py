@@ -24,7 +24,14 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DAILY_PERIODS, DOMAIN, HOURLY_PERIODS, UPDATE_INTERVAL
+from .const import (
+    CONF_STATION,
+    DAILY_PERIODS,
+    DOMAIN,
+    HOURLY_PERIODS,
+    STATION_CHOICES,
+    UPDATE_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,18 +138,37 @@ class ForecaObservationCoordinator(ForecaCoordinator[Observation | None]):
             client,
             f"{DOMAIN} {subentry.title} {self._name_suffix}",
         )
+        self.station: str | None = subentry.data.get(CONF_STATION)
 
     @override
     async def _async_update_data(self) -> Observation | None:
-        """Fetch the latest observation, or None where no station reports nearby."""
+        """Fetch the latest observation, or None where no station reports nearby.
+
+        Without a chosen station, the API's closest pick is used.
+        """
         try:
-            return await self.client.observation_latest(
-                self.location, precipitation=self._precipitation, rounding=0
+            if self.station is None:
+                return await self.client.observation_latest(
+                    self.location, precipitation=self._precipitation, rounding=0
+                )
+            observations = await self.client.observations_latest(
+                self.location,
+                stations=STATION_CHOICES,
+                precipitation=self._precipitation,
+                rounding=0,
             )
         except ForecaError as err:
             raise UpdateFailed(
                 f"Error communicating with the Foreca API: {err}"
             ) from err
+        for observation in observations:
+            if observation.station == self.station:
+                return observation
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="station_not_reporting",
+            translation_placeholders={"station": self.station},
+        )
 
 
 class ForecaPrecipitationTotalsCoordinator(ForecaObservationCoordinator):
