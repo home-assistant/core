@@ -10,7 +10,11 @@ from typing import override
 from pynuki import NukiBridge, NukiLock, NukiOpener
 from pynuki.bridge import InvalidCredentialsException
 from pynuki.device import NukiDevice
-from requests.exceptions import RequestException
+from requests.exceptions import (
+    ConnectionError as RequestsConnectionError,
+    RequestException,
+    Timeout,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -118,6 +122,9 @@ class NukiCoordinator(DataUpdateCoordinator[None]):
                             events["ring"].add(device.nuki_id)
                     else:
                         device.update(level)
+                except RequestsConnectionError, Timeout:
+                    # The bridge is unreachable, don't queue more requests
+                    raise
                 except RequestException:
                     continue
 

@@ -43,6 +43,7 @@ def _get_bridge_info(data: dict[str, Any]) -> dict[str, Any]:
         data[CONF_PORT],
         data.get(CONF_ENCRYPT_TOKEN, True),
         DEFAULT_TIMEOUT,
+        request_retries=0,
     )
     return bridge.info()
 
