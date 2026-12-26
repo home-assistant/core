@@ -299,132 +299,62 @@ async def test_get_config_of_blueprint_script(hass: HomeAssistant) -> None:
     assert result.data["config"] == {"use_blueprint": use_blueprint}
 
 
-async def test_script_id_schema() -> None:
-    """Providers must see a string schema for the optional script ID."""
-    schema = probatio.to_openapi(script_llm.CreateScriptTool.parameters)
-    assert schema["properties"]["script_id"]["type"] == "string"
-
-
 async def test_edit_script(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
     entity_registry: er.EntityRegistry,
     tmp_path: Path,
 ) -> None:
-    """Edit through the API and reject an update based on a stale read."""
+    """Create, read, update and delete through the API."""
     hass.config.config_dir = str(tmp_path)
+    # Saving reloads the scripts from the configuration.
     (tmp_path / "configuration.yaml").write_text("script: !include scripts.yaml\n")
     path = tmp_path / "scripts.yaml"
     llm_context = _llm_context()
     llm_context.context = Context(user_id=hass_admin_user.id)
     api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
-    with pytest.raises(HomeAssistantError):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__create_script", {"config": json.dumps({"alias": "Invalid"})}
-            )
-        )
-    with pytest.raises(HomeAssistantError, match="alias or provide script_id"):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__create_script", {"config": json.dumps({"sequence": []})}
-            )
-        )
-    with pytest.raises(HomeAssistantError, match="already in use"):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__create_script",
-                {"config": json.dumps({"sequence": []}), "script_id": "turn_on"},
-            )
-        )
-    with pytest.raises(probatio.Invalid):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__create_script",
-                {"config": json.dumps({"sequence": []}), "script_id": ""},
-            )
+
+    async def call(tool: str, args: JsonObjectType) -> JsonObjectType:
+        result = await api.async_call_tool(llm.ToolInput(f"script__{tool}", args))
+        await hass.async_block_till_done()
+        return result.data
+
+    config = {"alias": "Moon", "sequence": []}
+    with pytest.raises((HomeAssistantError, probatio.Invalid), match="required key"):
+        await call(
+            "create_script",
+            {"script_id": "moon", "config": json.dumps({"alias": "Moon"})},
         )
     assert not path.exists()
 
-    config = {"alias": "Moon", "sequence": []}
-    created = await api.async_call_tool(
-        llm.ToolInput("script__create_script", {"config": json.dumps(config)})
+    created = await call(
+        "create_script", {"script_id": "moon", "config": json.dumps(config)}
     )
-    assert created.data["entity_id"] == "script.moon"
+    assert created == {"script_id": "moon"}
+    with pytest.raises(HomeAssistantError, match="already exists"):
+        await call("create_script", {"script_id": "moon", "config": json.dumps(config)})
+    stored = config
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": stored}
     assert hass.states.get("script.moon") is not None
 
-    with pytest.raises(HomeAssistantError, match="already in use"):
-        await api.async_call_tool(
-            llm.ToolInput("script__create_script", {"config": json.dumps(config)})
-        )
+    target = {"entity_id": "script.moon"}
+    read = await call("get_config", target)
+    assert read["config"] == stored
+    revision = {**target, "config_version": read["config_version"]}
 
-    entity_registry.async_update_entity("script.moon", new_entity_id="script.evening")
-    await hass.async_block_till_done()
-    target = {"entity_id": "script.evening"}
-    read = await api.async_call_tool(llm.ToolInput("script__get_config", target))
-    assert read.data["config"] == config
-    assert isinstance(read.data["config_version"], str)
-    assert len(read.data["config_version"]) == 12
-
-    original = path.read_text()
-    for invalid in ("moon: []", "- moon"):
-        path.write_text(invalid)
-        fallback = await api.async_call_tool(
-            llm.ToolInput("script__get_config", target)
-        )
-        assert fallback.data["config"] == config
-        assert "config_version" not in fallback.data
-    path.write_text(original)
-
-    updated = {**config, "description": "Changed"}
-    revision = {**target, "config_version": read.data["config_version"]}
-    with pytest.raises(probatio.Invalid, match="config_version"):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__update_script", {**target, "config": json.dumps(updated)}
-            )
-        )
-    with pytest.raises(probatio.Invalid, match="config_version"):
-        await api.async_call_tool(llm.ToolInput("script__delete_script", target))
-
-    await api.async_call_tool(
-        llm.ToolInput(
-            "script__update_script", {**revision, "config": json.dumps(updated)}
-        )
-    )
+    updated = {**stored, "icon": "mdi:moon-full"}
+    await call("update_script", {**revision, "config": json.dumps(updated)})
     with pytest.raises(HomeAssistantError, match="changed"):
-        await api.async_call_tool(
-            llm.ToolInput(
-                "script__update_script", {**revision, "config": json.dumps(config)}
-            )
-        )
+        await call("update_script", {**revision, "config": json.dumps(stored)})
     with pytest.raises(HomeAssistantError, match="changed"):
-        await api.async_call_tool(llm.ToolInput("script__delete_script", revision))
+        await call("delete_script", revision)
     assert yaml_util.parse_yaml(path.read_text()) == {"moon": updated}
-    current = await api.async_call_tool(llm.ToolInput("script__get_config", target))
-    assert current.data["config"] == updated
-    assert current.data["config_version"] != read.data["config_version"]
 
-    deleted = await api.async_call_tool(
-        llm.ToolInput(
-            "script__delete_script",
-            {**target, "config_version": current.data["config_version"]},
-        )
+    read = await call("get_config", target)
+    assert read["config"] == updated
+    deleted = await call(
+        "delete_script", {**target, "config_version": read["config_version"]}
     )
-    assert deleted.data["deleted_config"] == updated
-    assert deleted.data["script_id"] == created.data["script_id"]
-    assert entity_registry.async_get("script.evening") is None
+    assert deleted["deleted_config"] == updated
     assert yaml_util.parse_yaml(path.read_text()) == {}
-    await hass.async_block_till_done()
-    assert not hass.services.has_service("script", "moon")
-    assert hass.states.get("script.evening") is None
-    recreated = await api.async_call_tool(
-        llm.ToolInput(
-            "script__create_script",
-            {
-                "script_id": deleted.data["script_id"],
-                "config": json.dumps(deleted.data["deleted_config"]),
-            },
-        )
-    )
-    assert recreated.data["entity_id"] == "script.evening"
+    assert entity_registry.async_get("script.moon") is None

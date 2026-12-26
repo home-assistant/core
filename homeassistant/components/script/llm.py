@@ -8,7 +8,6 @@ import probatio
 
 from homeassistant.components.homeassistant import async_should_expose
 from homeassistant.components.llm import LLMTools, config_editor
-from homeassistant.const import CONF_ALIAS
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -30,7 +29,6 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
-from homeassistant.util import slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
 from .config import async_get_config_editor
@@ -236,18 +234,21 @@ class CreateScriptTool(Tool):
 
     name = "script__create_script"
     title = "Create script"
-    description = "Create a script and return its entity_id after reload."
+    description = (
+        "Create a script. It loads in the background. Use script__list_scripts to "
+        "find its entity_id."
+    )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
     )
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
-            probatio.Optional(
+            probatio.Required(
                 "script_id",
-                description="Unique slug. Defaults to the slug of the alias.",
-            ): probatio.All(str, cv.slug, probatio.Length(min=1)),
+                description="Unique slug, for example the slug of the alias.",
+            ): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
         }
     )
 
@@ -258,22 +259,13 @@ class CreateScriptTool(Tool):
         """Validate and store the new script."""
         args = self.parameters(tool_input.tool_args)
         config = config_editor.parse_config(args["config"])
-        key: str
-        if "script_id" in args:
-            key = args["script_id"]
-        elif isinstance(alias := config.get(CONF_ALIAS), str) and alias:
-            key = slugify(alias)
-        else:
-            raise HomeAssistantError("Set an alias or provide script_id.")
-        if (
-            hass.states.get(f"{DOMAIN}.{key}") is not None
-            or er.async_get(hass).async_get_entity_id(DOMAIN, DOMAIN, key) is not None
-            or hass.services.has_service(DOMAIN, key)
-        ):
-            raise HomeAssistantError(f"Script ID '{key}' is already in use.")
-        return await config_editor.async_create_config(
-            async_get_config_editor(hass), DOMAIN, DOMAIN, key, config
-        )
+        script_id: str = args["script_id"]
+        editor = async_get_config_editor(hass)
+        # Saving replaces an existing script, which requires its config_version.
+        if await editor.async_get(script_id) is not None:
+            raise HomeAssistantError(f"Script '{script_id}' already exists.")
+        await editor.async_save(script_id, config)
+        return ToolResult(data={"script_id": script_id})
 
 
 class UpdateScriptTool(Tool):
@@ -307,8 +299,8 @@ class UpdateScriptTool(Tool):
         config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
-            DOMAIN,
             args["entity_id"],
+            DOMAIN,
             config,
             args["config_version"],
         )
@@ -336,8 +328,8 @@ class DeleteScriptTool(Tool):
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
             async_get_config_editor(hass),
-            DOMAIN,
             args["entity_id"],
+            DOMAIN,
             args["config_version"],
         )
 
