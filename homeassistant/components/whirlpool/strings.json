@@ -284,9 +284,6 @@
     "account_locked": {
       "message": "[%key:component::whirlpool::common::account_locked_error%]"
     },
-    "appliances_fetch_failed": {
-      "message": "Failed to fetch appliances"
-    },
     "cannot_connect": {
       "message": "[%key:common::config_flow::error::cannot_connect%]"
     },

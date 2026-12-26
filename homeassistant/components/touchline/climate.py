@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
@@ -66,7 +67,7 @@ async def async_setup_entry(
     @callback
     def _async_add_new_thermostats() -> None:
         """Add entities for thermostats paired since the last update."""
-        if new_room_ids := coordinator.data.keys() - known_room_ids:
+        if new_room_ids := coordinator.data.rooms.keys() - known_room_ids:
             known_room_ids.update(new_room_ids)
             async_add_entities(
                 Touchline(coordinator, room_id, controller_device_id)
@@ -112,19 +113,27 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
     @property
     def _room(self) -> RoomStatus:
         """Return the latest state of this thermostat."""
-        return self.coordinator.data[self._room_id]
+        return self.coordinator.data.rooms[self._room_id]
 
     @property
     @override
     def available(self) -> bool:
         """Return if the thermostat is still reported by the controller."""
-        return super().available and self._room_id in self.coordinator.data
+        return super().available and self._room_id in self.coordinator.data.rooms
 
     @property
     @override
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._room.temperature
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return whether the thermostat is calling for heat."""
+        if (heating := self._room.heating) is None:
+            return None
+        return HVACAction.HEATING if heating else HVACAction.IDLE
 
     @property
     @override

@@ -16,13 +16,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_WHOLE,
-    Platform,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_WHOLE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -111,7 +107,9 @@ class MatterWaterHeater(MatterEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temperature: float | None = kwargs.get(ATTR_TEMPERATURE)
+        target_temperature: float | None = kwargs.get(
+            WaterHeaterServiceArgument.TEMPERATURE
+        )
         if (
             target_temperature is not None
             and self.native_target_temperature != target_temperature

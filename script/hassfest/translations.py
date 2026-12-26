@@ -115,6 +115,65 @@ def find_references(
             found.append({"source": f"{prefix}::{key}", "ref": match.group(1)})
 
 
+def find_referenced_keys(strings: dict[str, Any], found: set[str]) -> None:
+    """Find the keys that references point to."""
+    for value in strings.values():
+        if isinstance(value, dict):
+            find_referenced_keys(value, found)
+        elif isinstance(value, str) and (match := re.match(RE_REFERENCE, value)):
+            found.add(match.group(1))
+
+
+def _literal(value: Any) -> str | None:
+    """Return a string value that is not a reference."""
+    if isinstance(value, str) and value and not re.match(RE_REFERENCE, value):
+        return value
+    return None
+
+
+def find_duplicate_strings(
+    integration: Integration,
+    strings: dict[str, Any],
+    referenced: set[str],
+) -> None:
+    """Find config and options flow strings that should be references."""
+    copies: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+
+    for flow in ("config", "options"):
+        if not isinstance(flow_strings := strings.get(flow), dict):
+            continue
+        for step_id, step in flow_strings.get("step", {}).items():
+            if value := _literal(step.get("description")):
+                copies.setdefault(("description", value), []).append(
+                    (flow, "step", step_id, "description")
+                )
+            for kind in ("data", "data_description"):
+                for field, field_value in step.get(kind, {}).items():
+                    if value := _literal(field_value):
+                        copies.setdefault((kind, value), []).append(
+                            (flow, "step", step_id, kind, field)
+                        )
+        for kind in ("abort", "error"):
+            for key, message in flow_strings.get(kind, {}).items():
+                if value := _literal(message):
+                    copies.setdefault(("message", value), []).append((flow, kind, key))
+
+    for paths in copies.values():
+        source, *duplicates = sorted(
+            paths, key=lambda path: (path[0] != "config", path[2] != "user", path)
+        )
+        for duplicate in duplicates:
+            # Lokalise supports only one level of references
+            if f"component::{integration.domain}::{'::'.join(duplicate)}" in referenced:
+                continue
+            integration.add_warning_or_error(
+                not integration.core,
+                "translations",
+                f"{'.'.join(duplicate)} duplicates {'.'.join(source)}; use "
+                f"[%key:component::{integration.domain}::{'::'.join(source)}%]",
+            )
+
+
 def removed_title_validator(value: Any) -> Any:
     """Mark removed title."""
     config, integration = _CURRENT_TRANSLATION.get()
@@ -765,6 +824,7 @@ def validate_translation_file(
     config: Config,
     integration: Integration,
     all_strings: dict[str, Any] | None,
+    referenced: set[str],
 ) -> None:
     """Validate translation files for integration."""
     if config.specific_integrations:
@@ -811,6 +871,11 @@ def validate_translation_file(
         else:
             if strings_file.name == "strings.json":
                 find_references(strings, name, references)
+                find_duplicate_strings(
+                    integration,
+                    strings,
+                    referenced | {reference["ref"] for reference in references},
+                )
 
                 if (title := strings.get("title")) is not None:
                     integration.translated_name = True
@@ -855,10 +920,12 @@ def validate_translation_file(
 
 def validate(integrations: dict[str, Integration], config: Config) -> None:
     """Handle JSON files inside integrations."""
+    referenced: set[str] = set()
     if config.specific_integrations:
         all_strings = None
     else:
         all_strings = generate_upload_data(config.root)
+        find_referenced_keys(all_strings, referenced)
 
     for integration in integrations.values():
-        validate_translation_file(config, integration, all_strings)
+        validate_translation_file(config, integration, all_strings, referenced)

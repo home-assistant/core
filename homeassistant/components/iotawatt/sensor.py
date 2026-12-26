@@ -136,6 +136,7 @@ async def async_setup_entry(
     @callback
     def new_data_received():
         """Check for new sensors."""
+        created.intersection_update(coordinator.data["sensors"])
         entities = [
             _create_entity(key)
             for key in coordinator.data["sensors"]

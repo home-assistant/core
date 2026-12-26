@@ -12,7 +12,6 @@ from pytest_homeassistant.components.diagnostics import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
-from zigpy.application import ControllerApplication
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.types import EUI64, NWK
@@ -149,13 +148,13 @@ async def test_diagnostics_for_device(
     assert diagnostics_data == snapshot(exclude=props("device_reg_id", "last_seen"))
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_diagnostics_for_group_device(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test diagnostics for a ZHA group device."""
     await setup_zha()

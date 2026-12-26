@@ -28,14 +28,13 @@ from homeassistant.components.climate import (
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, EVOHOME_DATA, NEXT_SP_FROM, EvoService
-from .coordinator import EvoLocationCoordinator
-from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
-from .helpers import as_snake_case
+from .const import DOMAIN, NEXT_SP_FROM, EvoService
+from .coordinator import EvoConfigEntry, EvoLocationCoordinator
+from .entity import EvoChild, EvoEntity, is_valid_zone
+from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,27 +57,23 @@ EVO_PRESET_TO_HA = {
 HA_PRESET_TO_EVO = {v: k for k, v in EVO_PRESET_TO_HA.items()}
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    _: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: EvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the climate platform for Evohome."""
 
-    if discovery_info is None:
-        return
-
     entities: list[EvoController | EvoZone] = []
 
-    for coordinator in hass.data[EVOHOME_DATA].locations:
+    for coordinator in entry.runtime_data.locations:
         tcs = coordinator.tcs
 
         _LOGGER.debug(
             "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
             tcs.model,
             tcs.id,
-            tcs.location.name,
+            tcs.name,
             coordinator.loc.id,
         )
 
@@ -194,12 +189,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
         await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
 
     @property
     @override
@@ -335,7 +324,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]

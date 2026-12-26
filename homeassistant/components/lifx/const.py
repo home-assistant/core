@@ -25,6 +25,15 @@ RESTART = "restart"
 ATTR_RSSI = "rssi"
 
 
+class LIFXComponent(StrEnum):
+    """A component of a Ceiling or Mirror, as the key of its light entity."""
+
+    UPLIGHT = "uplight"
+    DOWNLIGHT = "downlight"
+    FRONT = "front"
+    BACK = "back"
+
+
 class LIFXService(StrEnum):
     """Store keys for LIFX services."""
 

@@ -18,6 +18,7 @@ def mock_client() -> Generator[AsyncMock]:
     client = AsyncMock(spec=AsyncBusyBar)
     client.__aenter__.return_value = client
     client.base_url = f"http://{HOST}"
+    client.transport.return_value = types.NetworkInterfaceInfo(type="wifi")
     client.access.return_value = types.HttpAccessInfo(mode="enabled")
     client.access_token_mint.return_value = types.AccessToken(
         token="12345678-token",

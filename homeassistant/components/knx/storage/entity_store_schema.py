@@ -10,9 +10,12 @@ from probatio import Key
 from xknx.dpt import DPTBase, DPTBinary, DPTNumeric
 from xknx.exceptions import ConversionError
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.climate import HVACMode
+from homeassistant.components.cover import CoverDeviceClass
 from homeassistant.components.number import NumberMode
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.text import TextMode
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -32,7 +35,7 @@ from ..const import (
     FanZeroMode,
     SelectConf,
 )
-from ..dpt import get_supported_dpts, raw_payload_length
+from ..dpt import get_sensor_enum_dpts, get_supported_dpts, raw_payload_length
 from ..validation import (
     entity_category_supported,
     parse_entity_category,
@@ -40,10 +43,11 @@ from ..validation import (
     validate_sensor_attributes,
 )
 from . import dpa
-from .const import CONF_DATA, CONF_ENTITY, CONF_GA_SEND
+from .const import CONF_AREA, CONF_DATA, CONF_ENTITY, CONF_GA_SEND
 from .knx_selector import (
     AllSerializeFirst,
     GroupAddressConfig,
+    KNXAreaSelector,
     KnxPayload,
     KnxPayloadSelector,
     KNXSectionFlat,
@@ -1227,6 +1231,7 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
+            valid_dpt=get_sensor_enum_dpts(),
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,
@@ -1298,15 +1303,19 @@ class SensorKnxConfig:
 def _sensor_attribute_sub_validator(config: SensorKnxConfig) -> SensorKnxConfig:
     """Validate state_class, device_class and unit compatibility."""
     assert config.ga_sensor.dpt is not None  # required by the selector
-    if config.device_class == SensorDeviceClass.ENUM:
-        # KNX sensors can not be configured with the options an enum sensor needs
+    dpt_info = get_supported_dpts()[config.ga_sensor.dpt]
+    if (
+        config.device_class == SensorDeviceClass.ENUM
+        and dpt_info["sensor_device_class"] is not SensorDeviceClass.ENUM
+    ):
+        # options of an enum sensor are only provided by enum DPTs
         raise probatio.Invalid(
-            "Device class 'enum' is not supported for KNX sensors",
+            "Device class 'enum' is only supported for enum DPTs",
             path=[CONF_DEVICE_CLASS],
             translation_key="sensor_enum_device_class_unsupported",
         )
     validate_sensor_attributes(
-        get_supported_dpts()[config.ga_sensor.dpt],
+        dpt_info,
         state_class=config.state_class,
         device_class=config.device_class,
         unit_of_measurement=config.unit_of_measurement,
@@ -1444,4 +1453,28 @@ CREATE_ENTITY_BASE_SCHEMA: VolDictType = {
 UPDATE_ENTITY_BASE_SCHEMA = {
     probatio.Required(CONF_ENTITY_ID): str,
     **CREATE_ENTITY_BASE_SCHEMA,
+}
+
+REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
+    Platform.BINARY_SENSOR: BinarySensorDeviceClass,
+    Platform.COVER: CoverDeviceClass,
+    Platform.SWITCH: SwitchDeviceClass,
+}
+
+
+def _registry_options_schema(platform: Platform) -> probatio.Schema:
+    schema: VolDictType = {probatio.Optional(CONF_AREA): KNXAreaSelector()}
+    if device_class := REGISTRY_DEVICE_CLASSES.get(platform):
+        schema[probatio.Optional(CONF_DEVICE_CLASS)] = probatio.All(
+            selector.DeviceClassSelector(
+                selector.DeviceClassSelectorConfig(domain=platform)
+            ),
+            probatio.Coerce(device_class),
+        )
+    return probatio.Schema(schema)
+
+
+# applied once to the registry entry of a new entity, never stored
+REGISTRY_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema] = {
+    platform: _registry_options_schema(platform) for platform in KNX_SCHEMA_FOR_PLATFORM
 }

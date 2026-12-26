@@ -17,9 +17,9 @@ from homeassistant.components.todo import (
     TodoItem,
     TodoItemStatus,
     TodoListEntityFeature,
+    TodoService,
     TodoServiceArgument,
 )
-from homeassistant.components.todo.const import TodoServices
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM, CONF_TARGET, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -221,7 +221,7 @@ async def _add_item(hass: HomeAssistant, entity_id: str, item: str) -> None:
     """Add an item to the entity."""
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TargetKey.ENTITY_ID: entity_id, TodoServiceArgument.ITEM: item},
         blocking=True,
     )
@@ -230,7 +230,7 @@ async def _add_item(hass: HomeAssistant, entity_id: str, item: str) -> None:
 async def _remove_item(hass: HomeAssistant, entity_id: str, item: str) -> None:
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TargetKey.ENTITY_ID: entity_id, TodoServiceArgument.ITEM: [item]},
         blocking=True,
     )
@@ -239,7 +239,7 @@ async def _remove_item(hass: HomeAssistant, entity_id: str, item: str) -> None:
 async def _complete_item(hass: HomeAssistant, entity_id: str, item: str) -> None:
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: entity_id,
             TodoServiceArgument.ITEM: item,

@@ -264,6 +264,7 @@ async def test_options_flow_entry_not_loaded(hass: HomeAssistant) -> None:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="abcde12345",
+        minor_version=2,
         data={CONF_HOST: "1.2.3.4", CONF_NAME: "Guest Room"},
     )
     config_entry.add_to_hass(hass)

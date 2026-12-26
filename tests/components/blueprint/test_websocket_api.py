@@ -63,7 +63,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -76,7 +78,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -187,7 +191,9 @@ async def test_import_blueprint(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
                 "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml",
@@ -350,7 +356,14 @@ async def test_save_existing_file_override(
     """Test saving blueprints."""
 
     client = await hass_ws_client(hass)
-    with patch("pathlib.Path.write_text") as write_mock:
+    with (
+        patch("pathlib.Path.write_text") as write_mock,
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={},
+        ) as load_config_mock,
+    ):
         await client.send_json_auto_id(
             {
                 "type": "blueprint/save",
@@ -363,6 +376,10 @@ async def test_save_existing_file_override(
         )
 
         msg = await client.receive_json()
+        # The override reloads the automations in a background task
+        await hass.async_block_till_done()
+
+    load_config_mock.assert_called_once()
 
     assert msg["success"]
     assert msg["result"] == {"overrides_existing": True}

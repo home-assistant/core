@@ -10,13 +10,7 @@ from homeassistant.components.flux_led.const import (
     DOMAIN,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_HOST,
-    CONF_NAME,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -52,7 +46,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_turn_off.assert_called_once()
 
@@ -60,7 +54,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_turn_on.assert_called_once()
     switch.async_turn_on.reset_mock()
@@ -148,14 +142,14 @@ async def test_remote_access_on_off(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_disable_remote_access.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF
     assert config_entry.data[CONF_REMOTE_ACCESS_ENABLED] is False
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_enable_remote_access.assert_called_once()
 
@@ -185,7 +179,7 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.effect = MODE_MUSIC
     bulb.is_on = False
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_music_mode.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF
@@ -193,14 +187,14 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.async_set_music_mode.reset_mock()
     bulb.is_on = True
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_music_mode.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_ON
 
     bulb.effect = None
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_levels.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF

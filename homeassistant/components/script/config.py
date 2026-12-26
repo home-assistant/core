@@ -1,8 +1,8 @@
-"""Config validation helper for the script integration."""
+"""Configuration for the script integration."""
 
 from collections.abc import Mapping
-from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any
 
 import probatio
@@ -12,7 +12,12 @@ from homeassistant.components.blueprint import (
     is_blueprint_instance_config,
 )
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    SCRIPT_CONFIG_PATH,
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ALIAS,
     CONF_DEFAULT,
@@ -23,9 +28,10 @@ from homeassistant.const import (
     CONF_SEQUENCE,
     CONF_VARIABLES,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE, KeyBasedConfigEditor
 from homeassistant.helpers.script import (
     SCRIPT_MODE_SINGLE,
     async_validate_actions_config,
@@ -33,9 +39,11 @@ from homeassistant.helpers.script import (
     make_script_schema,
 )
 from homeassistant.helpers.selector import validate_selector
+from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -115,11 +123,36 @@ async def _async_validate_config_item(  # noqa: C901
     warn_on_errors: bool,
 ) -> ScriptConfig:
     """Validate config item."""
-    raw_config = None
+    # The schema reports a config which is not a mapping
+    raw_config = dict(config) if isinstance(config, Mapping) else None
     raw_blueprint_inputs = None
     uses_blueprint = False
-    with suppress(ValueError):  # Invalid config
-        raw_config = dict(config)
+
+    def _humanize(data: Any, err: probatio.Invalid | HomeAssistantError) -> str:
+        """Return the errors in err, with the values they are about in data."""
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                annotation = find_annotation(data, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_script(
         err: probatio.Invalid | HomeAssistantError,
@@ -136,7 +169,7 @@ async def _async_validate_config_item(  # noqa: C901
                 "Blueprint '%s' generated invalid script with inputs %s: %s",
                 blueprint_inputs.blueprint.name,
                 blueprint_inputs.inputs,
-                humanize_validation_errors(data, err),
+                _humanize(data, err),
             )
             return
 
@@ -144,7 +177,7 @@ async def _async_validate_config_item(  # noqa: C901
             "%s %s and has been disabled: %s",
             script_name,
             problem,
-            humanize_validation_errors(data, err),
+            _humanize(data, err),
         )
         return
 
@@ -189,7 +222,7 @@ async def _async_validate_config_item(  # noqa: C901
             await _async_collect_errors(hass, config) or fail_fast_errors
         )
         _log_invalid_script(errors, script_name, problem, config)
-        error = humanize_validation_errors(config, errors)
+        error = _humanize(config, errors)
         if script_config is None:
             return _minimal_config(validation_status, error)
         _set_validation_status(script_config, validation_status, error)
@@ -353,7 +386,7 @@ async def async_validate_config_item(
     object_id: str,
     config: dict[str, Any],
 ) -> ScriptConfig | None:
-    """Validate config item, called by EditScriptConfigView.
+    """Validate a script before saving it.
 
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
@@ -413,3 +446,32 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
     config[DOMAIN] = scripts
 
     return config
+
+
+@singleton("script_config_editor")
+@callback
+def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
+    """Return the editor for scripts.yaml."""
+
+    async def hook(action: str, config_key: str) -> None:
+        """Reload or remove scripts."""
+        if action != ACTION_DELETE:
+            await hass.services.async_call(DOMAIN, ScriptService.RELOAD)
+            return
+
+        ent_reg = er.async_get(hass)
+
+        entity_id = ent_reg.async_get_entity_id(DOMAIN, DOMAIN, config_key)
+
+        if entity_id is None:
+            return
+
+        ent_reg.async_remove(entity_id)
+
+    return KeyBasedConfigEditor(
+        hass,
+        SCRIPT_CONFIG_PATH,
+        key_schema=cv.slug,
+        async_validate=async_validate_config_item,
+        post_write_hook=hook,
+    )

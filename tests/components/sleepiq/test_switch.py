@@ -8,7 +8,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sleepiq.coordinator import LONGER_UPDATE_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
@@ -54,7 +54,7 @@ async def test_switch_set_states(hass: HomeAssistant, mock_asyncsleepiq) -> None
         SWITCH_DOMAIN,
         "turn_off",
         {
-            ATTR_ENTITY_ID: (
+            TargetKey.ENTITY_ID: (
                 f"switch.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_pause_mode"
             )
         },
@@ -67,7 +67,7 @@ async def test_switch_set_states(hass: HomeAssistant, mock_asyncsleepiq) -> None
         SWITCH_DOMAIN,
         "turn_on",
         {
-            ATTR_ENTITY_ID: (
+            TargetKey.ENTITY_ID: (
                 f"switch.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_pause_mode"
             )
         },
@@ -120,11 +120,14 @@ async def test_responsive_air(
 
     sleeper = mock_asyncsleepiq.beds[BED_ID].sleepers[0]
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: RESPONSIVE_AIR_L}, blocking=True
+        SWITCH_DOMAIN,
+        "turn_off",
+        {TargetKey.ENTITY_ID: RESPONSIVE_AIR_L},
+        blocking=True,
     )
     sleeper.set_responsive_air.assert_called_with(False)
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: RESPONSIVE_AIR_L}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: RESPONSIVE_AIR_L}, blocking=True
     )
     sleeper.set_responsive_air.assert_called_with(True)
 

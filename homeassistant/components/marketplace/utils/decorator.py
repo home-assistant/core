@@ -24,18 +24,3 @@ def concurrent[**P, T](
         return wrapper
 
     return inner_function
-
-
-def return_none_on_exception[**P, T](
-    func: Callable[P, Coroutine[Any, Any, T]],
-) -> Callable[P, Coroutine[Any, Any, T | None]]:
-    """Return None instead of raising, for anything the call runs into."""
-
-    @wraps(func)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T | None:
-        try:
-            return await func(*args, **kwargs)
-        except Exception:  # noqa: BLE001 # the decorator exists to swallow anything
-            return None
-
-    return wrapper

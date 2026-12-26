@@ -1,5 +1,6 @@
 """Matter climate platform."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, override
@@ -302,7 +303,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         if target_temperature is not None:
             # single setpoint control
             if self.native_target_temperature != target_temperature:
-                if current_mode == HVACMode.COOL:
+                if self._uses_cooling_setpoint(current_mode):
                     matter_attribute = (
                         clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                     )
@@ -562,7 +563,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_native_target_temperature_high = None
             self._attr_native_target_temperature_low = None
             # update target_temperature
-            if self._attr_hvac_mode == HVACMode.COOL:
+            if self._uses_cooling_setpoint(self._attr_hvac_mode):
                 self._attr_native_target_temperature = self._get_temperature_in_degrees(
                     clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                 )
@@ -572,23 +573,56 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                 )
 
     @callback
+    def _uses_cooling_setpoint(self, hvac_mode: HVACMode | None) -> bool:
+        """Return if the single setpoint in this mode is the cooling one."""
+        if hvac_mode == HVACMode.COOL:
+            return True
+        if hvac_mode in (HVACMode.HEAT, HVACMode.HEAT_COOL):
+            return False
+        # The heating setpoint is only mandatory with the Heating feature
+        feature_map = self._feature_map or 0
+        return bool(feature_map & ThermostatFeature.kCooling) and not (
+            feature_map & ThermostatFeature.kHeating
+        )
+
+    @callback
     def _update_temperature_limits(self) -> None:
         """Update min and max temperature limits."""
         # update min_temp
-        if self._attr_hvac_mode == HVACMode.COOL:
-            attribute = clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit
+        if self._uses_cooling_setpoint(self._attr_hvac_mode):
+            min_attrs = (
+                clusters.Thermostat.Attributes.MinCoolSetpointLimit,
+                clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
+            )
         else:
-            attribute = clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit
-        if (value := self._get_temperature_in_degrees(attribute)) is not None:
+            min_attrs = (
+                clusters.Thermostat.Attributes.MinHeatSetpointLimit,
+                clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
+            )
+        if (
+            value := self._get_effective_temperature_limit(max, *min_attrs)
+        ) is not None:
             self._attr_min_temp = value
         else:
             self._attr_min_temp = DEFAULT_MIN_TEMP
+
         # update max_temp
-        if self._attr_hvac_mode in (HVACMode.COOL, HVACMode.HEAT_COOL):
-            attribute = clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit
+        if (
+            self._uses_cooling_setpoint(self._attr_hvac_mode)
+            or self._attr_hvac_mode == HVACMode.HEAT_COOL
+        ):
+            max_attrs = (
+                clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
+                clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+            )
         else:
-            attribute = clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit
-        if (value := self._get_temperature_in_degrees(attribute)) is not None:
+            max_attrs = (
+                clusters.Thermostat.Attributes.MaxHeatSetpointLimit,
+                clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+            )
+        if (
+            value := self._get_effective_temperature_limit(min, *max_attrs)
+        ) is not None:
             self._attr_max_temp = value
         else:
             self._attr_max_temp = DEFAULT_MAX_TEMP
@@ -637,6 +671,20 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_supported_features |= ClimateEntityFeature.TURN_ON
 
     @callback
+    def _get_effective_temperature_limit(
+        self,
+        pick_limit: Callable[[list[float]], float],
+        *attributes: type[clusters.ClusterAttributeDescriptor],
+    ) -> float | None:
+        """Return the tightest non-None temperature limit across attributes."""
+        values = [
+            value
+            for attribute in attributes
+            if (value := self._get_temperature_in_degrees(attribute)) is not None
+        ]
+        return pick_limit(values) if values else None
+
+    @callback
     def _get_temperature_in_degrees(
         self, attribute: type[clusters.ClusterAttributeDescriptor]
     ) -> float | None:
@@ -659,6 +707,14 @@ DISCOVERY_SCHEMAS = [
         optional_attributes=(
             clusters.Thermostat.Attributes.FeatureMap,
             clusters.Thermostat.Attributes.ControlSequenceOfOperation,
+            clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+            clusters.Thermostat.Attributes.MinHeatSetpointLimit,
+            clusters.Thermostat.Attributes.MaxHeatSetpointLimit,
+            clusters.Thermostat.Attributes.MinCoolSetpointLimit,
+            clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
             clusters.Thermostat.Attributes.NumberOfPresets,
             clusters.Thermostat.Attributes.Occupancy,
             clusters.Thermostat.Attributes.OccupiedCoolingSetpoint,

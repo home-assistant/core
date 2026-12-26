@@ -178,10 +178,7 @@ class OAuth2FlowHandler(
 
             return await self.async_step_channels()
 
-        self._abort_if_unique_id_mismatch(
-            reason="wrong_account",
-            description_placeholders={"title": self._title},
-        )
+        self._abort_if_unique_id_mismatch(reason="wrong_account")
 
         return self.async_update_reload_and_abort(self._get_reauth_entry(), data=data)
 

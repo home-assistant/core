@@ -36,7 +36,9 @@ async def _async_handle_snapshot_service(
     snapshot_file: str = service_call.data[ImageServiceArgument.FILENAME]
 
     # check if we allow to access to that file
-    if not hass.config.is_allowed_path(snapshot_file):
+    if not await hass.async_add_executor_job(
+        hass.config.is_allowed_path, snapshot_file
+    ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="path_not_allowed",

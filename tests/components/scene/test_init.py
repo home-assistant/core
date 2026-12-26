@@ -1,17 +1,19 @@
 """The tests for the Scene component."""
 
+from enum import StrEnum
 import io
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import (
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache,
     setup_test_component_platform,
 )
 
 from homeassistant.components import light, scene
-from homeassistant.components.scene import DOMAIN, SceneService
+from homeassistant.components.scene import DOMAIN, SceneService, SceneServiceArgument
 from homeassistant.const import (
     ENTITY_MATCH_ALL,
     STATE_UNAVAILABLE,
@@ -286,3 +288,19 @@ async def test_invalid_platform(
     await hass.async_block_till_done()
     assert "Invalid platform specified" in caplog.text
     assert "does_not_exist" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(SceneServiceArgument.TRANSITION, "ATTR_", id="ATTR_TRANSITION"),
+        pytest.param(SceneService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: StrEnum, prefix: str
+) -> None:
+    """Test deprecated re-exports of light and core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, scene, replacement, prefix, "2028.2.0"
+    )

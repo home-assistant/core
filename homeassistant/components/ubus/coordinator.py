@@ -1,10 +1,13 @@
 """DataUpdateCoordinator for the OpenWrt (ubus) integration."""
 
-from datetime import datetime, timedelta
+from collections.abc import Mapping
+from datetime import timedelta
+from ipaddress import ip_address
 import logging
-from typing import override
+from typing import Any, override
 
-from openwrt.ubus import Ubus
+from aioubus import CapabilityReason, PresenceSource, UbusClient, UbusError
+from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -15,17 +18,45 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
 
-from .const import CONF_DHCP_SOFTWARE, DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
+from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(seconds=30)
-LEASE_REREAD_INTERVAL = timedelta(minutes=10)
+WIFI_ERRORS = {
+    CapabilityReason.NOT_APPLICABLE: "no_access_points",
+    CapabilityReason.ACL_DENIED: "wifi_acl_denied",
+}
 
 type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
+
+
+def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusClient:
+    """Create a ubus client for the configured router.
+
+    The host may carry a port or a bracketed IPv6 address. Raises ValueError
+    if it is not a valid host.
+    """
+    host: str = data[CONF_HOST]
+    port: int | None = None
+    try:
+        ip_address(host)
+    except ValueError:
+        url = URL(f"http://{host}")
+        host, port = url.host or host, url.explicit_port
+    use_ssl: bool = data.get(CONF_SSL, DEFAULT_SSL)
+    return UbusClient(
+        host,
+        data[CONF_USERNAME],
+        data[CONF_PASSWORD],
+        scheme="https" if use_ssl else "http",
+        port=port,
+        session=async_get_clientsession(hass),
+        verify_ssl=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+    )
 
 
 class UbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | None]]):
@@ -36,19 +67,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | None]]):
     def __init__(self, hass: HomeAssistant, config_entry: UbusConfigEntry) -> None:
         """Initialize the coordinator from a config entry."""
         self.host: str = config_entry.data[CONF_HOST]
-        self.dhcp_software: str = config_entry.data[CONF_DHCP_SOFTWARE]
-        scheme = "https" if config_entry.data.get(CONF_SSL, DEFAULT_SSL) else "http"
-        self.ubus = Ubus(
-            f"{scheme}://{self.host}/ubus",
-            config_entry.data[CONF_USERNAME],
-            config_entry.data[CONF_PASSWORD],
-            verify=config_entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-        )
-        self._hostapd: list[str] = []
-        self._leasefile: str | None = None
-        self._mac2name: dict[str, str] | None = None
-        self._unnamed: set[str] = set()
-        self._last_lease_read = datetime.min.replace(tzinfo=dt_util.UTC)
+        self.client = async_create_client(hass, config_entry.data)
+        self._names: dict[str, str] = {}
 
         super().__init__(
             hass,
@@ -61,138 +81,21 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | None]]):
     @override
     async def _async_update_data(self) -> dict[str, str | None]:
         """Return the currently connected devices keyed by MAC address."""
-        return await self.hass.async_add_executor_job(self._update)
-
-    def _update(self) -> dict[str, str | None]:
-        """Query the router, re-authenticating once if the session expired."""
-        if self.ubus.session_id is None:
-            self._login()
         try:
-            return self._read_clients()
-        except PermissionError:
-            # The router dropped our session (e.g. after a reboot); log back in.
-            self._login()
-        try:
-            return self._read_clients()
-        except PermissionError as err:
-            raise UpdateFailed(f"Access denied by ubus at {self.host}") from err
-
-    def _login(self) -> None:
-        """Open a ubus session, raising UpdateFailed on failure."""
-        try:
-            session_id = self.ubus.connect()
-        except (ConnectionError, PermissionError, TypeError) as err:
-            # openwrt-ubus-rpc raises TypeError when the HTTP request itself
-            # fails, because it subscripts a None response.
-            raise UpdateFailed(f"Error connecting to ubus at {self.host}") from err
-        if session_id is None:
-            raise UpdateFailed(f"Invalid credentials for ubus at {self.host}")
-
-    def _read_clients(self) -> dict[str, str | None]:
-        """Return authorized clients mapped to their DHCP hostname.
-
-        PermissionError is left to propagate so the caller can re-authenticate.
-        """
-        clients = self._fetch_hostapd_clients()
-        # Filter list of client MAC addresses by authorization status, then
-        # make sure they are unique to preserve the invariant that callers
-        # expect unique MACs.  Sort the set so it is stable.
-        authorized = sorted(
-            {client["mac"] for client in clients if client["authorized"]}
+            presence = await self.client.get_presence(sources={PresenceSource.WIFI})
+        except UbusError as err:
+            raise UpdateFailed(f"Error querying ubus at {self.host}: {err}") from err
+        status = presence.status.sources[PresenceSource.WIFI]
+        if not status.usable:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key=WIFI_ERRORS.get(status.reason, "wifi_error"),
+                translation_placeholders={"host": self.host},
+            )
+        # A lease can expire while its client stays connected.
+        self._names.update(
+            (mac, client.hostname)
+            for mac, client in presence.clients.items()
+            if client.hostname
         )
-        known = self._mac2name or {}
-        unnamed = {mac.upper() for mac in authorized} - known.keys()
-        now = dt_util.utcnow()
-        # Reread the leases for a new client without a hostname, and only
-        # periodically for clients which never get one (e.g. static IPs).
-        if (
-            self._mac2name is None
-            or unnamed - self._unnamed
-            or (unnamed and now - self._last_lease_read >= LEASE_REREAD_INTERVAL)
-        ):
-            self._last_lease_read = now
-            if (mac2name := self._generate_mac2name()) is not None:
-                # Merge, as an empty or partial read must not forget names.
-                self._mac2name = {**known, **mac2name}
-                self._unnamed = unnamed - mac2name.keys()
-        return {mac: self._name_for(mac) for mac in authorized}
-
-    def _fetch_hostapd_clients(self) -> list[dict]:
-        """Return the raw hostapd client table from all interfaces."""
-        try:
-            if not self._hostapd:
-                if not (hostapd := self.ubus.get_hostapd()):
-                    raise UpdateFailed(f"No hostapd data from ubus at {self.host}")
-                self._hostapd = list(hostapd)
-            clients: list[dict] = []
-            for interface in self._hostapd:
-                if result := self.ubus.get_hostapd_clients(interface):
-                    # Keep per-interface records, even when a client appears
-                    # to be "duplicate", as authorization can differ between
-                    # interfaces for the same client due to band steering or
-                    # other forms of roaming.
-                    for mac, client_data in result["clients"].items():
-                        clients.append({**client_data, "mac": mac})
-        except ConnectionError as err:
-            raise UpdateFailed(f"Error querying ubus at {self.host}") from err
-        return clients
-
-    def _name_for(self, mac: str) -> str | None:
-        """Return the DHCP hostname for a MAC address, if known."""
-        if self._mac2name is None:
-            return None
-        return self._mac2name.get(mac.upper())
-
-    def _generate_mac2name(self) -> dict[str, str] | None:
-        """Build the MAC-to-hostname map for the configured DHCP software."""
-        if self.dhcp_software == "dnsmasq":
-            return self._dnsmasq_mac2name()
-        if self.dhcp_software == "odhcpd":
-            return self._odhcpd_mac2name()
-        return {}
-
-    def _dnsmasq_mac2name(self) -> dict[str, str] | None:
-        """Read the dnsmasq lease file. Returns None to retry if unavailable."""
-        try:
-            if self._leasefile is None:
-                if not (result := self.ubus.get_uci_config("dhcp", "dnsmasq")):
-                    return None
-                self._leasefile = next(iter(result["values"].values()))["leasefile"]
-            result = self.ubus.file_read(self._leasefile)
-        except ConnectionError as err:
-            raise UpdateFailed(
-                f"Error reading leases from ubus at {self.host}"
-            ) from err
-
-        if not result:
-            return None
-
-        mac2name = {}
-        for line in result["data"].splitlines():
-            hosts = line.split(" ")
-            # dnsmasq writes "*" when the client did not send a hostname.
-            if hosts[3] != "*":
-                mac2name[hosts[1].upper()] = hosts[3]
-        return mac2name
-
-    def _odhcpd_mac2name(self) -> dict[str, str] | None:
-        """Read the odhcpd leases. Returns None to retry if unavailable."""
-        try:
-            result = self.ubus.get_dhcp_method("ipv4leases")
-        except ConnectionError as err:
-            raise UpdateFailed(
-                f"Error reading leases from ubus at {self.host}"
-            ) from err
-
-        if not result:
-            return None
-
-        mac2name = {}
-        for device in result["device"].values():
-            for lease in device["leases"]:
-                mac = ":".join(
-                    lease["mac"][i : i + 2] for i in range(0, len(lease["mac"]), 2)
-                )
-                if hostname := lease["hostname"]:
-                    mac2name[mac.upper()] = hostname
-        return mac2name
+        return {mac: self._names.get(mac) for mac in sorted(presence.clients)}

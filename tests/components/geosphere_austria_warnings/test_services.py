@@ -16,7 +16,7 @@ from homeassistant.components.geosphere_austria_warnings.coordinator import (
     UPDATE_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -38,7 +38,7 @@ async def test_get_warnings_returns_both_cached_warning_buckets(
     response = await hass.services.async_call(
         DOMAIN,
         GeoSphereService.GET_WARNINGS,
-        {ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+        {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
         blocking=True,
         return_response=True,
     )
@@ -98,7 +98,7 @@ async def test_get_warnings_after_update_failure_and_recovery(
         await hass.services.async_call(
             DOMAIN,
             GeoSphereService.GET_WARNINGS,
-            {ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+            {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
             blocking=True,
             return_response=True,
         )
@@ -118,7 +118,7 @@ async def test_get_warnings_after_update_failure_and_recovery(
     response = await hass.services.async_call(
         DOMAIN,
         GeoSphereService.GET_WARNINGS,
-        {ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+        {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
         blocking=True,
         return_response=True,
     )
@@ -142,7 +142,7 @@ async def test_get_warnings_with_unloaded_entry(
         await hass.services.async_call(
             DOMAIN,
             GeoSphereService.GET_WARNINGS,
-            {ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+            {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
             blocking=True,
             return_response=True,
         )

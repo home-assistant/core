@@ -23,6 +23,7 @@ async def test_migrate_device_identifiers(
 ) -> None:
     """Test migration converts integer Fibaro device identifiers to strings."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
     device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, 3)},  # type: ignore[arg-type]

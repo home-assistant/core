@@ -13,7 +13,7 @@ from homeassistant.components.device_tracker import (
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
-from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
+from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN, ENTITY_ID_HOME
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_NAME,
@@ -122,7 +122,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
 
     _default_name = None
     _entity_id_format = device_tracker.ENTITY_ID_FORMAT
-    _location_name: str | None = None
+    _in_zones_from_state_topic: bool = False
     _payloads: dict[str, str]
     _value_template: Callable[[ReceivePayloadType], ReceivePayloadType]
 
@@ -147,6 +147,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
         if CONF_STATE_TOPIC not in config:
             # Do not keep a location received on a removed state topic
             self._attr_location_name = None
+            self._async_set_home_in_zones(False)
 
     @override
     async def mqtt_async_added_to_hass(self) -> None:
@@ -226,7 +227,8 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                 msg.topic,
             )
             return
-        if payload == self._payloads[CONF_PAYLOAD_HOME]:
+        is_home = payload == self._payloads[CONF_PAYLOAD_HOME]
+        if is_home:
             self._attr_location_name = STATE_HOME
         elif payload == self._payloads[CONF_PAYLOAD_NOT_HOME]:
             self._attr_location_name = STATE_NOT_HOME
@@ -236,13 +238,33 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             if TYPE_CHECKING:
                 assert isinstance(msg.payload, str)
             self._attr_location_name = msg.payload
+        self._async_set_home_in_zones(is_home)
+
+    def _async_set_home_in_zones(self, is_home: bool) -> None:
+        """Report `zone.home` in `in_zones` for a deprecated `home` state payload.
+
+        Only applies when the location is not set through `json_attributes_topic`.
+        """
+        if (
+            is_home
+            and self._attr_in_zones is None
+            and self._attr_latitude is None
+            and self._attr_longitude is None
+        ):
+            self._attr_in_zones = [ENTITY_ID_HOME]
+            self._in_zones_from_state_topic = True
+        elif not is_home and self._in_zones_from_state_topic:
+            self._attr_in_zones = None
+            self._in_zones_from_state_topic = False
 
     @callback
     @override
     def _prepare_subscribe_topics(self) -> None:
         """(Re)Subscribe to topics."""
         self.add_subscription(
-            CONF_STATE_TOPIC, self._tracker_message_received, {"_attr_location_name"}
+            CONF_STATE_TOPIC,
+            self._tracker_message_received,
+            {"_attr_location_name", "_attr_in_zones"},
         )
 
     @override
@@ -263,6 +285,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             latitude: float | None
             longitude: float | None
             gps_accuracy: float
+            self._in_zones_from_state_topic = False
             if isinstance(
                 latitude := extra_state_attributes.get(EntityStateAttribute.LATITUDE),
                 (int, float),
@@ -308,6 +331,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             else:
                 self._attr_location_accuracy = 0
         elif DeviceTrackerEntityStateAttribute.IN_ZONES in extra_state_attributes:
+            self._in_zones_from_state_topic = False
             self._attr_latitude = None
             self._attr_longitude = None
             attr_in_zones: list[str] | Any = extra_state_attributes[

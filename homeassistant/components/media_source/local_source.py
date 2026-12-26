@@ -169,7 +169,8 @@ class LocalSource(MediaSource):
         source_dir_id, location = self.async_parse_identifier(item)
         path = self.async_full_path(source_dir_id, location)
         mime_type, _ = mimetypes.guess_type(str(path))
-        assert isinstance(mime_type, str)
+        if mime_type is None:
+            raise Unresolvable("Unknown media type.")
         return PlayMedia(f"{self.url_prefix}/{item.identifier}", mime_type, path=path)
 
     @override

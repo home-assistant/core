@@ -1,13 +1,24 @@
 """Tests for Islamic Prayer Times init."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.islamic_prayer_times.const import CONF_CALC_METHOD, DOMAIN
+from homeassistant.components.islamic_prayer_times.const import (
+    CONF_ASR_OFFSET,
+    CONF_CALC_METHOD,
+    CONF_DHUHR_OFFSET,
+    CONF_FAJR_ANGLE,
+    CONF_ISHA_ANGLE,
+    CONF_MAGHRIB_ANGLE,
+    CONF_MAGHRIB_OFFSET,
+    CONF_OFFSETS,
+    CONF_SUNRISE_OFFSET,
+    DOMAIN,
+)
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
@@ -175,3 +186,45 @@ async def test_update_scheduling(
         hass.states.get("sensor.islamic_prayer_times_fajr_prayer").state
         == "2020-01-01T06:10:00+00:00"
     )
+
+
+async def test_custom_angles_and_offsets_passed_to_calculator(
+    hass: HomeAssistant,
+    prayer_entry: MockConfigEntry,
+    mock_calculator: MagicMock,
+) -> None:
+    """Test custom angles and minute offsets are forwarded to PrayerTimesCalculator."""
+    mock_calculator.reset_mock()
+    hass.config_entries.async_update_entry(
+        prayer_entry,
+        options={
+            CONF_CALC_METHOD: "custom",
+            CONF_FAJR_ANGLE: 18.0,
+            CONF_MAGHRIB_ANGLE: 0.0,
+            CONF_ISHA_ANGLE: 16.0,
+            CONF_OFFSETS: {
+                CONF_SUNRISE_OFFSET: -7,
+                CONF_DHUHR_OFFSET: 5,
+                CONF_ASR_OFFSET: 4,
+                CONF_MAGHRIB_OFFSET: 7,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert mock_calculator.called
+    for call in mock_calculator.call_args_list:
+        kwargs = call.kwargs
+        assert kwargs["calculation_method"] == "custom"
+        assert kwargs["fajr_angle"] == 18.0
+        assert kwargs["maghrib_angle"] == 0.0
+        assert kwargs["isha_angle"] == 16.0
+        assert kwargs["tune"] is True
+        assert kwargs["sunrise_tune"] == -7
+        assert kwargs["dhuhr_tune"] == 5
+        assert kwargs["asr_tune"] == 4
+        assert kwargs["maghrib_tune"] == 7
+        assert kwargs["sunset_tune"] == 7
+        assert kwargs["fajr_tune"] == 0
+        assert kwargs["isha_tune"] == 0
+        assert kwargs["midnight_tune"] == 0

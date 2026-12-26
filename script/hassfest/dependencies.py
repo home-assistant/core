@@ -144,6 +144,7 @@ IGNORE_VIOLATIONS = {
     ("labs", "backup"),
     # This would be a circular dep
     ("zha", "homeassistant_hardware"),
+    ("zha", "homeassistant_connect_zbt2"),
     ("zha", "homeassistant_sky_connect"),
     ("zha", "homeassistant_yellow"),
     ("homeassistant_sky_connect", "zha"),

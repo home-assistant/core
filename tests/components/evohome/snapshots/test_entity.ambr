@@ -1,0 +1,373 @@
+# serializer version: 1
+# name: test_devices[botched]
+  dict({
+    '3432521': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Dead Zone',
+      'via_device': '3432522',
+    }),
+    '3432522': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '3432576': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '3432522',
+    }),
+    '3432577': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Front Room',
+      'via_device': '3432522',
+    }),
+    '3432578': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kitchen',
+      'via_device': '3432522',
+    }),
+    '3432579': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Bathroom Dn',
+      'via_device': '3432522',
+    }),
+    '3432580': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Bedroom',
+      'via_device': '3432522',
+    }),
+    '3449703': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kids Room',
+      'via_device': '3432522',
+    }),
+    '3933910': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'DomesticHotWater',
+      'name': 'My Home DHW',
+      'via_device': '3432522',
+    }),
+  })
+# ---
+# name: test_devices[default]
+  dict({
+    '3432521': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Dead Zone',
+      'via_device': '3432522',
+    }),
+    '3432522': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '3432576': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '3432522',
+    }),
+    '3432577': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Front Room',
+      'via_device': '3432522',
+    }),
+    '3432578': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kitchen',
+      'via_device': '3432522',
+    }),
+    '3432579': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Bathroom Dn',
+      'via_device': '3432522',
+    }),
+    '3432580': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Bedroom',
+      'via_device': '3432522',
+    }),
+    '3449703': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kids Room',
+      'via_device': '3432522',
+    }),
+    '3450733': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Spare Room',
+      'via_device': '3432522',
+    }),
+    '3933910': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'DomesticHotWater',
+      'name': 'My Home DHW',
+      'via_device': '3432522',
+    }),
+  })
+# ---
+# name: test_devices[h032585]
+  dict({
+    '416856': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'VisionProWifiRetail',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '416856z': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'VisionProWifiRetail',
+      'name': 'THERMOSTAT',
+      'via_device': '416856',
+    }),
+  })
+# ---
+# name: test_devices[h099625]
+  dict({
+    '8557535': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '8557539': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundWireless',
+      'name': 'THERMOSTAT',
+      'via_device': '8557535',
+    }),
+    '8557541': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundWireless',
+      'name': 'THERMOSTAT',
+      'via_device': '8557535',
+    }),
+  })
+# ---
+# name: test_devices[h139906]
+  dict({
+    '3454854': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Thermostat',
+      'via_device': '3454856',
+    }),
+    '3454855': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundWireless',
+      'name': 'Thermostat 2',
+      'via_device': '3454856',
+    }),
+    '3454856': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'Vr**********',
+      'via_device': None,
+    }),
+  })
+# ---
+# name: test_devices[h157546]
+  dict({
+    '10090505': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Ba******',
+      'via_device': '10090510',
+    }),
+    '10090506': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Sl********',
+      'via_device': '10090510',
+    }),
+    '10090507': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Ka*********',
+      'via_device': '10090510',
+    }),
+    '10090508': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Ka*****',
+      'via_device': '10090510',
+    }),
+    '10090509': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Wo*******',
+      'via_device': '10090510',
+    }),
+    '10090510': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'Kl********',
+      'via_device': None,
+    }),
+  })
+# ---
+# name: test_devices[minimal]
+  dict({
+    '3432522': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '3432576': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '3432522',
+    }),
+  })
+# ---
+# name: test_devices[sys_004]
+  dict({
+    '3432521': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Dead Zone',
+      'via_device': '3432522',
+    }),
+    '3432522': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '3432576': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '3432522',
+    }),
+    '3432577': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Front Room',
+      'via_device': '3432522',
+    }),
+    '3432578': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kitchen',
+      'via_device': '3432522',
+    }),
+    '3432579': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Bathroom Dn',
+      'via_device': '3432522',
+    }),
+    '3432580': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Bedroom',
+      'via_device': '3432522',
+    }),
+    '3449703': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Kids Room',
+      'via_device': '3432522',
+    }),
+    '3449740': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Bathroom Up',
+      'via_device': '3432522',
+    }),
+    '3450733': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Spare Room',
+      'via_device': '3432522',
+    }),
+    '3935922': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundWireless',
+      'name': 'Name 3935922',
+      'via_device': '3935923',
+    }),
+    '3935923': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'Summer House',
+      'via_device': None,
+    }),
+    '4187768': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundModulation',
+      'name': 'Thermostat',
+      'via_device': '4187769',
+    }),
+    '4187769': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'Living room',
+      'via_device': None,
+    }),
+    '4368406': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'RoundWireless',
+      'name': 'Name 4368406',
+      'via_device': '3935923',
+    }),
+  })
+# ---
+# name: test_devices[sys_006]
+  dict({
+    '0001003': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'My Home',
+      'via_device': None,
+    }),
+    '0001004': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '0001003',
+    }),
+    '0001005': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'DomesticHotWater',
+      'name': 'My Home DHW',
+      'via_device': '0001003',
+    }),
+    '0002003': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'EvoTouch',
+      'name': 'The Office',
+      'via_device': None,
+    }),
+    '0002004': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'HeatingZone',
+      'name': 'Main Room',
+      'via_device': '0002003',
+    }),
+    '0002005': dict({
+      'manufacturer': 'Honeywell',
+      'model': 'DomesticHotWater',
+      'name': 'The Office DHW',
+      'via_device': '0002003',
+    }),
+  })
+# ---

@@ -100,6 +100,7 @@ async def test_browse_media(
     assert config_entry.state is ConfigEntryState.LOADED
 
     browse: BrowseMediaSource = await async_browse_media(hass, url)
+    assert browse.media_content_id == url
     assert browse.title == title
     assert browse.media_class == media_class
     assert browse.children is not None

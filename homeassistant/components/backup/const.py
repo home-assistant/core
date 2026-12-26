@@ -17,7 +17,8 @@ EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
     "**/.DS_Store",
     ".HA_RESTORE",
-    "*.db-shm",
+    # Reading a live -shm in this process drops SQLite's locks on it (SIGBUS)
+    "**/*.db-shm",
     "*.log.*",
     "*.log",
     "backups/*.tar",
@@ -27,9 +28,10 @@ EXCLUDE_FROM_BACKUP = [
     ".cache/*",
 ]
 
+# The database may be in a subdirectory of the config dir
 EXCLUDE_DATABASE_FROM_BACKUP = [
-    "home-assistant_v2.db",
-    "home-assistant_v2.db-wal",
+    "**/home-assistant_v2.db",
+    "**/home-assistant_v2.db-wal",
 ]
 
 SECURETAR_CREATE_VERSION = 3

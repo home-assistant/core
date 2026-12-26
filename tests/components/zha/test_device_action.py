@@ -12,7 +12,6 @@ from pytest_homeassistant.common import (
 )
 from pytest_unordered import unordered
 from zhaquirks.inovelli.types import AllLEDEffectType, SingleLEDEffectType
-from zigpy.application import ControllerApplication
 from zigpy.device import GreenPowerDevice as ZigpyGreenPowerDevice, ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl.clusters import general, security
@@ -62,10 +61,10 @@ def required_platforms_only():
         yield
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_get_actions_group_device(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test that ZHA group devices expose no ZHA device actions."""
     await setup_zha()

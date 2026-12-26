@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock
 
-from pysmartthings import Attribute, Capability, Command, Status
+from pysmartthings import Attribute, Capability, Command
 from pysmartthings.models import HealthStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,7 +16,6 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNAVAILABLE,
@@ -101,53 +100,6 @@ async def test_cover_set_position(
         MAIN,
         argument=25,
     )
-
-
-@pytest.mark.parametrize("device_fixture", ["c2c_shade"])
-async def test_cover_battery(
-    hass: HomeAssistant,
-    devices: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test battery extra state attribute."""
-    devices.get_device_status.return_value[MAIN][Capability.BATTERY] = {
-        Attribute.BATTERY: Status(50)
-    }
-    await setup_integration(hass, mock_config_entry)
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 50
-
-
-@pytest.mark.parametrize("device_fixture", ["c2c_shade"])
-async def test_cover_battery_updating(
-    hass: HomeAssistant,
-    devices: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test battery extra state attribute."""
-    devices.get_device_status.return_value[MAIN][Capability.BATTERY] = {
-        Attribute.BATTERY: Status(50)
-    }
-    await setup_integration(hass, mock_config_entry)
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 50
-
-    await trigger_update(
-        hass,
-        devices,
-        "571af102-15db-4030-b76b-245a691f74a5",
-        Capability.BATTERY,
-        Attribute.BATTERY,
-        49,
-    )
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 49
 
 
 @pytest.mark.parametrize("device_fixture", ["c2c_shade"])

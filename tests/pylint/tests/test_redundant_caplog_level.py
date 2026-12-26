@@ -2,7 +2,7 @@
 
 import astroid
 from pylint.testutils import UnittestLinter
-from pylint_home_assistant.checkers.tests.redundant_caplog_level import (
+from pylint_homeassistant.checkers.tests.redundant_caplog_level import (
     RedundantCaplogLevelChecker,
 )
 import pytest

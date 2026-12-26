@@ -2,10 +2,7 @@
 
 from typing import Any
 
-from homeassistant.components.device_tracker import (
-    ATTR_GPS,
-    ScannerEntityStateAttribute,
-)
+from homeassistant.components.device_tracker import ScannerEntityStateAttribute
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.components.person import PersonEntityStateAttribute
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
@@ -21,13 +18,13 @@ from homeassistant.core import HomeAssistant
 from .coordinator import ProximityConfigEntry
 
 TO_REDACT = {
-    ATTR_GPS,
-    ScannerEntityStateAttribute.IP,
     EntityStateAttribute.LATITUDE,
     EntityStateAttribute.LONGITUDE,
-    ScannerEntityStateAttribute.MAC,
     PersonEntityStateAttribute.USER_ID,
+    ScannerEntityStateAttribute.IP,
+    ScannerEntityStateAttribute.MAC,
     "context",
+    "gps",
     "location_name",
 }
 

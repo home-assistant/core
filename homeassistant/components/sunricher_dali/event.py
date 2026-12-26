@@ -1,15 +1,15 @@
 """Platform for Sunricher DALI event entities."""
 
-from typing import override
+from typing import Any, override
 
 from PySrDaliGateway import CallbackEventType, Device
 from PySrDaliGateway.types import PanelEventType, PanelStatus
 
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     ButtonEventType,
     EventDeviceClass,
     EventEntity,
+    EventEntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -87,8 +87,10 @@ class SunricherDaliPanelButtonEvent(DaliDeviceEntity, EventEntity):
         if (event_type := _PANEL_EVENT_MAP.get(status["event_type"])) is None:
             return
 
-        event_attributes = (
-            {ATTR_PRESS_COUNT: 2} if event_type is ButtonEventType.MULTI_PRESS else None
+        event_attributes: dict[str, Any] | None = (
+            {EventEntityStateAttribute.PRESS_COUNT: 2}
+            if event_type is ButtonEventType.MULTI_PRESS
+            else None
         )
         self._trigger_event(event_type, event_attributes)
         self.async_write_ha_state()

@@ -490,6 +490,126 @@ def test_decrypt_backup_restores_local_addons(
         assert local_addons.read() == local_addons_members[local_addons_name]
 
 
+def _add_pax_size_records(source: io.BytesIO) -> io.BytesIO:
+    """Rewrite a tar so every member carries a PAX size record.
+
+    Tar writers store the size of members larger than 8 GiB in a PAX size
+    record, this mimics that without needing such a large fixture.
+    """
+    destination = io.BytesIO()
+    with (
+        tarfile.open(fileobj=source, mode="r") as input_tar,
+        tarfile.open(
+            fileobj=destination, mode="w", format=tarfile.PAX_FORMAT
+        ) as output_tar,
+    ):
+        for member in input_tar:
+            member.pax_headers["size"] = str(member.size)
+            output_tar.addfile(member, input_tar.extractfile(member))
+    destination.seek(0)
+    with tarfile.open(fileobj=destination, mode="r") as check_tar:
+        assert all("size" in member.pax_headers for member in check_tar)
+    destination.seek(0)
+    return destination
+
+
+def test_encrypt_backup_pax_size_record(
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
+) -> None:
+    """Test encrypting a backup whose members have a PAX size record."""
+    source = io.BytesIO()
+    with tarfile.open(fileobj=source, mode="w") as archive:
+        for name, data in {
+            "backup.json": b'{"protected":false,"name":"test"}',
+            **local_addons_members,
+        }.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    source.seek(0)
+
+    destination = io.BytesIO()
+    errors: list[Exception | None] = []
+    encrypt_backup(
+        local_addons_backup,
+        _add_pax_size_records(source),
+        destination,
+        "hunter2",
+        errors.append,
+        0,
+        securetar.SecureTarRootKeyContext("hunter2"),
+    )
+    assert errors == [None]
+
+    destination.seek(0)
+    with securetar.SecureTarArchive(
+        fileobj=destination, mode="r", password="hunter2"
+    ) as archive:
+        metadata = archive.tar.extractfile("backup.json")
+        assert metadata is not None
+        assert json.load(metadata)["protected"] is True
+        for name in ("share.tar", local_addons_name):
+            expected = local_addons_members[name]
+            with archive.extract_tar(archive.tar.getmember(name)) as member:
+                assert member.read(len(expected)) == expected
+
+
+def test_decrypt_backup_pax_size_record(
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
+) -> None:
+    """Test decrypting a backup whose members have a PAX size record.
+
+    Regression test for inner archives larger than 8 GiB, where the decrypted
+    member was written with the ciphertext size from the PAX size record.
+    """
+    source = io.BytesIO()
+    with securetar.SecureTarArchive(
+        fileobj=source,
+        mode="w",
+        root_key_context=securetar.SecureTarRootKeyContext("hunter2"),
+        create_version=SECURETAR_CREATE_VERSION,
+    ) as archive:
+        metadata = b'{"protected":true}'
+        member = tarfile.TarInfo("backup.json")
+        member.size = len(metadata)
+        archive.tar.addfile(member, io.BytesIO(metadata))
+        for key_id, (name, data) in enumerate(local_addons_members.items()):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.import_tar(io.BytesIO(data), member, derived_key_id=key_id)
+    source.seek(0)
+
+    destination = io.BytesIO()
+    errors: list[Exception | None] = []
+    decrypt_backup(
+        dataclasses.replace(local_addons_backup, protected=True),
+        _add_pax_size_records(source),
+        destination,
+        "hunter2",
+        errors.append,
+        0,
+        securetar.SecureTarRootKeyContext("hunter2"),
+    )
+    assert errors == [None]
+
+    destination.seek(0)
+    with tarfile.open(fileobj=destination) as archive:
+        members = {member.name: member for member in archive}
+        assert set(members) == {"backup.json", *local_addons_members}
+        metadata_file = archive.extractfile(members["backup.json"])
+        assert metadata_file is not None
+        assert json.load(metadata_file)["protected"] is False
+        for name, expected in local_addons_members.items():
+            assert members[name].size == len(expected)
+            inner = archive.extractfile(members[name])
+            assert inner is not None
+            assert inner.read() == expected
+
+
 @pytest.mark.parametrize(
     ("addons", "padding_size", "encrypted_backup", "decrypted_backup"),
     [
