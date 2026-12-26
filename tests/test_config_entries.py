@@ -10618,10 +10618,11 @@ async def test_migration_from_1_5_makes_file_private(tmp_path: Path) -> None:
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         store = config_entries.ConfigEntryStore(hass)
         assert await store.async_load() == data
+        mode = (await hass.async_add_executor_job(path.stat)).st_mode
+        assert mode & 0o777 == 0o600
+        stored = await hass.async_add_executor_job(path.read_text)
+        assert json_loads(stored)["data"] == data
         await hass.async_stop(force=True)
-
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert json_loads(path.read_text())["data"] == data
 
 
 async def test_saving_makes_file_private(tmp_path: Path) -> None:
@@ -10632,10 +10633,11 @@ async def test_saving_makes_file_private(tmp_path: Path) -> None:
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         store = config_entries.ConfigEntryStore(hass)
         await store.async_save(data)
+        mode = (await hass.async_add_executor_job(path.stat)).st_mode
+        assert mode & 0o777 == 0o600
+        stored = await hass.async_add_executor_job(path.read_text)
+        assert json_loads(stored)["data"] == data
         await hass.async_stop(force=True)
-
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert json_loads(path.read_text())["data"] == data
 
 
 @pytest.mark.parametrize("load_registries", [False])
