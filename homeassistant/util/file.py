@@ -2,6 +2,7 @@
 
 import logging
 import os
+from pathlib import Path
 import tempfile
 
 from atomicwrites import AtomicWriter
@@ -13,6 +14,30 @@ _LOGGER = logging.getLogger(__name__)
 
 class WriteError(HomeAssistantError):
     """Error writing the data."""
+
+
+def safe_join_path(
+    base: str | Path, *parts: str, allow_symlinks_outside: bool = False
+) -> Path:
+    """Join parts to the absolute base and return the resolved path.
+
+    Raises a ValueError if the path is outside base or contains a NUL character.
+    This does blocking I/O. With allow_symlinks_outside, symlinks are not resolved
+    and may point outside base, and no I/O is done.
+    """
+    if any("\0" in os.fspath(value) for value in (base, *parts)):
+        raise ValueError("The path contains a NUL character")
+    if not os.path.isabs(base):
+        raise ValueError("The base folder must be an absolute path")
+    if allow_symlinks_outside:
+        base_path = Path(os.path.normpath(base))
+        path = Path(os.path.normpath(base_path.joinpath(*parts)))
+    else:
+        base_path = Path(base).resolve()
+        path = base_path.joinpath(*parts).resolve()
+    if not path.is_relative_to(base_path):
+        raise ValueError("The path is outside the base folder")
+    return path
 
 
 def write_utf8_file_atomic(

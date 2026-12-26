@@ -29,6 +29,7 @@ from homeassistant.helpers.validation_errors import (
     validation_error_as_dict,
 )
 from homeassistant.util import yaml as yaml_util
+from homeassistant.util.file import safe_join_path
 
 from .const import (
     BLUEPRINT_FOLDER,
@@ -326,14 +327,15 @@ class DomainBlueprints:
     def _blueprint_file(self, blueprint_path: str) -> pathlib.Path:
         """Return the file of a blueprint, which must be in the blueprint folder."""
         folder = pathlib.Path(os.path.normpath(self.blueprint_folder))
-        # Checked without resolving links, so a blueprint linked into the folder
-        # from elsewhere still works
-        path = pathlib.Path(os.path.normpath(folder / blueprint_path))
-        if path == folder or not path.is_relative_to(folder):
-            raise BlueprintException(
-                self.domain,
-                f"Blueprint path {blueprint_path} is not in the blueprint folder",
-            )
+        error = f"Blueprint path {blueprint_path!r} is not in the blueprint folder"
+        # Symlinks are not resolved, so a blueprint linked into the folder from
+        # elsewhere still works
+        try:
+            path = safe_join_path(folder, blueprint_path, allow_symlinks_outside=True)
+        except ValueError as err:
+            raise BlueprintException(self.domain, error) from err
+        if path == folder:
+            raise BlueprintException(self.domain, error)
         return path
 
     async def async_reset_cache(self) -> None:
