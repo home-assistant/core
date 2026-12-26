@@ -780,29 +780,43 @@ async def test_templated_name_does_not_change_registry(
     [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
 )
 @pytest.mark.parametrize(
-    ("extra_config", "disabled_by"),
+    ("old_config", "new_config", "disabled_by"),
     [
-        pytest.param({"availability": "{{ false }}"}, None, id="unavailable"),
-        pytest.param({}, er.RegistryEntryDisabler.USER, id="disabled"),
+        pytest.param(
+            {"availability": "{{ false }}"},
+            {"availability": "{{ false }}"},
+            None,
+            id="unavailable",
+        ),
+        pytest.param({}, {}, er.RegistryEntryDisabler.USER, id="disabled"),
+        pytest.param(
+            {"name": "{{ 'invalid' | int }}"},
+            {"availability": "{{ false }}"},
+            None,
+            id="no_registered_name",
+        ),
     ],
 )
 async def test_changed_name_template_without_rendering(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    extra_config: dict[str, str],
+    old_config: dict[str, str],
+    new_config: dict[str, str],
     disabled_by: er.RegistryEntryDisabler | None,
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
 ) -> None:
     """Test a new name reaches the registry if no state is restored."""
     await _setup(
         hass,
-        _config("sensor", name="{{ 'Kitchen' }}", state="{{ 1 }}", **extra_config),
+        _config(
+            "sensor", **{"name": "{{ 'Kitchen' }}", "state": "{{ 1 }}"} | old_config
+        ),
     )
     entity_registry.async_update_entity("sensor.test", disabled_by=disabled_by)
 
     await apply_config(
         hass,
-        _config("sensor", name="{{ 'New Kitchen' }}", state="{{ 1 }}", **extra_config),
+        _config("sensor", name="{{ 'New Kitchen' }}", state="{{ 1 }}", **new_config),
     )
 
     assert entity_registry.async_get("sensor.test").original_name == "New Kitchen"

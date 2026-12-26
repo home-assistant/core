@@ -88,7 +88,7 @@ class AbstractTemplateEntity(Entity):
     # If a tuple is supplied, all properties must be None for the state to restore.
     _restore_state_properties: tuple[str, ...] | None = None
 
-    # Suggested object ID before the name was restored from the entity registry
+    # Suggested object ID before the registered name is restored, if registered
     _suggested_object_id: str | _SENTINEL | None = _SENTINEL
 
     def __init__(
@@ -161,18 +161,19 @@ class AbstractTemplateEntity(Entity):
         ):
             return
 
+        self._suggested_object_id = self.suggested_object_id
         entry = registry.entities[entity_id]
         last = rs.async_get(self.hass).async_get_stored_state(entity_id)
-        # Keep the rendered name if the last state will not be restored
+        # Keep the rendered name if there is no registered name or state to restore
         if self.name is not None and (
             self._config[CONF_NAME].is_static
             or entry.disabled
+            or entry.original_name is None
             or last is None
             or last.state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
         ):
             return
 
-        self._suggested_object_id = self.suggested_object_id
         self.restore_attribute(CONF_NAME, "_attr_name", entry.original_name)
 
     @property
@@ -509,7 +510,7 @@ class AbstractTemplateEntity(Entity):
                 or attr not in last_state.attributes
             ):
                 continue
-            # Already restored from the entity registry
+            # The friendly name can be a custom name or include the device name
             if conf_key == CONF_NAME and self._suggested_object_id is not _SENTINEL:
                 continue
             self.restore_attribute(conf_key, _attr, last_state.attributes[attr])
