@@ -10,14 +10,11 @@ from vallox_websocket_api import ValloxApiException
 
 from homeassistant.components.vallox.const import DOMAIN, STATE_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import setup_integration
-
-# Built by the library from the A_CYC_UUID registers in metrics.json.
-DEVICE_UUID = "00050006-0007-0008-0009-000a000b000c"
+from . import TEST_HOST, TEST_NAME, TEST_UUID, setup_integration
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -28,7 +25,7 @@ async def test_device(
 ) -> None:
     """Test the device of the unit."""
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, DEVICE_UUID), mock_config_entry.entry_id
+        (DOMAIN, TEST_UUID), mock_config_entry.entry_id
     )
 
     assert device == snapshot
@@ -45,6 +42,23 @@ async def test_load_unload_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_vallox_client")
+async def test_unique_id_added_to_existing_entry(hass: HomeAssistant) -> None:
+    """Test that the setup adds a missing unique ID to a config entry.
+
+    The config flow did not always set a unique ID, so entries that were created
+    with an older version have none. They get the UUID of the unit.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    )
+
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == TEST_UUID
 
 
 async def test_setup_unit_offline(

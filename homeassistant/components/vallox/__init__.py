@@ -57,6 +57,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> No
 
     await coordinator.async_config_entry_first_refresh()
 
+    # Fix entries that were created before the config flow started setting a unique ID.
+    if entry.unique_id is None:
+        hass.config_entries.async_update_entry(
+            entry, unique_id=str(coordinator.data.uuid)
+        )
+
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

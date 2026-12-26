@@ -23,14 +23,16 @@ CONFIG_SCHEMA = probatio.Schema(
 )
 
 
-async def validate_host(hass: HomeAssistant, host: str) -> None:
-    """Validate that the user input allows us to connect."""
+async def _validate_host(hass: HomeAssistant, host: str) -> str:
+    """Validate that the user input allows us to connect, and return the unit's UUID."""
 
     if not is_ip_address(host):
         raise InvalidHost(f"Invalid IP address: {host}")
 
     client = Vallox(host)
-    await client.fetch_metric_data()
+    data = await client.fetch_metric_data()
+
+    return str(data.uuid)
 
 
 class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -56,7 +58,7 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: host})
 
         try:
-            await validate_host(self.hass, host)
+            unique_id = await _validate_host(self.hass, host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:
@@ -65,6 +67,8 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors[CONF_HOST] = "unknown"
         else:
+            await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured()
             return self.async_create_entry(
                 title=DEFAULT_NAME,
                 data={
@@ -96,13 +100,12 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
 
         updated_host = user_input[CONF_HOST]
 
-        if reconfigure_entry.data.get(CONF_HOST) != updated_host:
-            self._async_abort_entries_match({CONF_HOST: updated_host})
+        self._async_abort_entries_match({CONF_HOST: updated_host})
 
         errors: dict[str, str] = {}
 
         try:
-            await validate_host(self.hass, updated_host)
+            unique_id = await _validate_host(self.hass, updated_host)
         except InvalidHost:
             errors[CONF_HOST] = "invalid_host"
         except ValloxApiException:
@@ -111,6 +114,10 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors[CONF_HOST] = "unknown"
         else:
+            await self.async_set_unique_id(unique_id)
+            # An older entry has no unique ID until its unit is reachable again.
+            if reconfigure_entry.unique_id is not None:
+                self._abort_if_unique_id_mismatch()
             return self.async_update_reload_and_abort(
                 reconfigure_entry, data_updates={CONF_HOST: updated_host}
             )
