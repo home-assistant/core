@@ -169,6 +169,9 @@
       },
       "time_format": {
         "default": "mdi:clock-outline"
+      },
+      "weather_icon": {
+        "default": "mdi:weather-partly-cloudy"
       }
     },
     "sensor": {
