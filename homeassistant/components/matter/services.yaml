@@ -1,9 +1,3 @@
-cancel_messages:
-  target:
-    entity:
-      domain: notify
-      integration: matter
-
 clear_holiday_schedule:
   target:
     entity:
@@ -206,37 +200,6 @@ get_year_day_schedule:
           step: 1
           mode: box
       required: true
-
-present_message:
-  target:
-    entity:
-      domain: notify
-      integration: matter
-  fields:
-    message:
-      selector:
-        text:
-          multiline: true
-      required: true
-    priority:
-      selector:
-        select:
-          translation_key: message_priority
-          options:
-            - low
-            - medium
-            - high
-            - critical
-      default: medium
-    duration:
-      selector:
-        number:
-          min: 1
-          max: 86400
-          step: 1
-          mode: box
-          unit_of_measurement: s
-      default: 60
 
 set_holiday_schedule:
   target:

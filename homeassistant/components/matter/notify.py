@@ -12,16 +12,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    DEFAULT_MESSAGE_DURATION,
-    DEFAULT_MESSAGE_PRIORITY,
-    DOMAIN,
-    MESSAGE_PRIORITY_MAP,
-)
+from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
 
+DEFAULT_MESSAGE_DURATION = 60  # seconds
 # The Matter specification limits the UTF-8 encoded text, not the characters
 MAX_MESSAGE_BYTES = 256
 
@@ -51,21 +47,6 @@ class MatterNotify(MatterEntity, NotifyEntity):
         self, message: str, title: str | None = None, **kwargs: Any
     ) -> None:
         """Present a message with the default priority and duration."""
-        await self._present_message(
-            message, DEFAULT_MESSAGE_PRIORITY, DEFAULT_MESSAGE_DURATION
-        )
-
-    async def async_present_message(
-        self, message: str, priority: str, duration: int
-    ) -> None:
-        """Present a message with the given priority and duration."""
-        await self._present_message(message, priority, duration)
-        self._async_record_notification()
-
-    async def _present_message(
-        self, message: str, priority: str, duration: int
-    ) -> None:
-        """Send a message to the device."""
         if len(message.encode()) > MAX_MESSAGE_BYTES:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -75,23 +56,10 @@ class MatterNotify(MatterEntity, NotifyEntity):
         await self.send_device_command(
             clusters.Messages.Commands.PresentMessagesRequest(
                 messageID=uuid4().bytes,
-                priority=MESSAGE_PRIORITY_MAP[priority],
-                duration=duration * 1000,
+                priority=clusters.Messages.Enums.MessagePriorityEnum.kMedium,
+                duration=DEFAULT_MESSAGE_DURATION * 1000,
                 messageText=message,
             )
-        )
-
-    async def async_cancel_messages(self) -> None:
-        """Cancel all messages which are queued or showing."""
-        messages: list[clusters.Messages.Structs.MessageStruct] = (
-            self.get_matter_attribute_value(clusters.Messages.Attributes.Messages) or []
-        )
-        # The message ID is left out for messages of other fabrics
-        message_ids = [message.messageID for message in messages if message.messageID]
-        if not message_ids:
-            return
-        await self.send_device_command(
-            clusters.Messages.Commands.CancelMessagesRequest(messageIDs=message_ids)
         )
 
 
