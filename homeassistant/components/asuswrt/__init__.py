@@ -8,7 +8,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 
 from .router import AsusWrtRouter, get_device_identifier
 
-PLATFORMS = [Platform.DEVICE_TRACKER, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.DEVICE_TRACKER, Platform.SENSOR]
 
 type AsusWrtConfigEntry = ConfigEntry[AsusWrtRouter]
 

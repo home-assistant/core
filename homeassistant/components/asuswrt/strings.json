@@ -127,6 +127,11 @@
       }
     }
   },
+  "exceptions": {
+    "reboot_failed": {
+      "message": "Failed to reboot the router."
+    }
+  },
   "options": {
     "step": {
       "init": {
