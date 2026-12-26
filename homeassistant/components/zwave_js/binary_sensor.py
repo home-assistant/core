@@ -249,25 +249,23 @@ DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION = NotificationZWaveJSEntityDescription
 )
 
 
-# Also used by the sensor platform to skip the fallback notification sensor
-# for values that are exposed as binary sensors.
+# Also used by the fallback notification sensor discovery schema to skip
+# values that are exposed as binary sensors.
 @callback
-def is_valid_notification_binary_sensor(
-    info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
-) -> bool:
+def is_valid_notification_binary_sensor(value: ZwaveValue) -> bool:
     """Return if the notification CC Value is valid as binary sensor."""
-    if not info.primary_value.metadata.states:
+    if not value.metadata.states:
         return False
     # Defensive: Z-Wave JS doesn't define stateless Notification CC values.
     # If one shows up, don't create binary sensors for it. Not every
     # notification schema sets allow_multi, so the event platform may not get
     # the value either.
-    if info.primary_value.metadata.stateful is False:
+    if value.metadata.stateful is False:
         return False
     # Opening state is handled by dedicated discovery schemas
-    if is_opening_state_notification_value(info.primary_value):
+    if is_opening_state_notification_value(value):
         return False
-    return len(info.primary_value.metadata.states) > 1
+    return len(value.metadata.states) > 1
 
 
 @callback
@@ -472,7 +470,7 @@ async def async_setup_entry(
             and isinstance(
                 info.entity_description, NotificationZWaveJSEntityDescription
             )
-            and is_valid_notification_binary_sensor(info)
+            and is_valid_notification_binary_sensor(info.primary_value)
         ):
             notification_entities = [
                 ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)

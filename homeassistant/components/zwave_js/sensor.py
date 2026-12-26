@@ -325,12 +325,6 @@ async def async_setup_entry(
     def async_add_sensor(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
         if isinstance(info, NewZwaveDiscoveryInfo):
-            # prevent duplicate entities for values that are
-            # already represented as binary sensors
-            if issubclass(info.entity_class, NewZWaveNotificationSensor) and (
-                is_valid_notification_binary_sensor(info)
-            ):
-                return
             async_add_entities([info.entity_class(config_entry, driver, info)])
             return
 
@@ -883,6 +877,11 @@ class ZWaveStatisticsSensor(ZWaveNodeBaseEntity, SensorEntity):
 
         # Set initial state
         self._set_statistics(self.statistics_src.statistics)
+
+
+def _is_not_notification_binary_sensor(value: ZwaveValue) -> bool:
+    """Return if the notification CC value isn't exposed as binary sensors."""
+    return not is_valid_notification_binary_sensor(value)
 
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
@@ -1701,12 +1700,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # fallback sensors within Notification CC
     # allow_multi so the Notification CC idle button also gets the value
+    # values that are exposed as binary sensors are not discovered as sensors
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
             type={ValueType.NUMBER},
         ),
+        primary_value_filter=_is_not_notification_binary_sensor,
         allow_multi=True,
         entity_class=NewZWaveNotificationSensor,
         entity_description=SensorEntityDescription(key="notification"),

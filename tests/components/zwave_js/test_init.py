@@ -44,11 +44,13 @@ from homeassistant.components.zwave_js.helpers import (
     get_device_id_ext,
     get_endpoint_device_id,
     get_endpoint_device_id_ext,
+    get_unique_id,
 )
 from homeassistant.components.zwave_js.sensor import NewZWaveNumericSensor
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -67,6 +69,7 @@ from .common import (
     AIR_TEMPERATURE_SENSOR,
     BULB_6_MULTI_COLOR_LIGHT_ENTITY,
     EATON_RF9640_ENTITY,
+    NOTIFICATION_MOTION_BINARY_SENSOR,
     TEST_SENSITIVE_NETWORK_KEY,
 )
 
@@ -3551,6 +3554,50 @@ async def test_replace_node_different_hardware_value_other_platform(
     entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
     assert entity_entry
     assert entity_entry.device_id != old_device.id
+
+
+async def test_replace_node_different_hardware_binary_notification_sensor(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor entry of a value exposed as binary sensors is removed.
+
+    The value has more than one state, so it's not discovered as a sensor.
+    """
+    old_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert old_device
+    # A sensor entry of the same value, as from a release that discovered the
+    # value as a sensor.
+    sensor_entry = entity_registry.async_get_or_create(
+        domain=Platform.SENSOR,
+        platform=DOMAIN,
+        unique_id=get_unique_id(
+            client.driver,
+            f"{multisensor_6.node_id}-113-0-Home Security-Motion sensor status",
+        ),
+        config_entry=integration,
+        device_id=old_device.id,
+    )
+    state = deepcopy(multisensor_6_state)
+    state["manufacturerId"] = multisensor_6_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    assert device_registry.async_get(old_device.id) is None
+    assert entity_registry.async_get(sensor_entry.entity_id) is None
+    binary_sensor_entry = entity_registry.async_get(NOTIFICATION_MOTION_BINARY_SENSOR)
+    assert binary_sensor_entry
+    assert binary_sensor_entry.device_id != old_device.id
+    binary_sensor_state = hass.states.get(NOTIFICATION_MOTION_BINARY_SENSOR)
+    assert binary_sensor_state
+    assert binary_sensor_state.state == STATE_ON
 
 
 async def test_replace_node_adopts_hardware_only_device(

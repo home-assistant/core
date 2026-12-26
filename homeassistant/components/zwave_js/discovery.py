@@ -362,6 +362,14 @@ def async_discover_single_value(
         if not check_value(value, schema.primary_value):
             continue
 
+        # check primary value filter
+        if (
+            isinstance(schema, NewZWaveDiscoverySchema)
+            and schema.primary_value_filter is not None
+            and not schema.primary_value_filter(value)
+        ):
+            continue
+
         # check additional required values
         if schema.required_values is not None and not all(
             any(
