@@ -4,12 +4,11 @@ from collections.abc import Callable, Coroutine
 import dataclasses
 from functools import wraps
 import logging
-import random
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import aiohttp
 import python_otbr_api
-from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
+from python_otbr_api import tlv_parser
 from python_otbr_api.pskc import compute_pskc
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
@@ -48,26 +47,6 @@ INSECURE_PASSPHRASES = (
 
 class GetBorderAgentIdNotSupported(HomeAssistantError):
     """Raised from python_otbr_api.GetBorderAgentIdNotSupportedError."""
-
-
-def compose_default_network_name(pan_id: int) -> str:
-    """Generate a default network name."""
-    return f"ha-thread-{pan_id:04x}"
-
-
-def generate_random_pan_id() -> int:
-    """Generate a random PAN ID."""
-    # PAN ID is 2 bytes, 0xffff is reserved for broadcast
-    return random.randint(0, 0xFFFE)
-
-
-def new_network_dataset_tlvs(channel: int) -> bytes:
-    """Return the TLVs of an active dataset for a new Thread network."""
-    pan_id = generate_random_pan_id()
-    dataset = tlv_parser.new_network_dataset(
-        compose_default_network_name(pan_id), channel, pan_id
-    )
-    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
 
 
 def parse_dataset(dataset_tlvs: bytes) -> Dataset:
@@ -185,24 +164,19 @@ class OTBRData:
         await self.api.set_active_dataset_tlvs(dataset)
 
     @_handle_otbr_error
-    async def set_channel(
-        self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
-    ) -> None:
-        """Set current channel."""
+    async def registers_pending_dataset_with_leader(self) -> bool:
+        """Return if the router registers a pending dataset with the leader."""
+        return await self.api.registers_pending_dataset_with_leader()
+
+    @_handle_otbr_error
+    async def set_pending_dataset_tlvs(self, dataset: bytes) -> None:
+        """Register a pending operational dataset in TLVS format with the network."""
         if not await self.api.registers_pending_dataset_with_leader():
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="pending_dataset_unsupported",
             )
-        if (dataset := await self.get_active_dataset()) is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
-            )
-        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
-        pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
-        await self.api.set_pending_dataset_tlvs(
-            bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
-        )
+        await self.api.set_pending_dataset_tlvs(dataset)
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:

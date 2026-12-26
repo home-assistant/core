@@ -191,9 +191,12 @@ async def test_create_network(
         set_active_dataset_tlvs_mock.mock_calls[0][1][0].hex(), 15
     )
     factory_reset_mock.assert_called_once_with()
-    assert len(set_enabled_mock.mock_calls) == 2
-    assert set_enabled_mock.mock_calls[0][1][0] is False
-    assert set_enabled_mock.mock_calls[1][1][0] is True
+    # Disabled for the reset and again for writing the dataset
+    assert [call.args[0] for call in set_enabled_mock.mock_calls] == [
+        False,
+        False,
+        True,
+    ]
     get_active_dataset_tlvs_mock.assert_called_once()
     mock_add.assert_called_once_with(otbr.DOMAIN, DATASET_CH16.hex(), None, None)
 
@@ -242,7 +245,7 @@ async def test_create_network_fails_1(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "set_enabled_failed"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_2(
@@ -275,7 +278,7 @@ async def test_create_network_fails_2(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "create_active_dataset_failed"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_3(
@@ -310,7 +313,7 @@ async def test_create_network_fails_3(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "set_enabled_failed"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_4(
@@ -344,7 +347,7 @@ async def test_create_network_fails_4(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "get_active_dataset_tlvs_failed"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_5(
@@ -373,7 +376,7 @@ async def test_create_network_fails_5(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "get_active_dataset_tlvs_empty"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_6(
@@ -405,7 +408,7 @@ async def test_create_network_fails_6(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "factory_reset_failed"
+    assert msg["error"]["code"] == "create_network_failed"
 
 
 async def test_create_network_fails_7(
@@ -545,7 +548,7 @@ async def test_set_network_channel_conflict(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "channel_conflict"
+    assert msg["error"]["code"] == "set_network_failed"
 
 
 async def test_set_network_unknown_dataset(
@@ -571,7 +574,7 @@ async def test_set_network_unknown_dataset(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "unknown_dataset"
+    assert msg["error"]["code"] == "set_network_failed"
 
 
 async def test_set_network_fails_1(
@@ -605,7 +608,7 @@ async def test_set_network_fails_1(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "set_enabled_failed"
+    assert msg["error"]["code"] == "set_network_failed"
 
 
 async def test_set_network_fails_2(
@@ -642,7 +645,7 @@ async def test_set_network_fails_2(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "set_active_dataset_tlvs_failed"
+    assert msg["error"]["code"] == "set_network_failed"
 
 
 async def test_set_network_fails_3(
@@ -679,7 +682,7 @@ async def test_set_network_fails_3(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "set_enabled_failed"
+    assert msg["error"]["code"] == "set_network_failed"
 
 
 async def test_set_network_fails_4(
@@ -894,10 +897,12 @@ async def test_set_channel_write_fails(
 @pytest.mark.parametrize(
     ("active_dataset", "message"),
     [
-        pytest.param(None, "The OTBR is not part of a Thread network", id="no_dataset"),
+        pytest.param(
+            None, "The border router is not part of a Thread network", id="no_dataset"
+        ),
         pytest.param(
             b"\x0e\x08",
-            "The OTBR returned a dataset that could not be parsed",
+            "The border router returned a dataset that could not be used",
             id="invalid_dataset",
         ),
     ],

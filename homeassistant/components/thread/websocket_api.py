@@ -1,24 +1,47 @@
 """The thread websocket API."""
 
-from typing import Any
+import asyncio
+import logging
+from typing import Any, cast
 
 import probatio
-from python_otbr_api.tlv_parser import TLVError
+from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType, TLVError
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 
 from . import dataset_store, discovery
+from .border_router import (
+    BorderRouterFeature,
+    ThreadBorderRouter,
+    async_change_channel,
+    async_create_network,
+    async_get_border_router,
+    async_get_border_routers,
+    async_set_network,
+)
+from .const import DEFAULT_CHANNEL
+
+BORDER_AGENT_ID_SCHEMA = probatio.All(str, bytes.fromhex)
+CHANNEL_SCHEMA = probatio.All(int, probatio.Range(min=11, max=26))
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @callback
 def async_setup(hass: HomeAssistant) -> None:
     """Set up the sensor websocket API."""
     websocket_api.async_register_command(hass, ws_add_dataset)
+    websocket_api.async_register_command(hass, ws_create_network)
     websocket_api.async_register_command(hass, ws_delete_dataset)
     websocket_api.async_register_command(hass, ws_discover_routers)
     websocket_api.async_register_command(hass, ws_get_dataset)
+    websocket_api.async_register_command(hass, ws_list_border_routers)
     websocket_api.async_register_command(hass, ws_list_datasets)
+    websocket_api.async_register_command(hass, ws_set_channel)
+    websocket_api.async_register_command(hass, ws_set_network)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
     websocket_api.async_register_command(hass, ws_set_preferred_dataset)
 
@@ -180,6 +203,115 @@ async def ws_list_datasets(
     ]
 
     connection.send_result(msg["id"], {"datasets": result})
+
+
+async def _async_border_router_info(
+    domain: str, border_router: ThreadBorderRouter
+) -> dict[str, Any] | None:
+    """Return information about a border router, or None if it can't be read."""
+    try:
+        border_agent_id = await border_router.async_get_border_agent_id()
+        extended_address = await border_router.async_get_extended_address()
+        dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
+        dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+        features = await border_router.async_get_supported_features()
+    except (HomeAssistantError, TLVError) as err:
+        _LOGGER.warning("Failed to read a %s border router: %s", domain, err)
+        return None
+    channel = cast(tlv_parser.Channel | None, dataset.get(MeshcopTLVType.CHANNEL))
+    extended_pan_id = dataset.get(MeshcopTLVType.EXTPANID)
+    return {
+        "border_agent_id": border_agent_id.hex(),
+        "can_reset": BorderRouterFeature.RESET in features,
+        "can_set_active_dataset": BorderRouterFeature.SET_ACTIVE_DATASET in features,
+        "can_set_pending_dataset": BorderRouterFeature.SET_PENDING_DATASET in features,
+        "channel": channel.channel if channel else None,
+        "extended_address": extended_address.hex() if extended_address else None,
+        "extended_pan_id": extended_pan_id.data.hex() if extended_pan_id else None,
+        "source": domain,
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/list_border_routers",
+    }
+)
+@websocket_api.async_response
+async def ws_list_border_routers(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Get a list of the border routers Home Assistant manages."""
+    # Read concurrently, an unreachable router only answers after its timeout
+    infos = await asyncio.gather(
+        *(
+            _async_border_router_info(domain, border_router)
+            for domain, border_router in async_get_border_routers(hass)
+        )
+    )
+    connection.send_result(
+        msg["id"], {"border_routers": [info for info in infos if info is not None]}
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/create_network",
+        probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
+        probatio.Optional("channel", default=DEFAULT_CHANNEL): CHANNEL_SCHEMA,
+        probatio.Optional("reset", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_create_network(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make a border router form a new Thread network."""
+    domain, border_router = await async_get_border_router(hass, msg["border_agent_id"])
+    await async_create_network(
+        hass, domain, border_router, channel=msg["channel"], reset=msg["reset"]
+    )
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/set_network",
+        probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
+        probatio.Required("dataset_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_set_network(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make a border router run a stored dataset."""
+    _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
+    await async_set_network(hass, border_router, msg["dataset_id"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/set_channel",
+        probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
+        probatio.Required("channel"): CHANNEL_SCHEMA,
+    }
+)
+@websocket_api.async_response
+async def ws_set_channel(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Move the Thread network of a border router to another channel."""
+    _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
+    await async_change_channel(
+        border_router, msg["channel"], PENDING_DATASET_DELAY_TIMER
+    )
+    connection.send_result(msg["id"], {"delay": PENDING_DATASET_DELAY_TIMER / 1000})
 
 
 @websocket_api.require_admin

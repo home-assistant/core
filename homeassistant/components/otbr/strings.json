@@ -35,6 +35,12 @@
     "cannot_connect": {
       "message": "Unable to connect to the OTBR"
     },
+    "channel_conflict": {
+      "message": "Can't connect to a Thread network on channel {channel}, ZHA is using channel {zha_channel}"
+    },
+    "multiprotocol_enabled": {
+      "message": "Channel change not allowed when in multiprotocol mode"
+    },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },
@@ -49,9 +55,6 @@
     },
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
-    },
-    "router_has_no_dataset": {
-      "message": "The OTBR is not part of a Thread network"
     }
   },
   "issues": {
