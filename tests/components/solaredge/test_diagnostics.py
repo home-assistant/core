@@ -11,11 +11,12 @@ from homeassistant.core import HomeAssistant
 from . import setup_integration
 
 
-@pytest.mark.usefixtures("recorder_mock", "solaredge_api", "solaredge_web_api")
+@pytest.mark.freeze_time("2025-06-15T12:00:00+00:00")
+@pytest.mark.usefixtures("recorder_mock", "solaredge_client", "solaredge_web_api")
 @pytest.mark.parametrize(
     "config_entry_fixture",
     [
-        pytest.param("mock_config_entry", id="api_key"),
+        pytest.param("mock_config_entry", id="oauth"),
         pytest.param("mock_config_entry_web_login", id="web_login"),
     ],
 )
