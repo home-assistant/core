@@ -377,19 +377,229 @@
 # ---
 # name: test_select_state[CS158-AF Air Fryer Cooking][devices]
   list([
+    DeviceRegistryEntrySnapshot({
+      'area_id': None,
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'configuration_url': None,
+      'connections': set({
+      }),
+      'disabled_by': None,
+      'entry_type': None,
+      'hw_version': None,
+      'id': <ANY>,
+      'identifiers': set({
+        tuple(
+          'vesync',
+          'CS158Cooking',
+        ),
+      }),
+      'labels': set({
+      }),
+      'manufacturer': 'VeSync',
+      'model': 'CS158-AF',
+      'model_id': None,
+      'name': 'CS158-AF Air Fryer Cooking',
+      'name_by_user': None,
+      'serial_number': None,
+      'sw_version': None,
+      'via_device_id': None,
+    }),
   ])
 # ---
 # name: test_select_state[CS158-AF Air Fryer Cooking][entities]
   list([
+    EntityRegistryEntrySnapshot({
+      'aliases': list([
+        None,
+      ]),
+      'area_id': None,
+      'capabilities': dict({
+        <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+          'custom',
+          'steak',
+          'chicken',
+          'seafood',
+          'bacon',
+          'vegetables',
+          'root_vegetables',
+          'frozen',
+          'desserts',
+          'shrimp',
+          'bread',
+          'french_fries',
+        ]),
+      }),
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'device_class': None,
+      'device_id': <DeviceEntry identifiers=[('vesync', 'CS158Cooking')]>,
+      'disabled_by': None,
+      'domain': 'select',
+      'entity_category': None,
+      'entity_id': 'select.cs158_af_air_fryer_cooking_cooking_mode',
+      'has_entity_name': True,
+      'hidden_by': None,
+      'icon': None,
+      'id': <ANY>,
+      'labels': set({
+      }),
+      'name': None,
+      'object_id_base': 'Cooking mode',
+      'options': dict({
+      }),
+      'original_device_class': None,
+      'original_icon': None,
+      'original_name': 'Cooking mode',
+      'platform': 'vesync',
+      'previous_unique_id': None,
+      'suggested_object_id': None,
+      'supported_features': 0,
+      'translation_key': 'cook_mode',
+      'unique_id': 'CS158Cooking-cook_mode',
+      'unit_of_measurement': None,
+    }),
   ])
+# ---
+# name: test_select_state[CS158-AF Air Fryer Cooking][select.cs158_af_air_fryer_cooking_cooking_mode]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'CS158-AF Air Fryer Cooking Cooking mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'custom',
+        'steak',
+        'chicken',
+        'seafood',
+        'bacon',
+        'vegetables',
+        'root_vegetables',
+        'frozen',
+        'desserts',
+        'shrimp',
+        'bread',
+        'french_fries',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.cs158_af_air_fryer_cooking_cooking_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'custom',
+  })
 # ---
 # name: test_select_state[CS158-AF Air Fryer Standby][devices]
   list([
+    DeviceRegistryEntrySnapshot({
+      'area_id': None,
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'configuration_url': None,
+      'connections': set({
+      }),
+      'disabled_by': None,
+      'entry_type': None,
+      'hw_version': None,
+      'id': <ANY>,
+      'identifiers': set({
+        tuple(
+          'vesync',
+          'CS158Standby',
+        ),
+      }),
+      'labels': set({
+      }),
+      'manufacturer': 'VeSync',
+      'model': 'CS158-AF',
+      'model_id': None,
+      'name': 'CS158-AF Air Fryer Standby',
+      'name_by_user': None,
+      'serial_number': None,
+      'sw_version': None,
+      'via_device_id': None,
+    }),
   ])
 # ---
 # name: test_select_state[CS158-AF Air Fryer Standby][entities]
   list([
+    EntityRegistryEntrySnapshot({
+      'aliases': list([
+        None,
+      ]),
+      'area_id': None,
+      'capabilities': dict({
+        <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+          'custom',
+          'steak',
+          'chicken',
+          'seafood',
+          'bacon',
+          'vegetables',
+          'root_vegetables',
+          'frozen',
+          'desserts',
+          'shrimp',
+          'bread',
+          'french_fries',
+        ]),
+      }),
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'device_class': None,
+      'device_id': <DeviceEntry identifiers=[('vesync', 'CS158Standby')]>,
+      'disabled_by': None,
+      'domain': 'select',
+      'entity_category': None,
+      'entity_id': 'select.cs158_af_air_fryer_standby_cooking_mode',
+      'has_entity_name': True,
+      'hidden_by': None,
+      'icon': None,
+      'id': <ANY>,
+      'labels': set({
+      }),
+      'name': None,
+      'object_id_base': 'Cooking mode',
+      'options': dict({
+      }),
+      'original_device_class': None,
+      'original_icon': None,
+      'original_name': 'Cooking mode',
+      'platform': 'vesync',
+      'previous_unique_id': None,
+      'suggested_object_id': None,
+      'supported_features': 0,
+      'translation_key': 'cook_mode',
+      'unique_id': 'CS158Standby-cook_mode',
+      'unit_of_measurement': None,
+    }),
   ])
+# ---
+# name: test_select_state[CS158-AF Air Fryer Standby][select.cs158_af_air_fryer_standby_cooking_mode]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'CS158-AF Air Fryer Standby Cooking mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'custom',
+        'steak',
+        'chicken',
+        'seafood',
+        'bacon',
+        'vegetables',
+        'root_vegetables',
+        'frozen',
+        'desserts',
+        'shrimp',
+        'bread',
+        'french_fries',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.cs158_af_air_fryer_standby_cooking_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'custom',
+  })
 # ---
 # name: test_select_state[CoreBreeze 432S][devices]
   list([
@@ -417,11 +627,169 @@
 # ---
 # name: test_select_state[Dual Air Fryer][devices]
   list([
+    DeviceRegistryEntrySnapshot({
+      'area_id': None,
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'configuration_url': None,
+      'connections': set({
+      }),
+      'disabled_by': None,
+      'entry_type': None,
+      'hw_version': None,
+      'id': <ANY>,
+      'identifiers': set({
+        tuple(
+          'vesync',
+          'CAFTF101S',
+        ),
+      }),
+      'labels': set({
+      }),
+      'manufacturer': 'VeSync',
+      'model': 'CAF-TF101S',
+      'model_id': None,
+      'name': 'Dual Air Fryer',
+      'name_by_user': None,
+      'serial_number': None,
+      'sw_version': None,
+      'via_device_id': None,
+    }),
   ])
 # ---
 # name: test_select_state[Dual Air Fryer][entities]
   list([
+    EntityRegistryEntrySnapshot({
+      'aliases': list([
+        None,
+      ]),
+      'area_id': None,
+      'capabilities': dict({
+        <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+          'airfry',
+          'roast',
+          'bake',
+          'grill',
+          'reheat',
+          'dry',
+        ]),
+      }),
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'device_class': None,
+      'device_id': <DeviceEntry identifiers=[('vesync', 'CAFTF101S')]>,
+      'disabled_by': None,
+      'domain': 'select',
+      'entity_category': None,
+      'entity_id': 'select.dual_air_fryer_basket_1_cooking_mode',
+      'has_entity_name': True,
+      'hidden_by': None,
+      'icon': None,
+      'id': <ANY>,
+      'labels': set({
+      }),
+      'name': None,
+      'object_id_base': 'Basket 1 cooking mode',
+      'options': dict({
+      }),
+      'original_device_class': None,
+      'original_icon': None,
+      'original_name': 'Basket 1 cooking mode',
+      'platform': 'vesync',
+      'previous_unique_id': None,
+      'suggested_object_id': None,
+      'supported_features': 0,
+      'translation_key': 'cook_mode_basket',
+      'unique_id': 'CAFTF101S-cook_mode',
+      'unit_of_measurement': None,
+    }),
+    EntityRegistryEntrySnapshot({
+      'aliases': list([
+        None,
+      ]),
+      'area_id': None,
+      'capabilities': dict({
+        <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+          'airfry',
+          'roast',
+          'bake',
+          'grill',
+          'reheat',
+          'dry',
+        ]),
+      }),
+      'config_entry_id': <ANY>,
+      'config_subentry_id': None,
+      'device_class': None,
+      'device_id': <DeviceEntry identifiers=[('vesync', 'CAFTF101S')]>,
+      'disabled_by': None,
+      'domain': 'select',
+      'entity_category': None,
+      'entity_id': 'select.dual_air_fryer_basket_2_cooking_mode',
+      'has_entity_name': True,
+      'hidden_by': None,
+      'icon': None,
+      'id': <ANY>,
+      'labels': set({
+      }),
+      'name': None,
+      'object_id_base': 'Basket 2 cooking mode',
+      'options': dict({
+      }),
+      'original_device_class': None,
+      'original_icon': None,
+      'original_name': 'Basket 2 cooking mode',
+      'platform': 'vesync',
+      'previous_unique_id': None,
+      'suggested_object_id': None,
+      'supported_features': 0,
+      'translation_key': 'cook_mode_basket',
+      'unique_id': 'CAFTF101S-cook_mode-chamber_2',
+      'unit_of_measurement': None,
+    }),
   ])
+# ---
+# name: test_select_state[Dual Air Fryer][select.dual_air_fryer_basket_1_cooking_mode]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dual Air Fryer Basket 1 cooking mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'airfry',
+        'roast',
+        'bake',
+        'grill',
+        'reheat',
+        'dry',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.dual_air_fryer_basket_1_cooking_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'airfry',
+  })
+# ---
+# name: test_select_state[Dual Air Fryer][select.dual_air_fryer_basket_2_cooking_mode]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dual Air Fryer Basket 2 cooking mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'airfry',
+        'roast',
+        'bake',
+        'grill',
+        'reheat',
+        'dry',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.dual_air_fryer_basket_2_cooking_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'airfry',
+  })
 # ---
 # name: test_select_state[Humidifier 200s][devices]
   list([
