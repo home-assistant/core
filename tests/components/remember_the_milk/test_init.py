@@ -620,9 +620,9 @@ def _set_task_count(client: MagicMock, task_count: int) -> None:
     client.rtm.tasks.get_list.return_value.tasks.task_list = [shopping, other]
 
 
-def _issue_id(translation_key: str, entry: MockConfigEntry) -> str:
-    """Return the id of a task limit issue of a config entry."""
-    return f"{translation_key}_{entry.entry_id}"
+def _issue_id(entry: MockConfigEntry) -> str:
+    """Return the id of the task limit issue of a config entry."""
+    return f"task_limit_{entry.entry_id}"
 
 
 async def _async_poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
@@ -639,8 +639,8 @@ async def test_task_limit_no_issue(
     client: MagicMock,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test that no task limit issue is created below the warning count."""
-    _set_task_count(client, 11999)
+    """Test that no task limit issue is created at the limit."""
+    _set_task_count(client, 15000)
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -649,59 +649,30 @@ async def test_task_limit_no_issue(
     assert not issue_registry.issues
 
 
-@pytest.mark.parametrize(
-    ("task_count", "translation_key", "severity"),
-    [
-        pytest.param(
-            12000,
-            "task_limit_warning",
-            ir.IssueSeverity.WARNING,
-            id="warning",
-        ),
-        pytest.param(
-            15000,
-            "task_limit_warning",
-            ir.IssueSeverity.WARNING,
-            id="at_limit",
-        ),
-        pytest.param(
-            15001,
-            "task_limit_exceeded",
-            ir.IssueSeverity.ERROR,
-            id="exceeded",
-        ),
-    ],
-)
 @pytest.mark.usefixtures("storage")
 async def test_task_limit_issue(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     client: MagicMock,
     config_entry: MockConfigEntry,
-    task_count: int,
-    translation_key: str,
-    severity: ir.IssueSeverity,
 ) -> None:
-    """Test the task limit issue at and above the warning count."""
-    _set_task_count(client, task_count)
+    """Test the task limit issue above the limit."""
+    _set_task_count(client, 15001)
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert len(issue_registry.issues) == 1
-    issue = issue_registry.async_get_issue(
-        DOMAIN, _issue_id(translation_key, config_entry)
-    )
+    issue = issue_registry.async_get_issue(DOMAIN, _issue_id(config_entry))
     assert issue
-    assert issue.translation_key == translation_key
-    assert issue.severity is severity
+    assert issue.translation_key == "task_limit"
+    assert issue.severity is ir.IssueSeverity.WARNING
     assert not issue.is_fixable
     assert issue.translation_placeholders == {
         "account": config_entry.title,
-        "task_count": str(task_count),
+        "task_count": "15001",
         "max_tasks": "15000",
-        "warning_tasks": "12000",
     }
 
 
@@ -714,63 +685,26 @@ async def test_task_limit_issue_updates(
     rtm_list_mock: Callable[[int, str], MagicMock],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that the task limit issues follow the task count and keep the data."""
+    """Test that the task limit issue follows the task count and keeps the data."""
     entry = config_entry_with_subentry
     rtm_list_mock(LIST_ID, "Shopping")
-    _set_task_count(client, 12000)
+    _set_task_count(client, 15000)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert set(issue_registry.issues) == {
-        (DOMAIN, _issue_id("task_limit_warning", entry))
-    }
+    assert not issue_registry.issues
     assert hass.states.get(ENTITY_ID).state == "1"
 
     _set_task_count(client, 15001)
     await _async_poll(hass, freezer)
 
-    assert set(issue_registry.issues) == {
-        (DOMAIN, _issue_id("task_limit_exceeded", entry))
-    }
+    assert set(issue_registry.issues) == {(DOMAIN, _issue_id(entry))}
     assert hass.states.get(ENTITY_ID).state == "1"
 
     _set_task_count(client, 15000)
     await _async_poll(hass, freezer)
 
-    assert set(issue_registry.issues) == {
-        (DOMAIN, _issue_id("task_limit_warning", entry))
-    }
-
-    _set_task_count(client, 11999)
-    await _async_poll(hass, freezer)
-
     assert not issue_registry.issues
     assert hass.states.get(ENTITY_ID).state == "1"
-
-
-@pytest.mark.usefixtures("storage")
-async def test_task_limit_ignored_warning_does_not_hide_error(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    client: MagicMock,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test that an ignored warning issue does not hide the exceeded issue."""
-    _set_task_count(client, 12000)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    ir.async_ignore_issue(
-        hass, DOMAIN, _issue_id("task_limit_warning", config_entry), True
-    )
-
-    _set_task_count(client, 15001)
-    await _async_poll(hass, freezer)
-
-    issue = issue_registry.async_get_issue(
-        DOMAIN, _issue_id("task_limit_exceeded", config_entry)
-    )
-    assert issue
-    assert issue.dismissed_version is None
 
 
 @pytest.mark.usefixtures("storage")
@@ -781,7 +715,7 @@ async def test_task_limit_issue_deleted_on_entry_removal(
     config_entry: MockConfigEntry,
 ) -> None:
     """Test that the task limit issue is deleted when the entry is removed."""
-    _set_task_count(client, 12000)
+    _set_task_count(client, 15001)
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert issue_registry.issues
