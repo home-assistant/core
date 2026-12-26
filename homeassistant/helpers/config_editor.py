@@ -18,8 +18,6 @@ from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
 
-from .json import json_bytes
-
 ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
 
@@ -28,7 +26,8 @@ type Config = dict[str, Any]
 
 def config_hash(config: Config) -> str:
     """Return a short hash that changes when the stored config changes."""
-    return sha256(json_bytes(config)).hexdigest()[:12]
+    # JSON would turn the keys 1 and "1" into the same key.
+    return sha256(repr(config).encode()).hexdigest()[:12]
 
 
 class InvalidConfigKey(probatio.Invalid):
@@ -88,8 +87,10 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
 
     async def async_save(
         self, key: str, value: Config, *, expected_hash: str | None = None
-    ) -> None:
+    ) -> asyncio.Task[None]:
         """Validate and save an item without storing schema defaults.
+
+        Return the task that applies the saved config.
 
         With expected_hash, only replace the item if its stored config has that hash.
         """
@@ -107,7 +108,9 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 _write, self.hass.config.path(self.path), current
             )
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_CREATE_UPDATE, key))
+        return self.hass.async_create_task(
+            self.post_write_hook(ACTION_CREATE_UPDATE, key)
+        )
 
     async def async_delete(
         self, key: str, *, expected_hash: str | None = None

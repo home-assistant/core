@@ -358,6 +358,7 @@ async def test_edit_automation(
     )
     stored = {"id": created["automation_id"], **config}
     assert stored["id"] != "original"
+    assert created["entity_id"] == "automation.moon"
     assert yaml_util.parse_yaml(path.read_text()) == [stored]
     assert hass.states.get("automation.moon") is not None
 
@@ -393,3 +394,8 @@ async def test_edit_automation(
     assert deleted["deleted_config"] == updated
     assert yaml_util.parse_yaml(path.read_text()) == []
     assert entity_registry.async_get("automation.moon") is None
+
+    # Without the include, the saved automation never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call("create_automation", {"config": json.dumps(config)})
+    assert list(created) == ["automation_id"]

@@ -1,5 +1,6 @@
 """LLM tools for the automation integration."""
 
+import asyncio
 from datetime import datetime
 from typing import override
 
@@ -33,6 +34,7 @@ from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN, AutomationEntityStateAttribute
 
 _LIMIT = 50
+_RELOAD_TIMEOUT = 5
 
 
 class ListAutomationsTool(Tool):
@@ -206,8 +208,8 @@ class CreateAutomationTool(Tool):
     name = "automation__create_automation"
     title = "Create automation"
     description = (
-        "Create an automation. It loads in the background. "
-        "Use automation__list_automations to find its entity_id."
+        "Create an automation. The result has no entity_id if loading takes long. "
+        "Use automation__list_automations to find it later."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
@@ -231,8 +233,15 @@ class CreateAutomationTool(Tool):
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         automation_id = random_uuid_hex()
-        await async_get_config_editor(hass).async_save(automation_id, config)
-        return ToolResult(data={"automation_id": automation_id})
+        reload = await async_get_config_editor(hass).async_save(automation_id, config)
+        # The entity is registered by the reload.
+        await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
+        data: JsonObjectType = {"automation_id": automation_id}
+        if entity_id := er.async_get(hass).async_get_entity_id(
+            DOMAIN, DOMAIN, automation_id
+        ):
+            data["entity_id"] = entity_id
+        return ToolResult(data=data)
 
 
 class UpdateAutomationTool(Tool):
