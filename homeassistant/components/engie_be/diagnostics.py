@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from .const import BRUSSELS_TIME_ZONE, CONF_REFRESH_TOKEN
 from .coordinator import (
     EngieBeEpexCoordinator,
+    EngieBeHappyHoursCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
@@ -144,6 +145,27 @@ def _tou_diagnostics(tou: EngieBeTouCoordinator) -> dict[str, Any]:
     }
 
 
+def _happy_hours_diagnostics(
+    happy_hours: EngieBeHappyHoursCoordinator,
+) -> dict[str, Any]:
+    """Return the diagnostics of the Happy Hours coordinator."""
+    data = happy_hours.data
+    return {
+        "last_update_success": happy_hours.last_update_success,
+        "update_interval": str(happy_hours.update_interval),
+        "enrolled": data.enrolled if data is not None else None,
+        "windows": (
+            [
+                {"start": window.start.isoformat(), "end": window.end.isoformat()}
+                for window in data.event.windows
+            ]
+            if data is not None
+            else None
+        ),
+        "skipped_entries": data.event.skipped_entries if data is not None else None,
+    }
+
+
 def _household_diagnostics(
     household: EngieBeHouseholdCoordinators,
 ) -> dict[str, Any]:
@@ -171,6 +193,7 @@ def _household_diagnostics(
         },
         "slots": slots,
         "peaks": _peaks_diagnostics(household.peaks),
+        "happy_hours": _happy_hours_diagnostics(household.happy_hours),
         "tou": (_tou_diagnostics(household.tou) if household.tou is not None else None),
     }
 

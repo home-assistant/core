@@ -76,6 +76,9 @@
     "binary_sensor": {
       "epex_tomorrow_available": {
         "name": "EPEX tomorrow prices available"
+      },
+      "happy_hours_active": {
+        "name": "Happy Hours active"
       }
     },
     "sensor": {
@@ -249,6 +252,12 @@
       },
       "gas_price_offtake_per_m3_excl_vat": {
         "name": "Gas offtake price per m³ excl. VAT"
+      },
+      "happy_hours_next_end": {
+        "name": "Happy Hours next end"
+      },
+      "happy_hours_next_start": {
+        "name": "Happy Hours next start"
       },
       "network_injection_slot": {
         "name": "Network injection slot",
