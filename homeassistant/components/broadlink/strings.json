@@ -75,6 +75,9 @@
       },
       "min_temp": {
         "name": "Minimum setpoint"
+      },
+      "rf_learn_custom_frequency": {
+        "name": "Custom RF learning frequency"
       }
     },
     "radio_frequency": {
@@ -93,6 +96,15 @@
           "thursday": "[%key:common::time::thursday%]",
           "tuesday": "[%key:common::time::tuesday%]",
           "wednesday": "[%key:common::time::wednesday%]"
+        }
+      },
+      "rf_learn_frequency": {
+        "name": "RF learning frequency",
+        "state": {
+          "315": "315 MHz",
+          "433_92": "433.92 MHz",
+          "custom": "Custom",
+          "sweep": "Sweep"
         }
       }
     },
@@ -141,6 +153,9 @@
     },
     "learn_commands_failed": {
       "message": "Failed to learn commands {commands}: {error}"
+    },
+    "rf_learn_frequency_not_supported": {
+      "message": "This device can't learn RF codes on {frequency} MHz, only on {ranges}"
     },
     "rf_not_supported": {
       "message": "{entity_id} doesn't support RF commands"

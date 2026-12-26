@@ -1,0 +1,65 @@
+# serializer version: 1
+# name: test_sensor_entities[sensor.roth_01_error-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'no_error',
+        'high_limit_dew_point',
+        'high_limit_supply_water',
+        'rf_communication_interrupted',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('touchline', '1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.roth_01_error',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Error',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Error',
+    'platform': 'touchline',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'error',
+    'unique_id': '1_error',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor_entities[sensor.roth_01_error-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ROTH-01 Error',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'no_error',
+        'high_limit_dew_point',
+        'high_limit_supply_water',
+        'rf_communication_interrupted',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.roth_01_error',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'no_error',
+  })
+# ---
