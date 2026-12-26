@@ -21,6 +21,7 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         title=TEST_NAME,
         unique_id=TEST_UUID,
+        minor_version=2,
         data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME},
     )
 

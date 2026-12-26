@@ -7,7 +7,7 @@ from vallox_websocket_api import Vallox
 
 from homeassistant.const import CONF_HOST, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DEFAULT_NAME, DOMAIN
@@ -45,6 +45,27 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Vallox integration."""
     async_setup_services(hass)
     return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        # Old entries have no unique ID. Take the UUID of the unit from their device.
+        devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        uuids = [
+            identifier
+            for device in devices
+            for domain, identifier in device.identifiers
+            if domain == DOMAIN
+        ]
+        # An entry that was reconfigured to a replacement unit has two devices. It is
+        # unclear which UUID is current then, so leave the unique ID empty.
+        if len(uuids) == 1 and not hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, uuids[0]
+        ):
+            hass.config_entries.async_update_entry(entry, unique_id=uuids[0])
+
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> None:

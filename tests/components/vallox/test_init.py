@@ -10,11 +10,11 @@ from vallox_websocket_api import ValloxApiException
 
 from homeassistant.components.vallox.const import DOMAIN, STATE_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import TEST_UUID, setup_integration
+from . import OTHER_UUID, TEST_HOST, TEST_NAME, TEST_UUID, setup_integration
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -42,6 +42,71 @@ async def test_load_unload_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("device_identifiers", "unique_id"),
+    [
+        pytest.param([{(DOMAIN, TEST_UUID)}], TEST_UUID, id="one_device"),
+        pytest.param(
+            [{(DOMAIN, TEST_UUID), ("other_domain", "1234")}],
+            TEST_UUID,
+            id="identifier_of_other_integration",
+        ),
+        pytest.param(
+            [{(DOMAIN, OTHER_UUID)}, {(DOMAIN, TEST_UUID)}],
+            None,
+            id="unit_was_replaced",
+        ),
+        pytest.param([], None, id="no_device"),
+    ],
+)
+async def test_migrate_entry_without_unique_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    device_identifiers: list[set[tuple[str, str]]],
+    unique_id: str | None,
+) -> None:
+    """Test that an old entry takes its unique ID from its device."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    )
+    entry.add_to_hass(hass)
+    for identifiers in device_identifiers:
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers=identifiers
+        )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
+    assert entry.unique_id == unique_id
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_migrate_entry_unit_already_configured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that an old entry does not take the unique ID of another entry."""
+    mock_config_entry.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "192.168.100.60", CONF_NAME: "Vallox 2"}
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, TEST_UUID)}
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
+    assert entry.unique_id is None
+    assert mock_config_entry.unique_id == TEST_UUID
 
 
 async def test_setup_unit_offline(
