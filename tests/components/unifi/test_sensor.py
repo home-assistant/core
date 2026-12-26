@@ -3272,6 +3272,30 @@ WIRED_UPLINK_DEVICE = {
 
 
 @pytest.mark.parametrize(
+    "device_payload",
+    [
+        [
+            {
+                **WIRELESS_UPLINK_DEVICE,
+                "uplink": {
+                    "type": "wireless",
+                    "uplink_mac": "00:00:00:00:00:02",
+                    "rx_rate": 1200900,
+                    "tx_rate": 1080600,
+                },
+            }
+        ]
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_wireless_uplink_without_mlo(hass: HomeAssistant) -> None:
+    """Verify a wireless uplink without MLO only gets the rate sensors."""
+    assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "1200.9"
+    assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "1080.6"
+    assert hass.states.get("sensor.bridge_uplink_mlo_links") is None
+
+
+@pytest.mark.parametrize(
     "device_payload", [[deepcopy(WIRELESS_UPLINK_DEVICE), WIRED_UPLINK_DEVICE]]
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
