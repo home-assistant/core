@@ -32,10 +32,6 @@ from homeassistant.components.matter.const import (
     ATTR_PRESET_SCENARIO,
     DOMAIN,
 )
-from homeassistant.components.matter.thermostat_helpers import (
-    InvalidPresetDataError,
-    _validate_unique_preset_name,
-)
 from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import (
@@ -132,129 +128,6 @@ def _eve_thermo_presets() -> list[clusters.Thermostat.Structs.PresetStruct]:
             builtIn=False,
         ),
     ]
-
-
-_SUPPORTS_NAMES = clusters.Thermostat.Bitmaps.PresetTypeFeaturesBitmap.kSupportsNames
-
-
-def _unique_preset_name_presets(
-    presets: list[tuple],
-) -> list[clusters.Thermostat.Structs.PresetStruct]:
-    """Build PresetStructs for `test_validate_unique_preset_name*` cases."""
-    return [
-        clusters.Thermostat.Structs.PresetStruct(
-            presetHandle=(preset[2] if len(preset) == 3 else bytes([index + 1])),
-            presetScenario=preset[0],
-            name=preset[1],
-            coolingSetpoint=None,
-            heatingSetpoint=2000,
-            builtIn=False,
-        )
-        for index, preset in enumerate(presets)
-    ]
-
-
-def _unique_preset_name_types(
-    scenario: int, *, supports_names: bool
-) -> list[clusters.Thermostat.Structs.PresetTypeStruct]:
-    """Build the PresetTypes for `test_validate_unique_preset_name*` cases."""
-    return [
-        clusters.Thermostat.Structs.PresetTypeStruct(
-            presetScenario=scenario,
-            numberOfPresets=2,
-            presetTypeFeatures=_SUPPORTS_NAMES if supports_names else 0,
-        )
-    ]
-
-
-@pytest.mark.parametrize(
-    ("presets", "supports_names", "scenario", "name", "exclude_handle", "raises_key"),
-    [
-        pytest.param(
-            [(1, "Home")],
-            True,
-            1,
-            "Home",
-            None,
-            "preset_name_not_unique",
-            id="duplicate_name_same_scenario",
-        ),
-        pytest.param(
-            [(1, None)],
-            True,
-            1,
-            None,
-            None,
-            "preset_name_missing",
-            id="null_names_clash_supports_names",
-        ),
-        pytest.param(
-            [(1, None)],
-            False,
-            1,
-            None,
-            None,
-            "preset_scenario_names_unsupported",
-            id="null_names_clash_no_supports_names",
-        ),
-        pytest.param(
-            [(1, "Home", b"\x01"), (1, "Away", b"\x02")],
-            True,
-            1,
-            "Away",
-            b"\x01",
-            "preset_name_not_unique",
-            id="another_preset_with_same_name",
-        ),
-    ],
-)
-def test_validate_unique_preset_name_raises(
-    presets: list[tuple],
-    supports_names: bool,
-    scenario: int,
-    name: str | None,
-    exclude_handle: bytes | None,
-    raises_key: str,
-) -> None:
-    """Validate preset name uniqueness rejects a clashing name."""
-    with pytest.raises(InvalidPresetDataError) as err:
-        _validate_unique_preset_name(
-            _unique_preset_name_presets(presets),
-            _unique_preset_name_types(scenario, supports_names=supports_names),
-            scenario,
-            name,
-            exclude_handle,
-        )
-    assert err.value.translation_key == raises_key
-
-
-@pytest.mark.parametrize(
-    ("presets", "scenario", "name", "exclude_handle"),
-    [
-        pytest.param([(2, "Home")], 1, "Home", None, id="same_name_different_scenario"),
-        pytest.param(
-            [(1, "Home", b"\x01")],
-            1,
-            "Home",
-            b"\x01",
-            id="edited_preset_is_excluded",
-        ),
-    ],
-)
-def test_validate_unique_preset_name_allowed(
-    presets: list[tuple],
-    scenario: int,
-    name: str | None,
-    exclude_handle: bytes | None,
-) -> None:
-    """Validate preset name uniqueness allows a non-clashing name."""
-    _validate_unique_preset_name(
-        _unique_preset_name_presets(presets),
-        _unique_preset_name_types(scenario, supports_names=True),
-        scenario,
-        name,
-        exclude_handle,
-    )
 
 
 def _wire_presets(
@@ -1661,6 +1534,94 @@ async def test_set_thermostat_preset_add_duplicate_name(
 
     assert err.value.translation_key == "preset_name_not_unique"
     matter_client.write_atomic_attribute.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
+    ("attributes", "translation_key"),
+    [
+        pytest.param(
+            {"1/513/72": TWO_OCCUPIED_PRESET_TYPES},
+            "preset_name_missing",
+            id="names_supported",
+        ),
+        pytest.param(
+            {"1/513/72": [{"0": 1, "1": 2, "2": 0}]},
+            "preset_scenario_names_unsupported",
+            id="names_not_supported",
+        ),
+    ],
+)
+async def test_set_thermostat_preset_add_second_unnamed(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    translation_key: str,
+) -> None:
+    """Adding a second unnamed preset to a scenario is refused."""
+    _mock_preset_write(matter_client, [_preset(b"\x01", 1, None)])
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "set_thermostat_preset",
+            {
+                ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_HEATING_SETPOINT: 21.0,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == translation_key
+    matter_client.write_atomic_attribute.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize("attributes", [{"1/513/72": TWO_OCCUPIED_PRESET_TYPES}])
+@pytest.mark.parametrize(
+    ("service_data", "expected_names"),
+    [
+        pytest.param(
+            {ATTR_PRESET_SCENARIO: "occupied", ATTR_PRESET_NAME: "Away"},
+            [(1, "Home"), (2, "Away"), (1, "Away")],
+            id="same_name_in_other_scenario",
+        ),
+        pytest.param(
+            {
+                ClimateServiceArgument.PRESET_MODE: "home",
+                ATTR_PRESET_NAME: "Home",
+            },
+            [(1, "Home"), (2, "Away")],
+            id="edited_preset_keeps_its_name",
+        ),
+    ],
+)
+async def test_set_thermostat_preset_name_allowed(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service_data: dict[str, Any],
+    expected_names: list[tuple[int, str]],
+) -> None:
+    """A name only has to differ from the other presets of the same scenario."""
+    _mock_preset_write(
+        matter_client, [_preset(b"\x01", 1, "Home"), _preset(b"\x02", 2, "Away")]
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_thermostat_preset",
+        {
+            ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ATTR_HEATING_SETPOINT: 21.0,
+            **service_data,
+        },
+        blocking=True,
+    )
+
+    new_presets = matter_client.write_atomic_attribute.call_args.kwargs["value"]
+    assert [(p.presetScenario, p.name) for p in new_presets] == expected_names
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

@@ -477,7 +477,6 @@ async def set_thermostat_preset(
                 preset_types,
                 edited_preset.presetScenario,
                 edited_preset.name,
-                exclude_handle=preset_handle,
             )
 
         return [
@@ -493,16 +492,12 @@ def _validate_unique_preset_name(
     preset_types: list[Any],
     scenario: int,
     name: str | None,
-    exclude_handle: bytes | None = None,
 ) -> None:
     """Ensure preset names are unique within their scenario."""
     normalized_name = _normalize(name)
 
     for preset in current_presets:
         if _normalize(preset.presetScenario) != _normalize(scenario):
-            continue
-
-        if exclude_handle is not None and preset.presetHandle == exclude_handle:
             continue
 
         if _normalize(preset.name) != normalized_name:
