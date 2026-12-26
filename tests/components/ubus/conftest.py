@@ -9,6 +9,7 @@ from aioubus import (
     Capabilities,
     CapabilityReason,
     Presence,
+    PresenceInput,
     PresenceSource,
     PresentClient,
     SourceStatus,
@@ -17,7 +18,7 @@ from aioubus import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ubus.const import DOMAIN
+from homeassistant.components.ubus.const import CONF_SCOPE, DOMAIN, Scope
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -35,6 +36,7 @@ MOCK_CONFIG = {
     CONF_PASSWORD: "password",
     CONF_SSL: False,
     CONF_VERIFY_SSL: True,
+    CONF_SCOPE: Scope.WIFI,
 }
 
 MAC_PHONE = "aa:bb:cc:dd:ee:ff"
@@ -42,11 +44,33 @@ MAC_LAPTOP = "11:22:33:44:55:66"
 MAC_GUEST = "99:88:77:66:55:44"
 
 
+def capabilities(
+    *,
+    wifi: CapabilityReason = CapabilityReason.OK,
+    neighbor: CapabilityReason = CapabilityReason.OK,
+    arp: CapabilityReason = CapabilityReason.OK,
+    network_devices: CapabilityReason = CapabilityReason.OK,
+) -> Capabilities:
+    """Return the state of every presence source."""
+    return Capabilities(
+        sources=MappingProxyType(
+            {
+                PresenceSource.WIFI: SourceStatus(wifi),
+                PresenceSource.NEIGHBOR: SourceStatus(neighbor),
+                PresenceSource.ARP: SourceStatus(arp),
+            }
+        ),
+        inputs=MappingProxyType(
+            {PresenceInput.NETWORK_DEVICES: SourceStatus(network_devices)}
+        ),
+    )
+
+
 def wifi_presence(
     clients: Mapping[str, str | None],
     reason: CapabilityReason = CapabilityReason.OK,
 ) -> Presence:
-    """Return a Wi-Fi-only presence result with the clients and their hostnames."""
+    """Return a presence result with the clients and their hostnames."""
     return Presence(
         clients=MappingProxyType(
             {
@@ -62,9 +86,7 @@ def wifi_presence(
         ),
         wifi_available=reason is CapabilityReason.OK,
         arp_scan_available=False,
-        status=Capabilities(
-            sources=MappingProxyType({PresenceSource.WIFI: SourceStatus(reason)})
-        ),
+        status=capabilities(wifi=reason),
     )
 
 
@@ -80,7 +102,9 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
-    return MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, version=2)
+    return MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, version=2, minor_version=2
+    )
 
 
 @pytest.fixture
@@ -92,6 +116,7 @@ def mock_ubus_client() -> Generator[MagicMock]:
         mock_client.return_value.get_presence.return_value = wifi_presence(
             {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}
         )
+        mock_client.return_value.check_capabilities.return_value = capabilities()
         yield mock_client
 
 
@@ -103,6 +128,7 @@ def mock_ap_entry() -> MockConfigEntry:
         data={**MOCK_CONFIG, CONF_HOST: MOCK_AP_HOST},
         title=MOCK_AP_HOST,
         version=2,
+        minor_version=2,
     )
 
 

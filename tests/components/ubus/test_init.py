@@ -1,10 +1,12 @@
 """Tests for the OpenWrt (ubus) integration setup."""
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, call
 
 from aioubus import (
+    Capabilities,
     CapabilityReason,
     PresenceSource,
     UbusAuthenticationError,
@@ -15,7 +17,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.ubus.const import DOMAIN
+from homeassistant.components.ubus.const import CONF_SCOPE, DOMAIN, Scope
 from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import ConfigEntryState
@@ -24,7 +26,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST, wifi_presence
+from .conftest import (
+    MAC_LAPTOP,
+    MAC_PHONE,
+    MOCK_CONFIG,
+    MOCK_HOST,
+    capabilities,
+    wifi_presence,
+)
 
 
 @pytest.mark.parametrize(
@@ -93,7 +102,7 @@ async def test_host_formats(
 ) -> None:
     """Test stored hosts with a port or bracketed IPv6 address still connect."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host}, version=2
+        domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host}, version=2, minor_version=2
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -154,15 +163,27 @@ async def test_ubus_client_defaults_without_ssl_options(
     assert mock_ubus_client.call_args.kwargs["verify_ssl"] is True
 
 
-async def test_only_wifi_clients_are_polled(
+@pytest.mark.parametrize(
+    ("scope", "sources"),
+    [
+        pytest.param(Scope.WIFI, {PresenceSource.WIFI}, id="wifi"),
+        pytest.param(Scope.LAN, set(PresenceSource), id="lan"),
+    ],
+)
+async def test_polled_sources(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    scope: Scope,
+    sources: set[PresenceSource],
 ) -> None:
-    """Test every update reads only the Wi-Fi clients."""
+    """Test every update reads only the sources of the entry's scope."""
     get_presence = mock_ubus_client.return_value.get_presence
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: scope}
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -171,19 +192,70 @@ async def test_only_wifi_clients_are_polled(
     await hass.async_block_till_done()
 
     assert get_presence.call_args_list == [
-        call(sources={PresenceSource.WIFI}),
-        call(sources={PresenceSource.WIFI}),
+        call(sources=sources),
+        call(sources=sources),
     ]
 
 
+@pytest.mark.parametrize(
+    ("status", "state", "translation_key"),
+    [
+        pytest.param(
+            capabilities(
+                wifi=CapabilityReason.NOT_APPLICABLE,
+                arp=CapabilityReason.NOT_INSTALLED,
+            ),
+            ConfigEntryState.LOADED,
+            None,
+            id="neighbor_only",
+        ),
+        pytest.param(
+            capabilities(neighbor=CapabilityReason.ACL_DENIED),
+            ConfigEntryState.SETUP_RETRY,
+            "lan_acl_denied",
+            id="neighbor_denied",
+        ),
+    ],
+)
+async def test_lan_scope_needs_neighbor_table(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    status: Capabilities,
+    state: ConfigEntryState,
+    translation_key: str | None,
+) -> None:
+    """Test the whole network is tracked if the neighbour table can be read."""
+    get_presence = mock_ubus_client.return_value.get_presence
+    get_presence.return_value = replace(get_presence.return_value, status=status)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: Scope.LAN}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is state
+    assert mock_config_entry.error_reason_translation_key == translation_key
+
+
 @pytest.mark.usefixtures("mock_ubus_client")
-async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
-    """Test the DHCP software is dropped from an entry of version 1."""
+@pytest.mark.parametrize(
+    ("version", "old_data"),
+    [
+        pytest.param(1, {"dhcp_software": "odhcpd"}, id="dhcp_software"),
+        pytest.param(2, {}, id="no_scope"),
+    ],
+)
+async def test_migrate_entry(
+    hass: HomeAssistant, version: int, old_data: dict[str, str]
+) -> None:
+    """Test an old entry loses the DHCP software and keeps tracking only Wi-Fi."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={**MOCK_CONFIG, "dhcp_software": "odhcpd"},
+        data={k: v for k, v in MOCK_CONFIG.items() if k != CONF_SCOPE} | old_data,
         title=MOCK_HOST,
-        version=1,
+        version=version,
     )
     entry.add_to_hass(hass)
 
@@ -192,7 +264,7 @@ async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
 
     assert entry.state is ConfigEntryState.LOADED
     assert entry.version == 2
-    assert entry.minor_version == 1
+    assert entry.minor_version == 2
     assert entry.data == MOCK_CONFIG
 
 

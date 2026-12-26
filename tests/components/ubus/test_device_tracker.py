@@ -11,7 +11,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
-from homeassistant.components.ubus.const import CONF_DHCP_SOFTWARE, DOMAIN
+from homeassistant.components.ubus.const import (
+    CONF_DHCP_SOFTWARE,
+    CONF_SCOPE,
+    DOMAIN,
+    Scope,
+)
 from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
@@ -426,6 +431,38 @@ async def test_roaming_client_keeps_one_tracker(
     ap_clients.return_value = wifi_presence({})
     await _async_poll(hass, freezer)
     assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_lan_and_wifi_entries_share_tracker(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a dozing client of an access point is home while the router misses it."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**MOCK_CONFIG, CONF_SCOPE: Scope.LAN}
+    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )
+
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
+    )
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
