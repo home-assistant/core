@@ -19,6 +19,9 @@ from homeassistant.const import (
 )
 from homeassistant.util import dt as dt_util
 
+# Large MQTT topic table kept separate from the sensor platform
+# pylint: disable=home-assistant-enforce-entity-description-module
+
 PRICE_EUR_KWH: Final = f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}"
 PRICE_EUR_M3: Final = f"EUR/{UnitOfVolume.CUBIC_METERS}"
 

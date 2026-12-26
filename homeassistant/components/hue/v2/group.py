@@ -33,6 +33,9 @@ from .helpers import (
 )
 from .light import FALLBACK_MAX_MIREDS, FALLBACK_MIN_MIREDS
 
+# Hue v2 grouped lights are set up by the light platform
+# pylint: disable=home-assistant-enforce-entity-description-module
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
