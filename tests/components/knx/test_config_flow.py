@@ -1944,6 +1944,33 @@ async def test_reconfigure_keyfile_upload(
             },
             id="udp_tunnel",
         ),
+        pytest.param(
+            CONF_KNX_TUNNELING,
+            AsyncMock(
+                return_value=_gateway_descriptor(
+                    "192.168.0.1",
+                    3675,
+                    individual_address=IndividualAddress("5.0.0"),
+                )
+            ),
+            False,
+            True,
+            {
+                "type": FlowResultType.ABORT,
+                "step_id": None,
+                "errors": None,
+                "description_placeholders": None,
+                "reason": "reconfigure_successful",
+                "tunnel_endpoints": None,
+            },
+            {
+                CONF_KNX_KNXKEY_FILENAME: "knx/keyring.knxkeys",
+                CONF_KNX_KNXKEY_PASSWORD: "password",
+                CONF_KNX_ROUTING_BACKBONE_KEY: None,
+                CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: None,
+            },
+            id="udp_tunnel_no_tunnel_for_gateway",
+        ),
     ],
 )
 async def test_reconfigure_keyfile_upload_configured_gateway(
