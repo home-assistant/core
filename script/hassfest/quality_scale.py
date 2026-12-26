@@ -312,7 +312,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "elmax",
     "elv",
     "elvia",
-    "emby",
     "emoncms_history",
     "emonitor",
     "emulated_hue",
