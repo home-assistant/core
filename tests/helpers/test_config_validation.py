@@ -4696,3 +4696,29 @@ def test_choose_option_rejects_invalid_note(invalid_note: Any) -> None:
         cv.script_action(
             {"choose": [{**_CHOOSE_OPTION_BASE_CONFIG, "note": invalid_note}]}
         )
+
+
+@pytest.mark.parametrize(
+    "enabled",
+    [pytest.param(False, id="boolean"), pytest.param("{{ false }}", id="template")],
+)
+@pytest.mark.usefixtures("hass")
+def test_choose_option_enabled(enabled: bool | str) -> None:
+    """Test a choose option accepts enabled like an action does."""
+    validated = cv.script_action(
+        {"choose": [{**_CHOOSE_OPTION_BASE_CONFIG, "enabled": enabled}]}
+    )
+
+    assert (
+        validated["choose"][0]["enabled"]
+        == cv.script_action({"event": "x", "enabled": enabled})["enabled"]
+    )
+
+
+@pytest.mark.usefixtures("hass")
+def test_choose_option_enabled_invalid() -> None:
+    """Test an invalid choose option enabled value is rejected."""
+    with pytest.raises(probatio.Invalid, match="invalid boolean value {{ invalid"):
+        cv.script_action(
+            {"choose": [{**_CHOOSE_OPTION_BASE_CONFIG, "enabled": "{{ invalid"}]}
+        )
