@@ -596,14 +596,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
 
     @callback
     def _async_zone_changed(event: Event[EventStateChangedData]) -> None:
-        """Re-check a zone removal; refresh verdicts on a rename (§3.1, §3.5).
+        """Re-check a zone removal; refresh verdicts on a zone change (§3.1, §3.5).
 
         A YAML zone reload removes and re-adds the zone entity within a
         blink; reloading into that gap fails validation with the zone
-        missing and strands a healthy entry in SETUP_ERROR. A rename keeps
-        the entry healthy, but a non-home verdict caches the zone's
-        friendly name: with polling disabled nothing re-evaluates on its
-        own, so the trackers would report the old name until the next poll.
+        missing and strands a healthy entry in SETUP_ERROR. The verdicts
+        cache the bound zone's properties — a non-home zone's friendly name
+        as the state, the zones enclosing it in `in_zones` — so a rename,
+        a geometry edit, or a re-addition after deletion re-evaluates them:
+        with polling disabled nothing else re-evaluates on its own. The
+        state machine fires only on a real value or attribute change, and
+        re-evaluation publishes only changed verdicts, so a change the
+        verdicts do not carry is a no-op.
         """
         new_state = event.data["new_state"]
         if new_state is None:
@@ -612,9 +616,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
                     hass, _ZONE_RECHECK_SECONDS, _async_recheck_zone_removed
                 )
             )
-        elif (old_state := event.data["old_state"]) is not None and (
-            old_state.name != new_state.name
-        ):
+        else:
             hass.data[DATA_KEY].async_reevaluate()
 
     entry.async_on_unload(

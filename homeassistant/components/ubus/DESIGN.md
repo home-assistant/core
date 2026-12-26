@@ -310,7 +310,19 @@ removal before acting on it: a YAML zone reload removes and re-adds the zone
 entity within a blink, and reloading into that gap would fail validation
 with the zone missing and strand a healthy entry in `SETUP_ERROR`. The
 reload — and its repair — fires only when the zone is still gone at the
-re-check. The reconcile's zone-existence check stays as a
+re-check. The same listener serves the verdicts: they cache the bound
+zone's properties — the state of a device in a non-home zone is that
+zone's friendly name, and `in_zones` leads with the zone and appends the
+zones enclosing it (§3.5) — so a rename, a geometry edit, or a
+re-addition after deletion re-evaluates instead of leaving verdicts
+describing a zone that no longer has those properties; with polling
+disabled nothing else re-evaluates on its own, so the listener is the
+trigger. Enclosing zones' own geometry edits are not watched — the
+listener follows the bound zone alone — so a topology change there leaves
+`in_zones` membership stale until the next evaluation (poll, sighting,
+or manual refresh): enclosing-zone edits are rare administrative acts,
+and the staleness is bounded by the next evidence. The reconcile's
+zone-existence check stays as a
 backstop for a removal the entry never saw: it runs on the poll interval for
 a polling entry and on each follow-up for a polling-disabled one, so the
 state-change listener above remains the immediate detector, and a deletion in

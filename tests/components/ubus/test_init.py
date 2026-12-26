@@ -21,6 +21,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components.device_tracker.const import (
     CONF_ASSOCIATED_ZONE,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
+    DeviceTrackerEntityStateAttribute,
 )
 from homeassistant.components.ubus import async_entry_for_router_address
 from homeassistant.components.ubus.const import (
@@ -410,6 +411,124 @@ async def test_zone_rename_refreshes_the_reported_name(
     )
     await hass.async_block_till_done()
 
+    assert hass.states.get(entity_id).state == "Office"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zone_geometry_edit_refreshes_in_zones(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A geometry edit on the bound zone refreshes enclosure membership (§3.5).
+
+    `in_zones` leads with the claimed zone and appends the zones that
+    enclose it, and enclosure derives from live geometry on every
+    evaluation, so an edit that flips enclosure must re-evaluate — with
+    polling disabled the listener is the only trigger.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_2,
+        data={CONF_ZONE: "zone.work"},
+        title="zone.work",
+        subentries_data=[router_subentry(host=MOCK_HOST)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    # The polling-disabled first round hangs off a zero-delay follow-up
+    # timer: fire it, then let the round settle.
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    # zone.work sits far from zone.home: no zone encloses it yet.
+    assert hass.states.get(entity_id).attributes[
+        DeviceTrackerEntityStateAttribute.IN_ZONES
+    ] == ["zone.work"]
+
+    # Move zone.work inside zone.home: the edit flips enclosure, and the
+    # listener must re-evaluate without any poll tick.
+    hass.states.async_set(
+        "zone.work",
+        "work",
+        {
+            "friendly_name": "Work",
+            "latitude": 32.776,
+            "longitude": -117.071,
+            "radius": 10.0,
+            "passive": False,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).attributes[
+        DeviceTrackerEntityStateAttribute.IN_ZONES
+    ] == ["zone.work", "zone.home"]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zone_readd_refreshes_the_reported_name(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A zone re-added after a blink refreshes verdicts cached across it (§3.5).
+
+    A YAML zone reload removes and re-adds the zone entity; the re-add
+    is a state change with no old state, so the listener re-evaluates
+    and the cached name does not survive the blink — and the re-check
+    still finds the zone back and stands down (§3.1).
+    """
+    entry = _cev2_entry(
+        hass,
+        entry_id="reblink",
+        zone_id="zone.work",
+        host=MOCK_HOST,
+        pref_disable_polling=True,
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    # The polling-disabled first round hangs off a zero-delay follow-up
+    # timer: fire it, then let the round settle.
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "Work"
+
+    # A YAML reload blinks the zone out and back under a new name.
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "zone.work",
+        "work",
+        {
+            "friendly_name": "Office",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 100.0,
+            "passive": False,
+        },
+    )
+    await hass.async_block_till_done()
+
+    # The re-add re-evaluated the cached verdict; the re-check lands after
+    # the blink and stands down.
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get(entity_id).state == "Office"
 
 
