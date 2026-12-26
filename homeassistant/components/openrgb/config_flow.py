@@ -48,7 +48,7 @@ def _default_title(host: str) -> str:
 class OpenRGBConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenRGB."""
 
-    VERSION = 2
+    VERSION = 3
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
