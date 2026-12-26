@@ -80,6 +80,9 @@
     "api_server_error": {
       "message": "The vendor's API returned a server error; try again later"
     },
+    "comm_task_failed": {
+      "message": "The vendor's API accepted the request, but the system did not carry it out (is its gateway offline?)"
+    },
     "config_stale": {
       "message": "The configuration of the location has changed (has it been deleted, or unshared?); reload the integration"
     },

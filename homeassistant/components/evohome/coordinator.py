@@ -1,5 +1,6 @@
 """Support for (EMEA/EU-based) Honeywell TCC systems."""
 
+import asyncio
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -45,8 +46,13 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, SCHEDULE_MAX_AGE
 from .helpers import as_camel_case, unique_zone_id
 
+# a task usually takes 3-7 seconds, or longer if others are queued ahead of it
+_COMM_TASK_INTERVAL: Final = 2  # seconds
+_COMM_TASK_TIMEOUT: Final = 30  # seconds
+
 # any other reason gets "api_request_failed"
 _API_CALL_ERROR_TRANSLATION_KEYS: Final[dict[ec2.ApiCallErrorReason, str]] = {
+    ec2.ApiCallErrorReason.COMM_TASK_FAILED: "comm_task_failed",
     ec2.ApiCallErrorReason.CONNECTION_FAILED: "api_connection_failed",
     ec2.ApiCallErrorReason.CREDENTIALS_INVALID: "api_credentials_invalid",
     ec2.ApiCallErrorReason.RATE_LIMITED: "api_rate_limited",
@@ -359,6 +365,9 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
     ) -> _T:
         """Call a client API and update the Coordinator state if required.
 
+        If the call creates any comm tasks, wait for them, as the vendor accepts a
+        request before the change has reached the system.
+
         If the call fails, raise HomeAssistantError (ServiceValidationError, if the client
         rejected the request before making it). The client's error is chained to it, and
         logged as debug: it is not logged at a higher level, as HA reports the error.
@@ -366,6 +375,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         try:
             result = await client_api
+            await self._wait_for_comm_tasks(result)
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
@@ -386,10 +396,31 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
             _log_client_error(self.logger, err)
             raise _bad_request_error(err) from err
 
-        if request_refresh:  # wait a moment for system to quiesce before updating state
+        if request_refresh:
             await self.async_request_refresh()  # hass.async_create_task() won't help
 
         return result
+
+    async def _wait_for_comm_tasks(self, result: object) -> None:
+        """Wait for any comm tasks in the result of a client API.
+
+        Raise CommTaskFailedError if a task fails. Otherwise, stop waiting if a task
+        can't be followed to its end, as the vendor has already accepted the request.
+        """
+
+        tasks = result if isinstance(result, list) else [result]
+
+        try:
+            for task in tasks:
+                if isinstance(task, ec2.CommTask):
+                    async with asyncio.timeout(_COMM_TASK_TIMEOUT):
+                        await task.wait(interval=_COMM_TASK_INTERVAL)
+
+        except ec2.CommTaskFailedError:
+            raise
+
+        except (TimeoutError, ec2.ApiCallFailedError, ec2.BadApiResponseError) as err:
+            self.logger.debug("Stopped waiting for %s: %r", task, err)
 
     async def _update_v2_api_state(self, *args: Any) -> None:
         """Get the latest modes, temperatures, setpoints of a Location."""

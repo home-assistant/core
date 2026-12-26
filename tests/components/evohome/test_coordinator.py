@@ -1,16 +1,25 @@
 """The tests for the evohome coordinator."""
 
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 import logging
 from typing import Any, Final
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
 import evohomeasync as ec1
-from evohomeasync2 import ControlSystem, HotWater, Zone, exceptions as evo_exc
+from evohomeasync2 import (
+    CommTask,
+    CommTaskState,
+    ControlSystem,
+    HotWater,
+    Zone,
+    exceptions as evo_exc,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
@@ -28,7 +37,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import (
@@ -801,6 +810,115 @@ async def test_action_request_rejected_by_client(
     ]
     assert any(f"reason={exception.reason}" in r.getMessage() for r in records)
     assert all(r.levelno == logging.DEBUG for r in records)
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("num_tasks", "states"),
+    [
+        pytest.param(1, [CommTaskState.RUNNING, CommTaskState.SUCCEEDED], id="one"),
+        pytest.param(
+            2,
+            [CommTaskState.SUCCEEDED, CommTaskState.RUNNING, CommTaskState.SUCCEEDED],
+            id="several",
+        ),
+    ],
+)
+async def test_action_waits_for_comm_tasks(
+    hass: HomeAssistant,
+    tcs: ControlSystem,
+    entity_id: Callable[[Platform, str], str],
+    num_tasks: int,
+    states: list[CommTaskState],
+) -> None:
+    """Test an action refreshes the state only once its comm tasks have succeeded."""
+
+    calls = MagicMock()
+
+    with (
+        patch("homeassistant.components.evohome.coordinator._COMM_TASK_INTERVAL", 0),
+        patch.object(
+            ControlSystem,
+            "reset",
+            return_value=[CommTask(MagicMock(), str(i)) for i in range(num_tasks)],
+        ),
+        patch.object(CommTask, "get_state", side_effect=states) as get_state,
+        patch("evohomeasync2.location.Location.get_status") as get_status,
+    ):
+        calls.attach_mock(get_state, "get_state")
+        calls.attach_mock(get_status, "get_status")
+
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: entity_id(Platform.BUTTON, f"{tcs.id}_reset")},
+            blocking=True,
+        )
+
+    assert calls.mock_calls == [call.get_state()] * len(states) + [call.get_status()]
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("evohome")
+async def test_action_comm_task_failed(hass: HomeAssistant, ctl_id: str) -> None:
+    """Test an action raises a translated error if its comm task fails."""
+
+    with (
+        patch.object(
+            ControlSystem, "set_mode", return_value=CommTask(MagicMock(), "1")
+        ),
+        patch.object(CommTask, "get_state", return_value=CommTaskState.FAILED),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ctl_id},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "comm_task_failed"
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    "get_state",
+    [
+        pytest.param({"return_value": CommTaskState.RUNNING}, id="timeout"),
+        pytest.param(
+            {"side_effect": evo_exc.ApiRateLimitExceededError("Rate limit exceeded")},
+            id="api_call_failed",
+        ),
+        pytest.param(
+            {"side_effect": evo_exc.BadApiResponseError("Invalid response")},
+            id="response_invalid",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("evohome")
+async def test_action_comm_task_not_followed(
+    hass: HomeAssistant,
+    ctl_id: str,
+    get_state: dict[str, Any],
+) -> None:
+    """Test an action succeeds (and refreshes) if its comm task can't be followed."""
+
+    with (
+        patch("homeassistant.components.evohome.coordinator._COMM_TASK_TIMEOUT", 0),
+        patch.object(
+            ControlSystem, "set_mode", return_value=CommTask(MagicMock(), "1")
+        ),
+        patch.object(CommTask, "get_state", **get_state),
+        patch("evohomeasync2.location.Location.get_status") as get_status,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ctl_id},
+            blocking=True,
+        )
+
+    get_status.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize("install", ["default"])
