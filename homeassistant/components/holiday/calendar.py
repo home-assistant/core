@@ -1,9 +1,10 @@
 """Holiday Calendar."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, override
 
 from holidays import PUBLIC, HolidayBase, country_holidays
+from holidays.constants import HOLIDAY_NAME_DELIMITER
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -14,9 +15,42 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_CATEGORIES, CONF_PROVINCE, COUNTRY_OPTIONS, DOMAIN
+from .const import (
+    CONF_CATEGORIES,
+    CONF_LOCAL_ONLY,
+    CONF_PROVINCE,
+    COUNTRY_OPTIONS,
+    DOMAIN,
+)
 
 PARALLEL_UPDATES = 0
+
+
+def _exclude_national_holidays(
+    obj_holidays: HolidayBase,
+    country: str,
+    language: str,
+    selected_categories: list[str] | None,
+    country_options: dict[str, Any],
+) -> dict[date, str]:
+    """Return the holidays without the national holidays."""
+    national_holidays = country_holidays(
+        country,
+        years=obj_holidays.years,
+        language=language,
+        categories=selected_categories,
+        **country_options,
+    )
+    local_holidays: dict[date, str] = {}
+    for holiday_date, holiday_name in obj_holidays.items():
+        names = holiday_name.split(HOLIDAY_NAME_DELIMITER)
+        national_names = national_holidays.get_list(holiday_date)
+        # A region can use another name for a national holiday
+        if not set(national_names).issubset(names):
+            continue
+        if local_names := [name for name in names if name not in national_names]:
+            local_holidays[holiday_date] = HOLIDAY_NAME_DELIMITER.join(local_names)
+    return local_holidays
 
 
 def _get_obj_holidays_and_language(
@@ -25,7 +59,8 @@ def _get_obj_holidays_and_language(
     language: str,
     selected_categories: list[str] | None,
     country_options: dict[str, Any],
-) -> tuple[HolidayBase, str]:
+    local_only: bool,
+) -> tuple[dict[date, str], str]:
     """Get the object for the requested country and year."""
     # Without years, no holidays are calculated, but the metadata is available
     country_data = country_holidays(country)
@@ -49,6 +84,13 @@ def _get_obj_holidays_and_language(
         categories=selected_categories,
         **country_options,
     )
+    if local_only:
+        return (
+            _exclude_national_holidays(
+                obj_holidays, country, language, selected_categories, country_options
+            ),
+            language,
+        )
 
     return (obj_holidays, language)
 
@@ -61,18 +103,15 @@ async def async_setup_entry(
     """Set up the Holiday Calendar config entry."""
     country: str = config_entry.data[CONF_COUNTRY]
     province: str | None = config_entry.data.get(CONF_PROVINCE)
-    categories: list[str] | None = config_entry.options.get(CONF_CATEGORIES)
+    # Saving the options in an older version removes the ones that are not set
+    categories: list[str] = [PUBLIC, *config_entry.options.get(CONF_CATEGORIES, [])]
+    local_only: bool = config_entry.options.get(CONF_LOCAL_ONLY, False)
     country_options: dict[str, Any] = {
         option: config_entry.options[option]
         for option in COUNTRY_OPTIONS
         if option in config_entry.options
     }
     language = hass.config.language
-
-    if categories is None:
-        categories = [PUBLIC]
-    else:
-        categories = [PUBLIC, *categories]
 
     obj_holidays, language = await hass.async_add_executor_job(
         _get_obj_holidays_and_language,
@@ -81,6 +120,7 @@ async def async_setup_entry(
         language,
         categories,
         country_options,
+        local_only,
     )
 
     async_add_entities(
@@ -92,6 +132,7 @@ async def async_setup_entry(
                 language,
                 categories,
                 country_options,
+                local_only,
                 obj_holidays,
                 config_entry.entry_id,
             )
@@ -117,7 +158,8 @@ class HolidayCalendarEntity(CalendarEntity):
         language: str,
         categories: list[str] | None,
         country_options: dict[str, Any],
-        obj_holidays: HolidayBase,
+        local_only: bool,
+        obj_holidays: dict[date, str],
         unique_id: str,
     ) -> None:
         """Initialize HolidayCalendarEntity."""
@@ -127,6 +169,7 @@ class HolidayCalendarEntity(CalendarEntity):
         self._language = language
         self._categories = categories
         self._country_options = country_options
+        self._local_only = local_only
         self._attr_unique_id = unique_id
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, unique_id)},
@@ -206,10 +249,19 @@ class HolidayCalendarEntity(CalendarEntity):
             categories=self._categories,
             **self._country_options,
         )
+        holidays: dict[date, str] = obj_holidays
+        if self._local_only:
+            holidays = _exclude_national_holidays(
+                obj_holidays,
+                self._country,
+                self._language,
+                self._categories,
+                self._country_options,
+            )
 
         event_list: list[CalendarEvent] = []
 
-        for holiday_date, holiday_name in obj_holidays.items():
+        for holiday_date, holiday_name in holidays.items():
             if start_date.date() <= holiday_date <= end_date.date():
                 event = CalendarEvent(
                     summary=holiday_name,

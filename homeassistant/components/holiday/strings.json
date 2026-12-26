@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Already configured. Only a single configuration for country/province/categories combination is possible."
+      "already_configured": "Already configured. Only a single configuration for country/province/categories/options combination is possible."
     },
     "step": {
       "options": {
@@ -10,6 +10,7 @@
           "hindu_show_estimated": "Mark estimated Hindu holidays",
           "include_sundays": "Include Sundays as holidays",
           "islamic_show_estimated": "Mark estimated Islamic holidays",
+          "local_only": "Only local holidays",
           "province": "Province"
         },
         "data_description": {
@@ -17,6 +18,7 @@
           "hindu_show_estimated": "Add \"estimated\" to the name of Hindu holidays with an estimated date",
           "include_sundays": "Add all Sundays to the holidays of the country",
           "islamic_show_estimated": "Add \"estimated\" to the name of Islamic holidays with an estimated date",
+          "local_only": "If turned on, only the local holidays of the selected province are included, not the national holidays",
           "province": "Optionally choose a province / subdivision of {country}"
         }
       },
@@ -26,6 +28,7 @@
           "hindu_show_estimated": "[%key:component::holiday::config::step::options::data::hindu_show_estimated%]",
           "include_sundays": "[%key:component::holiday::config::step::options::data::include_sundays%]",
           "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]",
+          "local_only": "[%key:component::holiday::config::step::options::data::local_only%]",
           "province": "[%key:component::holiday::config::step::options::data::province%]"
         },
         "data_description": {
@@ -33,6 +36,7 @@
           "hindu_show_estimated": "[%key:component::holiday::config::step::options::data_description::hindu_show_estimated%]",
           "include_sundays": "[%key:component::holiday::config::step::options::data_description::include_sundays%]",
           "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]",
+          "local_only": "[%key:component::holiday::config::step::options::data_description::local_only%]",
           "province": "[%key:component::holiday::config::step::options::data_description::province%]"
         }
       },
@@ -70,6 +74,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data::province%]"
             },
             "data_description": {
@@ -77,6 +82,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data_description::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data_description::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data_description::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data_description::province%]"
             },
             "description": "The holiday categories {categories} configured for {title} are no longer supported for {country} by the holidays library, so the calendar can't be set up.\n\nSelect the categories again.",
@@ -108,6 +114,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data::province%]"
             },
             "data_description": {
@@ -115,6 +122,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data_description::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data_description::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data_description::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data_description::province%]"
             },
             "description": "Select the province and categories for {country}.",
@@ -136,6 +144,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data::province%]"
             },
             "data_description": {
@@ -143,6 +152,7 @@
               "hindu_show_estimated": "[%key:component::holiday::config::step::options::data_description::hindu_show_estimated%]",
               "include_sundays": "[%key:component::holiday::config::step::options::data_description::include_sundays%]",
               "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]",
+              "local_only": "[%key:component::holiday::config::step::options::data_description::local_only%]",
               "province": "[%key:component::holiday::config::step::options::data_description::province%]"
             },
             "description": "The province {province} configured for {title} is no longer supported for {country} by the holidays library, so the calendar can't be set up.\n\nSelect a supported province.",
@@ -164,13 +174,15 @@
           "categories": "[%key:component::holiday::config::step::options::data::categories%]",
           "hindu_show_estimated": "[%key:component::holiday::config::step::options::data::hindu_show_estimated%]",
           "include_sundays": "[%key:component::holiday::config::step::options::data::include_sundays%]",
-          "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]"
+          "islamic_show_estimated": "[%key:component::holiday::config::step::options::data::islamic_show_estimated%]",
+          "local_only": "[%key:component::holiday::config::step::options::data::local_only%]"
         },
         "data_description": {
           "categories": "[%key:component::holiday::config::step::options::data_description::categories%]",
           "hindu_show_estimated": "[%key:component::holiday::config::step::options::data_description::hindu_show_estimated%]",
           "include_sundays": "[%key:component::holiday::config::step::options::data_description::include_sundays%]",
-          "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]"
+          "islamic_show_estimated": "[%key:component::holiday::config::step::options::data_description::islamic_show_estimated%]",
+          "local_only": "[%key:component::holiday::config::step::options::data_description::local_only%]"
         }
       }
     }

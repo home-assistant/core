@@ -12,6 +12,7 @@ from homeassistant.components.calendar import DOMAIN as CALENDAR_DOMAIN, Calenda
 from homeassistant.components.holiday.const import (
     CONF_CATEGORIES,
     CONF_INCLUDE_SUNDAYS,
+    CONF_LOCAL_ONLY,
     CONF_PROVINCE,
     DOMAIN,
 )
@@ -531,3 +532,170 @@ async def test_country_options(
         return_response=True,
     )
     assert response == {"calendar.sweden": {"events": expected_events}}
+
+
+@pytest.mark.parametrize(
+    ("local_only", "expected_state", "expected_events"),
+    [
+        pytest.param(
+            True,
+            "off",
+            [
+                {
+                    "start": "2025-01-06",
+                    "end": "2025-01-07",
+                    "summary": "Epiphany",
+                    "location": "Germany, BW",
+                }
+            ],
+            id="local_holidays",
+        ),
+        pytest.param(
+            False,
+            "on",
+            [
+                {
+                    "start": "2025-01-01",
+                    "end": "2025-01-02",
+                    "summary": "New Year's Day",
+                    "location": "Germany, BW",
+                },
+                {
+                    "start": "2025-01-06",
+                    "end": "2025-01-07",
+                    "summary": "Epiphany",
+                    "location": "Germany, BW",
+                },
+            ],
+            id="all_holidays",
+        ),
+    ],
+)
+async def test_local_only(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    local_only: bool,
+    expected_state: str,
+    expected_events: list[dict[str, str]],
+) -> None:
+    """Test national holidays are left out of the state and the events."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    zone = await dt_util.async_get_time_zone("Europe/Berlin")
+    freezer.move_to(datetime(2025, 1, 1, 12, tzinfo=zone))  # New Year's Day
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_LOCAL_ONLY: local_only},
+        title="Germany, BW",
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.germany_bw")
+    assert state is not None
+    assert state.state == expected_state
+
+    response = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            "entity_id": "calendar.germany_bw",
+            "end_date_time": dt_util.now() + timedelta(days=7),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response == {"calendar.germany_bw": {"events": expected_events}}
+
+
+@pytest.mark.parametrize(
+    ("country", "province", "holiday", "expected_state", "expected_summaries"),
+    [
+        pytest.param(
+            "IT",
+            "BO",
+            datetime(2026, 10, 4, 12),
+            "on",
+            ["Saint Petronius's Day"],
+            id="local_holiday_on_national_holiday",
+        ),
+        pytest.param(
+            "US",
+            "AK",
+            datetime(2026, 1, 19, 12),
+            "off",
+            [],
+            id="national_holiday_with_regional_name",
+        ),
+    ],
+)
+async def test_local_only_date_of_national_holiday(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    country: str,
+    province: str,
+    holiday: datetime,
+    expected_state: str,
+    expected_summaries: list[str],
+) -> None:
+    """Test only the local holiday is kept on the date of a national holiday."""
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(holiday)
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: country, CONF_PROVINCE: province},
+        options={CONF_LOCAL_ONLY: True},
+        title="Local",
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.local")
+    assert state is not None
+    assert state.state == expected_state
+
+    response = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            "entity_id": "calendar.local",
+            "end_date_time": dt_util.now() + timedelta(hours=1),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    events = response["calendar.local"]["events"]
+    assert [event["summary"] for event in events] == expected_summaries
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({}, id="no_options"),
+        pytest.param({CONF_CATEGORIES: [CATHOLIC]}, id="no_local_only"),
+    ],
+)
+async def test_options_saved_by_older_version(
+    hass: HomeAssistant, options: dict[str, list[str]]
+) -> None:
+    """Test a migrated entry is set up when a downgrade removed its options."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options=options,
+        title="Germany, BW",
+        version=1,
+        minor_version=3,
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("calendar.germany_bw")

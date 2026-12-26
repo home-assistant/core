@@ -110,37 +110,64 @@ async def test_unsupported_configuration_issue_deleted(
 
 
 @pytest.mark.parametrize(
-    ("country", "options", "expected_options"),
+    ("minor_version", "data", "options", "expected_data", "expected_options"),
     [
-        pytest.param("SE", {}, {"include_sundays": False}, id="default_added"),
         pytest.param(
-            "SE",
+            1,
+            {"country": "SE"},
+            {},
+            {"country": "SE", "province": None},
+            {"include_sundays": False, "categories": [], "local_only": False},
+            id="default_added",
+        ),
+        pytest.param(
+            1,
+            {"country": "SE"},
             {"include_sundays": True, "categories": ["bank"]},
-            {"include_sundays": True, "categories": ["bank"]},
+            {"country": "SE", "province": None},
+            {"include_sundays": True, "categories": ["bank"], "local_only": False},
             id="stored_value_kept",
         ),
-        pytest.param("AG", {}, {}, id="country_without_options"),
+        pytest.param(
+            1,
+            {"country": "AG"},
+            {},
+            {"country": "AG", "province": None},
+            {"categories": [], "local_only": False},
+            id="country_without_options",
+        ),
+        pytest.param(
+            2,
+            {"country": "DE", "province": "BW"},
+            {},
+            {"country": "DE", "province": "BW"},
+            {"categories": [], "local_only": False},
+            id="from_minor_version_2",
+        ),
     ],
 )
-async def test_migrate_entry_to_minor_version_2(
+async def test_migrate_entry(
     hass: HomeAssistant,
-    country: str,
+    minor_version: int,
+    data: dict[str, Any],
     options: dict[str, Any],
+    expected_data: dict[str, Any],
     expected_options: dict[str, Any],
 ) -> None:
-    """Test the migration stores the defaults of the country specific options."""
+    """Test the migration stores the defaults and the values that are not set."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={"country": country},
+        data=data,
         options=options,
         title="Holiday",
         version=1,
-        minor_version=1,
+        minor_version=minor_version,
     )
     entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
+    assert entry.data == expected_data
     assert entry.options == expected_options
