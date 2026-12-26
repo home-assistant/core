@@ -121,6 +121,13 @@ class EntitySuggestion(ProviderSuggestion):
     # area of `space_id`; None if it isn't within a room or is within a
     # distribution board
     suggested_area: SuggestedArea | None
+    # ids of other suggestions of the result that may control the same channel:
+    # a main command of one - eg. a switch, up/down or a setpoint - is a channel
+    # address of the other (state addresses for suggestions that don't write). A
+    # heuristic, in the order of the result; of related suggestions the one coming
+    # first in the result is preferred. Not transitive: A overlapping B and B
+    # overlapping C doesn't relate A and C.
+    overlapping_suggestion_ids: list[str]
 
 
 class ProviderResult(TypedDict):
