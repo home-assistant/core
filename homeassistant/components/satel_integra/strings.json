@@ -280,6 +280,11 @@
       "telephone_line_voltage_or_auxiliary_processor_trouble": {
         "name": "Telephone line voltage or auxiliary processor trouble"
       }
+    },
+    "sensor": {
+      "clock_offset": {
+        "name": "Clock offset"
+      }
     }
   },
   "exceptions": {

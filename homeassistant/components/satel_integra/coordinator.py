@@ -7,6 +7,7 @@ from typing import override
 
 from satel_integra import (
     AlarmState,
+    SatelIntegraError,
     SatelPanelInfo,
     SatelRtcAndStatus,
     SatelSystemTroubles,
@@ -16,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .client import SatelClient
 from .const import CONF_ENABLE_TEMPERATURE_SENSOR, CONF_ZONE_NUMBER, SUBENTRY_TYPE_ZONE
@@ -24,6 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PARTITION_UPDATE_DEBOUNCE_DELAY = 0.15
 TEMPERATURE_SENSOR_UPDATE_INTERVAL = timedelta(minutes=5)
+CLOCK_OFFSET_UPDATE_INTERVAL = timedelta(hours=1)
 
 
 @dataclass
@@ -37,6 +40,7 @@ class SatelIntegraData:
     coordinator_partitions: SatelIntegraPartitionsCoordinator
     coordinator_system_status: SatelIntegraSystemStatusCoordinator
     coordinator_temperatures: SatelIntegraTemperaturesCoordinator
+    coordinator_clock: SatelIntegraClockCoordinator
 
 
 type SatelConfigEntry = ConfigEntry[SatelIntegraData]
@@ -291,3 +295,33 @@ class SatelIntegraTemperaturesCoordinator(
             return await self.client.controller.read_temperatures(self._zone_numbers)
         except Exception as err:
             raise UpdateFailed(f"Failed to fetch temperatures: {err}") from err
+
+
+class SatelIntegraClockCoordinator(SatelIntegraBaseCoordinator[float | None]):
+    """DataUpdateCoordinator to poll the offset of the panel clock."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: SatelConfigEntry, client: SatelClient
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            entry,
+            client,
+            update_interval=CLOCK_OFFSET_UPDATE_INTERVAL,
+        )
+
+    @override
+    async def _async_update_data(self) -> float | None:
+        """Return how many seconds the panel clock is ahead of Home Assistant."""
+        try:
+            panel_time = await self.client.controller.read_panel_time()
+        except SatelIntegraError as err:
+            raise UpdateFailed(f"Failed to read the panel clock: {err}") from err
+
+        if panel_time is None:
+            return None
+
+        # The panel keeps local wall-clock time without a time zone.
+        local_now = dt_util.now().replace(tzinfo=None)
+        return round((panel_time - local_now).total_seconds())

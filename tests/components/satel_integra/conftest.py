@@ -115,6 +115,7 @@ def mock_satel() -> Generator[AsyncMock]:
         )
         client.read_temperature = AsyncMock(return_value=21.5)
         client.read_temperatures = AsyncMock(return_value={1: 21.5})
+        client.read_panel_time = AsyncMock(return_value=None)
         client.set_output = AsyncMock()
 
         # Immediately push baseline values so entities have stable states for snapshots
