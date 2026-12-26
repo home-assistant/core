@@ -1036,6 +1036,7 @@
       "wash_progress": {
         "name": "Wash progress",
         "state": {
+          "complete": "Complete",
           "dry": "Drying",
           "hi_speed_spin": "High Speed Spinning",
           "idle": "[%key:common::state::idle%]",

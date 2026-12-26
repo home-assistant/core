@@ -834,6 +834,14 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
         key="progress",
         translation_key="wash_progress",
         device_class=SensorDeviceClass.ENUM,
+        options=["idle", "pre_wash", "wash", "rinse", "dry", "complete"],
+        models=[DeviceType.E1],
+        create_unset=True,
+    ),
+    MideaSensorEntityDescription(
+        key="progress",
+        translation_key="wash_progress",
+        device_class=SensorDeviceClass.ENUM,
         options=[
             "idle",
             "spin",
