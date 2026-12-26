@@ -86,9 +86,10 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         data = self.router.data.get(KEY_SMS_SMS_LIST)
         # No data after a failed or unsupported inbox poll
         self._available = data is not None
+        # Triggers ignore changes from unavailable, so recover before triggering
+        self.async_write_ha_state()
         if data:
             self._process_messages(data["Messages"]["Message"])
-        self.async_write_ha_state()
 
     def _process_messages(self, messages: list[dict[str, Any]]) -> None:
         """Compare the inbox to the previous poll and trigger events."""

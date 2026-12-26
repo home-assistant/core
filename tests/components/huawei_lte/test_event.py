@@ -253,7 +253,7 @@ async def test_inbox_failure(
 async def test_inbox_recovery(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test the entity recovers without repeating old messages."""
+    """Test the entity recovers without repeating or losing messages."""
     client = magic_client()
     await _setup(hass, client)
     await _poll(hass, freezer)
@@ -265,17 +265,22 @@ async def test_inbox_recovery(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     client.sms.get_sms_list.side_effect = None
-    events = async_capture_events(hass, EVENT_STATE_CHANGED)
-    await _poll(hass, freezer)
-    assert hass.states.get(ENTITY_ID).attributes["sms_id"] == 1
-
     client.sms.get_sms_list.return_value = _inbox(
         _message(2, "2026-01-02 10:00:00"), OLD
     )
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
     await _poll(hass, freezer)
 
-    # The first change only restores the last event
-    assert _received_ids(events) == [1, 2]
+    changes = [
+        (
+            event.data["old_state"].state == STATE_UNAVAILABLE,
+            event.data["new_state"].attributes["sms_id"],
+        )
+        for event in events
+        if event.data["entity_id"] == ENTITY_ID
+    ]
+    # The last event is restored first, as triggers ignore changes from unavailable
+    assert changes == [(True, 1), (False, 2)]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
