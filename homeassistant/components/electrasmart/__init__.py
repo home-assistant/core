@@ -1,9 +1,11 @@
 """The Electra Air Conditioner integration."""
 
+from time import monotonic
+
 from electrasmart.api import ElectraAPI, ElectraApiError, ElectraIntruderLockoutError
 
 from homeassistant.const import CONF_TOKEN, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -11,6 +13,10 @@ from .const import CONF_IMEI
 from .coordinator import (
     ElectraSmartConfigEntry as ElectraSmartConfigEntry,
     ElectraSmartCoordinator,
+    async_entry_state,
+    async_forget_entry,
+    forget_live,
+    release_account_state,
 )
 
 PLATFORMS: list[Platform] = [
@@ -25,25 +31,70 @@ async def async_setup_entry(
 ) -> None:
     """Set up Electra Smart Air Conditioner from a config entry."""
     api = ElectraAPI(
-        async_get_clientsession(hass), entry.data[CONF_IMEI], entry.data[CONF_TOKEN]
+        async_get_clientsession(hass),
+        entry.data[CONF_IMEI],
+        entry.data[CONF_TOKEN],
+        writes=async_entry_state(hass, entry).registry,
     )
     try:
-        await api.fetch_devices()
-    except ElectraIntruderLockoutError as exp:
-        raise ConfigEntryAuthFailed(f"Electra account is locked out: {exp}") from exp
-    except ElectraApiError as exp:
-        raise ConfigEntryNotReady(f"Error communicating with API: {exp}") from exp
+        try:
+            # A write outlives the client that sent it, so the account is settled
+            # before the devices are read - and the moment they are read is taken
+            # before the fetch, because a command can write, and the API can catch
+            # up, while it runs.
+            await api.settle_pending_writes()
+            read_at = monotonic()
+            await api.fetch_devices()
+        except ElectraIntruderLockoutError as exp:
+            raise ConfigEntryAuthFailed(
+                f"Electra account is locked out: {exp}"
+            ) from exp
+        except ElectraApiError as exp:
+            raise ConfigEntryNotReady(f"Error communicating with API: {exp}") from exp
 
-    entry.async_on_unload(entry.add_update_listener(update_listener))
-    entry.runtime_data = ElectraSmartCoordinator(hass, entry, api)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.async_on_unload(entry.add_update_listener(update_listener))
+        entry.runtime_data = ElectraSmartCoordinator(hass, entry, api, read_at)
+
+        @callback
+        def _forget_coordinator() -> None:
+            """Drop the coordinator the entry is loaded with, and only it.
+
+            Also runs for a setup that failed after this point, which Home
+            Assistant ends by running the entry's unload callbacks: the client,
+            its credentials and the devices it fetched are released here. The
+            registry and the command locks are kept for the setup that follows.
+            """
+            forget_live(hass, entry)
+            del entry.runtime_data
+
+        entry.async_on_unload(_forget_coordinator)
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        # Kept for a retry instead, this state would outlive the entry: Home
+        # Assistant does not unload an entry disabled while it waits to be set
+        # up again, so nothing would release it.
+        release_account_state(hass, entry)
+        raise
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: ElectraSmartConfigEntry
 ) -> None:
     """Unload a config entry."""
+    if entry.disabled_by is not None:
+        # Not loaded again on its own: what a queued command settled is on the
+        # account before the platforms go, and the entities write the mode they
+        # carry into the restore state.
+        await async_forget_entry(hass, entry)
+
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: ElectraSmartConfigEntry
+) -> None:
+    """Drop the state the entry kept."""
+    await async_forget_entry(hass, entry)
 
 
 async def update_listener(
