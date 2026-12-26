@@ -336,7 +336,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "eufylife_ble",
     "everlights",
     "evil_genius_labs",
-    "evohome",
     "ezviz",
     "faa_delays",
     "facebook",
