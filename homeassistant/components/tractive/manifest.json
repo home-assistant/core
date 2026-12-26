@@ -9,6 +9,6 @@
   "integration_type": "device",
   "iot_class": "cloud_push",
   "loggers": ["aiotractive"],
-  "quality_scale": "silver",
+  "quality_scale": "platinum",
   "requirements": ["aiotractive==2.1.2"]
 }
