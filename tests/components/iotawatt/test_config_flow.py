@@ -208,8 +208,8 @@ async def test_reauth(hass: HomeAssistant, reauth_entry: MockConfigEntry) -> Non
     with (
         patch(
             "homeassistant.components.iotawatt.async_setup_entry",
-            return_value=None,
-        ),
+            return_value=True,
+        ) as mock_setup_entry,
         patch(
             "homeassistant.components.iotawatt.config_flow.Iotawatt.connect",
             return_value=True,
@@ -223,6 +223,7 @@ async def test_reauth(hass: HomeAssistant, reauth_entry: MockConfigEntry) -> Non
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    mock_setup_entry.assert_awaited_once_with(hass, reauth_entry)
     assert reauth_entry.data == {
         "host": "1.1.1.1",
         "username": "mock-user",
