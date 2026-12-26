@@ -113,6 +113,23 @@
       },
       "title": "Two entries configure the same router"
     },
+    "migration_conflict_identical": {
+      "fix_flow": {
+        "error": {
+          "invalid_state": "The duplicate entries could not be resolved automatically. Their configuration may have changed — try again, or remove this entry."
+        },
+        "step": {
+          "init": {
+            "data": {
+              "resolution": "Resolution"
+            },
+            "description": "The entries {entry} and {other_entry} both configure the router at {router}, and their configurations are identical — the automatic removal of the duplicate did not complete. The lowest-ID entry for an address is the survivor: merging makes this entry identical to the other entry's configuration and removes this one, or you can remove this duplicate entry outright.\n\nChoose how to resolve the duplicate configuration of {entry}.",
+            "title": "OpenWrt (ubus) duplicate entries"
+          }
+        }
+      },
+      "title": "Two entries configure the same router"
+    },
     "migration_zone": {
       "fix_flow": {
         "error": {

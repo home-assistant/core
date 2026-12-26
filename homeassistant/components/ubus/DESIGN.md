@@ -1600,7 +1600,10 @@ of the config:
 - **Duplicates** (two entries pointing at the same router): dedupe runs
   first — the startup pass removes identical duplicates globally, before the
   subsequent-entry rule is applied to what remains, so fail-and-repair only
-  ever meets entries that differ.  When the two configurations are identical
+  ever meets entries that differ — a startup removal that fails is the one
+  exception: the pair stays, and the conflict repair carries an identical
+  variant, naming the configurations identical and recording no differences.
+  When the two configurations are identical
   the duplicate is removed like any other
   merged entry (logged at INFO level, no repair), and the router keeps being
   tracked through the surviving subentry — but it is not thereby true that the

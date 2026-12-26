@@ -30,6 +30,7 @@ from homeassistant.components.ubus.const import (
     DEFAULT_CONSIDER_HOME,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
+    ISSUE_MIGRATION_CONFLICT_IDENTICAL,
     ISSUE_MIGRATION_ZONE,
     ISSUE_ZONE_CONTESTED,
     ISSUE_ZONE_MISSING,
@@ -851,6 +852,37 @@ async def test_migration_duplicate_address_conflict(
     assert issue is not None
     assert issue.translation_placeholders["differences"] == CONF_PASSWORD
     assert "omega-secret" not in str(issue.translation_placeholders)
+
+
+async def test_migration_identical_duplicate_repair_names_the_failed_removal(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """An identical duplicate whose removal failed gets identical wording.
+
+    The dedupe pass removes identical duplicates before migration; when its
+    removal fails, the conflict repair must not claim the configurations
+    differ — it carries the identical variant, with no differences
+    placeholder at all (§11).
+    """
+    first = _cev1_entry(hass, entry_id="alpha")
+    second = _cev1_entry(hass, entry_id="omega")
+    with patch.object(
+        type(hass.config_entries), "async_remove", side_effect=RuntimeError("boom")
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert first.state is ConfigEntryState.LOADED
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == ISSUE_MIGRATION_CONFLICT_IDENTICAL
+    assert "differences" not in issue.translation_placeholders
 
 
 async def test_migration_disabled_duplicate_does_not_block_the_enabled_entry(

@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from datetime import datetime
 import logging
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.device_tracker.const import (
     CONF_ASSOCIATED_ZONE,
@@ -41,6 +41,7 @@ from .const import (
     DEFAULT_ZONE,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
+    ISSUE_MIGRATION_CONFLICT_IDENTICAL,
     ISSUE_MIGRATION_ZONE,
     ISSUE_ZONE_CONTESTED,
     ISSUE_ZONE_MISSING,
@@ -420,11 +421,25 @@ def _raise_migration_conflict_issue(
     """Raise the duplicate-conflict repair for an entry sharing a router address."""
     host: str = entry.data[CONF_HOST]
     other_config = router_config_of(other, host)
-    differences = (
-        _router_config_differences(entry.data, other_config)
-        if other_config is not None
-        else "the other entry no longer configures this router"
+    if TYPE_CHECKING:
+        # The address rule found `other` by the same canonical matching
+        # router_config_of compares with — the lookup cannot miss it.
+        assert other_config is not None
+    differences = _router_config_differences(entry.data, other_config)
+    translation_key = (
+        ISSUE_MIGRATION_CONFLICT_IDENTICAL
+        if differences is None
+        else ISSUE_MIGRATION_CONFLICT
     )
+    placeholders: dict[str, str] = {
+        "entry": entry.title,
+        "router": host,
+        "other_entry": other.title,
+    }
+    if differences is not None:
+        # Only the differ variant names the differing keys; the identical
+        # variant carries no differences placeholder at all.
+        placeholders["differences"] = differences
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -438,23 +453,20 @@ def _raise_migration_conflict_issue(
         is_fixable=True,
         is_persistent=True,
         severity=ir.IssueSeverity.ERROR,
-        translation_key=ISSUE_MIGRATION_CONFLICT,
-        translation_placeholders={
-            "entry": entry.title,
-            "router": host,
-            "other_entry": other.title,
-            "differences": differences,
-        },
+        translation_key=translation_key,
+        translation_placeholders=placeholders,
     )
 
 
 def _router_config_differences(
     entry_data: Mapping[str, Any], other_data: Mapping[str, Any]
-) -> str:
-    """Name the keys whose values differ between two router configs.
+) -> str | None:
+    """Name the keys whose values differ between two router configs, if any.
 
     Records key names only — never a value, and never a secret such as the
-    password (§11).
+    password (§11). ``None`` means the configurations are identical: the
+    caller carries it as the conflict repair's identical variant, which
+    names no differences placeholder at all.
     """
     differing = sorted(
         key
@@ -462,7 +474,7 @@ def _router_config_differences(
         if entry_data.get(key) != other_data.get(key)
     )
     if not differing:
-        return "none — the configurations are identical"
+        return None
     return ", ".join(differing)
 
 
