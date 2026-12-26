@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "switch": {
+      "indoor_mode": {
+        "default": "mdi:home-lock",
+        "state": {
+          "off": "mdi:home-lock-open"
+        }
+      }
+    }
+  },
   "services": {
     "set_lock_state": {
       "service": "mdi:lock"
