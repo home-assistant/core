@@ -211,11 +211,10 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
     def on_pipeline_event(self, event: PipelineEvent) -> None:
         """Set state based on pipeline stage."""
         if event.type == assist_pipeline.PipelineEventType.RUN_END:
-            # Pipeline run is complete — always update bookkeeping state
-            # even after a disconnect so follow-up reconnects don't retain
-            # stale _is_pipeline_running / _pipeline_ended_event state.
-            self._is_pipeline_running = False
-            self._pipeline_ended_event.set()
+            # Pipeline run is complete. _is_pipeline_running and
+            # _pipeline_ended_event are updated in _run_pipeline when the
+            # pipeline task has finished: a pipeline replaced by a newer one
+            # emits run-end while the new one is already running.
             self.device.set_is_active(False)
             self._tts_stream_token = None
             self._is_tts_streaming = False
@@ -760,8 +759,10 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
         if end_stage is None:
             raise ValueError(f"Invalid end stage: {end_stage}")
 
-        # We will push audio in through a queue
-        self._audio_queue = asyncio.Queue()
+        # We will push audio in through a queue. Each pipeline has its own, so
+        # a pipeline that is being replaced can't take audio from the new one.
+        audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._audio_queue = audio_queue
 
         self._is_pipeline_running = True
         self._pipeline_error = False
@@ -769,8 +770,21 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
         self._pipeline_ended_event.clear()
         self.config_entry.async_create_background_task(
             self.hass,
-            self.async_accept_pipeline_from_satellite(
-                audio_stream=self._stt_stream(),
+            self._run_pipeline(audio_queue, start_stage, end_stage, wake_word_phrase),
+            "wyoming satellite pipeline",
+        )
+
+    async def _run_pipeline(
+        self,
+        audio_queue: asyncio.Queue[bytes | None],
+        start_stage: assist_pipeline.PipelineStage,
+        end_stage: assist_pipeline.PipelineStage,
+        wake_word_phrase: str | None,
+    ) -> None:
+        """Run a pipeline with audio from the queue."""
+        try:
+            await self.async_accept_pipeline_from_satellite(
+                audio_stream=self._stt_stream(audio_queue),
                 start_stage=start_stage,
                 end_stage=end_stage,
                 wake_word_phrase=wake_word_phrase,
@@ -779,9 +793,14 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
                     auto_gain_dbfs=self.device.auto_gain,
                     volume_multiplier=self.device.volume_multiplier,
                 ),
-            ),
-            "wyoming satellite pipeline",
-        )
+            )
+        finally:
+            # Always update bookkeeping state, even after a disconnect, so
+            # follow-up reconnects don't retain stale state. A pipeline that
+            # was replaced by a newer one must not touch the new one's state.
+            if self._audio_queue is audio_queue:
+                self._is_pipeline_running = False
+                self._pipeline_ended_event.set()
 
     async def _send_delayed_ping(self) -> None:
         """Send ping to satellite after a delay."""
@@ -899,10 +918,12 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
                 name="wyoming TTS timeout",
             )
 
-    async def _stt_stream(self) -> AsyncGenerator[bytes]:
+    async def _stt_stream(
+        self, audio_queue: asyncio.Queue[bytes | None]
+    ) -> AsyncGenerator[bytes]:
         """Yield audio chunks from a queue."""
         is_first_chunk = True
-        while chunk := await self._audio_queue.get():
+        while chunk := await audio_queue.get():
             if chunk is None:
                 break
 
