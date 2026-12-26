@@ -48,7 +48,7 @@ from homeassistant.components.media_player import (
 from homeassistant.const import ATTR_NAME, STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, network
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
 
@@ -910,6 +910,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.player_id,
             user_from_context(self._context),
         )
+        if network.is_internal_request(self.hass):
+            return result
         self._proxy_thumbnail(result)
         for child in result.children or ():
             self._proxy_thumbnail(child)
@@ -921,6 +923,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         result = await async_search_media(
             self.mass, query, user_from_context(self._context)
         )
+        if network.is_internal_request(self.hass):
+            return result
         for item in result.result:
             self._proxy_thumbnail(item)
         return result

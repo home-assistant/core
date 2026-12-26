@@ -2301,6 +2301,50 @@ async def test_search_media_acts_as_calling_user(
     assert search.call_args.kwargs["user"] == expected_user
 
 
+async def test_internal_thumbnails(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test internal clients receive direct artwork URLs for browse and search."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    artwork = f"{music_assistant_client.server_info.base_url}/imageproxy/cover?size=0"
+    tracks = create_library_tracks_from_fixture()[:1]
+    music_assistant_client.music.get_library_tracks.return_value = tracks
+    music_assistant_client.get_media_item_image_url.return_value = artwork
+    ws = await hass_ws_client(hass)
+    with (
+        patch("homeassistant.helpers.network.is_internal_request", return_value=True),
+        patch.object(
+            music_assistant_client.music,
+            "search",
+            return_value=SearchResults(tracks=tracks),
+        ),
+    ):
+        await ws.send_json_auto_id(
+            {
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player_1",
+                "media_content_type": DOMAIN,
+                "media_content_id": "tracks",
+            }
+        )
+        browse = await ws.receive_json()
+        await ws.send_json_auto_id(
+            {
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player_1",
+                "search_query": "test",
+            }
+        )
+        search = await ws.receive_json()
+
+    assert browse["success"]
+    assert search["success"]
+    assert browse["result"]["children"][0]["thumbnail"] == artwork
+    assert search["result"]["result"][0]["thumbnail"] == artwork
+
+
 async def test_concurrent_browse_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
