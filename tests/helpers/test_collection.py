@@ -660,9 +660,10 @@ async def test_storage_collection_websocket(
 
     # Delete invalid ID
     await client.send_json_auto_id(
-        {"type": "test_item/collection/update", "test_item_id": "non-existing"}
+        {"type": "test_item/collection/delete", "test_item_id": "non-existing"}
     )
     response = await client.receive_json()
+    invalid_delete_id = response["id"]
     assert not response["success"]
     assert response["error"]["code"] == "not_found"
     assert len(changes) == 2
@@ -672,6 +673,7 @@ async def test_storage_collection_websocket(
         {"type": "test_item/collection/delete", "test_item_id": "initial_name"}
     )
     response = await client.receive_json()
+    assert response["id"] == invalid_delete_id + 1
     assert response["success"]
 
     assert len(changes) == 3
@@ -858,7 +860,7 @@ async def test_storage_collection_websocket_subscribe(
 
     # Delete invalid ID
     await client.send_json_auto_id(
-        {"type": "test_item/collection/update", "test_item_id": "non-existing"}
+        {"type": "test_item/collection/delete", "test_item_id": "non-existing"}
     )
     response = await client.receive_json()
     assert not response["success"]
