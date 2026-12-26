@@ -1,5 +1,6 @@
 """Support for Huawei LTE events."""
 
+from collections import defaultdict
 from typing import Any, override
 
 from huawei_lte_api.enums.sms import TypeEnum
@@ -139,19 +140,18 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         ] + parts
         singles = [message for message in new if not is_multipart_sms(message)]
 
-        # A deleted part's index may now belong to another message
-        current = {message["Index"]: _sender_and_date(message) for message in messages}
-        reused = {
-            int(part["Index"])
-            for part in complete
-            if current.get(part["Index"], _sender_and_date(part))
-            != _sender_and_date(part)
-        }
-        released = merge_sms_parts(complete)
-        for message in released:
-            message["PartIndexes"] = [
-                index for index in message["PartIndexes"] if index not in reused
-            ]
+        # Only offer the IDs of parts still in the inbox, as routers reuse them
+        present = {_identity(message) for message in messages}
+        groups: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for part in complete:
+            groups[_sender_and_date(part)].append(part)
+        released = []
+        # One long message at a time, as the library drops parts sharing an index
+        for group in groups.values():
+            ids = {int(part["Index"]) for part in group if _identity(part) in present}
+            for message in merge_sms_parts(group):
+                message["PartIndexes"] = [i for i in message["PartIndexes"] if i in ids]
+                released.append(message)
 
         for message in sorted(
             merge_sms_parts(singles) + released,

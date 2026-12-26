@@ -232,8 +232,25 @@ SINGLE = _message(4, "2026-01-03 10:00:00")
         ),
         pytest.param(
             [[PART_2, PART_1], []],
-            [([2, 3], "Message 2Message 3")],
+            [([], "Message 2Message 3")],
             id="deleted_while_held",
+        ),
+        pytest.param(
+            [
+                [PART_2, PART_1],
+                [{**PART_1, "Content": "Other", "SmsType": "1"}, PART_2],
+            ],
+            [([2], "Other"), ([3], "Message 2Message 3")],
+            id="index_reused_same_date",
+        ),
+        pytest.param(
+            [
+                [PART_1],
+                [PART_2, _message(2, "2026-01-03 10:00:00", "2")],
+                [PART_2, _message(2, "2026-01-03 10:00:00", "2")],
+            ],
+            [([3], "Message 2Message 3"), ([2], "Message 2")],
+            id="index_reused_by_long_message",
         ),
         pytest.param(
             [[PART_2, PART_1], [_message(2, "2026-01-03 10:00:00"), PART_2]],
