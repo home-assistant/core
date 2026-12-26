@@ -229,6 +229,13 @@ class NumberDeviceClass(StrEnum):
     Unit of measurement: `kWh/100km`, `Wh/km`, `mi/kWh`, `km/kWh`
     """
 
+    ENERGY_PRICE = "energy_price"
+    """Energy price.
+
+    Unit of measurement: `<currency>/<energy unit>`, for example `EUR/kWh`.
+    The currency is an ISO 4217 code and the energy unit a member of `UnitOfEnergy`.
+    """
+
     ENERGY_STORAGE = "energy_storage"
     """Stored energy.
 

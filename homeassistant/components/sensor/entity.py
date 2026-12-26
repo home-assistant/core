@@ -19,6 +19,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import StateType, Undefined
 from homeassistant.util import dt as dt_util
 from homeassistant.util.enum import try_parse_enum
+from homeassistant.util.unit_conversion import is_valid_energy_price_unit
 from homeassistant.util.variance import ignore_variance
 
 from .const import (
@@ -309,6 +310,21 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return {SensorEntityCapabilityAttribute.OPTIONS: options}
 
         return None
+
+    def __validate_energy_price_unit(
+        self, device_class: SensorDeviceClass | None, unit: str | None
+    ) -> None:
+        """Raise if an energy price sensor has no currency over an energy unit."""
+        if device_class != SensorDeviceClass.ENERGY_PRICE or is_valid_energy_price_unit(
+            unit
+        ):
+            return
+        raise ValueError(
+            f"Sensor {self.entity_id} ({type(self)}) is using native unit of "
+            f"measurement '{unit}' which is not a valid unit for the device class "
+            f"('{device_class}') it is using; expected '<currency>/<energy unit>', "
+            "for example 'EUR/kWh'"
+        )
 
     def _is_valid_suggested_unit(self, suggested_unit_of_measurement: str) -> bool:
         """Validate the suggested unit.
@@ -730,6 +746,8 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 [str(unit) if unit else "no unit of measurement" for unit in units],
                 report_issue,
             )
+
+        self.__validate_energy_price_unit(device_class, native_unit_of_measurement)
 
         # Validate unit of measurement used for sensors with a state class
         if (

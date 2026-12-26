@@ -13,6 +13,7 @@ from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.util.unit_conversion import is_valid_energy_price_unit
 
 from .const import (
     AMBIGUOUS_UNITS,
@@ -233,13 +234,26 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         return self.value
 
     def _validate_unit_of_measurement(self) -> None:
-        """Warn once if the native unit is not valid for the device class."""
+        """Validate the native unit against the device class.
+
+        Raises for an energy price, warns once for other device classes.
+        """
+        if (device_class := self.device_class) is None:
+            return
+        native_unit_of_measurement = self.__native_unit_of_measurement_compat
         if (
-            (device_class := self.device_class) is None
-            or (units := DEVICE_CLASS_UNITS.get(device_class)) is None
-            or (native_unit_of_measurement := self.__native_unit_of_measurement_compat)
-            in units
+            device_class == NumberDeviceClass.ENERGY_PRICE
+            and not is_valid_energy_price_unit(native_unit_of_measurement)
         ):
+            raise ValueError(
+                f"Entity {self.entity_id} ({type(self)}) is using native unit of "
+                f"measurement '{native_unit_of_measurement}' which is not a "
+                f"valid unit for the device class ('{device_class}') it is "
+                "using; expected '<currency>/<energy unit>', for example 'EUR/kWh'"
+            )
+        if (
+            units := DEVICE_CLASS_UNITS.get(device_class)
+        ) is None or native_unit_of_measurement in units:
             return
 
         self._invalid_unit_of_measurement_reported = True

@@ -2576,6 +2576,69 @@ async def test_device_classes_with_invalid_unit_of_measurement(
 
 
 @pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param("EUR/kWh", id="iso_code"),
+        pytest.param("€/kWh", id="symbol"),
+        pytest.param("SEK/MWh", id="megawatt_hour"),
+        pytest.param("USD/GJ", id="gigajoule"),
+    ],
+)
+async def test_energy_price_valid_unit_of_measurement(
+    hass: HomeAssistant, unit: str
+) -> None:
+    """Test an energy price sensor accepts a currency over an energy unit."""
+    entity0 = MockSensor(
+        name="Test",
+        native_value="0.25",
+        device_class=SensorDeviceClass.ENERGY_PRICE,
+        native_unit_of_measurement=unit,
+        state_class=SensorStateClass.MEASUREMENT,
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.state == "0.25"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param(None, id="no_unit"),
+        pytest.param("EUR", id="no_energy_unit"),
+        pytest.param("/kWh", id="no_currency"),
+        pytest.param("EUR/m³", id="not_an_energy_unit"),
+        pytest.param("EUR/kWh/h", id="extra_part"),
+    ],
+)
+async def test_energy_price_invalid_unit_of_measurement(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    unit: str | None,
+) -> None:
+    """Test an energy price sensor rejects a unit without a known energy unit."""
+    entity0 = MockSensor(
+        name="Test",
+        native_value="0.25",
+        device_class=SensorDeviceClass.ENERGY_PRICE,
+        native_unit_of_measurement=unit,
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity0.entity_id) is None
+    assert (
+        f"is using native unit of measurement '{unit}' which is not a valid unit "
+        "for the device class ('energy_price') it is using; expected "
+        "'<currency>/<energy unit>', for example 'EUR/kWh'"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize(
     "state_class",
     [SensorStateClass.MEASUREMENT_ANGLE],
 )
@@ -3232,11 +3295,14 @@ def test_async_rounded_state_registered_entity_with_display_precision(
 def test_device_class_units_state_classes(hass: HomeAssistant) -> None:
     """Test all numeric device classes have unit and state class."""
     # DEVICE_CLASS_UNITS should include all device classes except:
-    # - SensorDeviceClass.MONETARY
+    # - Device classes with a currency in the unit, which is an open set
     # - Device classes enumerated in NON_NUMERIC_DEVICE_CLASSES
     assert set(DEVICE_CLASS_UNITS) == set(
         SensorDeviceClass
-    ) - NON_NUMERIC_DEVICE_CLASSES - {SensorDeviceClass.MONETARY}
+    ) - NON_NUMERIC_DEVICE_CLASSES - {
+        SensorDeviceClass.ENERGY_PRICE,
+        SensorDeviceClass.MONETARY,
+    }
     # DEVICE_CLASS_STATE_CLASSES should include all device classes
     assert set(DEVICE_CLASS_STATE_CLASSES) == set(SensorDeviceClass)
 
@@ -3373,6 +3439,7 @@ def test_device_class_units_are_complete() -> None:
     """Test that the device class units enum is complete."""
     no_unit_device_classes = {
         SensorDeviceClass.DATE,
+        SensorDeviceClass.ENERGY_PRICE,
         SensorDeviceClass.ENUM,
         SensorDeviceClass.MONETARY,
         SensorDeviceClass.TIMESTAMP,
@@ -3391,6 +3458,7 @@ def test_device_class_converters_are_complete() -> None:
         SensorDeviceClass.BATTERY,
         SensorDeviceClass.CO2,
         SensorDeviceClass.DATE,
+        SensorDeviceClass.ENERGY_PRICE,
         SensorDeviceClass.ENUM,
         SensorDeviceClass.HUMIDITY,
         SensorDeviceClass.ILLUMINANCE,

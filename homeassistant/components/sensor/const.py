@@ -262,6 +262,16 @@ class SensorDeviceClass(StrEnum):
     `mi/kWh`, `km/kWh`
     """
 
+    ENERGY_PRICE = "energy_price"
+    """Energy price.
+
+    Use this device class for sensors measuring the price
+    of one unit of energy, for example an electricity tariff.
+
+    Unit of measurement: `<currency>/<energy unit>`, for example `EUR/kWh`.
+    The currency is an ISO 4217 code and the energy unit a member of `UnitOfEnergy`.
+    """
+
     ENERGY_STORAGE = "energy_storage"
     """Stored energy.
 
@@ -841,6 +851,7 @@ DEVICE_CLASS_STATE_CLASSES: dict[SensorDeviceClass, set[SensorStateClass]] = {
         SensorStateClass.TOTAL_INCREASING,
     },
     SensorDeviceClass.ENERGY_DISTANCE: {SensorStateClass.MEASUREMENT},
+    SensorDeviceClass.ENERGY_PRICE: {SensorStateClass.MEASUREMENT},
     SensorDeviceClass.ENERGY_STORAGE: {SensorStateClass.MEASUREMENT},
     SensorDeviceClass.ENUM: set(),
     SensorDeviceClass.FREQUENCY: {SensorStateClass.MEASUREMENT},

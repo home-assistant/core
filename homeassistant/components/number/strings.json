@@ -81,6 +81,9 @@
     "energy_distance": {
       "name": "[%key:component::sensor::entity_component::energy_distance::name%]"
     },
+    "energy_price": {
+      "name": "[%key:component::sensor::entity_component::energy_price::name%]"
+    },
     "energy_storage": {
       "name": "[%key:component::sensor::entity_component::energy_storage::name%]"
     },
