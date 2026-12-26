@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from huawei_lte_api.exceptions import (
+    ResponseErrorLoginRequiredException,
     ResponseErrorNotSupportedException,
     ResponseErrorSystemBusyException,
 )
@@ -281,6 +282,35 @@ async def test_inbox_recovery(
     ]
     # The last event is restored first, as triggers ignore changes from unavailable
     assert changes == [(True, 1), (False, 2)]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            ResponseErrorLoginRequiredException("Login required", 100003),
+            id="login_required",
+        ),
+        pytest.param(
+            ResponseErrorNotSupportedException("No support", 100002),
+            id="unsupported",
+        ),
+    ],
+)
+async def test_unavailable_after_success(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, error: Exception
+) -> None:
+    """Test errors handled by the router also make the entity unavailable."""
+    client = magic_client()
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+
+    client.sms.get_sms_list.side_effect = error
+    await _poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
