@@ -71,7 +71,8 @@ class AsyncIteratorReader:
         The read method returns 0 bytes when the iterator is exhausted.
         """
         result = bytearray()
-        while n < 0 or len(result) < n:
+        remaining = n
+        while n < 0 or remaining > 0:
             if self._exhausted:
                 break
             if not self._buffer:
@@ -93,8 +94,8 @@ class AsyncIteratorReader:
             if n < 0:
                 chunk = self._buffer[self._pos :]
             else:
-                chunk = self._buffer[self._pos : self._pos + n]
-                n -= len(chunk)
+                chunk = self._buffer[self._pos : self._pos + remaining]
+                remaining -= len(chunk)
             result.extend(chunk)
             self._pos += len(chunk)
             if self._pos == len(self._buffer):
