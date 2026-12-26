@@ -1,5 +1,7 @@
 """Update helpers for Supervisor."""
 
+import asyncio
+
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import (
     HomeAssistantUpdateOptions,
@@ -7,10 +9,14 @@ from aiohasupervisor.models import (
     StoreAddonUpdate,
 )
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .const import DOMAIN, MAIN_COORDINATOR, SIGNAL_SUPERVISOR_RESTARTED
 from .handler import get_supervisor_client
+
+_SUPERVISOR_RESTART_TIMEOUT = 180
 
 
 async def update_addon(
@@ -39,24 +45,72 @@ async def update_addon(
         ) from err
 
 
-async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
-    """Update core.
-
-    Optionally make a backup before updating.
-    """
+async def _async_update_supervisor(hass: HomeAssistant, current_version: str) -> None:
+    """Wait for Supervisor to restart and refresh its data after an update."""
     client = get_supervisor_client(hass)
 
-    if backup:
-        from .backup import backup_core_before_update  # noqa: PLC0415
+    # The update request returns before Supervisor restarts.
+    started = asyncio.Event()
 
-        await backup_core_before_update(hass)
+    @callback
+    def supervisor_restarted() -> None:
+        started.set()
 
+    unsubscribe = async_dispatcher_connect(
+        hass, SIGNAL_SUPERVISOR_RESTARTED, supervisor_restarted
+    )
+    try:
+        await client.supervisor.update()
+        async with asyncio.timeout(_SUPERVISOR_RESTART_TIMEOUT):
+            await started.wait()
+    finally:
+        unsubscribe()
+
+    coordinator = hass.data[MAIN_COORDINATOR]
+    updated = (
+        coordinator.data.supervisor
+        if coordinator.last_update_success
+        else await client.supervisor.info()
+    )
+    if updated.version == current_version or updated.update_available:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="supervisor_update_incomplete"
+        )
+
+
+async def async_update_supervisor_if_needed(hass: HomeAssistant) -> None:
+    """Install any Supervisor update required before Core can update."""
+    try:
+        info = await get_supervisor_client(hass).supervisor.info()
+        if info.update_available:
+            await _async_update_supervisor(hass, info.version)
+    except (SupervisorError, TimeoutError) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="supervisor_update_incomplete",
+        ) from err
+
+
+async def async_install_core_update(hass: HomeAssistant, version: str | None) -> None:
+    """Start the Core install after preparation and any scheduling checks."""
+    client = get_supervisor_client(hass)
     try:
         await client.homeassistant.update(
             HomeAssistantUpdateOptions(version=version, backup=False)
         )
     except SupervisorError as err:
         raise HomeAssistantError(f"Error updating Home Assistant Core: {err}") from err
+
+
+async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
+    """Install a user-requested Core update."""
+    if backup:
+        from .backup import backup_core_before_update  # noqa: PLC0415
+
+        await backup_core_before_update(hass)
+
+    await async_update_supervisor_if_needed(hass)
+    await async_install_core_update(hass, version)
 
 
 async def update_os(hass: HomeAssistant, version: str | None, backup: bool) -> None:

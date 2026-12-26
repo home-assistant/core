@@ -37,7 +37,7 @@ from .const import (
     OPTION_CORE_BACKUP_BEFORE_UPDATE,
 )
 from .coordinator import HassioMainDataUpdateCoordinator
-from .update_helper import update_core
+from .update_helper import async_install_core_update, async_update_supervisor_if_needed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -400,12 +400,13 @@ class AutoUpdateManager:
         return not isinstance(backup_manager.last_event, IdleEvent)
 
     @callback
-    def _async_backup_job_running(self) -> bool:
-        """Return if Supervisor runs a backup job."""
+    def _async_backup_job_running(self, own_job_id: str | None = None) -> bool:
+        """Return if Supervisor runs a backup job other than our completed backup."""
         return any(
             job.done is False
             and job.name is not None
             and job.name.startswith(_BUSY_JOB_PREFIX)
+            and job.uuid.hex != own_job_id
             for job in self._hass.data[JOBS_COORDINATOR].current_jobs
         )
 
@@ -430,6 +431,25 @@ class AutoUpdateManager:
             return None
 
         return self._async_eligible_version(now)
+
+    @callback
+    def _async_can_install(self, version: str, backup_job_id: str | None) -> bool:
+        """Recheck the release and running jobs before each install."""
+        # The window only bounds the start. Supervisor may still list our
+        # backup job after the backup manager has returned to idle.
+        if (
+            self._async_eligible_version(dt_util.now()) != version
+            or self._async_is_unsafe()
+            or self._async_backup_manager_busy()
+            or self._async_backup_job_running(backup_job_id)
+        ):
+            _LOGGER.info(
+                "Not installing Home Assistant %s automatically, "
+                "it is no longer due or safe to install",
+                version,
+            )
+            return False
+        return True
 
     async def _async_check(self) -> None:
         """Install an eligible patch release when it is time.
@@ -460,38 +480,25 @@ class AutoUpdateManager:
         self._attempted_window = window
         await self._store.async_save(self._data_to_save())
 
-        backup = async_get_update_options(self._hass, self._entry)[
-            OPTION_CORE_BACKUP_BEFORE_UPDATE
-        ]
+        backup_job_id = None
         try:
-            if backup:
-                # Imported here like update_helper does, to keep backup out of
-                # startup
+            if async_get_update_options(self._hass, self._entry)[
+                OPTION_CORE_BACKUP_BEFORE_UPDATE
+            ]:
                 from .backup import backup_core_before_update  # noqa: PLC0415
 
-                await backup_core_before_update(self._hass)
+                backup_job_id = await backup_core_before_update(self._hass)
 
-            # Checked again, with nothing awaited until the request: the save
-            # and the backup let the version be skipped or pulled, the data go
-            # stale or another update or backup start. The window only bounds
-            # the start, so a long backup may run past its end. After our own
-            # backup, Supervisor's job for it may still show as running; the
-            # backup manager is idle again by the time it returns.
-            if (
-                self._async_eligible_version(dt_util.now()) != version
-                or self._async_is_unsafe()
-                or self._async_backup_manager_busy()
-                or (not backup and self._async_backup_job_running())
-            ):
-                _LOGGER.info(
-                    "Not installing Home Assistant %s automatically, "
-                    "it is no longer due or safe to install",
-                    version,
-                )
+            if not self._async_can_install(version, backup_job_id):
+                return
+
+            await async_update_supervisor_if_needed(self._hass)
+
+            if not self._async_can_install(version, backup_job_id):
                 return
 
             _LOGGER.info("Installing Home Assistant %s automatically", version)
-            await update_core(self._hass, version, False)
+            await async_install_core_update(self._hass, version)
         except HomeAssistantError as err:
             _LOGGER.error(
                 "Automatic update to Home Assistant %s failed: %s", version, err
