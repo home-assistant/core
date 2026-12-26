@@ -86,7 +86,7 @@ async def async_get_config_entry_diagnostics(
                 for stat in item["stats"]
             ]
         data["services"] = async_redact_data(
-            data["services"], {"error", "message", "notes", "source", "summary"}
+            data["services"], {"error", "label", "message", "notes", "source", "summary"}
         )
     if data["system"] is not None and data["system"]["failed_units"] is not None:
         # Unit names and descriptions can hold paths, such as for mount units
