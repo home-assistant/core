@@ -198,26 +198,27 @@ async def test_streaming_error_reauth_handling(
 
 
 @pytest.mark.parametrize("error", [NotFound(), Forbidden()])
-async def test_streaming_non_auth_error_logged(
+async def test_streaming_non_token_error(
     hass: HomeAssistant,
     mock_tessie_stream_start: MagicMock,
     mock_fleet_telemetry_config: AsyncMock,
     caplog: pytest.LogCaptureFixture,
     error: TeslaFleetError,
 ) -> None:
-    """Test non-token stream errors are logged without starting reauth."""
+    """Test non-token errors trigger neither reauth nor duplicate outage logs."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
     await setup_platform(hass, [Platform.LOCK])
     stream = mock_tessie_stream_start.call_args.args[0]
     assert stream.on_auth_error is not None
 
-    with caplog.at_level(logging.ERROR):
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="homeassistant.components.tessie"):
         stream.on_auth_error(error)
         await hass.async_block_till_done()
 
     assert hass.config_entries.flow.async_progress() == []
-    assert "Tessie telemetry stream stopped" in caplog.text
+    assert "Tessie telemetry stream stopped" not in caplog.text
 
 
 async def test_streaming_closes_on_homeassistant_stop(

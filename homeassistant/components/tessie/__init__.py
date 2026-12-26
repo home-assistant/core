@@ -115,8 +115,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
     def _handle_stream_error(err: TeslaFleetError) -> None:
         if isinstance(err, InvalidToken):
             entry.async_start_reauth(hass)
-        else:
-            _LOGGER.error("Tessie telemetry stream stopped: %s", err)
 
     stream = TessieStream(
         session,
