@@ -901,6 +901,18 @@
       "energy_today": {
         "name": "Energy today"
       },
+      "ev_charging_state": {
+        "name": "Charging state",
+        "state": {
+          "fault": "[%key:common::state::fault%]",
+          "not_plugged_in": "Unplugged",
+          "plugged_in_charging": "[%key:common::state::charging%]",
+          "plugged_in_demand": "Plugged in, requesting charge",
+          "plugged_in_discharging": "[%key:common::state::discharging%]",
+          "plugged_in_no_demand": "Plugged in, no charging demand",
+          "session_ending": "Ending session"
+        }
+      },
       "excretion_time_day": {
         "name": "Excretion duration"
       },
