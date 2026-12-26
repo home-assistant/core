@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from typing import Any, Literal
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -15,6 +15,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 from xiaomi_weather import parse_weather
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -111,8 +112,9 @@ async def test_measurements(
     payload["current"]["weather"] = "999"
     client.get_weather.return_value = parse_weather(payload)
     entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.xiaomi_weather.PLATFORMS", [Platform.WEATHER]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "unknown"
@@ -383,8 +385,9 @@ async def test_entities(
 ) -> None:
     """Snapshot the weather platform state and entity registration."""
     entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.xiaomi_weather.PLATFORMS", [Platform.WEATHER]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
