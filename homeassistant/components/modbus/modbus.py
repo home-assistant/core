@@ -120,11 +120,11 @@ def entity_unit_id(entity_config: dict[str, Any]) -> int:
 
 
 def _entry_hubs(hass: HomeAssistant) -> dict[str, ModbusHub]:
-    """Return the registered hubs owned by config entries."""
+    """Return the live hubs owned by config entries."""
     return {
-        name: hub
-        for name, hub in hass.data.get(DATA_MODBUS_HUBS, {}).items()
-        if hub.entry_id
+        entry.runtime_data.name: entry.runtime_data
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if hasattr(entry, "runtime_data")
     }
 
 
@@ -163,8 +163,18 @@ async def _async_modbus_setup(
     else:
         hass.data[DATA_MODBUS_HUBS] = hub_collect = _entry_hubs(hass)
 
-    for conf_hub in config[DOMAIN]:
+    for conf_hub in list(config[DOMAIN]):
         my_hub = ModbusHub(hass, conf_hub)
+        # A config entry owns its hub even while it is still setting up
+        if any(
+            my_hub.name == other.name or my_hub.endpoint == other.endpoint
+            for other in _entry_hubs(hass).values()
+        ):
+            LOGGER.error(
+                "Modbus hub %s conflicts with a config entry, not loaded", my_hub.name
+            )
+            config[DOMAIN].remove(conf_hub)
+            continue
         hub_collect[conf_hub[CONF_NAME]] = my_hub
 
         # modbus needs to be activated before components are loaded

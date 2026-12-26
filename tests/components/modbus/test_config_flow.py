@@ -1,5 +1,6 @@
 """Tests for the Modbus config flow."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -392,3 +393,34 @@ async def test_reload_does_not_restore_removed_hub(
         await hass.async_block_till_done()
 
     assert set(hass.data[DATA_MODBUS_HUBS]) == {"other"}
+
+
+async def test_reload_rejects_hub_of_entry_in_setup(
+    hass: HomeAssistant, mock_pymodbus: AsyncMock
+) -> None:
+    """A YAML hub cannot take the endpoint of an entry still setting up."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain=DOMAIN, data=_yaml_config(0)[DOMAIN][0])
+    entry.add_to_hass(hass)
+    forwarding = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _forward(*args: object) -> None:
+        forwarding.set()
+        await release.wait()
+
+    other = CONFIG_SCHEMA({DOMAIN: {**_raw_config(0)[DOMAIN], CONF_NAME: "other"}})
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", side_effect=_forward
+    ):
+        setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
+        await forwarding.wait()
+        with patch(
+            "homeassistant.components.modbus.services.async_integration_yaml_config",
+            return_value=other,
+        ):
+            await hass.services.async_call(DOMAIN, ModbusService.RELOAD, blocking=True)
+
+        assert set(hass.data[DATA_MODBUS_HUBS]) == {"yaml_hub"}
+        release.set()
+        assert await setup
