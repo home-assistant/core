@@ -1,6 +1,6 @@
 """Tests for repairs model.py."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from types import FrameType
 from unittest.mock import MagicMock, patch
@@ -19,6 +19,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.repairs import (
     DOMAIN,
+    ConfirmRepairFlow,
     FlowType,
     RepairsFlow,
     RepairsFlowResult,
@@ -32,8 +33,11 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowError, FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
+
+from .common import MockFixFlowNextFlowRepairsFlow
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +52,10 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
     ) -> RepairsFlow:
         if issue_id == "context_issue":
             return MockFixFlowContext()
+        if issue_id == "issue_1":
+            return ConfirmRepairFlow()  # pylint: disable=home-assistant-tests-direct-flow-handler
+        if issue_id == "repairs_issue":
+            return MockFixFlowNextFlowRepairsFlow()
         return MockFixFlowNextFlow()
 
     mock_platform(
@@ -89,7 +97,7 @@ class MockFixFlowContext(RepairsFlow):
 
 
 @contextmanager
-def mock_core_config_flow() -> Iterator[None]:
+def mock_core_config_flow() -> Generator[None]:
     """Mock a config flow."""
 
     class CompConfigSubentryFlowHandler(ConfigSubentryFlow):
@@ -174,8 +182,10 @@ class MockFixFlowNextFlow(RepairsFlow):
         (FlowType.CONFIG_SUBENTRIES_FLOW, ["fake_integration"]),
     ],
 )
-async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> None:
-    """Test that that a repair flow can refer to an options flow."""
+async def test_fix_issue_next_flow(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, flow_type: FlowType
+) -> None:
+    """Test that that a repair flow can refer to an options/subentries flow."""
     assert await async_setup_component(hass, DOMAIN, {})
 
     mock_entry = MockConfigEntry(
@@ -211,6 +221,8 @@ async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> 
 
     assert next_flow_type is flow_type
     assert mock_entry == flow["result"]
+    assert flow["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue("fake_integration", flow_type) is None
 
 
 @pytest.mark.parametrize(
@@ -249,3 +261,35 @@ async def test_issue_id_setter_getter_deprecation(
     assert result["type"] == "form"
     result = repairs.async_get(result["flow_id"])
     assert result["context"] == {"issue_id": "context_issue"}
+
+
+@pytest.mark.parametrize(
+    ("ignore_translations_for_mock_domains"),
+    [
+        ["fake_integration"],
+    ],
+)
+async def test_repair_flow_next_flow_same_flow(hass: HomeAssistant) -> None:
+    """Test error handling when a repairs flow specifies itself as the continuation flow."""
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    ir.async_create_issue(
+        hass,
+        issue_id="repairs_issue",
+        domain="fake_integration",
+        is_fixable=True,
+        severity="error",
+        translation_key="fake_key",
+        data={"continue_in_same_flow": True},
+    )
+
+    flow_mgr = repairs_flow_manager(hass)
+    flow = await flow_mgr.async_init(
+        "fake_integration", context={"issue_id": "repairs_issue"}
+    )
+    assert flow["type"] == FlowResultType.FORM
+    with pytest.raises(FlowError) as exc:
+        flow = await flow_mgr.async_configure(flow["flow_id"], user_input={})
+
+    assert str(exc.value) == "next_flow is current repairs flow"
