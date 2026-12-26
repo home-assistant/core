@@ -17,7 +17,7 @@ from huawei_lte_api.exceptions import (
     ResponseErrorLoginRequiredException,
     ResponseErrorNotSupportedException,
 )
-from requests.exceptions import Timeout
+from requests.exceptions import RequestException, Timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -232,10 +232,14 @@ class Router:
         self._get_data(KEY_NET_CURRENT_PLMN, self.client.net.current_plmn)
         self._get_data(KEY_NET_NET_MODE, self.client.net.net_mode)
         self._get_data(KEY_SMS_SMS_COUNT, self.client.sms.sms_count)
-        self._get_data(
-            KEY_SMS_SMS_LIST,
-            lambda: self.client.sms.get_sms_list(read_count=SMS_LIST_PAGE_SIZE),
-        )
+        # The inbox is opt-in, its failures must not stall the other updates
+        try:
+            self._get_data(
+                KEY_SMS_SMS_LIST,
+                lambda: self.client.sms.get_sms_list(read_count=SMS_LIST_PAGE_SIZE),
+            )
+        except RequestException, ResponseErrorException:
+            _LOGGER.debug("Failed to get the SMS list", exc_info=True)
         self._get_data(KEY_LAN_HOST_INFO, self.client.lan.host_info)
         if self.data.get(KEY_LAN_HOST_INFO):
             # LAN host info includes everything in WLAN host list

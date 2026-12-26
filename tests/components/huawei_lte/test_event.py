@@ -4,7 +4,10 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from huawei_lte_api.exceptions import ResponseErrorNotSupportedException
+from huawei_lte_api.exceptions import (
+    ResponseErrorNotSupportedException,
+    ResponseErrorSystemBusyException,
+)
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -13,6 +16,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
+from requests.exceptions import ReadTimeout
 
 from homeassistant.components.huawei_lte import SCAN_INTERVAL
 from homeassistant.components.huawei_lte.const import (
@@ -24,6 +28,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_URL,
     EVENT_STATE_CHANGED,
+    STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -217,6 +222,30 @@ async def test_event_attributes(
     assert attributes["content"] == "Message 1"
     assert attributes["date"] == "2026-01-01 10:00:00"
     client.sms.get_sms_list.assert_called_with(read_count=SMS_LIST_PAGE_SIZE)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ReadTimeout(), id="timeout"),
+        pytest.param(ResponseErrorSystemBusyException("Busy", 100004), id="busy"),
+    ],
+)
+async def test_inbox_failure(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, error: Exception
+) -> None:
+    """Test a failing inbox does not stall the other entities."""
+    client = magic_client()
+    client.sms.get_sms_list.side_effect = error
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+
+    client.dial_up.mobile_dataswitch.return_value = {"dataswitch": "0"}
+    await _poll(hass, freezer)
+
+    client.sms.get_sms_list.assert_called()
+    assert hass.states.get("switch.test_router_mobile_data").state == STATE_OFF
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
