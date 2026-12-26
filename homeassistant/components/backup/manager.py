@@ -12,6 +12,7 @@ from itertools import chain
 import json
 from pathlib import Path, PurePath, PureWindowsPath
 import shutil
+import subprocess
 import sys
 import tarfile
 import time
@@ -1970,6 +1971,7 @@ class CoreBackupReaderWriter(BackupReaderWriter):
                 f"{err} ({err.__class__.__name__})"
             ) from err
 
+        config_dir = Path(self._hass.config.path())
         excludes = EXCLUDE_FROM_BACKUP
         if not database_included:
             excludes = excludes + EXCLUDE_DATABASE_FROM_BACKUP
@@ -2006,8 +2008,11 @@ class CoreBackupReaderWriter(BackupReaderWriter):
             ) as core_tar:
                 atomic_contents_add(
                     tar_file=core_tar,
-                    origin_path=Path(self._hass.config.path()),
-                    file_filter=is_excluded_by_filter,
+                    origin_path=config_dir,
+                    file_filter=lambda path: (
+                        is_excluded_by_filter(path)
+                        or _add_open_database(core_tar, config_dir, path)
+                    ),
                     arcname="data",
                 )
         try:
@@ -2271,6 +2276,31 @@ class CoreBackupReaderWriter(BackupReaderWriter):
                 include_folders=None,
             )
         )
+
+
+def _add_open_database(
+    tar_file: tarfile.TarFile, config_dir: Path, arcname: PurePath
+) -> bool:
+    """Add a file to the tar file if it is an open SQLite database.
+
+    Closing the file in this process would drop SQLite's locks on it, so the file is
+    read by another process.
+    """
+    path = config_dir / arcname.relative_to("data")
+    # A database in WAL mode has a -shm next to it while it is open
+    if not (Path(f"{path}-shm").exists() and path.is_file()):
+        return False
+
+    tar_info = tar_file.gettarinfo(path, arcname.as_posix())
+    try:
+        process = subprocess.Popen(["cat", path], stdout=subprocess.PIPE)
+    except FileNotFoundError as err:
+        # atomic_contents_add would take this for a removed database and skip it
+        raise BackupReaderWriterError(f"Error reading {path}: {err}") from err
+    else:
+        with process:
+            tar_file.addfile(tar_info, process.stdout)
+    return True
 
 
 def _generate_backup_id(date: str, name: str) -> str:

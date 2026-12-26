@@ -18,7 +18,7 @@ EXCLUDE_FROM_BACKUP = [
     "**/.DS_Store",
     ".HA_RESTORE",
     # Reading a live -shm in this process drops SQLite's locks on it (SIGBUS)
-    "**/*.db-shm",
+    "**/*-shm",
     "*.log.*",
     "*.log",
     "backups/*.tar",

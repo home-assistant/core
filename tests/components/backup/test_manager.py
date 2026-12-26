@@ -15,6 +15,8 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
+import sqlite3
+import sys
 import tarfile
 from typing import Any
 from unittest.mock import (
@@ -33,7 +35,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
-from securetar import SecureTarArchive, SecureTarFile
+from securetar import AddFileError, SecureTarArchive, SecureTarFile
 
 from homeassistant.components.backup import (
     DOMAIN,
@@ -107,6 +109,13 @@ _EXPECTED_FILES_WITH_DATABASE = {
     ],
     False: _EXPECTED_FILES,
 }
+
+# Fails if another process holds a lock on the file
+_LOCK_FILE_SCRIPT = """
+import fcntl, sys
+with open(sys.argv[1], "r+b") as file:
+    fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -1781,6 +1790,123 @@ async def test_initiate_backup_file_error_create_backup(
     assert stat_mock.call_count == stat_call_count
 
     assert error_message in caplog.text
+
+
+@pytest.fixture
+def open_database(hass: HomeAssistant, database: str) -> Generator[Path]:
+    """Open a SQLite database in the config dir, with a row in its -wal."""
+    path = Path(hass.config.path(database))
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE test (value TEXT)")
+    connection.execute("INSERT INTO test VALUES ('beer')")
+    connection.commit()
+    yield path
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "database",
+    [
+        "home-assistant_v2.db",
+        "db/home-assistant_v2.db",
+        "custom_name.sqlite",
+    ],
+)
+@pytest.mark.parametrize("password", [None, "pass123"])
+async def test_create_backup_open_database(
+    hass: HomeAssistant,
+    tmp_path_factory: pytest.TempPathFactory,
+    open_database: Path,
+    database: str,
+    password: str | None,
+) -> None:
+    """Test the locks on an open SQLite database are kept when it is backed up."""
+    await setup_backup_integration(hass)
+
+    await hass.data[DATA_MANAGER].async_create_backup(
+        agent_ids=[LOCAL_AGENT_ID],
+        include_addons=None,
+        include_all_addons=False,
+        include_database=True,
+        include_folders=None,
+        include_homeassistant=True,
+        name="test",
+        password=password,
+    )
+
+    for locked_file in (open_database, f"{open_database}-shm"):
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            _LOCK_FILE_SCRIPT,
+            locked_file,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await process.communicate()
+        assert b"BlockingIOError" in stderr
+
+    backup_path = next(Path(hass.config.path("backups")).glob("test_*.tar"))
+    restore_path = tmp_path_factory.mktemp("restore")
+    with tarfile.open(backup_path) as outer_tar:
+        core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
+        assert core_tar_io is not None
+        with SecureTarFile(
+            fileobj=core_tar_io, gzip=True, password=password
+        ) as core_tar:
+            core_tar.extractall(restore_path, filter="data")
+
+    restored_database = restore_path / "data" / database
+    assert not Path(f"{restored_database}-shm").exists()
+    connection = sqlite3.connect(restored_database)
+    assert connection.execute("SELECT value FROM test").fetchall() == [("beer",)]
+    connection.close()
+
+
+@pytest.mark.parametrize("database", ["home-assistant_v2.db"])
+@pytest.mark.parametrize(
+    ("popen_mock", "expected_exception", "expected_error"),
+    [
+        pytest.param(
+            Mock(side_effect=FileNotFoundError("cat")),
+            BackupManagerError,
+            "Error reading .*home-assistant_v2.db: cat",
+            id="cat_missing",
+        ),
+        pytest.param(
+            Mock(return_value=MagicMock(stdout=BytesIO(b"partial"))),
+            AddFileError,
+            "Error adding .*home-assistant_v2.db to tarfile: unexpected end of data",
+            id="partial_read",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("open_database")
+async def test_create_backup_open_database_error(
+    hass: HomeAssistant,
+    popen_mock: Mock,
+    expected_exception: type[Exception],
+    expected_error: str,
+) -> None:
+    """Test a backup fails when an open SQLite database can't be read."""
+    await setup_backup_integration(hass)
+
+    with (
+        patch(
+            "homeassistant.components.backup.manager.subprocess.Popen", new=popen_mock
+        ),
+        pytest.raises(expected_exception, match=expected_error),
+    ):
+        await hass.data[DATA_MANAGER].async_create_backup(
+            agent_ids=[LOCAL_AGENT_ID],
+            include_addons=None,
+            include_all_addons=False,
+            include_database=True,
+            include_folders=None,
+            include_homeassistant=True,
+            name="test",
+            password=None,
+        )
 
 
 def _mock_local_backup_agent(name: str) -> Mock:
