@@ -8,7 +8,7 @@ import probatio
 
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -80,6 +80,11 @@ async def _async_execute_action(
     value: str = call.data[attribute]
 
     coordinator = config_entry.runtime_data
+    if device.serial_number not in coordinator.data:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="device_unavailable",
+        )
 
     if attribute == AlexaDevicesServiceArgument.SOUND:
         if value not in SOUNDS_LIST:

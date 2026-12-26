@@ -8,7 +8,7 @@ from aioamazondevices.structures import AmazonDevice, AmazonDropInStatus
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -145,8 +145,26 @@ class AmazonSelectServiceEntity(AmazonServiceEntity, SelectEntity):
     async def async_added_to_hass(self) -> None:
         """Load current option from the API."""
         await super().async_added_to_hass()
+        # No default device is resolved while all devices are offline
+        if self.coordinator.data:
+            await self._async_load_default_device()
+
+    @override
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Load the default device once devices come online."""
+        if self._attr_current_option is None and self.coordinator.data:
+            self.coordinator.config_entry.async_create_task(
+                self.hass, self._async_load_default_device(write_state=True)
+            )
+        super()._handle_coordinator_update()
+
+    async def _async_load_default_device(self, write_state: bool = False) -> None:
+        """Load the current option from the API."""
         default = await self.coordinator.api.get_default_device()
         self._attr_current_option = default.account_name
+        if write_state:
+            self.async_write_ha_state()
 
     @override
     async def async_select_option(self, option: str) -> None:

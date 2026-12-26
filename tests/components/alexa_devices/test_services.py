@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock
 
+from aioamazondevices.exceptions import NoOnlineDevicesError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, mock_device_registry
 from syrupy.assertion import SnapshotAssertion
@@ -14,7 +15,7 @@ from homeassistant.components.alexa_devices.services import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
@@ -376,3 +377,58 @@ async def test_missing_config_entry(
         "device_name": device_entry.name,
         "domain": DOMAIN,
     }
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "api_call"),
+    [
+        pytest.param(
+            AlexaDevicesService.SEND_SOUND,
+            {AlexaDevicesServiceArgument.SOUND: "bell_02"},
+            "call_alexa_sound",
+            id="sound",
+        ),
+        pytest.param(
+            AlexaDevicesService.SEND_TEXT_COMMAND,
+            {AlexaDevicesServiceArgument.TEXT_COMMAND: "Play radio"},
+            "call_alexa_text_command",
+            id="text_command",
+        ),
+        pytest.param(
+            AlexaDevicesService.SEND_INFO_SKILL,
+            {AlexaDevicesServiceArgument.INFO_SKILL: "tell_joke"},
+            "call_alexa_info_skill",
+            id="info_skill",
+        ),
+    ],
+)
+async def test_device_not_online(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: AlexaDevicesService,
+    service_data: dict[str, str],
+    api_call: str,
+) -> None:
+    """Test actions on a registered device that is not online."""
+    mock_config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_1_SN)},
+        serial_number=TEST_DEVICE_1_SN,
+    )
+    mock_amazon_devices_client.get_devices_data.side_effect = NoOnlineDevicesError(1)
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {**service_data, ATTR_DEVICE_ID: device_entry.id},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "device_unavailable"
+    getattr(mock_amazon_devices_client, api_call).assert_not_called()
