@@ -49,6 +49,7 @@ from homeassistant.components.dsmr.sensor import (
     SENSORS_MBUS_DEVICE_TYPE,
     DSMRBelgiumDemandHistory,
     DSMREntity,
+    get_eso_profile,
 )
 from homeassistant.components.sensor import (
     DATA_COMPONENT as SENSOR_DATA_COMPONENT,
@@ -1995,7 +1996,6 @@ async def test_eso_lt_meter(
             "dsmr_version": "5ESOLT",
             "serial_id": "1234",
         },
-        options={"time_between_update": 0},
     )
 
     readings = (
@@ -2061,6 +2061,14 @@ async def test_eso_lt_meter(
         ),
     )
     telegram = Telegram()
+    telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F657874656E6465645F317068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
     for obis_reference, obis_name, value, _entity_key in readings:
         telegram.add(
             obis_reference,
@@ -2074,10 +2082,68 @@ async def test_eso_lt_meter(
         (CURRENT_ELECTRICITY_USAGE, "CURRENT_ELECTRICITY_USAGE", "0.145", "kW"),
         (INSTANTANEOUS_VOLTAGE_L1, "INSTANTANEOUS_VOLTAGE_L1", "243.0", "V"),
         (INSTANTANEOUS_CURRENT_L1, "INSTANTANEOUS_CURRENT_L1", "1", "A"),
+        (
+            obis_references.INSTANTANEOUS_REACTIVE_POWER_L1_POSITIVE,
+            "INSTANTANEOUS_REACTIVE_POWER_L1_POSITIVE",
+            "0.085",
+            "kvar",
+        ),
+        (
+            obis_references.ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER,
+            "ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER",
+            "0.683",
+            "kVA",
+        ),
+        (
+            obis_references.ESO_LT_AVERAGE_IMPORT_POWER,
+            "ESO_LT_AVERAGE_IMPORT_POWER",
+            "0.145",
+            "kW",
+        ),
+        (
+            obis_references.SHORT_POWER_FAILURE_COUNT,
+            "SHORT_POWER_FAILURE_COUNT",
+            "10",
+            "",
+        ),
+        (
+            obis_references.VOLTAGE_SAG_L1_COUNT,
+            "VOLTAGE_SAG_L1_COUNT",
+            "3",
+            "",
+        ),
     ):
         telegram.add(
             obis_reference,
             CosemObject((1, 0), [{"value": Decimal(value), "unit": unit}]),
+            obis_name,
+        )
+
+    for obis_reference, obis_name, value in (
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER",
+            "000012345678901234",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE",
+            "000098765432109876",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1",
+            "000000000000123456",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1",
+            "000000000000654321",
+        ),
+    ):
+        telegram.add(
+            obis_reference,
+            CosemObject((1, 0), [{"value": value, "unit": ""}]),
             obis_name,
         )
 
@@ -2110,6 +2176,11 @@ async def test_eso_lt_meter(
     diagnostic_states = (
         ("instantaneous_voltage_l1", "243.0"),
         ("instantaneous_current_l1", "1"),
+        ("instantaneous_reactive_power_l1_positive", "0.085"),
+        ("instantaneous_apparent_import_power", "0.683"),
+        ("average_import_power", "0.145"),
+        ("short_power_failure_count", "10"),
+        ("voltage_sag_l1_count", "3"),
     )
     for entity_key, value in diagnostic_states:
         entity_id = entity_registry.async_get_entity_id(
@@ -2119,6 +2190,20 @@ async def test_eso_lt_meter(
         state = hass.states.get(entity_id)
         assert state is not None
         assert Decimal(state.state) == Decimal(value)
+
+    for entity_key, expected_value in (
+        ("active_firmware_identifier", "000012345678901234"),
+        ("active_firmware_signature", "000098765432109876"),
+        ("active_firmware_identifier_1", "000000000000123456"),
+        ("active_firmware_signature_1", "000000000000654321"),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected_value
 
     expected_attributes = {
         "electricity_imported_total": ("energy", "kWh", "total_increasing"),
@@ -2134,6 +2219,7 @@ async def test_eso_lt_meter(
         "current_electricity_usage": ("power", "kW", "measurement"),
         "instantaneous_voltage_l1": ("voltage", "V", "measurement"),
         "instantaneous_current_l1": ("current", "A", "measurement"),
+        "average_import_power": ("power", "kW", "measurement"),
     }
     for entity_key, (device_class, unit, state_class) in expected_attributes.items():
         entity_id = entity_registry.async_get_entity_id(
@@ -2145,6 +2231,343 @@ async def test_eso_lt_meter(
         assert state.attributes["device_class"] == device_class
         assert state.attributes["unit_of_measurement"] == unit
         assert state.attributes["state_class"] == state_class
+
+    for entity_key, unit, device_class in (
+        ("instantaneous_reactive_power_l1_positive", "kvar", "reactive_power"),
+        ("instantaneous_apparent_import_power", "kVA", "apparent_power"),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["device_class"] == device_class
+        assert state.attributes["unit_of_measurement"] == unit
+        assert state.attributes["state_class"] == "measurement"
+
+    # Switching profiles removes sensors that no longer belong to the telegram
+    # while keeping their registry entries and stable unique IDs.
+    average_power_entity_id = entity_registry.async_get_entity_id(
+        "sensor", "dsmr", "1234_average_import_power"
+    )
+    assert average_power_entity_id is not None
+
+    # A profile label in a partial telegram must not remove entities.
+    partial_three_phase_telegram = Telegram()
+    partial_three_phase_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    partial_three_phase_telegram.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.032"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(partial_three_phase_telegram)
+    await hass.async_block_till_done()
+
+    old_state = hass.states.get(average_power_entity_id)
+    assert old_state is not None
+    assert Decimal(old_state.state) == Decimal("0.145")
+
+    # The complete telegram confirms the profile transition.
+    three_phase_telegram = Telegram()
+    three_phase_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    three_phase_telegram.add(
+        obis_references.ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("100.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    three_phase_telegram.add(
+        obis_references.ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("10.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
+    )
+    three_phase_telegram.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.032"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(three_phase_telegram)
+    await hass.async_block_till_done()
+
+    old_state = hass.states.get(average_power_entity_id)
+    assert old_state is not None
+    assert old_state.state == "unavailable"
+
+    phase_two_entity_id = entity_registry.async_get_entity_id(
+        "sensor", "dsmr", "1234_instantaneous_reactive_power_l2_positive"
+    )
+    assert phase_two_entity_id is not None
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert Decimal(phase_two_state.state) == Decimal("0.032")
+
+    # Switching back restores the original entity ID instead of creating a duplicate.
+    extended_telegram = Telegram()
+    extended_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F657874656E6465645F317068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    extended_telegram.add(
+        ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("100.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    extended_telegram.add(
+        ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("10.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
+    )
+    extended_telegram.add(
+        obis_references.ESO_LT_AVERAGE_IMPORT_POWER,
+        CosemObject((1, 0), [{"value": Decimal("0.200"), "unit": "kW"}]),
+        "ESO_LT_AVERAGE_IMPORT_POWER",
+    )
+    telegram_callback(extended_telegram)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert phase_two_state.state == "unavailable"
+
+    restored_average_power_entity_id = entity_registry.async_get_entity_id(
+        "sensor", "dsmr", "1234_average_import_power"
+    )
+    assert restored_average_power_entity_id == average_power_entity_id
+    restored_state = hass.states.get(average_power_entity_id)
+    assert restored_state is not None
+    assert Decimal(restored_state.state) == Decimal("0.2")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_eso_lt_initial_profile_confirmation_removes_provisional_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Remove provisional phase entities when the first complete profile arrives."""
+    connection_factory, _transport, _protocol = dsmr_connection_fixture
+    entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={
+            "port": "/dev/ttyUSB0",
+            "dsmr_version": "5ESOLT",
+            "serial_id": "1234",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    telegram_callback = connection_factory.call_args_list[0][0][2]
+
+    # A partial startup telegram can create a provisional L2 entity before
+    # the meter has supplied enough data to confirm its profile.
+    partial_telegram = Telegram()
+    partial_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    partial_telegram.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.032"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(partial_telegram)
+    await hass.async_block_till_done()
+
+    # A subsequent partial telegram may omit the field; keep the provisional
+    # entity available until a complete telegram confirms the meter profile.
+    partial_without_phase_two = Telegram()
+    partial_without_phase_two.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    telegram_callback(partial_without_phase_two)
+    await hass.async_block_till_done()
+
+    phase_two_entity_id = entity_registry.async_get_entity_id(
+        "sensor", "dsmr", "1234_instantaneous_reactive_power_l2_positive"
+    )
+    assert phase_two_entity_id is not None
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert Decimal(phase_two_state.state) == Decimal("0.032")
+
+    # The first complete telegram confirms a one-phase profile. The
+    # provisional L2 entity must become unavailable but remain registered.
+    complete_telegram = Telegram()
+    complete_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F7374616E646172645F317068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    complete_telegram.add(
+        ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("100.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    complete_telegram.add(
+        ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("10.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
+    )
+    telegram_callback(complete_telegram)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert phase_two_state.state == "unavailable"
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", "dsmr", "1234_instantaneous_reactive_power_l2_positive"
+        )
+        == phase_two_entity_id
+    )
+
+    # A complete A -> partial B -> complete A sequence must also prune
+    # provisional phase entities when the confirmed profile did not change.
+    partial_again = Telegram()
+    partial_again.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    partial_again.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.045"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(partial_again)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert Decimal(phase_two_state.state) == Decimal("0.045")
+
+    complete_again = Telegram()
+    complete_again.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F7374616E646172645F317068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    complete_again.add(
+        ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("101.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    complete_again.add(
+        ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("11.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
+    )
+    telegram_callback(complete_again)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert phase_two_state.state == "unavailable"
+
+
+def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
+    """Test the parser catalog is described without treating every field as present."""
+    parser_objects = {
+        item["value_name"] for item in telegram_specifications.V5_ESO_LT["objects"]
+    }
+    described_objects = {
+        description.obis_reference
+        for description in SENSORS
+        if description.dsmr_versions is None or "5ESOLT" in description.dsmr_versions
+    }
+    assert (
+        parser_objects - {"EQUIPMENT_IDENTIFIER", "TEXT_MESSAGE"}
+    ) <= described_objects
+
+
+@pytest.mark.parametrize(
+    ("encoded_profile", "expected_profile"),
+    [
+        ("73657450315F7374616E646172645F317068", "setP1_standard_1ph"),
+        ("73657450315F7374616E646172645F337068", "setP1_standard_3ph"),
+        ("73657450315F657874656E6465645F317068", "setP1_extended_1ph"),
+        ("73657450315F657874656E6465645F337068", "setP1_extended_3ph"),
+        ("73657450315F6D61785F317068", "setP1_max_1ph"),
+        ("73657450315F6D61785F337068", "setP1_max_3ph"),
+        ("756e6b6e6f776e", "unknown"),
+        ("not-hex", None),
+        ("ff", None),
+        ("", None),
+    ],
+)
+def test_get_eso_profile(encoded_profile: str, expected_profile: str | None) -> None:
+    """Test decoding known and future ESO profile labels without a whitelist."""
+    telegram = Telegram()
+    telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject((0, 0), [{"value": encoded_profile, "unit": ""}]),
+        "TEXT_MESSAGE",
+    )
+
+    assert get_eso_profile(telegram) == expected_profile
 
 
 def test_parse_eso_lt_telegram() -> None:
@@ -2266,6 +2689,15 @@ async def test_swiss_and_iskra_meter_entities(
     telegram_callback = connection_factory.call_args_list[0][0][2]
     telegram_callback(telegram)
     await hass.async_block_till_done()
+
+    # Non-ESO entity discovery is complete after the first telegram. Later
+    # telegrams must not schedule another reconciliation task.
+    with patch.object(
+        entry, "async_create_task", wraps=entry.async_create_task
+    ) as create_task:
+        telegram_callback(telegram)
+        await hass.async_block_till_done()
+    create_task.assert_not_called()
 
     for entity_key, expected_state in expected_entities.items():
         entity_id = entity_registry.async_get_entity_id(
