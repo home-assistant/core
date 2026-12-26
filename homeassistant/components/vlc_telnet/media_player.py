@@ -95,7 +95,8 @@ def catch_vlc_errors[_VlcDeviceT: VlcDevice, **_P](
                         translation_placeholders={"error": str(err)},
                     ) from err
             else:
-                if log:
+                # Polls that return early while unavailable did not succeed.
+                if log and self._attr_available:
                     self._command_error_logged = False
 
         return wrapper

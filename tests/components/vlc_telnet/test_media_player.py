@@ -206,3 +206,50 @@ async def test_update_logs_lasting_command_error_once(
     await poll()
 
     assert command_error_records(logging.ERROR) == 2
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_keeps_command_error_logged_while_unavailable(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failed reconnect does not log a lasting command error again."""
+
+    async def poll() -> None:
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    def command_error_records() -> int:
+        return sum(
+            record.levelno == logging.ERROR
+            and record.getMessage() == "Command error: test error"
+            for record in caplog.records
+        )
+
+    vlc_mock.status.side_effect = CommandError("test error")
+    await poll()
+
+    assert command_error_records() == 1
+
+    vlc_mock.status.side_effect = ConnectError("test error")
+    await poll()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    vlc_mock.connect.side_effect = ConnectError("test error")
+    await poll()
+
+    vlc_mock.connect.side_effect = None
+    vlc_mock.host = "1.1.1.1"
+    vlc_mock.status.side_effect = CommandError("test error")
+    await poll()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "idle"
+    assert command_error_records() == 1
