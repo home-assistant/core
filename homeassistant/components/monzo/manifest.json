@@ -3,7 +3,7 @@
   "name": "Monzo",
   "after_dependencies": ["cloud"],
   "categories": ["finance"],
-  "codeowners": ["@jakemartin-icl"],
+  "codeowners": ["@JakeMartin-ICL"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["application_credentials", "http", "webhook"],

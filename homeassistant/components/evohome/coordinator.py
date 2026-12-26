@@ -28,12 +28,13 @@ from evohomeasync2.typedefs import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
     ServiceValidationError,
 )
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -42,7 +43,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SCHEDULE_MAX_AGE
-from .helpers import as_camel_case
+from .helpers import as_camel_case, unique_zone_id
 
 # any other reason gets "api_request_failed"
 _API_CALL_ERROR_TRANSLATION_KEYS: Final[dict[ec2.ApiCallErrorReason, str]] = {
@@ -487,6 +488,20 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         self._schedules_fetched[child.id] = dt_util.utcnow()
 
+    @callback
+    def _async_update_zone_device_names(self) -> None:
+        """Rename the devices of zones renamed in TCC (a zone's name is in its status).
+
+        Done here, not by the zone's entities, so it is done even if they are disabled.
+        """
+        dev_reg = dr.async_get(self.hass)
+        for zone in self.tcs.zones:
+            device = dev_reg.async_get_device_by_identifier(
+                (DOMAIN, unique_zone_id(zone)), self.config_entry.entry_id
+            )
+            if device and device.name != zone.name:
+                dev_reg.async_update_device(device.id, name=zone.name)
+
     @override
     async def _async_update_data(self) -> EvoLocStatusT:
         """Fetch the latest state of an entire TCC Location.
@@ -497,6 +512,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         """
 
         await self._update_v2_api_state()  # may raise UpdateFailed
+        self._async_update_zone_device_names()
 
         # to speed up HA startup, don't update entity schedules during initial
         # async_config_entry_first_refresh(), only during subsequent async_refresh()...

@@ -16,7 +16,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.ubus.const import (
     CEV_1,
     CONF_CONSIDER_HOME,
-    CONF_DHCP_SOFTWARE,
     CONF_ZONE,
     DEFAULT_ZONE,
     DOMAIN,
@@ -797,9 +796,6 @@ async def test_import_already_configured_subentry(
 @pytest.mark.parametrize(
     ("overrides", "field", "expected"),
     [
-        pytest.param(
-            {CONF_DHCP_SOFTWARE: "odhcpd"}, CONF_DHCP_SOFTWARE, "odhcpd", id="dhcp"
-        ),
         pytest.param({CONF_SSL: True}, CONF_SSL, True, id="ssl"),
         pytest.param({CONF_VERIFY_SSL: False}, CONF_VERIFY_SSL, False, id="verify"),
     ],

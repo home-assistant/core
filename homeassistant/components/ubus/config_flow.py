@@ -34,14 +34,11 @@ from . import async_entry_for_router_address, async_entry_for_zone
 from .const import (
     CEV_1,
     CONF_CONSIDER_HOME,
-    CONF_DHCP_SOFTWARE,
     CONF_ZONE,
     DEFAULT_CONSIDER_HOME,
-    DEFAULT_DHCP_SOFTWARE,
     DEFAULT_SSL,
     DEFAULT_VERIFY_SSL,
     DEFAULT_ZONE,
-    DHCP_SOFTWARES,
     DOMAIN,
     ISSUE_ZONE_CONTESTED,
     MIN_CONSIDER_HOME,
@@ -57,15 +54,6 @@ ROUTER_DATA_SCHEMA = probatio.Schema(
         probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
         probatio.Optional(CONF_SSL, default=DEFAULT_SSL): bool,
         probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
-        probatio.Required(
-            CONF_DHCP_SOFTWARE, default=DEFAULT_DHCP_SOFTWARE
-        ): SelectSelector(
-            SelectSelectorConfig(
-                options=DHCP_SOFTWARES,
-                translation_key="dhcp_software",
-                mode=SelectSelectorMode.DROPDOWN,
-            )
-        ),
     }
 )
 

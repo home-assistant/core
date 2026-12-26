@@ -21,12 +21,12 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 from aioubus import (
-    DnsmasqLease,
-    OdhcpdLease,
+    CapabilityReason,
+    PresenceSource,
     UbusAuthenticationError,
     UbusClient,
     UbusError,
-    UbusNotFoundError,
+    UbusPermissionError,
 )
 from yarl import URL
 
@@ -47,11 +47,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CONSIDER_HOME,
-    CONF_DHCP_SOFTWARE,
     CONF_ZONE,
     DATA_KEY,
     DEFAULT_CONSIDER_HOME,
-    DEFAULT_DHCP_SOFTWARE,
     DEFAULT_SSL,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
@@ -72,16 +70,10 @@ _LOGGER = logging.getLogger(__name__)
 
 # Per-request timeout for the aioubus client (DESIGN.md §4, `_UbusHost`).
 REQUEST_TIMEOUT = 30.0
-# Hostnames change slowly; reread the lease store at most this often, and
-# immediately for a client that has never been named.
-LEASE_REREAD_INTERVAL = timedelta(minutes=10)
-# The lease cache's never-read sentinel: an empty lease response is a read,
-# not an unread cache, and must not force a read on every poll (§1).
-LEASE_NEVER_READ = datetime.min.replace(tzinfo=dt_util.UTC)
 
 
 class UbusNoInterfacesError(UbusError):
-    """The router answered ubus but lists no hostapd interfaces (§4).
+    """The router answered ubus but reports no enabled Wi-Fi access point (§4).
 
     A state distinct from an unreachable router: it is reachable, it simply
     has no radio to read, so its repair is worded for that (§4, `_UbusHost`).
@@ -289,114 +281,59 @@ def router_config_of(entry: UbusConfigEntry, host: str) -> Mapping[str, Any] | N
 
 
 class _UbusHost:
-    """The client and lease state of one router address, plus `poll()`."""
+    """The presence state of one router address, plus `poll()`."""
 
     def __init__(self, hass: HomeAssistant, subentry: ConfigSubentry) -> None:
         """Initialize the host from a router subentry."""
         self._data: Mapping[str, Any] = dict(subentry.data)
         self.signature = _signature(self._data, subentry.title, subentry.unique_id)
         self.address: str = normalize_router_address(self._data[CONF_HOST])
-        self.dhcp_software: str = self._data.get(
-            CONF_DHCP_SOFTWARE, DEFAULT_DHCP_SOFTWARE
-        )
         self.client = async_create_client(hass, self._data)
-        self._hostapd: tuple[str, ...] = ()
-        self._mac2name: dict[str, str] = {}
-        self._unnamed: set[str] = set()
-        self._last_lease_read = LEASE_NEVER_READ
+        self._names: dict[str, str] = {}
 
     async def poll(self) -> PollOutcome:
-        """Read the client tables and the lease store; stamp every WiFi client.
+        """Read the router's Wi-Fi presence; stamp every client it lists.
 
-        Presence is the WiFi association in the client table (§1); the lease
-        store contributes hostnames only. Each client is stamped at the moment
-        its own interface was read.
+        One ``get_presence`` read aggregates the association tables and the
+        lease stores and carries each client's hostname with it (§1, §4).
+        Names are retained across polls: a lease can expire while its client
+        stays connected, and a lapsed lease must not blank the name.
         """
         # Read-window start: anchors this poll's witness clock (§4). Every
         # stamp it produces is read at or after this moment, so the witness
         # never outlives the stamps its own read produced.
         read_at = dt_util.utcnow()
-        authorized: dict[str, datetime] = {}
-        if not self._hostapd:
-            interfaces = await self.client.list_hostapd_interfaces()
-            if not interfaces:
-                raise UbusNoInterfacesError("no hostapd interfaces reported")
-            self._hostapd = interfaces
-        had_interfaces = bool(self._hostapd)
-        successful_reads = 0
-        for interface in self._hostapd:
-            interface_read_at = dt_util.utcnow()
-            try:
-                result = await self.client.get_hostapd_clients(interface)
-            except UbusNotFoundError:
-                # The interface vanished mid-life (a radio removed or
-                # disabled): drop it and read the survivors rather than
-                # failing the whole router; an emptied cache is re-listed on
-                # the next poll (§4, _UbusHost). UbusObjectNotFoundError
-                # subclasses this.
-                self._hostapd = tuple(i for i in self._hostapd if i != interface)
-                continue
-            successful_reads += 1
-            for mac, client in result.clients.items():
-                # A client roaming between bands can be listed on both
-                # interfaces: the later read is the fresher observation and
-                # wins, so the engine's most-recent-wins sees it (§4).
-                if client.authorized and (
-                    mac not in authorized or interface_read_at > authorized[mac]
-                ):
-                    authorized[mac] = interface_read_at
-
-        if had_interfaces and not successful_reads:
-            # Every interface vanished mid-poll: an empty table is not
-            # evidence of absence, so publish nothing and raise the
-            # no-interfaces state instead (§4, _UbusHost; §8).
-            raise UbusNoInterfacesError(
-                "every hostapd interface vanished during the poll"
+        presence = await self.client.get_presence(sources={PresenceSource.WIFI})
+        status = presence.status.sources[PresenceSource.WIFI]
+        if not status.usable:
+            # The router answered but its Wi-Fi state cannot be read, so the
+            # zone must not vouch for absence on it (§8). Each unusable state
+            # is worded for its own repair: no radio, a refused account, or
+            # a failed read.
+            if status.reason is CapabilityReason.NOT_APPLICABLE:
+                raise UbusNoInterfacesError(
+                    "the router reports no enabled Wi-Fi access point"
+                )
+            if status.reason is CapabilityReason.ACL_DENIED:
+                raise UbusPermissionError(
+                    "the session may not read the router's Wi-Fi clients"
+                )
+            raise UbusError(
+                f"the router reports an unreadable Wi-Fi state: {status.reason}"
             )
-        await self._async_refresh_hostnames(set(authorized))
+        self._names.update(
+            (mac, client.hostname)
+            for mac, client in presence.clients.items()
+            if client.hostname
+        )
         clients = {
-            mac: ClientStamp(time=stamp, hostname=self._mac2name.get(mac))
-            for mac, stamp in authorized.items()
+            mac: ClientStamp(
+                time=read_at,
+                hostname=client.hostname or self._names.get(mac),
+            )
+            for mac, client in presence.clients.items()
         }
         return PollOutcome(signature=self.signature, clients=clients, read_at=read_at)
-
-    async def _async_refresh_hostnames(self, authorized: set[str]) -> None:
-        """Reread the lease store for unnamed clients and periodically (§1)."""
-        unnamed = authorized - self._mac2name.keys()
-        now = dt_util.utcnow()
-        if (
-            self._last_lease_read == LEASE_NEVER_READ
-            or unnamed - self._unnamed
-            or (unnamed and now - self._last_lease_read >= LEASE_REREAD_INTERVAL)
-        ):
-            self._last_lease_read = now
-            try:
-                mac2name = await self._async_read_leases()
-            except UbusError as err:
-                # Hostnames are optional; keep tracking and retry later.
-                _LOGGER.debug("Error reading leases from %s: %s", self.address, err)
-            else:
-                # Merge, as an empty or partial read must not forget names.
-                self._mac2name = {**self._mac2name, **mac2name}
-                self._unnamed = unnamed - mac2name.keys()
-
-    async def _async_read_leases(self) -> dict[str, str]:
-        """Build the MAC-to-hostname map for the configured DHCP software."""
-        if self.dhcp_software == "dnsmasq":
-            leases: tuple[DnsmasqLease, ...] = await self.client.get_dnsmasq_leases()
-            return {
-                lease.mac: lease.hostname
-                for lease in leases
-                if lease.mac and lease.hostname
-            }
-        if self.dhcp_software == "odhcpd":
-            odhcpd: tuple[OdhcpdLease, ...] = await self.client.get_odhcpd_ipv4_leases()
-            return {
-                lease.mac: lease.hostname
-                for lease in odhcpd
-                if lease.mac and lease.hostname
-            }
-        return {}
 
     async def async_close(self) -> None:
         """Close the underlying session."""
@@ -645,14 +582,15 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                     # exc_info=True would find no active exception.
                     exc_info=outcome if not isinstance(outcome, UbusError) else None,
                 )
-            if isinstance(outcome, UbusAuthenticationError):
+            if isinstance(outcome, (UbusAuthenticationError, UbusPermissionError)):
                 self._async_raise_invalid_auth(subentry_id, host.address)
             elif not self._polling:
                 # A triggered poll that fails raises the repair at once: there
                 # is no background retry that might heal it (§9). A router
                 # that answers with no radio is worded for that state instead
-                # of as unreachable (§4, _UbusHost). Authentication is
-                # excluded: the router answers — it rejects the credentials.
+                # of as unreachable (§4, _UbusHost). Authentication and
+                # refused reads are excluded: the router answers — it rejects
+                # the credentials or the account's permission to read them.
                 if isinstance(outcome, UbusNoInterfacesError):
                     self._async_raise_no_interfaces(subentry_id, host.address)
                 else:
@@ -924,10 +862,10 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
     def _async_raise_no_interfaces(self, subentry_id: str, address: str) -> None:
         """Raise the no-interfaces repair for a router with no radio to read.
 
-        Worded for a reachable router that lists no hostapd interfaces, never
-        as unreachability (§4, _UbusHost). A router that lists no radio has
-        authenticated, so raising this retires the unreachable and credentials
-        repairs: the three states never hold two at once.
+        Worded for a reachable router that reports no enabled Wi-Fi access
+        point, never as unreachability (§4, _UbusHost). A router that lists no
+        radio has authenticated, so raising this retires the unreachable and
+        credentials repairs: the three states never hold two at once.
         """
         ir.async_create_issue(
             self._hass,
@@ -961,10 +899,14 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         for subentry_id, state in self._routers.items():
             reference = state.last_success or state.known_since
             if now - reference > ROUTER_UNREACHABLE_THRESHOLD:
-                if state.last_error_class is UbusAuthenticationError:
-                    # The router answers but rejects the credentials: the
-                    # credentials repair raised at the first failure owns this
-                    # state, and a rejecting router is not unreachable.
+                if state.last_error_class in (
+                    UbusAuthenticationError,
+                    UbusPermissionError,
+                ):
+                    # The router answers but rejects the credentials or the
+                    # account's read: the credentials repair raised at the
+                    # first failure owns this state, and a refusing router is
+                    # not unreachable.
                     continue
                 if state.last_error_class is UbusNoInterfacesError:
                     self._async_raise_no_interfaces(subentry_id, state.host.address)

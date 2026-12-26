@@ -15,12 +15,14 @@ response parsing, and MAC normalization.
 OpenWrt is the Linux distribution many home routers run. It exposes a small
 remote-control interface called **ubus**: a logged-in client can ask a router
 
-- which devices are currently associated with its WiFi (the *client table*,
-  served by hostapd — the WiFi-association daemon — and, on newer OpenWrt,
-  once per radio interface), and
-- which devices hold DHCP leases (read from the lease store of the
-  configured DHCP software: dnsmasq, odhcpd, or none).
+- which devices are currently associated with its WiFi (the *client table* —
+  `iwinfo`'s association list, or hostapd's clients where iwinfo is
+  unavailable), and
+- which devices hold DHCP leases (from whichever lease store the router
+  runs: dnsmasq or odhcpd — auto-detected at read time, not configured).
 
+`aioubus` answers both in a single presence read (``get_presence``), and
+every client it lists carries its hostname from the lease stores with it.
 The client table is the presence evidence: a router *sees* a device while its
 WiFi association is listed there. The lease store maps MAC addresses to
 hostnames — the tracker's name — but is not presence evidence: a lease is a
@@ -451,8 +453,8 @@ tracker for the same MAC:
   entity back. A user who wants a client tracked but quiet disables its
   tracker instead — a disabled tracker survives reparenting and being
   spotted again untouched (R10).
-- `aioubus` normalizes every MAC the router reports — hostapd clients and
-  both lease stores — to a canonical lowercase, colon-separated form at parse
+- `aioubus` normalizes every MAC the router reports — association lists
+  and both lease stores — to a canonical lowercase, colon-separated form at parse
   time, and the base `ScannerEntity.unique_id` is that MAC address, so the
   identity scheme is unchanged — only *which entry* creates the entity is now
   decided, from “whichever entry happens to create it” to “the single entry the
@@ -656,34 +658,29 @@ updates still flow only through the engine's per-client subscription, never thro
   read-window start, not its completion, so the witness never outlives the
   stamps its own read produced (below).
 
-`_UbusHost` is the client and lease state of one router address: the
-`aioubus` client (per-request timeout of 30 seconds) and the lease-reading
-state, plus `poll()` — read the client tables and the lease store. The
-interface list is read once and cached for the host's lifetime, but the
-cache is self-healing: an interface that disappears mid-life (a radio
-removed or disabled) answers NOT_FOUND on its read, and the poll drops that
-interface and reads the survivors rather than failing the whole router — one
-vanished interface must not cost the router's entire presence or raise a
-misleading unreachable repair; if *every* interface fails that way in a
-single poll — the cache emptying mid-poll — the poll raises that
-no-interfaces state at once instead of publishing an empty client table:
-total read failure is not evidence of absence, so the devices keep their
-last honest state until real evidence returns; an emptied cache is re-listed
-on the next poll, so an added radio is picked up too. If that re-list is empty too —
-every radio gone — the router still answers ubus but has no interface to
-read: a distinct *no-interfaces* state, not unreachability. R6's clock still
-runs, but the repair it raises must be worded for a reachable router with no
-radio, never as the router being unreachable. The client owns
-the ubus session:
-it logs in lazily, and when the session
-lapses or the router rejects it (a reboot, typically) it logs in once more
-and retries the call — `poll()` never handles authentication itself.
-Every *authorized* WiFi client in the client table is stamped at the moment
-its own interface was read; the raw table can also list clients that are
-associated but not yet authorized, and those are filtered out — an
-unauthorized client is not yet confirmed presence. The lease store contributes hostnames only — a lease is not
-a sighting, since it outlives disconnection and would otherwise hold the device
-`home` for the whole remaining lease time. The host also carries the *signature*:
+`_UbusHost` is the presence state of one router address: the `aioubus`
+client (per-request timeout of 30 seconds), the hostnames retained across
+polls, and `poll()` — one ``get_presence`` read of the router's Wi-Fi. The
+library aggregates the association lists and the lease stores itself, lists
+only clients that are associated *and* authorized — an unauthorized client
+is not yet confirmed presence — and reports what it could not read as a
+status rather than raising: a router that answers ubus but has no enabled
+access point, an account the router will not let read the client table, and
+a read that failed each yield an unusable status, and the poll raises the
+matching state — no-interfaces, refused credentials, read failure —
+publishing nothing, because total read failure is not evidence of absence:
+the devices keep their last honest state until real evidence returns. R6's
+clock still runs, but the repair it raises must be worded for a reachable
+router with no radio, never as the router being unreachable. The client owns
+the ubus session: it logs in lazily, and when the session lapses or the
+router rejects it (a reboot, typically) it logs in once more and retries the
+call — `poll()` never handles authentication itself. Every client the read
+lists is stamped at the read-window start, and carries its hostname from the
+lease stores; the host retains the last hostname seen per MAC, because a
+lease can expire while its client stays connected and a lapsed lease must
+not blank the name. A hostname is not a sighting — a lease outlives
+disconnection and would otherwise hold the device `home` for the whole
+remaining lease time. The host also carries the *signature*:
 a fingerprint of the subentry's data, title, and unique ID, so a result that
 arrives after the subentry was reconfigured can be recognized and discarded.
 
@@ -1002,7 +999,7 @@ while the client is not currently connected.
 | Zone-uniqueness enforcement | load-time validation + migration repairs | no-zone, dead-zone, or contested zone fails to load (`SETUP_ERROR`); migration refuses to complete without a zone decision (`MIGRATION_ERROR`) |
 | Subentry and option data | the config flows | effects (re-poll, stamp invalidation) are the coordinator's to handle |
 | Entity state writes | each `UbusScannerEntity` | only on the verdicts their subscription delivers, only for their own client |
-| Repair issues | the module that produced the state | credentials, router-unreachable → coordinator; zone assignment → migration; missing zone → migration + load-time validation; YAML import → platform; the reconfigure flow alone deletes across modules — the collision repair, on resolving it |
+| Repair issues | the module that produced the state | credentials, router-unreachable, no-interfaces → coordinator; zone assignment → migration; missing zone → migration + load-time validation; YAML import → platform; the reconfigure flow alone deletes across modules — the collision repair, on resolving it |
 | Slots freed by any poll's settle | `PollQueue` | its own drain spends each on the FIFO head — the longest-waiting submit, installation-wide |
 
 ## 6. A polling round, step by step
@@ -1036,7 +1033,7 @@ coordinator runs rounds the same way; the queue is shared.
      was reconfigured mid-poll); otherwise it applies it — merges the fresh
      table into the retained one (or replaces it outright when polling is
      disabled), marks the router healthy or not, opens or closes the
-     credentials and router-unreachable repairs — then prunes,
+     credentials, no-interfaces and router-unreachable repairs — then prunes,
      recomputes the zone's presence, publishes it to the engine, signals the
      changed clients, and re-arms the expiry;
    - the queue's drain spends the freed slot: it pops the deferred FIFO's
@@ -1408,8 +1405,9 @@ still stand behind.
   discoverable. A router that has not answered a poll successfully for more
   than 10 minutes raises the router-unreachable repair bound to its
   subentry; a successful poll deletes it; a router that never answered is
-  measured from when the entry came to know it. Rejected credentials raise
-  their own repair on the first rejection, also deleted by a successful
+  measured from when the entry came to know it. Rejected credentials — or an
+  account the router will not let read its Wi-Fi clients — raise their own
+  repair on the first rejection, also deleted by a successful
   poll — the two repairs have deliberately different lifecycles: the
   unreachable clock waits out a network blip, while a rejected credential is
   definitive from the first failure (R6). The zone coordinator owns both
@@ -1419,8 +1417,10 @@ still stand behind.
   against: an entry the user polls on his own schedule can legitimately go
   hours without a poll, and that is not a failure. There, failure is only
   observable on a triggered poll — a manual refresh (§7) or a follow-up chase
-  after a subentry change (§6) — so a triggered poll that fails raises the
-  same router-unreachable repair at once, with no grace window: there is no
+  after a subentry change (§6) — so a triggered poll that fails raises its
+  repair at once, with no grace window: the credentials repair for a refused
+  account, the no-interfaces state for a router that answers with no enabled
+  access point, the router-unreachable repair otherwise — there is no
   background retry that might heal the router on its own, and the user is
   standing right at the trigger. The next successful triggered poll deletes
   it.
@@ -1452,8 +1452,9 @@ Ownership is unchanged by the cycle — the same entry, the same sightings.
 The design's claims are only as good as the tests that pin them. At the very
 least, the rewrite's suite must establish:
 
-- **The five revision regressions, provably.** A poll in which every interface
-  vanishes publishes nothing and raises the no-interfaces repair; a shrunken
+- **The five revision regressions, provably.** A poll whose router answers
+  with an unreadable Wi-Fi state publishes nothing and raises the matching
+  repair; a shrunken
   keep-home window re-judges retained views at once and attests nothing from
   expired evidence; a lapsed witness vetoes through a stale `complete` flag;
   a YAML zone blink stands down the zone-removal re-check; and an address
@@ -1551,6 +1552,8 @@ of the config:
 - **The first enabled entry keeps `home`.** The migration sorts the entries
   by ID and takes the lowest enabled one: it becomes the `home` zone and keeps
   its title; its router becomes its only subentry at entry schema version 2.
+  The legacy ``dhcp_software`` key does not carry over into the subentry —
+  names come from the router's leases whatever the DHCP software is.
   During migration, this entry gains a `CONF_ZONE` equal to `zone.home` —
   unless its existing trackers' `associated_zone` options already name a single
   existing zone, in which case the entry takes that zone instead, so a router

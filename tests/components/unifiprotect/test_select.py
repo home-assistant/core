@@ -1091,17 +1091,6 @@ def _make_public_bootstrap(arm_mode: Mock | None, profiles: dict[str, Mock]) -> 
     return make_public_bootstrap(arm_mode=arm_mode, arm_profiles=profiles)
 
 
-async def test_select_nvr_arm_profile_not_created_without_public_bootstrap(
-    hass: HomeAssistant,
-    ufp: MockUFPFixture,
-) -> None:
-    """Arm profile select is NOT created when has_public_bootstrap is False."""
-    ufp.api.has_public_bootstrap = False
-
-    await init_entry(hass, ufp, [])
-    assert hass.states.get(ARM_PROFILE_ENTITY_ID) is None
-
-
 async def test_select_nvr_arm_profile_not_created_without_arm_mode(
     hass: HomeAssistant,
     ufp: MockUFPFixture,

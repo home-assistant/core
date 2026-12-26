@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import JsonArrayType
@@ -95,3 +95,53 @@ async def test_all_entities(
         await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+NEW_ALERTS = pytest.mark.parametrize(
+    ("alert", "entity_id"),
+    [
+        pytest.param(
+            "alert_lower_signal_than_predicted",
+            "binary_sensor.starlink_signal_lower_than_predicted",
+            id="lower_signal_than_predicted",
+        ),
+        pytest.param(
+            "alert_thermal_shutdown",
+            "binary_sensor.starlink_thermal_shutdown",
+            id="thermal_shutdown",
+        ),
+        pytest.param(
+            "alert_power_supply_thermal_throttle",
+            "binary_sensor.starlink_power_supply_thermal_throttle",
+            id="power_supply_thermal_throttle",
+        ),
+    ],
+)
+
+
+@NEW_ALERTS
+@pytest.mark.parametrize(
+    ("alert_value", "expected_state"),
+    [
+        pytest.param(True, STATE_ON, id="on"),
+        pytest.param(False, STATE_OFF, id="off"),
+        pytest.param(None, STATE_UNKNOWN, id="not_reported"),
+    ],
+)
+async def test_alerts(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    status_data: JsonArrayType,
+    alert: str,
+    entity_id: str,
+    alert_value: bool | None,
+    expected_state: str,
+) -> None:
+    """Test the signal and thermal alerts, including a dish that omits them."""
+    if alert_value is None:
+        del status_data[2][alert]
+    else:
+        status_data[2][alert] = alert_value
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(entity_id).state == expected_state

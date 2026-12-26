@@ -47,7 +47,6 @@
       "step": {
         "reconfigure": {
           "data": {
-            "dhcp_software": "DHCP software",
             "host": "[%key:common::config_flow::data::host%]",
             "password": "[%key:common::config_flow::data::password%]",
             "ssl": "[%key:common::config_flow::data::ssl%]",
@@ -55,7 +54,6 @@
             "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
           },
           "data_description": {
-            "dhcp_software": "The DHCP server running on the router, used to resolve device hostnames.",
             "ssl": "Whether to connect to the router using SSL.",
             "verify_ssl": "Whether to verify the router's SSL certificate."
           },
@@ -63,7 +61,6 @@
         },
         "user": {
           "data": {
-            "dhcp_software": "DHCP software",
             "host": "[%key:common::config_flow::data::host%]",
             "password": "[%key:common::config_flow::data::password%]",
             "ssl": "[%key:common::config_flow::data::ssl%]",
@@ -71,7 +68,6 @@
             "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
           },
           "data_description": {
-            "dhcp_software": "The DHCP server running on the router, used to resolve device hostnames.",
             "ssl": "Whether to connect to the router using SSL.",
             "verify_ssl": "Whether to verify the router's SSL certificate."
           },
@@ -96,7 +92,7 @@
   },
   "issues": {
     "invalid_auth": {
-      "description": "The OpenWrt (ubus) router at {router} rejected the configured username or password. Reconfigure the router subentry with valid credentials.",
+      "description": "The OpenWrt (ubus) router at {router} rejected the configured username or password, or does not allow that account to read its Wi-Fi clients. Reconfigure the router subentry with credentials the router accepts.",
       "title": "Router rejected the credentials"
     },
     "migration_conflict": {
@@ -159,8 +155,8 @@
       "title": "Zone decision needed for {entry}"
     },
     "router_no_interfaces": {
-      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no WiFi interfaces. Check that WiFi is enabled and hostapd exposes its interfaces over ubus. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
-      "title": "Router reports no WiFi interfaces"
+      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no enabled Wi-Fi access point. Check that Wi-Fi is enabled on the router. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
+      "title": "Router has no enabled Wi-Fi access point"
     },
     "router_unreachable": {
       "description": "The OpenWrt (ubus) router at {router} is not answering polls successfully. Check that the router is powered on, reachable from Home Assistant, and serving ubus. Reconfigure the router subentry if its address has changed. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
@@ -201,13 +197,6 @@
     }
   },
   "selector": {
-    "dhcp_software": {
-      "options": {
-        "dnsmasq": "dnsmasq",
-        "none": "None",
-        "odhcpd": "odhcpd"
-      }
-    },
     "migration_conflict_choice": {
       "options": {
         "merge": "Merge into the other entry and remove this one",

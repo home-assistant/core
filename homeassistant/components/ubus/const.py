@@ -34,8 +34,6 @@ SUBENTRY_TYPE_ROUTER = "router"
 
 # Router connection (subentry data) — reuses the Core CONF_* names.
 CONF_DHCP_SOFTWARE = "dhcp_software"
-DEFAULT_DHCP_SOFTWARE = "dnsmasq"
-DHCP_SOFTWARES = ["dnsmasq", "odhcpd", "none"]
 
 DEFAULT_SSL = False
 DEFAULT_VERIFY_SSL = True

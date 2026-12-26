@@ -1,5 +1,16 @@
 {
   "entity": {
+    "binary_sensor": {
+      "bypass": {
+        "default": "mdi:transmission-tower"
+      },
+      "reverse_flow": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "soc_calibration": {
+        "default": "mdi:battery-sync"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "default": "mdi:battery-charging"

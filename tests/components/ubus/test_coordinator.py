@@ -20,11 +20,12 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from aioubus import (
-    HostapdClients,
+    CapabilityReason,
+    Presence,
+    PresenceSource,
     UbusAuthenticationError,
     UbusConnectionError,
     UbusError,
-    UbusNotFoundError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -61,7 +62,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
-from homeassistant.util import dt as dt_util
 
 from .conftest import (
     MAC_GUEST,
@@ -69,22 +69,22 @@ from .conftest import (
     MAC_PHONE,
     MOCK_CONFIG,
     MOCK_HOST,
-    authorized_on_all_interfaces,
     router_subentry,
+    wifi_presence,
 )
 
-PHONE_TABLE = {MAC_PHONE: {"authorized": True}}
+PHONE_TABLE = {MAC_PHONE: "my-phone"}
 
 
 class _Gate:
     """A poll whose completion the test controls."""
 
-    def __init__(self, table: dict[str, dict]) -> None:
-        """Initialize the gate with the table it answers with."""
+    def __init__(self, clients: dict[str, str | None]) -> None:
+        """Initialize the gate with the client table it answers with."""
         self.event = asyncio.Event()
-        self.table = table
+        self.clients = clients
 
-    def as_side_effect(self) -> Callable[[str], Coroutine[Any, Any, HostapdClients]]:
+    def as_side_effect(self) -> Callable[..., Coroutine[Any, Any, Presence]]:
         """Return the async side effect to install on the client.
 
         It must be a real coroutine function: ``AsyncMock`` only awaits its
@@ -92,10 +92,10 @@ class _Gate:
         object would be returned unawaited.
         """
 
-        async def side_effect(interface: str) -> HostapdClients:
+        async def side_effect(**kwargs: object) -> Presence:
             """Wait for the test to release, then answer with the table."""
             await self.event.wait()
-            return HostapdClients.from_json(interface, {"clients": self.table})
+            return wifi_presence(self.clients)
 
         return side_effect
 
@@ -235,15 +235,8 @@ async def test_round_publishes_known_then_answers(
     """
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
-    gate = _Gate(
-        {
-            MAC_PHONE: {"authorized": True},
-            MAC_LAPTOP: {"authorized": True},
-        }
-    )
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        gate.as_side_effect()
-    )
+    gate = _Gate({MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"})
+    mock_ubus_client.return_value.get_presence.side_effect = gate.as_side_effect()
     await _interval_round_answers_pending(hass, freezer)
     # The round published what was known: no router has answered yet, so no
     # device is sighted.
@@ -277,8 +270,8 @@ async def test_keep_alive_listener_keeps_the_interval_alive(
     await coordinator.async_config_entry_first_refresh()
     await _settle(hass)
     client = mock_ubus_client.return_value
-    # Two interfaces, one round.
-    assert client.get_hostapd_clients.call_count == 2
+    # One presence read, one round.
+    assert client.get_presence.call_count == 1
 
     # Each interval tick must run another round. The overshoot covers the
     # coordinator's 0.05..0.5s refresh jitter.
@@ -286,79 +279,48 @@ async def test_keep_alive_listener_keeps_the_interval_alive(
         freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
         async_fire_time_changed(hass)
         await _settle(hass)
-        assert client.get_hostapd_clients.call_count == 2 * rounds
+        assert client.get_presence.call_count == rounds
 
 
-async def test_only_authorized_clients_are_sighted_and_interfaces_merge(
+async def test_listed_clients_are_sighted_with_their_hostnames(
     hass: HomeAssistant,
     engine: PresenceEngine,
     mock_ubus_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Every authorized WiFi client is stamped at its own interface's read moment.
+    """Every client the read lists is sighted with its hostname (§4, _UbusHost).
 
-    Unauthorized clients are filtered out (§4, _UbusHost). The conftest fixture
-    authorizes the phone and laptop on 2.4G and the phone (unauthorized) on 5G;
-    the guest is unauthorized everywhere.
+    The conftest fixture lists the phone and the laptop over Wi-Fi, each with
+    its hostname; the guest, which no read lists, is never sighted. One read
+    stamps every listed client at the same moment.
     """
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     await _interval_round(hass, freezer)
 
-    # The authorized phone and laptop are sighted and home, each stamped at
-    # its own interface's read moment; the guest, unauthorized everywhere,
-    # is never sighted.
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
     assert engine.async_get_verdict(MAC_PHONE).hostname == "my-phone"
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_LAPTOP).hostname == "my-laptop"
     assert engine.async_get_verdict(MAC_GUEST).available is False
+    # One read stamps every listed client at the same moment.
+    assert (
+        engine._devices[MAC_PHONE].active.time
+        == engine._devices[MAC_LAPTOP].active.time
+    )
 
 
-async def test_the_latest_authorized_sighting_wins_across_interfaces(
+async def test_each_round_reads_presence_once(
     hass: HomeAssistant,
     engine: PresenceEngine,
     mock_ubus_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """When two interfaces report the same MAC, the later read wins (§4).
+    """Each round reads each router's presence exactly once (§1, §4).
 
-    A client roaming between bands during a poll: the second interface's
-    observation is the freshest evidence. Keeping the first read's stamp
-    would lose it to another zone's older observation under the engine's
-    most-recent-wins, reporting the wrong zone.
-    """
-    entry = _entry(hass)
-    _coordinator(hass, engine, entry)
-    client = mock_ubus_client.return_value
-
-    def side_effect(interface: str) -> HostapdClients:
-        if interface == "phy0-ap0":
-            # The clock advances between the two interface reads, so the
-            # second read is the fresher observation.
-            freezer.tick(timedelta(seconds=5))
-        return HostapdClients.from_json(
-            interface, {"clients": {MAC_PHONE: {"authorized": True}}}
-        )
-
-    client.get_hostapd_clients.side_effect = side_effect
-    await _interval_round(hass, freezer)
-
-    device = engine._devices[MAC_PHONE]
-    assert device.active is not None
-    assert device.active.time == dt_util.utcnow()
-
-
-async def test_router_metadata_is_read_once(
-    hass: HomeAssistant,
-    engine: PresenceEngine,
-    mock_ubus_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """The router's interface list is read once and cached.
-
-    The lease store is reread only for unnamed clients or periodically (§1);
-    the client tables are reread every round.
+    One ``get_presence`` read aggregates the association tables and the lease
+    stores into a single per-router poll; the read requests Wi-Fi presence
+    only.
     """
     entry = _entry(hass)
     # The first refresh is entry-setup's call, made while the entry is being
@@ -368,52 +330,16 @@ async def test_router_metadata_is_read_once(
     await coordinator.async_config_entry_first_refresh()
     await _settle(hass)
     client = mock_ubus_client.return_value
-    # First round: two interfaces, one interface listing, one lease read.
-    assert client.list_hostapd_interfaces.call_count == 1
-    assert client.get_dnsmasq_leases.call_count == 1
-    assert client.get_hostapd_clients.call_count == 2
+    # First round: one presence read, requesting Wi-Fi presence only.
+    assert client.get_presence.call_count == 1
+    client.get_presence.assert_called_with(sources={PresenceSource.WIFI})
 
     freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
     async_fire_time_changed(hass)
     await _settle(hass)
 
-    # Later rounds reread only the client tables: every client is named, so
-    # the throttled lease read stays put and the interface list stays cached.
-    assert client.list_hostapd_interfaces.call_count == 1
-    assert client.get_dnsmasq_leases.call_count == 1
-    assert client.get_hostapd_clients.call_count == 4
-
-
-async def test_an_empty_lease_store_is_still_throttled(
-    hass: HomeAssistant,
-    engine: PresenceEngine,
-    mock_ubus_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """An empty lease read is a read, not an unread cache (§1).
-
-    A router with no leases at all answers with an empty table: the empty
-    result must not read as "never read", or every round would hit the DHCP
-    store instead of respecting the ten-minute throttle.
-    """
-    entry = _entry(hass)
-    # The first refresh is entry-setup's call, made while the entry is being
-    # set up; the interval mechanics under test start from there.
-    entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
-    coordinator = _coordinator(hass, engine, entry)
-    client = mock_ubus_client.return_value
-    client.get_dnsmasq_leases.return_value = ()
-    await coordinator.async_config_entry_first_refresh()
-    await _settle(hass)
-    # First round: the empty lease store is read once.
-    assert client.get_dnsmasq_leases.call_count == 1
-
-    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
-    async_fire_time_changed(hass)
-    await _settle(hass)
-
-    # The empty store stays read: the lease read is not repeated every round.
-    assert client.get_dnsmasq_leases.call_count == 1
+    # Later rounds read again: one read per router per round.
+    assert client.get_presence.call_count == 2
 
 
 async def test_round_is_a_request_not_a_wait(
@@ -430,9 +356,7 @@ async def test_round_is_a_request_not_a_wait(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     gate = _Gate(PHONE_TABLE)
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
-        gate.as_side_effect()
-    )
+    mock_ubus_client.return_value.get_presence.side_effect = gate.as_side_effect()
 
     await _interval_round_answers_pending(hass, freezer)
     # Returned with no answer in hand: the poll is still running.
@@ -476,7 +400,7 @@ async def test_removed_subentry_drops_stamps_closes_repairs_and_attests_absence(
     # table still claims the phone.
     subentry = _subentry(entry)
     issue_id = f"{ISSUE_INVALID_AUTH}_{subentry.subentry_id}"
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("nope")
+    client.get_presence.side_effect = UbusAuthenticationError("nope")
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
@@ -562,13 +486,13 @@ async def test_address_change_clears_the_retained_table(
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_HOST: "10.9.9.9"}
     )
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    client.get_presence.return_value = wifi_presence({})
     await _interval_round(hass, freezer)
 
     # The frozen stamps are gone, the zone vouches again, and the absence is
     # attested — not carried by the old address's table.
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
-    assert client.list_hostapd_interfaces.call_count == 2  # a fresh session
+    assert mock_ubus_client.call_count == 2  # a fresh session
 
 
 async def test_notation_only_address_change_keeps_the_retained_table(
@@ -597,9 +521,7 @@ async def test_notation_only_address_change_keeps_the_retained_table(
         _subentry(entry),
         data={**MOCK_CONFIG, CONF_HOST: "[fd00::1]", CONF_PASSWORD: "newpass"},
     )
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
-        "boom"
-    )
+    mock_ubus_client.return_value.get_presence.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
 
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
@@ -623,8 +545,8 @@ async def test_same_address_settings_change_keeps_the_table(
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
     # Reconfigure the same address; the next poll is held open.
-    gate = _Gate({MAC_LAPTOP: {"authorized": True}})
-    client.get_hostapd_clients.side_effect = gate.as_side_effect()
+    gate = _Gate({MAC_LAPTOP: "my-laptop"})
+    client.get_presence.side_effect = gate.as_side_effect()
     subentry = _subentry(entry)
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_PASSWORD: "newpass"}
@@ -704,13 +626,14 @@ async def test_reconfigure_mid_poll_discards_stale_result_and_chases(
 
     # Poll 1 runs under the original settings and is held open.
     gate = _Gate(PHONE_TABLE)
-    client.get_hostapd_clients.side_effect = gate.as_side_effect()
+    client.get_presence.side_effect = gate.as_side_effect()
     await _interval_round_answers_pending(hass, freezer)
     assert engine.poll_queue.in_flight(MOCK_HOST)
 
     # The router is reconfigured mid-poll and the next round submits past
     # the in-flight poll — the submit is skipped and recorded.
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     subentry = _subentry(entry)
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_PASSWORD: "newpass"}
@@ -730,10 +653,10 @@ async def test_reconfigure_mid_poll_discards_stale_result_and_chases(
 
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_PHONE).available is False
-    # The replaced client re-listed its interfaces, and exactly two polls
-    # ran: the held one and the chased one.
-    assert client.list_hostapd_interfaces.call_count == 2
-    assert client.get_hostapd_clients.call_count == 4
+    # The replaced router built a fresh client, and exactly two polls ran:
+    # the held one and the chased one.
+    assert mock_ubus_client.call_count == 2
+    assert client.get_presence.call_count == 2
 
 
 async def test_polling_disabled_recovers_a_skipped_reconfigure(
@@ -751,14 +674,15 @@ async def test_polling_disabled_recovers_a_skipped_reconfigure(
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     gate = _Gate(PHONE_TABLE)
-    client.get_hostapd_clients.side_effect = gate.as_side_effect()
+    client.get_presence.side_effect = gate.as_side_effect()
 
     await _follow_up_round_answers_pending(hass, coordinator)
     assert engine.poll_queue.in_flight(MOCK_HOST)
 
     # Reconfigure while the poll is in flight; the next round's submit is
     # skipped past it.
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     subentry = _subentry(entry)
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_PASSWORD: "newpass"}
@@ -778,7 +702,7 @@ async def test_polling_disabled_recovers_a_skipped_reconfigure(
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_PHONE).available is False
     # Two polls ran: the held one and the chased one.
-    assert client.get_hostapd_clients.call_count == 4
+    assert client.get_presence.call_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -802,7 +726,7 @@ async def test_window_change_recomputes_the_zone_live(
     client = mock_ubus_client.return_value
     await _follow_up_round(hass, coordinator)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
-    polls = client.get_hostapd_clients.call_count
+    polls = client.get_presence.call_count
 
     freezer.tick(timedelta(seconds=100))
     coordinator.async_set_window(timedelta(seconds=60))
@@ -813,7 +737,7 @@ async def test_window_change_recomputes_the_zone_live(
     verdict = engine.async_get_verdict(MAC_PHONE)
     assert verdict.state is None
     assert verdict.available is False
-    assert client.get_hostapd_clients.call_count == polls
+    assert client.get_presence.call_count == polls
 
 
 async def test_polling_disabled_replaces_the_table(
@@ -834,13 +758,13 @@ async def test_polling_disabled_replaces_the_table(
     )
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _follow_up_round(hass, coordinator)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
     # The next poll answers without the phone: it drops at once. The inert
     # window never decays the attested absence.
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    client.get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     await _follow_up_round(hass, coordinator)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
@@ -860,7 +784,7 @@ async def test_polling_disabled_arms_no_timer_and_never_prunes(
     entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _follow_up_round(hass, coordinator)
 
     freezer.tick(timedelta(seconds=10_000))
@@ -902,9 +826,9 @@ async def test_sighting_expiry_ages_out_without_a_poll(
     # Re-witness the zone with an empty read at T170, so only the sighting
     # deadline (the frozen T0 stamp, due at T180) is pending at the expiry.
     freezer.tick(timedelta(seconds=170))
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    client.get_presence.return_value = wifi_presence({})
     await _follow_up_round(hass, coordinator)
-    polls = client.get_hostapd_clients.call_count
+    polls = client.get_presence.call_count
 
     # The stamp reaches its deadline: the armed expiry timer fires on the
     # elapsed time, recomputes and republishes — no poll in flight.
@@ -912,7 +836,7 @@ async def test_sighting_expiry_ages_out_without_a_poll(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
-    assert client.get_hostapd_clients.call_count == polls
+    assert client.get_presence.call_count == polls
 
 
 async def test_witness_deadline_forces_completeness_publication(
@@ -936,7 +860,7 @@ async def test_witness_deadline_forces_completeness_publication(
     client = mock_ubus_client.return_value
 
     # T0: both zones see the phone.
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _follow_up_round(hass, coord_a)
     await _follow_up_round(hass, coord_b)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
@@ -944,12 +868,12 @@ async def test_witness_deadline_forces_completeness_publication(
     # T10: B reads an empty table. Its frozen T0 stamp keeps the sighting
     # deadline pending; its witness now lapses at T190.
     freezer.tick(timedelta(seconds=10))
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    client.get_presence.return_value = wifi_presence({})
     await _follow_up_round(hass, coord_b)
 
     # T20: A re-confirms the phone; A's stamp and witness now run to T200.
     freezer.tick(timedelta(seconds=10))
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _follow_up_round(hass, coord_a)
 
     # T180: B's sighting deadline fires: the frozen stamp is pruned and the
@@ -967,7 +891,7 @@ async def test_witness_deadline_forces_completeness_publication(
 
     # T195: A reads an empty table; its frozen T20 stamp prunes at T200.
     freezer.tick(timedelta(seconds=5))
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    client.get_presence.return_value = wifi_presence({})
     await _follow_up_round(hass, coord_a)
 
     # T200: A's sighting deadline fires with no claim left. Without the
@@ -1003,93 +927,6 @@ async def test_reconcile_reloads_when_the_bound_zone_is_gone(
         await _interval_round(hass, freezer)
 
     mock_reload.assert_called_once_with(entry.entry_id)
-
-
-async def test_vanished_interface_is_dropped_and_the_router_still_answers(
-    hass: HomeAssistant,
-    engine: PresenceEngine,
-    mock_ubus_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """An interface that disappears mid-life (a radio removed or disabled) answers NOT_FOUND.
-
-    The poll drops that interface and reads the survivors rather than failing
-    the whole router — one vanished interface must not cost the router's
-    presence or raise a misleading unreachable repair (§4).
-    """
-    entry = _entry(hass)
-    coordinator = _coordinator(hass, engine, entry)
-    client = mock_ubus_client.return_value
-
-    def side_effect(interface: str) -> HostapdClients:
-        if interface == "phy0-ap0":
-            raise UbusNotFoundError("no such interface")
-        return authorized_on_all_interfaces(MAC_PHONE)(interface)
-
-    client.get_hostapd_clients.side_effect = side_effect
-    await _interval_round(hass, freezer)
-
-    # The surviving interface answered: the phone is sighted — one vanished
-    # interface does not cost the router's presence.
-    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
-    assert client.get_hostapd_clients.call_count == 2  # both interfaces read
-
-    # The vanished interface is dropped from the host's cache rather than
-    # failing the poll: the next round reads only the survivor, one poll.
-    await _follow_up_round(hass, coordinator)
-    assert client.get_hostapd_clients.call_count == 3
-
-
-async def test_every_interface_vanishing_mid_poll_raises_no_interfaces(
-    hass: HomeAssistant,
-    engine: PresenceEngine,
-    mock_ubus_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """A poll in which every interface vanishes publishes nothing (§4, _UbusHost).
-
-    An empty table from total read failure is not evidence of absence: the
-    no-interfaces repair is raised instead, and the device keeps its last
-    honest state rather than being stamped away.
-    """
-    entry = _entry(hass)
-    _coordinator(hass, engine, entry)
-    client = mock_ubus_client.return_value
-
-    await _interval_round(hass, freezer)
-    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
-
-    def side_effect(interface: str) -> HostapdClients:
-        raise UbusNotFoundError("no such interface")
-
-    client.get_hostapd_clients.side_effect = side_effect
-    await _interval_round(hass, freezer)
-
-    assert client.get_hostapd_clients.call_count == 4  # two reads, then two again
-    # Nothing was published: the failed poll's empty table is not a view, so
-    # the phone keeps its last honest state.
-    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
-
-    # The failure is recorded; the clock raises the repair at the threshold,
-    # worded for the no-interfaces state rather than unreachability (§4,
-    # _UbusHost; §9, R6).
-    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
-    await _interval_round(hass, freezer)
-
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"{ISSUE_ROUTER_NO_INTERFACES}_{_subentry(entry).subentry_id}"
-    )
-    assert issue is not None
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{_subentry(entry).subentry_id}"
-        )
-        is None
-    )
-    # The sighting aged out with no successful read in between, and no
-    # absence was ever attested: the device is unavailable, not stamped away.
-    assert engine.async_get_verdict(MAC_PHONE).state != STATE_NOT_HOME
 
 
 async def test_window_shrink_rejudges_retained_views_at_once(
@@ -1146,22 +983,13 @@ async def test_window_shrink_does_not_attest_through_a_lapsed_witness(
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
 
-    # The first round sights the phone (on both interfaces); the next rounds
-    # read empty tables, and the stamp ages out of the view under the window —
-    # the zone attests the absence on the last empty round, and the router
-    # goes dark from there.
-    phone_round = authorized_on_all_interfaces(MAC_PHONE)
-    calls = 0
-
-    def side_effect(interface: str) -> HostapdClients:
-        nonlocal calls
-        calls += 1
-        if calls <= 2:
-            return phone_round(interface)
-        return HostapdClients.from_json(interface, {"clients": {}})
-
-    client.get_hostapd_clients.side_effect = side_effect
-    for _ in range(7):
+    # The first round sights the phone; the next rounds read empty tables,
+    # and the stamp ages out of the view under the window — the zone attests
+    # the absence on the last empty round, and the router goes dark from there.
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
+    await _interval_round(hass, freezer)
+    client.get_presence.return_value = wifi_presence({})
+    for _ in range(6):
         await _interval_round(hass, freezer)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
     _manual_rounds_only(coordinator)
@@ -1229,7 +1057,7 @@ async def test_rehost_restarts_the_never_answered_clock(
     coordinator = _coordinator(hass, engine, entry)
     _manual_rounds_only(coordinator)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     subentry = _subentry(entry)
     issue_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry.subentry_id}"
 
@@ -1268,7 +1096,7 @@ async def test_rehost_clears_the_error_log_dedup(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     caplog.set_level("WARNING")
     await _interval_round(hass, freezer)
     logged = [record.getMessage() for record in caplog.records]
@@ -1310,7 +1138,7 @@ async def test_rehost_closes_the_old_address_repairs(
     issue_id = f"{ISSUE_INVALID_AUTH}_{subentry.subentry_id}"
 
     # The old address rejects the credentials: the repair points at them.
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("nope")
+    client.get_presence.side_effect = UbusAuthenticationError("nope")
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
@@ -1320,7 +1148,7 @@ async def test_rehost_closes_the_old_address_repairs(
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_HOST: "10.9.9.9"}
     )
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -1350,7 +1178,7 @@ async def test_poll_error_logging_keeps_tracebacks_only_for_unexpected(
     """
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = side_effect("boom")
+    mock_ubus_client.return_value.get_presence.side_effect = side_effect("boom")
     caplog.set_level("WARNING")
 
     await _interval_round(hass, freezer)
@@ -1385,7 +1213,7 @@ async def test_unreachable_repair_raises_at_the_threshold_and_clears(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
     issue_id = f"{ISSUE_ROUTER_UNREACHABLE}_{_subentry(entry).subentry_id}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -1399,7 +1227,8 @@ async def test_unreachable_repair_raises_at_the_threshold_and_clears(
     assert issue.config_entry_id == entry.entry_id
     assert issue.config_subentry_id == _subentry(entry).subentry_id
 
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -1418,7 +1247,7 @@ async def test_invalid_auth_repair_raises_and_clears(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    client.get_presence.side_effect = UbusAuthenticationError("login rejected")
     await _interval_round(hass, freezer)
     issue_id = f"{ISSUE_INVALID_AUTH}_{_subentry(entry).subentry_id}"
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
@@ -1429,24 +1258,25 @@ async def test_invalid_auth_repair_raises_and_clears(
     assert issue.config_entry_id == entry.entry_id
     assert issue.config_subentry_id == _subentry(entry).subentry_id
 
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
-async def test_all_radios_gone_raises_the_no_interfaces_repair(
+async def test_a_router_with_no_radio_raises_the_no_interfaces_repair(
     hass: HomeAssistant,
     engine: PresenceEngine,
     mock_ubus_client: MagicMock,
     issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """When every radio is gone the router still answers ubus, with no interface to read.
+    """A router that reports no enabled Wi-Fi access point raises its own repair.
 
-    The emptied cache is re-listed and comes back empty too — a distinct
-    no-interfaces state. The clock runs the same, but the repair it raises is
-    worded for that reachable-with-no-radio state, never as unreachability
-    (§4, _UbusHost); a successful poll deletes it (§9, R6).
+    The read answers not-applicable: a distinct no-interfaces state, reached
+    while the router stays reachable. The clock runs the same, but the repair
+    it raises is worded for that reachable-with-no-radio state, never as
+    unreachability (§4, _UbusHost); a successful poll deletes it (§9, R6).
     """
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
@@ -1456,11 +1286,10 @@ async def test_all_radios_gone_raises_the_no_interfaces_repair(
     # The router answers, radios and all.
     await _interval_round(hass, freezer)
 
-    # Every radio is removed or disabled: the reads answer NOT_FOUND and the
-    # poll drops the interfaces, and the re-list of the emptied cache comes
-    # back empty too.
-    client.get_hostapd_clients.side_effect = UbusNotFoundError("no such interface")
-    client.list_hostapd_interfaces.return_value = ()
+    # The radio is removed or disabled: the read answers not-applicable.
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.NOT_APPLICABLE
+    )
     await _interval_round(hass, freezer)
 
     freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
@@ -1482,9 +1311,8 @@ async def test_all_radios_gone_raises_the_no_interfaces_repair(
         is None
     )
 
-    # A radio comes back: the successful poll deletes the repair (§9, R6).
-    client.list_hostapd_interfaces.return_value = ("phy0-ap0", "phy1-ap0")
-    client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    # The radio comes back: the successful poll deletes the repair (§9, R6).
+    client.get_presence.return_value = wifi_presence({MAC_PHONE: "my-phone"})
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -1505,7 +1333,9 @@ async def test_unreachable_repair_retires_the_no_interfaces_repair(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.list_hostapd_interfaces.return_value = ()
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.NOT_APPLICABLE
+    )
     subentry_id = _subentry(entry).subentry_id
     no_interfaces_id = f"{ISSUE_ROUTER_NO_INTERFACES}_{subentry_id}"
 
@@ -1516,7 +1346,7 @@ async def test_unreachable_repair_retires_the_no_interfaces_repair(
 
     # The router stops answering altogether: the next clock round words the
     # repair for unreachability and retires the no-interfaces one.
-    client.list_hostapd_interfaces.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
     unreachable_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
     assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is not None
@@ -1537,7 +1367,7 @@ async def test_polling_disabled_raises_unreachable_at_once(
     entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     await _follow_up_round(hass, coordinator)
     issue_id = f"{ISSUE_ROUTER_UNREACHABLE}_{_subentry(entry).subentry_id}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
@@ -1557,7 +1387,9 @@ async def test_polling_disabled_raises_no_interfaces_at_once(
     entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.list_hostapd_interfaces.return_value = ()
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.NOT_APPLICABLE
+    )
     await _follow_up_round(hass, coordinator)
     subentry_id = _subentry(entry).subentry_id
     assert (
@@ -1589,7 +1421,7 @@ async def test_polling_disabled_auth_failure_raises_only_the_credentials_repair(
     entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    client.get_presence.side_effect = UbusAuthenticationError("login rejected")
     await _follow_up_round(hass, coordinator)
     subentry_id = _subentry(entry).subentry_id
     assert (
@@ -1620,7 +1452,7 @@ async def test_the_unreachable_clock_skips_a_router_that_rejects_the_login(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    client.get_presence.side_effect = UbusAuthenticationError("login rejected")
     await _interval_round(hass, freezer)
     subentry_id = _subentry(entry).subentry_id
     unreachable_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
@@ -1651,7 +1483,7 @@ async def test_a_rejected_login_retires_a_stale_unreachable_repair(
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    client.get_presence.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
     freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
     await _interval_round(hass, freezer)
@@ -1660,13 +1492,62 @@ async def test_a_rejected_login_retires_a_stale_unreachable_repair(
     assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is not None
 
     # The router starts answering — and rejecting the credentials.
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    client.get_presence.side_effect = UbusAuthenticationError("login rejected")
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
     assert (
         issue_registry.async_get_issue(DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
         is not None
     )
+
+
+async def test_an_acl_denied_read_raises_the_credentials_repair_and_retires_the_stale_ones(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A refused read raises the credentials repair and retires the stale ones.
+
+    The router answers ubus but its account may not read the Wi-Fi clients:
+    the read answers acl-denied, which words the state as rejected
+    credentials, retiring the unreachable and no-interfaces repairs it
+    contradicts (§4, _UbusHost).
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    subentry_id = _subentry(entry).subentry_id
+    unreachable_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
+    no_interfaces_id = f"{ISSUE_ROUTER_NO_INTERFACES}_{subentry_id}"
+    invalid_auth_id = f"{ISSUE_INVALID_AUTH}_{subentry_id}"
+
+    # The router stops answering: the clock raises the unreachable repair.
+    client.get_presence.side_effect = UbusConnectionError("boom")
+    await _interval_round(hass, freezer)
+    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is not None
+
+    # The router answers again but reports no radio: the no-interfaces repair
+    # takes over.
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.NOT_APPLICABLE
+    )
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, no_interfaces_id) is not None
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
+
+    # The read is refused: the credentials repair raises and retires both.
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.ACL_DENIED
+    )
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, invalid_auth_id) is not None
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
+    assert issue_registry.async_get_issue(DOMAIN, no_interfaces_id) is None
 
 
 async def test_the_no_interfaces_repair_retires_a_stale_credentials_repair(
@@ -1684,17 +1565,17 @@ async def test_the_no_interfaces_repair_retires_a_stale_credentials_repair(
     entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
-    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    client.get_presence.side_effect = UbusAuthenticationError("login rejected")
     await _follow_up_round(hass, coordinator)
     subentry_id = _subentry(entry).subentry_id
     invalid_auth_id = f"{ISSUE_INVALID_AUTH}_{subentry_id}"
     assert issue_registry.async_get_issue(DOMAIN, invalid_auth_id) is not None
 
-    # The credentials recover: the login succeeds, every interface vanishes.
-    def vanished(interface: str) -> HostapdClients:
-        raise UbusNotFoundError("no such interface")
-
-    client.get_hostapd_clients.side_effect = vanished
+    # The credentials recover: the login succeeds, the router reports no radio.
+    client.get_presence.side_effect = None
+    client.get_presence.return_value = wifi_presence(
+        {}, reason=CapabilityReason.NOT_APPLICABLE
+    )
     await _follow_up_round(hass, coordinator)
 
     no_interfaces_id = f"{ISSUE_ROUTER_NO_INTERFACES}_{subentry_id}"
@@ -1719,8 +1600,8 @@ async def test_follow_up_coalesces_into_one_task(
         coordinator.async_schedule_follow_up()
     await hass.async_block_till_done()
     await _settle(hass)
-    # One round ran: two interfaces, not six.
-    assert client.get_hostapd_clients.call_count == 2
+    # One round ran: one read, not three.
+    assert client.get_presence.call_count == 1
 
 
 # ---------------------------------------------------------------------------

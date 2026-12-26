@@ -10,9 +10,9 @@ import asyncio
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
-from aioubus import HostapdClients, UbusConnectionError
+from aioubus import PresenceSource, UbusConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -68,8 +68,8 @@ from .conftest import (
     MAC_PHONE,
     MOCK_CONFIG,
     MOCK_HOST,
-    authorized_on_all_interfaces,
     router_subentry,
+    wifi_presence,
 )
 
 OTHER_HOST = "10.0.0.3"
@@ -149,6 +149,46 @@ def _add_tracker_entity(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("zone_entities")
+async def test_only_wifi_clients_are_polled(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test every update reads only the Wi-Fi clients."""
+    get_presence = mock_ubus_client.return_value.get_presence
+    mock_config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    freezer.tick(POLL_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert get_presence.call_args_list == [
+        call(sources={PresenceSource.WIFI}),
+        call(sources={PresenceSource.WIFI}),
+    ]
+
+
+@pytest.mark.usefixtures("zone_entities", "mock_ubus_client")
+async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
+    """Test the legacy DHCP software key is dropped from the migrated router."""
+    entry = _cev1_entry(
+        hass, entry_id="a", data={**MOCK_CONFIG, "dhcp_software": "odhcpd"}
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == CEV_2
+    assert entry.data == {CONF_ZONE: "zone.home"}
+    subentry = next(iter(entry.subentries.values()))
+    assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+    assert "dhcp_software" not in subentry.data
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_setup_and_unload(
     hass: HomeAssistant,
@@ -200,15 +240,13 @@ async def test_unreachable_router_at_setup_still_loads(
     The installation keeps running and the repair waits for the unreachable
     threshold (§9).
     """
-    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
-        "boom"
-    )
+    mock_ubus_client.return_value.get_presence.side_effect = UbusConnectionError("boom")
     mock_config_entry.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_ubus_client.return_value.list_hostapd_interfaces.call_count >= 1
+    assert mock_ubus_client.return_value.get_presence.call_count >= 1
 
 
 @pytest.mark.parametrize(
@@ -1299,17 +1337,13 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
     (§4).
     """
     # Only the owner sights the device: the survivor's router answers with an
-    # empty table. The polled methods are awaited by the coordinator, so they
-    # must be awaitable: a plain MagicMock's tuple answer would fail the poll
-    # with a TypeError and turn the survivor into a failing router.
+    # empty table. The poll is awaited by the coordinator, so it must be
+    # awaitable: a plain MagicMock's answer would fail the poll with a
+    # TypeError and turn the survivor into a failing router.
     owner_client = mock_ubus_client.return_value
     survivor_client = MagicMock()
     survivor_client.close = AsyncMock()
-    survivor_client.list_hostapd_interfaces = AsyncMock(return_value=("phy0-ap0",))
-    survivor_client.get_hostapd_clients = AsyncMock(
-        return_value=HostapdClients.from_json("phy0-ap0", {"clients": {}})
-    )
-    survivor_client.get_dnsmasq_leases = AsyncMock(return_value=())
+    survivor_client.get_presence = AsyncMock(return_value=wifi_presence({}))
     mock_ubus_client.side_effect = lambda *args, **kwargs: (
         owner_client if args[0] == MOCK_HOST else survivor_client
     )
@@ -1323,8 +1357,8 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
     assert owner.state is ConfigEntryState.LOADED
     assert survivor.state is ConfigEntryState.LOADED
     # The survivor really answered its empty table: a failing poll would never
-    # reach the client-table read.
-    survivor_client.get_hostapd_clients.assert_awaited_once()
+    # reach the presence read.
+    survivor_client.get_presence.assert_awaited_once()
 
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -1422,9 +1456,9 @@ async def test_remove_config_entry_device(
     # The phone drops off the table: the retained view keeps it listed
     # through the grace period, so the claim holds and the removal is still
     # refused (§8 rule 1: listed AND fresh).
-    clients = mock_ubus_client.return_value.get_hostapd_clients
-    connected = clients.side_effect
-    clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    get_presence = mock_ubus_client.return_value.get_presence
+    connected = get_presence.return_value
+    get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -1447,7 +1481,7 @@ async def test_remove_config_entry_device(
     )
 
     # A removed client is tracked again when it reconnects.
-    clients.side_effect = connected
+    get_presence.return_value = connected
     freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

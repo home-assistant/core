@@ -36,6 +36,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CEV_1,
     CEV_2,
+    CONF_DHCP_SOFTWARE,
     CONF_ZONE,
     DATA_KEY,
     DEFAULT_ZONE,
@@ -378,9 +379,15 @@ def _complete_migration(
     """Convert the CEV 1 router into a subentry and stamp the entry CEV 2 (§11).
 
     The entry keeps its title; its router becomes its only subentry and the
-    entry data becomes its zone binding.
+    entry data becomes its zone binding. The legacy ``dhcp_software`` key is
+    dropped with it: names now come from the router's leases whatever the
+    DHCP software is, auto-detected at read time.
     """
-    router_data = {key: value for key, value in entry.data.items() if key != CONF_ZONE}
+    router_data = {
+        key: value
+        for key, value in entry.data.items()
+        if key not in (CONF_ZONE, CONF_DHCP_SOFTWARE)
+    }
     host: str = normalize_router_address(router_data[CONF_HOST])
     router_data = {**router_data, CONF_HOST: host}
     hass.config_entries.async_add_subentry(
