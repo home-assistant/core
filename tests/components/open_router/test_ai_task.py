@@ -1,6 +1,7 @@
 """Test AI Task structured data generation."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -16,16 +17,89 @@ from openai.types.chat.chat_completion_chunk import (
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, media_source
-from homeassistant.const import Platform
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
 
-from . import setup_integration
+from . import get_subentry_id, setup_integration
 from .conftest import get_generator_from_data
+
+QUESTIONS: dict[str, ai_task.EvaluationQuestion] = {
+    "delivered": {"type": "noul", "instructions": "Was a package delivered?"},
+    "location": {
+        "type": "choice",
+        "instructions": "Where was the package left?",
+        "criteria": {"door": "At the front door", "other": "Somewhere else"},
+    },
+    "attention": {
+        "type": "score",
+        "instructions": "How urgent is it?",
+        "criteria": ["Not urgent", "Somewhat urgent", "Urgent"],
+    },
+}
+EVALUATION_RESPONSE = {
+    "delivered": {"noul": 0.97},
+    "location": {
+        "choice": "door",
+        "probabilities": {"door": 0.9, "other": 0.1},
+    },
+    "attention": {"score": 0.15, "probabilities": [0.9, 0.05, 0.05]},
+}
+
+
+def _evaluation_completion(content: str) -> AsyncGenerator[ChatCompletionChunk]:
+    """Build a streamed chat completion carrying an evaluation answer."""
+    return get_generator_from_data(
+        [
+            ChatCompletionChunk.model_construct(
+                id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+                choices=[
+                    ChunkChoice.model_construct(
+                        finish_reason="stop",
+                        index=0,
+                        delta=ChoiceDelta(
+                            content=content,
+                            role="assistant",
+                        ),
+                    )
+                ],
+                created=1700000000,
+                model="deepseek/deepseek-v4.1-flash-1017",
+                object="chat.completion.chunk",
+                system_fingerprint=None,
+            )
+        ]
+    )
+
+
+@pytest.fixture
+async def evaluation_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_open_router_client: AsyncMock,
+) -> str:
+    """Create an AI task evaluation entity through the user flow."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    return "ai_task.openai_gpt_4"
 
 
 def _image_completion(
@@ -672,3 +746,458 @@ async def test_response_not_found(
             instructions="Test prompt",
         )
     assert exc_info.value.translation_key == "response_not_found"
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+@pytest.mark.parametrize(
+    ("state", "expected_state"),
+    [
+        pytest.param("Delivered at the door", "Delivered at the door", id="text"),
+        pytest.param({"count": 2}, '{"count":2}', id="json"),
+    ],
+)
+async def test_evaluate(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    state: Any,
+    expected_state: str,
+) -> None:
+    """Test evaluation answers all question types through structured output."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_evaluation_completion(json.dumps(EVALUATION_RESPONSE))
+    )
+
+    result = await ai_task.async_evaluate(
+        hass,
+        task_name="Delivery",
+        entity_id="ai_task.openai_gpt_4",
+        state=state,
+        questions=QUESTIONS,
+    )
+
+    assert result.answers == {
+        "delivered": ai_task.NoulAnswer(noul=0.97),
+        "location": ai_task.ChoiceAnswer(
+            choice="door", probabilities={"door": 0.9, "other": 0.1}
+        ),
+        "attention": ai_task.ScoreAnswer(score=0.15, probabilities=[0.9, 0.05, 0.05]),
+    }
+    call_kwargs = mock_openai_client.chat.completions.create.call_args.kwargs
+    assert call_kwargs["model"] == "openai/gpt-4"
+    assert call_kwargs["stream"] is True
+    assert call_kwargs["extra_body"]["provider"] == {"require_parameters": True}
+    response_format = call_kwargs["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "delivery"
+    assert response_format["json_schema"]["strict"] is True
+    schema = response_format["json_schema"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["delivered", "location", "attention"]
+    assert schema["properties"]["delivered"] == {
+        "type": "object",
+        "properties": {"noul": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": ["noul"],
+        "additionalProperties": False,
+    }
+    assert schema["properties"]["location"]["properties"]["choice"]["enum"] == [
+        "door",
+        "other",
+    ]
+    assert schema["properties"]["attention"]["properties"]["score"]["maximum"] == 2
+    assert (
+        schema["properties"]["attention"]["properties"]["probabilities"]["minItems"]
+        == 3
+    )
+    messages = call_kwargs["messages"]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    user_prompt = messages[1]["content"]
+    assert "Question ID: delivered" in user_prompt
+    assert "Was a package delivered?" in user_prompt
+    assert "- door: At the front door" in user_prompt
+    assert "- 2: Urgent" in user_prompt
+    assert f"State:\n{expected_state}" in user_prompt
+    assert "extra fields" in messages[0]["content"].lower()
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "image/jpeg",
+        "image/jpg",
+        "IMAGE/JPEG",
+        "image/jpeg; charset=binary",
+    ],
+)
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(None, id="image-only"),
+        pytest.param("Look at the front door", id="image-and-state"),
+    ],
+)
+async def test_evaluate_with_attachments(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    content_type: str,
+    state: str | None,
+) -> None:
+    """Test camera snapshots are sent as normalized image parts."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_evaluation_completion(json.dumps(EVALUATION_RESPONSE))
+    )
+
+    with patch(
+        "homeassistant.components.media_source.async_get_media_image",
+        return_value=media_source.MediaImage(
+            mime_type=content_type, content=b"camera image"
+        ),
+    ):
+        result = await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            state=state,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://camera/camera.front_door",
+                    "media_content_type": "application/vnd.apple.mpegurl",
+                }
+            ],
+        )
+
+    assert result.answers["delivered"] == ai_task.NoulAnswer(noul=0.97)
+    user_content = mock_openai_client.chat.completions.create.call_args.kwargs[
+        "messages"
+    ][1]["content"]
+    assert isinstance(user_content, list)
+    assert user_content[0]["type"] == "text"
+    assert "Question ID: delivered" in user_content[0]["text"]
+    if state is None:
+        assert "State:" not in user_content[0]["text"]
+    else:
+        assert f"State:\n{state}" in user_content[0]["text"]
+    assert user_content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,Y2FtZXJhIGltYWdl"},
+    }
+
+
+def _with_answer(question_id: str, answer: Any) -> dict[str, Any]:
+    """Return an evaluation response with one answer replaced."""
+    return {**EVALUATION_RESPONSE, question_id: answer}
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(
+            {
+                "delivered": EVALUATION_RESPONSE["delivered"],
+                "location": EVALUATION_RESPONSE["location"],
+            },
+            id="missing-question",
+        ),
+        pytest.param(
+            _with_answer("extra", {"noul": 0.5}),
+            id="unknown-question",
+        ),
+        pytest.param(
+            _with_answer(
+                "location",
+                {
+                    "choice": "garage",
+                    "probabilities": {"door": 0.9, "other": 0.1},
+                },
+            ),
+            id="unknown-choice",
+        ),
+        pytest.param(
+            _with_answer(
+                "location",
+                {
+                    "choice": "door",
+                    "probabilities": {"door": 0.9, "garage": 0.1},
+                },
+            ),
+            id="unknown-probability-key",
+        ),
+        pytest.param(
+            _with_answer(
+                "attention",
+                {"score": 0.15, "probabilities": [0.5, 0.5]},
+            ),
+            id="wrong-probability-count",
+        ),
+        pytest.param(
+            _with_answer("delivered", {"noul": 1.2}),
+            id="noul-out-of-range",
+        ),
+        pytest.param(
+            _with_answer(
+                "location",
+                {
+                    "choice": "door",
+                    "probabilities": {"door": 1.1, "other": -0.1},
+                },
+            ),
+            id="probability-out-of-range",
+        ),
+        pytest.param(
+            _with_answer(
+                "location",
+                {
+                    "choice": "door",
+                    "probabilities": {"door": 0.5, "other": 0.1},
+                },
+            ),
+            id="probabilities-do-not-sum-to-one",
+        ),
+        pytest.param(
+            _with_answer(
+                "attention",
+                {"score": 3, "probabilities": [0.9, 0.05, 0.05]},
+            ),
+            id="score-out-of-range",
+        ),
+        pytest.param(
+            _with_answer(
+                "delivered",
+                {"noul": 0.5, "unexpected": True},
+            ),
+            id="unexpected-field",
+        ),
+    ],
+)
+async def test_evaluate_invalid_response(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    response: dict[str, Any],
+) -> None:
+    """Test malformed evaluation responses raise a translated error."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_evaluation_completion(json.dumps(response))
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="OpenRouter returned an invalid evaluation response",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "invalid_evaluation_response"
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+async def test_evaluate_invalid_json(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> None:
+    """Test a non-JSON evaluation response raises a translated error."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_evaluation_completion("INVALID JSON")
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="OpenRouter returned an invalid evaluation response",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "invalid_evaluation_response"
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+async def test_evaluate_unsupported_attachment(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Test non-image attachments are rejected before calling the API."""
+    with (
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=media_source.PlayMedia(
+                url="/media/audio.wav",
+                mime_type="audio/wav",
+                path=tmp_path / "audio.wav",
+            ),
+        ),
+        pytest.raises(
+            HomeAssistantError,
+            match="Only JPEG, PNG, WebP, and GIF image attachments are supported",
+        ) as exc_info,
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/audio.wav",
+                    "media_content_type": "audio/wav",
+                }
+            ],
+        )
+    assert exc_info.value.translation_key == "unsupported_evaluation_attachment"
+    mock_openai_client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+async def test_evaluate_unreadable_attachment(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Test an unreadable image attachment raises a translated error."""
+    with (
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=media_source.PlayMedia(
+                url="/media/missing.jpg",
+                mime_type="image/jpeg",
+                path=tmp_path / "missing.jpg",
+            ),
+        ),
+        pytest.raises(
+            HomeAssistantError,
+            match="Unable to read evaluation attachment",
+        ) as exc_info,
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/missing.jpg",
+                    "media_content_type": "image/jpeg",
+                }
+            ],
+        )
+    assert exc_info.value.translation_key == "attachment_read_error"
+    mock_openai_client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+async def test_evaluate_api_error(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> None:
+    """Test OpenRouter API errors are translated."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        side_effect=OpenAIError("boom")
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error communicating with the OpenRouter API: boom",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.openai_gpt_4",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "api_error"
+
+
+async def test_create_evaluation_entity_and_service(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_open_router_client: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test the evaluation subentry flow, preferred entity, and service call."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["data_schema"].schema["model"].config["options"] == [
+        {"value": "openai/gpt-4", "label": "OpenAI: GPT-4"},
+        {
+            "value": "google/gemini-2.5-flash-image",
+            "label": "Google: Gemini 2.5 Flash Image",
+        },
+        {
+            "value": "deepseek/deepseek-v4.1-flash-1017",
+            "label": "DeepSeek: DeepSeek V4.1 Flash 1017",
+        },
+        {"value": "openrouter/auto", "label": "Auto Router"},
+        {"value": "openai/gpt-oss-20b", "label": "OpenAI: gpt-oss-20b"},
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "OpenAI: GPT-4"
+    assert result["data"] == {CONF_MODEL: "openai/gpt-4"}
+    await hass.async_block_till_done()
+
+    entity_id = "ai_task.openai_gpt_4"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["supported_features"] == 10
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.config_subentry_id == get_subentry_id(
+        mock_config_entry, "ai_task_evaluate"
+    )
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "ai_task/preferences/set", "evaluate_entity_id": entity_id}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"]["evaluate_entity_id"] == entity_id
+
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_evaluation_completion(json.dumps(EVALUATION_RESPONSE))
+    )
+    response = await hass.services.async_call(
+        "ai_task",
+        "evaluate",
+        {
+            "task_name": "Delivery",
+            "state": "Your package was left at the front door.",
+            "questions": QUESTIONS,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response == {
+        "answers": {
+            "delivered": {"type": "noul", "noul": 0.97},
+            "location": {
+                "type": "choice",
+                "choice": "door",
+                "probabilities": {"door": 0.9, "other": 0.1},
+            },
+            "attention": {
+                "type": "score",
+                "score": 0.15,
+                "probabilities": [0.9, 0.05, 0.05],
+            },
+        }
+    }

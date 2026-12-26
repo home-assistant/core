@@ -39,6 +39,7 @@ from .const import (
     CONF_WEB_SEARCH,
     DOMAIN,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_EVALUATION_MODEL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,6 +93,7 @@ class OpenRouterConfigFlow(ConfigFlow, domain=DOMAIN):
         return {
             "conversation": ConversationFlowHandler,
             "ai_task_data": AITaskDataFlowHandler,
+            "ai_task_evaluate": AITaskEvaluateFlowHandler,
         }
 
     @override
@@ -364,6 +366,84 @@ class AITaskDataFlowHandler(OpenRouterSubentryFlowHandler):
                 {
                     probatio.Required(
                         CONF_MODEL, default=self.options.get(CONF_MODEL)
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                        ),
+                    ),
+                }
+            ),
+        )
+
+
+class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
+    """Handle AI task evaluation subentry flow."""
+
+    def __init__(self) -> None:
+        """Initialize the subentry flow."""
+        super().__init__()
+        self.options: dict[str, Any] = {}
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == SOURCE_USER
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """User flow to create an AI task evaluation."""
+        self.options = {}
+        return await self.async_step_init(user_input)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle reconfiguration of an AI task evaluation."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init(user_input)
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage AI task evaluation configuration."""
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        if user_input is not None:
+            model = self.models[user_input[CONF_MODEL]]
+            if self._is_new:
+                return self.async_create_entry(title=model.name, data=user_input)
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=user_input,
+            )
+
+        try:
+            await self._get_models()
+        except OpenRouterError:
+            return self.async_abort(reason="cannot_connect")
+        except Exception:
+            _LOGGER.exception("Unexpected exception")
+            return self.async_abort(reason="unknown")
+
+        options = [
+            SelectOptionDict(value=model.id, label=model.name)
+            for model in self.models.values()
+            if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
+        ]
+        eligible_models = {option["value"] for option in options}
+        default_model = self.options.get(CONF_MODEL)
+        if default_model is None and RECOMMENDED_EVALUATION_MODEL in eligible_models:
+            default_model = RECOMMENDED_EVALUATION_MODEL
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_MODEL, default=default_model
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=options, mode=SelectSelectorMode.DROPDOWN, sort=True

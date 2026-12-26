@@ -12,6 +12,7 @@ from homeassistant.components.open_router.const import (
     CONF_REASONING,
     CONF_WEB_SEARCH,
     DOMAIN,
+    RECOMMENDED_EVALUATION_MODEL,
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL
@@ -384,9 +385,90 @@ async def test_create_ai_task(
     }
 
 
+async def test_create_ai_task_evaluate(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating an AI task evaluation subentry."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert not result["errors"]
+    assert result["step_id"] == "init"
+    schema = result["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_MODEL)
+    assert model_key.default() == RECOMMENDED_EVALUATION_MODEL
+    assert schema[model_key].config["options"] == [
+        {"value": "openai/gpt-4", "label": "OpenAI: GPT-4"},
+        {
+            "value": "google/gemini-2.5-flash-image",
+            "label": "Google: Gemini 2.5 Flash Image",
+        },
+        {
+            "value": "deepseek/deepseek-v4.1-flash-1017",
+            "label": "DeepSeek: DeepSeek V4.1 Flash 1017",
+        },
+        {"value": "openrouter/auto", "label": "Auto Router"},
+        {"value": "openai/gpt-oss-20b", "label": "OpenAI: gpt-oss-20b"},
+    ]
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "openai/gpt-4"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "OpenAI: GPT-4"
+    assert result["data"] == {CONF_MODEL: "openai/gpt-4"}
+
+
+async def test_reconfigure_ai_task_evaluate(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring an AI task evaluation subentry."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "openai/gpt-4"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    subentry_id = get_subentry_id(mock_config_entry, "ai_task_evaluate")
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    schema = result["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_MODEL)
+    assert model_key.default() == "openai/gpt-4"
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "openai/gpt-oss-20b"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[subentry_id]
+    assert subentry.data[CONF_MODEL] == "openai/gpt-oss-20b"
+
+
 @pytest.mark.parametrize(
     "subentry_type",
-    ["conversation", "ai_task_data"],
+    ["conversation", "ai_task_data", "ai_task_evaluate"],
 )
 @pytest.mark.parametrize(
     ("exception", "reason"),
@@ -522,7 +604,7 @@ async def test_reconfigure_ai_task(
 
 @pytest.mark.parametrize(
     "subentry_type",
-    ["conversation", "ai_task_data"],
+    ["conversation", "ai_task_data", "ai_task_evaluate"],
 )
 async def test_reconfigure_entry_not_loaded(
     hass: HomeAssistant,
