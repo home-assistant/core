@@ -1177,6 +1177,18 @@
       "temperature_external": {
         "name": "Probe temperature"
       },
+      "temperature_zone_1": {
+        "name": "Phase A temperature"
+      },
+      "temperature_zone_2": {
+        "name": "Phase B temperature"
+      },
+      "temperature_zone_3": {
+        "name": "Phase C temperature"
+      },
+      "temperature_zone_4": {
+        "name": "Neutral temperature"
+      },
       "total_absorption_particles": {
         "name": "Total absorption of particles"
       },
