@@ -213,6 +213,28 @@ DISCOVERY_SCHEMAS = [
             device_types.AudioDoorbell,
             device_types.VideoDoorbell,
         ),
+        featuremap_contains=SwitchFeature.kMomentarySwitch,
+        optional_attributes=(
+            clusters.Switch.Attributes.NumberOfPositions,
+            clusters.FixedLabel.Attributes.LabelList,
+        ),
+        allow_multi=True,  # also used for sensor (current position) entity
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.EVENT,
+        entity_description=MatterEventEntityDescription(
+            key="GenericSwitch",
+            device_class=EventDeviceClass.BUTTON,
+            translation_key="button",
+        ),
+        entity_class=MatterEventEntity,
+        required_attributes=(
+            clusters.Switch.Attributes.CurrentPosition,
+            clusters.Switch.Attributes.FeatureMap,
+        ),
+        # a latching switch cannot ring, so doorbells are not excluded here
+        device_type=(device_types.GenericSwitch,),
+        featuremap_contains=SwitchFeature.kLatchingSwitch,
         optional_attributes=(
             clusters.Switch.Attributes.NumberOfPositions,
             clusters.FixedLabel.Attributes.LabelList,
@@ -236,7 +258,7 @@ DISCOVERY_SCHEMAS = [
             device_types.VideoDoorbell,
         ),
         # only mandatory for Doorbell; the ring needs InitialPress
-        featuremap_contains=clusters.Switch.Bitmaps.Feature.kMomentarySwitch,
+        featuremap_contains=SwitchFeature.kMomentarySwitch,
         optional_attributes=(clusters.FixedLabel.Attributes.LabelList,),
         allow_multi=True,  # also used for sensor (current position) entity
     ),

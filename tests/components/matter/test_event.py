@@ -335,6 +335,15 @@ async def test_doorbell_with_generic_switch_device_type(
             [],
             id="audio_doorbell_latching_switch",
         ),
+        pytest.param(
+            # Cannot ring, so the Generic Switch entity must remain
+            {
+                "1/29/0": [{"0": 321, "1": 1}, {"0": 15, "1": 3}],
+                "1/59/65532": 1,
+            },
+            ["event.mock_doorbell_button"],
+            id="audio_doorbell_and_generic_switch_latching",
+        ),
     ],
 )
 async def test_camera_doorbell(
@@ -343,7 +352,7 @@ async def test_camera_doorbell(
     matter_node: MatterNode,
     entity_ids: list[str],
 ) -> None:
-    """Test an Audio or Video Doorbell gets the doorbell entity with a momentary switch."""
+    """Test the event entity of an Audio or Video Doorbell depends on its switch type."""
     assert [
         entry.entity_id
         for entry in entity_registry.entities.values()
