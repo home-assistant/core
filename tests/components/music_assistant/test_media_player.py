@@ -2345,6 +2345,9 @@ async def test_internal_thumbnails(
     assert search["result"]["result"][0]["thumbnail"] == artwork
 
 
+@patch(
+    "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
+)
 async def test_concurrent_browse_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
@@ -2416,6 +2419,9 @@ async def test_concurrent_browse_thumbnails(
     assert response.status == 404
 
 
+@patch(
+    "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
+)
 async def test_search_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
