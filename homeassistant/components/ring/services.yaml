@@ -1,0 +1,20 @@
+get_recording_frame:
+  target:
+    entity:
+      integration: ring
+      domain: camera
+  fields:
+    recording_id:
+      required: true
+      example: "7330963245622279024"
+      selector:
+        text:
+    offset_ms:
+      required: true
+      example: 2500
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+          unit_of_measurement: ms
