@@ -3115,11 +3115,6 @@ async def test_add_to_playlist(
     [
         pytest.param({"artist_name": "The Lanterns"}, [10, 11], id="no_media_name"),
         pytest.param(
-            {"media_name": "", "artist_name": "The Lanterns"},
-            [10, 11],
-            id="empty_media_name",
-        ),
-        pytest.param(
             {"media_name": "ALL", "artist_name": "the lanterns"}, [10, 11], id="all"
         ),
         pytest.param({"artist_name": "[Missing Tag]"}, [13], id="artist_with_brackets"),
@@ -3198,9 +3193,16 @@ async def test_add_all_albums_to_playlist(
         pytest.param(
             LIBRARY,
             {"media_type": "ALBUM", "media_name": ""},
-            "missing_artist_name",
+            "missing_media",
             None,
             id="empty_album_name_without_artist",
+        ),
+        pytest.param(
+            LIBRARY,
+            {"media_type": "ALBUM", "media_name": "", "artist_name": "The Lanterns"},
+            "missing_media",
+            None,
+            id="empty_album_name",
         ),
         pytest.param(
             LIBRARY,
@@ -3340,7 +3342,7 @@ async def test_add_all_albums_to_playlist(
         ),
         pytest.param(
             LIBRARY,
-            {"media_type": "ALBUM", "media_name": "", "artist_name": "Ghost "},
+            {"media_type": "ALBUM", "artist_name": "Ghost "},
             "artist_not_found",
             {"artist_name": "Ghost "},
             id="artist_with_extra_space",

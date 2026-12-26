@@ -788,9 +788,11 @@ class KodiEntity(MediaPlayerEntity):
 
         elif media_type == "ALBUM":
             if media_id is None:
-                if not media_name or media_name == "ALL":
+                if media_name is None or media_name == "ALL":
                     await self._async_add_all_albums(artist_name)
                     return
+                if not media_name:
+                    raise _validation_error("missing_media")
 
                 media_id = await self._async_find_album(media_name, artist_name)
             await self._kodi.add_album_to_playlist(_media_id(media_id))

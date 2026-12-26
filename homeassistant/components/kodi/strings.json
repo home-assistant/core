@@ -116,7 +116,7 @@
       "message": "Enter an artist name to add all albums of an artist."
     },
     "missing_media": {
-      "message": "Enter a media ID or a media name to add a song."
+      "message": "Enter a media ID or a media name."
     },
     "no_active_player": {
       "message": "Shuffle cannot be set while {name} is not playing anything."
