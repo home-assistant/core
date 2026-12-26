@@ -254,7 +254,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_week",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.weekly_history, "totalEnergy", None
         ),
@@ -265,7 +265,7 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="energy_month",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # No state class: a rolling window on some plugs, so it can drop without a reset
         value_fn=lambda device: getattr(
             device.state.monthly_history, "totalEnergy", None
         ),
