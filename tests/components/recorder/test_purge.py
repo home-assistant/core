@@ -1,5 +1,6 @@
 """Test data purging."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from datetime import datetime, timedelta
 import json
@@ -12,15 +13,19 @@ import pytest
 from pytest_homeassistant.components.recorder.common import (
     async_recorder_block_till_done,
     async_wait_purge_done,
+    async_wait_recorder,
     async_wait_recording_done,
     convert_pending_events_to_event_types,
     convert_pending_states_to_meta,
 )
-from pytest_homeassistant.typing import RecorderInstanceContextManager
+from pytest_homeassistant.typing import (
+    RecorderInstanceContextManager,
+    RecorderInstanceGenerator,
+)
 from sqlalchemy.exc import DatabaseError, OperationalError
 from sqlalchemy.orm.session import Session
 
-from homeassistant.components.recorder import DOMAIN, Recorder
+from homeassistant.components.recorder import DOMAIN, Recorder, get_instance
 from homeassistant.components.recorder.const import SupportedDialect
 from homeassistant.components.recorder.db_schema import (
     Events,
@@ -29,6 +34,8 @@ from homeassistant.components.recorder.db_schema import (
     StateAttributes,
     States,
     StatesMeta,
+    Statistics,
+    StatisticsMeta,
     StatisticsRuns,
     StatisticsShortTerm,
 )
@@ -42,7 +49,11 @@ from homeassistant.components.recorder.services import (
     RecorderService,
     RecorderServiceArgument,
 )
-from homeassistant.components.recorder.tasks import PurgeTask
+from homeassistant.components.recorder.tasks import (
+    PurgeEntitiesTask,
+    PurgeTask,
+    SynchronizeTask,
+)
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -50,7 +61,9 @@ from homeassistant.const import (
     EVENT_THEMES_UPDATED,
     STATE_ON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1804,6 +1817,118 @@ def _count_states_before(session: Session, entity_id: str, cutoff: datetime) -> 
         .filter(States.last_updated_ts < cutoff.timestamp())
         .count()
     )
+
+
+async def test_purge_entities_statistics_only(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test purge_entities rejects entities which only have statistics."""
+    for statistic_id, source, start_ts in (
+        # An external statistic is not an entity and must not break the check
+        ("demo:total_energy_import", "demo", 0.0),
+        # Clearing a time range can leave the metadata without any statistics
+        ("sensor.orphan", "recorder", None),
+    ):
+        with session_scope(hass=hass) as session:
+            meta = StatisticsMeta(
+                statistic_id=statistic_id,
+                source=source,
+                unit_of_measurement="kWh",
+                has_sum=True,
+                name=None,
+            )
+            session.add(meta)
+            session.flush()
+            if start_ts is not None:
+                session.add(Statistics(metadata_id=meta.id, start_ts=start_ts))
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
+        )
+        await async_wait_recording_done(hass)
+
+    with session_scope(hass=hass) as session:
+        orphan_id = (
+            session.query(StatisticsMeta.id)
+            .filter(StatisticsMeta.statistic_id == "sensor.orphan")
+            .scalar()
+        )
+        session.add(Statistics(metadata_id=orphan_id, start_ts=0.0))
+
+    with pytest.raises(ServiceValidationError, match="has long-term statistics"):
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
+        )
+
+    # A states_meta row can outlive the last state of its entity
+    with session_scope(hass=hass) as session:
+        session.add(StatesMeta(entity_id="sensor.orphan"))
+
+    with pytest.raises(ServiceValidationError, match="has long-term statistics"):
+        await hass.services.async_call(
+            DOMAIN,
+            RecorderService.PURGE_ENTITIES,
+            {"entity_id": "sensor.orphan"},
+            blocking=True,
+        )
+
+    with session_scope(hass=hass, read_only=True) as session:
+        assert session.query(StatisticsMeta).count() == 2
+
+
+async def test_purge_entities_before_recorder_ready(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+) -> None:
+    """Test purge_entities only queues the purge before the recorder is ready."""
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+    assert not instance.async_recorder_ready.is_set()
+
+    with patch.object(instance, "queue_task", wraps=instance.queue_task) as queue_task:
+        # The recorder does not process its queue yet, so waiting on it would hang
+        async with asyncio.timeout(5):
+            await hass.services.async_call(
+                DOMAIN,
+                RecorderService.PURGE_ENTITIES,
+                {"entity_id": "sensor.orphan"},
+                blocking=True,
+            )
+    assert [type(call.args[0]) for call in queue_task.call_args_list] == [
+        PurgeEntitiesTask
+    ]
+
+
+async def test_purge_entities_recorder_does_not_sync(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test purge_entities reports it if pending writes are not committed."""
+    with (
+        patch(
+            "homeassistant.components.recorder.services.PURGE_ENTITIES_SYNC_TIMEOUT", 0
+        ),
+        # A database error drops the task without resolving its future
+        patch.object(recorder_mock, "queue_task") as queue_task,
+    ):
+        async with asyncio.timeout(5):
+            with pytest.raises(HomeAssistantError, match="nothing was purged"):
+                await hass.services.async_call(
+                    DOMAIN,
+                    RecorderService.PURGE_ENTITIES,
+                    {"entity_id": "sensor.orphan"},
+                    blocking=True,
+                )
+    assert [type(call.args[0]) for call in queue_task.call_args_list] == [
+        SynchronizeTask
+    ]
 
 
 @pytest.mark.parametrize(
