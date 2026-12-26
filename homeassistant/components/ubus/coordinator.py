@@ -617,7 +617,12 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
             error_class = type(outcome)
             if state.last_error_class is not error_class:
                 state.last_error_class = error_class
-                _LOGGER.warning("Error querying ubus at %s: %s", host.address, outcome)
+                _LOGGER.warning(
+                    "Error querying ubus at %s: %s",
+                    host.address,
+                    outcome,
+                    exc_info=not isinstance(outcome, UbusError),
+                )
             if isinstance(outcome, UbusAuthenticationError):
                 self._async_raise_invalid_auth(subentry_id, host.address)
             elif not self._polling:

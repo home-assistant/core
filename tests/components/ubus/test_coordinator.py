@@ -23,6 +23,7 @@ from aioubus import (
     HostapdClients,
     UbusAuthenticationError,
     UbusConnectionError,
+    UbusError,
     UbusNotFoundError,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -1295,6 +1296,43 @@ async def test_rehost_closes_the_old_address_repairs(
     client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "has_traceback"),
+    [
+        pytest.param(ValueError, True, id="unexpected_keeps_the_traceback"),
+        pytest.param(UbusConnectionError, False, id="expected_stays_one_line"),
+    ],
+)
+async def test_poll_error_logging_keeps_tracebacks_only_for_unexpected(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    side_effect: type[UbusError | ValueError],
+    has_traceback: bool,
+) -> None:
+    """The first failure of a class keeps its traceback only when unexpected.
+
+    A programming error surfacing through the poll must stay diagnosable;
+    an expected network failure stays a one-line warning.
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = side_effect("boom")
+    caplog.set_level("WARNING")
+
+    await _interval_round(hass, freezer)
+
+    logged = [
+        record
+        for record in caplog.records
+        if "Error querying ubus" in record.getMessage()
+    ]
+    assert len(logged) == 1
+    assert bool(logged[0].exc_info) is has_traceback
 
 
 # ---------------------------------------------------------------------------
