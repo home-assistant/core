@@ -416,9 +416,11 @@ class EsphomeFlowHandler(ConfigFlow, domain=DOMAIN):
         if entry.state is ConfigEntryState.LOADED and entry.runtime_data.available:
             raise AbortFlow("already_configured")
         configured_psk: str | None = entry.data.get(CONF_NOISE_PSK)
-        await self._fetch_device_info(host, port or configured_port, configured_psk)
+        probed_mac = await self._async_probe_device_mac(
+            host, port or configured_port, configured_psk
+        )
         updates: dict[str, Any] = {}
-        if self._device_mac == formatted_mac:
+        if probed_mac == formatted_mac:
             updates[CONF_HOST] = host
             if port is not None:
                 updates[CONF_PORT] = port
@@ -826,6 +828,15 @@ class EsphomeFlowHandler(ConfigFlow, domain=DOMAIN):
             description_placeholders={"name": self._async_get_human_readable_name()},
             errors=errors,
         )
+
+    async def _async_probe_device_mac(
+        self, host: str, port: int, noise_psk: str | None
+    ) -> str | None:
+        """Return the MAC address reported by the device at host, if any."""
+        # Discard the MAC address from the discovery: it must come from this probe.
+        self._device_mac = None
+        await self._fetch_device_info(host, port, noise_psk)
+        return self._device_mac
 
     async def _fetch_device_info(
         self, host: str, port: int | None, noise_psk: str | None
