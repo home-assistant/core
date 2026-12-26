@@ -44,6 +44,7 @@ from homeassistant.components.lawn_mower import (
 )
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
@@ -137,6 +138,7 @@ SWITCH_TURN_ON_SERVICES: dict[str, str] = {
     INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
     REMOTE_DOMAIN: RemoteService.TURN_ON,
     SCENE_DOMAIN: SceneService.TURN_ON,
+    SCRIPT_DOMAIN: ScriptService.TURN_ON,
     SWITCH_DOMAIN: SwitchService.TURN_ON,
 }
 
@@ -203,7 +205,7 @@ class Switch(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a Switch accessory object."""
         super().__init__(*args, category=CATEGORY_SWITCH)
-        self._domain, self._object_id = split_entity_id(self.entity_id)
+        self._domain = split_entity_id(self.entity_id)[0]
         state = self.hass.states.get(self.entity_id)
         assert state
 
@@ -234,10 +236,7 @@ class Switch(HomeAccessory):
             return
 
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
-        if self._domain == "script":
-            service = self._object_id
-            params = {}
-        elif value:
+        if value:
             service = SWITCH_TURN_ON_SERVICES[self._domain]
         else:
             service = SWITCH_TURN_OFF_SERVICES[self._domain]

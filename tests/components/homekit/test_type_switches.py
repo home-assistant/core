@@ -38,6 +38,7 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.select import (
     SelectEntityCapabilityAttribute,
     SelectService,
@@ -61,6 +62,8 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
@@ -553,10 +556,9 @@ async def test_reset_switch(
 
 
 async def test_script_switch(
-    hass: HomeAssistant, hk_driver, events: list[Event]
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
 ) -> None:
     """Test if script switch accessory is reset correctly."""
-    domain = "script"
     entity_id = "script.test"
 
     hass.states.async_set(entity_id, None)
@@ -568,14 +570,14 @@ async def test_script_switch(
     assert acc.activate_only is True
     assert acc.char_on.value is False
 
-    call_turn_on = async_mock_service(hass, domain, "test")
-    call_turn_off = async_mock_service(hass, domain, "turn_off")
+    call_turn_on = async_mock_service(hass, SCRIPT_DOMAIN, ScriptService.TURN_ON)
+    call_turn_off = async_mock_service(hass, SCRIPT_DOMAIN, ScriptService.TURN_OFF)
 
     acc.char_on.client_update_value(True)
     await hass.async_block_till_done()
     assert acc.char_on.value is True
     assert call_turn_on
-    assert call_turn_on[0].data == {}
+    assert call_turn_on[0].data == {TargetKey.ENTITY_ID: entity_id}
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -596,6 +598,33 @@ async def test_script_switch(
     await hass.async_block_till_done()
     assert acc.char_on.value is False
     assert len(events) == 1
+
+
+async def test_script_switch_renamed_entity(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a script still runs after its entity ID was changed."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {SCRIPT_DOMAIN: {"original": {"sequence": [{"action": "test.script"}]}}},
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "script.renamed"
+    entity_registry.async_update_entity("script.original", new_entity_id=entity_id)
+    await hass.async_block_till_done()
+
+    acc = Switch(hass, hk_driver, "Switch", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    acc.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
