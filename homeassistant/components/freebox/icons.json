@@ -48,6 +48,12 @@
       },
       "rate_up": {
         "default": "mdi:upload-network"
+      },
+      "wifi_clients": {
+        "default": "mdi:wifi"
+      },
+      "wifi_clients_unknown_band": {
+        "default": "mdi:wifi"
       }
     },
     "switch": {

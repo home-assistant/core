@@ -35,6 +35,8 @@ DATA_WIFI_GET_GLOBAL_CONFIG = load_json_object_fixture(
 )
 
 # device_tracker
+DATA_WIFI_GET_BSS = load_json_array_fixture("freebox/wifi_get_bss.json")
+
 DATA_LAN_GET_INTERFACES = load_json_array_fixture("freebox/lan_get_interfaces.json")
 DATA_LAN_GET_HOSTS_LIST = load_json_array_fixture("freebox/lan_get_hosts_list.json")
 DATA_LAN_GET_HOSTS_LIST_GUEST = load_json_array_fixture(

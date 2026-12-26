@@ -23,7 +23,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, LAN_PORT_STATS_FAILED
+from .const import DOMAIN, LAN_PORT_STATS_FAILED, WIFI_BAND_NAMES
 from .entity import FreeboxHomeEntity
 from .router import FreeboxConfigEntry, FreeboxRouter, lan_port_translation
 
@@ -130,6 +130,13 @@ LAN_PORT_SPEED_SENSOR = SensorEntityDescription(
     entity_category=EntityCategory.DIAGNOSTIC,
 )
 
+WIFI_CLIENTS_SENSOR = SensorEntityDescription(
+    key="sta_count",
+    translation_key="wifi_clients",
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -219,6 +226,30 @@ async def async_setup_entry(
 
     if entities:
         async_add_entities(entities, True)
+
+    tracked_wifi_networks: set[str] = set()
+
+    @callback
+    def async_add_wifi_sensors() -> None:
+        """Add a sensor for each Wi-Fi network not seen before."""
+        new_networks = [
+            bss_id
+            for bss_id in router.wifi_networks
+            if bss_id not in tracked_wifi_networks
+        ]
+        tracked_wifi_networks.update(new_networks)
+        async_add_entities(
+            FreeboxWifiClientsSensor(router, bss_id, WIFI_CLIENTS_SENSOR)
+            for bss_id in new_networks
+        )
+
+    # The networks can be missing at setup and new ones can be created later
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, router.signal_sensor_update, async_add_wifi_sensors
+        )
+    )
+    async_add_wifi_sensors()
 
 
 class FreeboxSensor(SensorEntity):
@@ -405,6 +436,53 @@ class FreeboxLanPortSpeedSensor(FreeboxLanPortSensor):
         port = self._router.lan_ports[self._port_id]
         # A port that is down still reports a speed
         self._attr_native_value = int(port["speed"]) if port["link"] == "up" else None
+
+
+class FreeboxWifiClientsSensor(FreeboxSensor):
+    """Representation of the number of clients of a Freebox Wi-Fi network."""
+
+    def __init__(
+        self,
+        router: FreeboxRouter,
+        bss_id: str,
+        description: SensorEntityDescription,
+    ) -> None:
+        """Initialize a Freebox Wi-Fi clients sensor."""
+        super().__init__(router, description)
+        self._bss_id = bss_id
+        network = router.wifi_networks[bss_id]
+        self._ssid: str = network["ssid"]
+        self._band: str | None = network["band"]
+        self._set_name_translation()
+        self._attr_unique_id = f"{router.mac} wifi {bss_id} {description.key}"
+
+    def _set_name_translation(self) -> None:
+        """Set the translation of the name from the SSID and band."""
+        placeholders = {"ssid": self._ssid}
+        if self._band:
+            self._attr_translation_key = "wifi_clients"
+            placeholders["band"] = WIFI_BAND_NAMES.get(self._band.lower(), self._band)
+        else:
+            self._attr_translation_key = "wifi_clients_unknown_band"
+        self._attr_translation_placeholders = placeholders
+
+    @callback
+    @override
+    def async_update_state(self) -> None:
+        """Update the Freebox Wi-Fi clients sensor."""
+        network = self._router.wifi_networks.get(self._bss_id)
+        self._attr_available = network is not None
+        if network is None:
+            return
+        self._attr_native_value = network["sta_count"]
+        # Keep the last known band if it is missing
+        ssid, band = network["ssid"], network["band"] or self._band
+        if (ssid, band) != (self._ssid, self._band):
+            self._ssid, self._band = ssid, band
+            self._set_name_translation()
+            # The name is cached, drop it so it is built again
+            self.__dict__.pop("_name_translation_key", None)
+            self.__dict__.pop("name", None)
 
 
 class FreeboxBatterySensor(FreeboxHomeEntity, SensorEntity):
