@@ -22,13 +22,11 @@ from homeassistant.components.device_tracker.const import (
 from homeassistant.components.ubus.const import (
     CEV_2,
     CONF_ZONE,
-    DATA_KEY,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
-from homeassistant.components.ubus.engine import PresenceEngine
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, STATE_NOT_HOME
 from homeassistant.core import HomeAssistant
@@ -373,13 +371,12 @@ async def test_conflict_repair_merge_adopts_transferred_trackers(
     moved_device = device_registry.async_get(device_id)
     assert moved_device is not None
     assert moved_device.config_entry_id == first.entry_id
-    # The engine adopted the transfer: the device is in the merge, owned by
-    # the survivor — whose published tables attest its absence at once,
-    # restoring not_home instead of a registry ghost.
-    engine: PresenceEngine = hass.data[DATA_KEY]
-    assert engine._devices[mac].owner_entry_id == first.entry_id
-    assert engine.async_get_verdict(mac).state == STATE_NOT_HOME
-    assert hass.states.get(entity_id) is not None
+    # The engine adopted the transfer: the survivor's published tables
+    # attest the device's absence at once — a live tracker reading not_home
+    # instead of a registry ghost.
+    tracker_state = hass.states.get(entity_id)
+    assert tracker_state is not None
+    assert tracker_state.state == STATE_NOT_HOME
 
 
 async def test_conflict_repair_remove(
