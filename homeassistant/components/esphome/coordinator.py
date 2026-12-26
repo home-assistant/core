@@ -1,5 +1,6 @@
 """Coordinator to interact with an ESPHome dashboard."""
 
+import asyncio
 from datetime import timedelta
 import logging
 from typing import override
@@ -7,9 +8,14 @@ from typing import override
 from awesomeversion import AwesomeVersion
 from esphome_dashboard_api import ConfiguredDevice, ESPHomeDashboardAPI
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.update_coordinator import (
+    REQUEST_REFRESH_DEFAULT_COOLDOWN,
+    REQUEST_REFRESH_DEFAULT_IMMEDIATE,
+    DataUpdateCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +36,14 @@ class ESPHomeDashboardCoordinator(DataUpdateCoordinator[dict[str, ConfiguredDevi
             name="ESPHome Dashboard",
             update_interval=REFRESH_INTERVAL,
             always_update=False,
+            # A slow dashboard must not block startup
+            request_refresh_debouncer=Debouncer(
+                hass,
+                _LOGGER,
+                cooldown=REQUEST_REFRESH_DEFAULT_COOLDOWN,
+                immediate=REQUEST_REFRESH_DEFAULT_IMMEDIATE,
+                background=True,
+            ),
         )
         self.addon_slug = addon_slug
         self.url = url
@@ -54,3 +68,22 @@ class ESPHomeDashboardCoordinator(DataUpdateCoordinator[dict[str, ConfiguredDevi
             self.supports_build_queue = version >= MIN_VERSION_SUPPORTS_BUILD_QUEUE
 
         return {dev["name"]: dev for dev in configured_devices}
+
+    async def async_wait_available(self) -> None:
+        """Wait until a refresh succeeds, unless the last one did."""
+        if self.last_update_success:
+            return
+        available = asyncio.Event()
+
+        @callback
+        def _async_check_available() -> None:
+            if self.last_update_success:
+                available.set()
+
+        remove_listener = self.async_add_listener(_async_check_available)
+        try:
+            # The dashboard may have started since the last poll
+            await self.async_request_refresh()
+            await available.wait()
+        finally:
+            remove_listener()
