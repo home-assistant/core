@@ -349,8 +349,10 @@ async def test_edit_automation(
         return result.data
 
     config = {"alias": "Moon", "triggers": [], "actions": []}
-    with pytest.raises((HomeAssistantError, probatio.Invalid), match="required key"):
-        await call("create_automation", {"config": json.dumps({"alias": "Moon"})})
+    invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
+    result = await call("create_automation", {**invalid})
+    assert result["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
     assert not path.exists()
 
     created = await call(
@@ -377,6 +379,9 @@ async def test_edit_automation(
         await call("update_automation", {**unknown, "config": json.dumps(stored)})
     with pytest.raises(HomeAssistantError, match="not found"):
         await call("delete_automation", unknown)
+
+    result = await call("update_automation", {**revision, **invalid})
+    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
 
     updated = {**stored, "description": "Changed"}
     await call("update_automation", {**revision, "config": json.dumps(updated)})

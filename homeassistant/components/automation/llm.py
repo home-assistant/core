@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import datetime
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -26,6 +26,10 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+)
+from homeassistant.helpers.validation_errors import (
+    ValidationErrors,
+    validation_errors_as_dicts,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 from homeassistant.util.uuid import random_uuid_hex
@@ -202,6 +206,15 @@ _CONFIG_DESCRIPTION = (
 )
 
 
+def _invalid_config_result(err: probatio.Invalid | ValidationErrors) -> ToolResult:
+    """Return all validation errors, as the HTTP API does."""
+    data: dict[str, Any] = {
+        "message": f"Message malformed: {err}",
+        "errors": validation_errors_as_dicts(err),
+    }
+    return ToolResult(data=data, error=True)
+
+
 class CreateAutomationTool(Tool):
     """Create an automation in automations.yaml."""
 
@@ -233,7 +246,12 @@ class CreateAutomationTool(Tool):
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         automation_id = random_uuid_hex()
-        reload = await async_get_config_editor(hass).async_save(automation_id, config)
+        try:
+            reload = await async_get_config_editor(hass).async_save(
+                automation_id, config
+            )
+        except (probatio.Invalid, ValidationErrors) as err:
+            return _invalid_config_result(err)
         # The entity is registered by the reload.
         await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
         data: JsonObjectType = {"automation_id": automation_id}
@@ -278,9 +296,12 @@ class UpdateAutomationTool(Tool):
         entry = er.async_get(hass).async_get(entity_id)
         if entry is None:
             raise HomeAssistantError(f"Automation '{entity_id}' not found.")
-        await async_get_config_editor(hass).async_save(
-            entry.unique_id, args["config"], expected_hash=args["config_version"]
-        )
+        try:
+            await async_get_config_editor(hass).async_save(
+                entry.unique_id, args["config"], expected_hash=args["config_version"]
+            )
+        except (probatio.Invalid, ValidationErrors) as err:
+            return _invalid_config_result(err)
         return ToolResult(data={"entity_id": entity_id})
 
 
