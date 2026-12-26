@@ -17,6 +17,7 @@ LOGGER = logging.getLogger(__package__)
 # prefixes to identify device identifier id types
 ID_TYPE_DEVICE_ID = "deviceid"
 ID_TYPE_SERIAL = "serial"
+ID_TYPE_UNIQUE_ID = "uniqueid"
 
 FEATUREMAP_ATTRIBUTE_ID = 65532
 CLUSTER_REVISION_ATTRIBUTE_ID = 65533

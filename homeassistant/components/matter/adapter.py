@@ -13,7 +13,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import Undefined
 
-from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_SERIAL, LOGGER
+from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_UNIQUE_ID, LOGGER
 from .discovery import async_discover_entities
 from .helpers import (
     MatterConfigEntry,
@@ -150,6 +150,50 @@ def _child_device_endpoint_id(child_device: dr.ChildDeviceEntry) -> int | None:
         return None
     endpoint_part = device_id.rsplit("-", 1)[-1]
     return int(endpoint_part) if endpoint_part.isdigit() else None
+
+
+def _get_device_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the Matter device IDs in the identifiers of a device entry."""
+    prefix = f"{ID_TYPE_DEVICE_ID}_"
+    return {
+        value.removeprefix(prefix)
+        for domain, value in device.identifiers
+        if domain == DOMAIN and value.startswith(prefix)
+    }
+
+
+def _get_device_id_sort_key(device_id: str) -> tuple[str, int]:
+    """Return a key ordering a node's device before the devices it bridges."""
+    operational_instance_id, _, postfix = device_id.rpartition("-")
+    return (operational_instance_id, int(postfix) if postfix.isdigit() else -1)
+
+
+def _get_unique_id_identifier(endpoint: MatterEndpoint) -> tuple[str, str] | None:
+    """Return the UniqueID identifier of the device the endpoint belongs to.
+
+    The UniqueID is unique per device, so nodes reporting the same one reach the
+    same device and share its entry. It is mandatory from cluster revision 4
+    (Matter 1.4) on.
+    """
+    if (basic_info := get_device_endpoint(endpoint).device_info) is None:
+        return None
+    node_info = endpoint.node.device_info
+    if (
+        basic_info.clusterRevision < 4
+        or not (unique_id := basic_info.uniqueID)
+        # some bridges report their own UniqueID for the devices they bridge
+        or (
+            isinstance(basic_info, clusters.BridgedDeviceBasicInformation)
+            and node_info is not None
+            and unique_id == node_info.uniqueID
+        )
+        or not (
+            vendor_id := basic_info.vendorID
+            or (node_info.vendorID if node_info is not None else None)
+        )
+    ):
+        return None
+    return (DOMAIN, f"{ID_TYPE_UNIQUE_ID}_{vendor_id}_{unique_id}")
 
 
 def get_suggested_area(endpoint: MatterEndpoint) -> str | None:
@@ -620,22 +664,50 @@ class MatterAdapter:
         )
         node_device_identifier = (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{node_device_id}")
         identifiers = {node_device_identifier}
+        # the serial number is not unique across devices, so it is no identifier
         serial_number: str | None = None
-        # if available, we also add the serial number as identifier
         if (
             (basic_info_serial_number := basic_info.serialNumber)
             and "test" not in basic_info_serial_number.lower()
-            # some bridges report their own serial number for the devices they bridge,
-            # which would make the identifier resolve to the bridge's device
+            # some bridges report their own serial number for the devices they bridge
             and not (
                 isinstance(basic_info, clusters.BridgedDeviceBasicInformation)
                 and node_info is not None
                 and basic_info_serial_number == node_info.serialNumber
             )
         ):
-            # prefix identifier with 'serial_' to be able to filter it
-            identifiers.add((DOMAIN, f"{ID_TYPE_SERIAL}_{basic_info_serial_number}"))
             serial_number = basic_info_serial_number
+
+        if unique_id_identifier := _get_unique_id_identifier(endpoint):
+            identifiers.add(unique_id_identifier)
+
+        # devices that shared a serial number were merged into one device entry,
+        # which the first of them keeps; those with its UniqueID stay on it
+        node_device = device_registry.async_get_device_by_identifier(
+            node_device_identifier, self.config_entry.entry_id
+        )
+        if node_device is not None and self._has_other_device_before(
+            node_device, node_device_id, unique_id_identifier
+        ):
+            device_registry.async_update_device(
+                node_device.id,
+                new_identifiers=node_device.identifiers - identifiers,
+            )
+            node_device = None
+
+        # merging two existing device entries would make the registry raise, so
+        # the node keeps its own device entry
+        if (
+            unique_id_identifier is not None
+            and node_device is not None
+            and (
+                unique_id_device := device_registry.async_get_device_by_identifier(
+                    unique_id_identifier, self.config_entry.entry_id
+                )
+            )
+            and unique_id_device.id != node_device.id
+        ):
+            identifiers.discard(unique_id_identifier)
 
         # the bridge's device entry keeps every identifier that was ever merged onto
         # it, so a bridged device can still resolve to it through one left behind
@@ -679,6 +751,42 @@ class MatterAdapter:
             serial_number=serial_number,
             suggested_area=get_suggested_area(endpoint),
             via_device_id=via_device_id,
+        )
+
+    def _has_other_device_before(
+        self,
+        node_device: dr.DeviceEntry,
+        node_device_id: str,
+        unique_id_identifier: tuple[str, str] | None,
+    ) -> bool:
+        """Return if the device entry belongs to a device with another UniqueID.
+
+        The first device on the entry owns it, and only the devices with its
+        UniqueID stay on it. The UniqueIDs are taken from the nodes, not from the
+        device entry, so the outcome doesn't depend on the order the nodes are
+        set up in.
+        """
+        first_device_id = min(
+            _get_device_ids(node_device) | {node_device_id},
+            key=_get_device_id_sort_key,
+        )
+        if first_device_id == node_device_id:
+            return False
+        if unique_id_identifier is None:
+            return True
+        server_info = cast(ServerInfoMessage, self.matter_client.server_info)
+        first_endpoint = next(
+            (
+                endpoint
+                for node in self.matter_client.get_nodes()
+                for endpoint in node.endpoints.values()
+                if get_device_id(server_info, endpoint) == first_device_id
+            ),
+            None,
+        )
+        return (
+            first_endpoint is None
+            or _get_unique_id_identifier(first_endpoint) != unique_id_identifier
         )
 
     def _setup_endpoint(self, endpoint: MatterEndpoint) -> None:
