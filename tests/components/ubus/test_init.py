@@ -1608,6 +1608,97 @@ async def test_remove_entry_moves_client_devices_to_a_configured_entry(
     assert moved.config_entry_id == other.entry_id
 
 
+async def test_remove_entry_leaves_another_entrys_tracker_for_the_mac_alone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Removing an entry does not reparent another entry's tracker for the same MAC.
+
+    The owner's orphan device — its tracker was deleted — moves to the
+    survivor, but the third entry's tracker stays its own: entity, device
+    link and engine ownership included. The client is offline, so no sighting
+    picks a different survivor (§4, Ownership).
+    """
+    # Both routers answer with an empty table: the client is never sighted.
+    owner_client = MagicMock()
+    owner_client.close = AsyncMock()
+    owner_client.get_presence = AsyncMock(return_value=wifi_presence({}))
+    survivor_client = MagicMock()
+    survivor_client.close = AsyncMock()
+    survivor_client.get_presence = AsyncMock(return_value=wifi_presence({}))
+    mock_ubus_client.side_effect = lambda *args, **kwargs: (
+        owner_client if args[0] == MOCK_HOST else survivor_client
+    )
+
+    owner = _cev3_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
+    survivor = _cev3_entry(
+        hass, entry_id="survivor", zone_id="zone.home", host=OTHER_HOST
+    )
+    # A third entry owns the tracker for the same MAC. It never loads, so its
+    # registry records are constructed directly; its own zone keeps the
+    # survivor's zone-holder check from seeing a collision.
+    hass.states.async_set(
+        "zone.office",
+        "office",
+        {
+            "friendly_name": "Office",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 50.0,
+            "passive": False,
+        },
+    )
+    third = _cev3_entry(
+        hass,
+        entry_id="third",
+        zone_id="zone.office",
+        host="10.99.0.1",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert owner.state is ConfigEntryState.LOADED
+    assert survivor.state is ConfigEntryState.LOADED
+
+    # The owner's orphan device: a device record with no tracker entity.
+    owner_device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+        name="Orphan Phone",
+    )
+    # The third entry's tracker and its device for the same MAC.
+    third_device = device_registry.async_get_or_create(
+        config_entry_id=third.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+        name="Third Phone",
+    )
+    entity = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        MAC_PHONE,
+        config_entry=third,
+        device_id=third_device.id,
+    )
+
+    await hass.config_entries.async_remove(owner.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The orphan device moved to the survivor...
+    moved = device_registry.async_get(owner_device.id)
+    assert moved is not None
+    assert moved.config_entry_id == survivor.entry_id
+    # ...while the third entry's tracker stayed its own: not re-parented,
+    # not unlinked, and its device untouched.
+    kept = entity_registry.async_get(entity.entity_id)
+    assert kept is not None
+    assert kept.config_entry_id == third.entry_id
+    assert kept.device_id == third_device.id
+    assert device_registry.async_get(third_device.id) is not None
+
+
 async def test_remove_last_entry_retires_seen_and_attests_absence(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

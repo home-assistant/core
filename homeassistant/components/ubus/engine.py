@@ -136,16 +136,19 @@ def transfer_client_device(
 ) -> None:
     """Re-parent a MAC's tracker and move or reconcile its device to an entry.
 
-    The order is load-bearing (§4, Ownership): the entity registry entry is
-    re-parented first, because moving a device cascade-deletes the entities
-    owned by the old entry and linked to it
-    (``entity_registry.async_device_modified``) — the tracker must already
-    belong to the new entry when the device moves. The device then moves; when
-    the target already owns a device for the same MAC, the departing device's
-    links and user settings are folded into it and the duplicate is removed,
-    because transferring a second same-MAC device would raise
-    ``DeviceConnectionCollisionError`` (connections are unique per entry). With
-    no device to move, the new owner's platform add creates it.
+    The tracker moves only when the departing entry owns it (or memory is
+    cold): a device record and a tracker can belong to different entries, and
+    removing one entry must not reparent another entry's live tracker to the
+    target — the device record still moves. The order is load-bearing (§4,
+    Ownership): the entity registry entry is re-parented first, because
+    moving a device cascade-deletes the entities owned by the old entry and
+    linked to it (``entity_registry.async_device_modified``) — the tracker
+    must already belong to the new entry when the device moves. The device
+    then moves; when the target already owns a device for the same MAC, the
+    departing device's links and user settings are folded into it and the
+    duplicate is removed, because transferring a second same-MAC device would
+    raise ``DeviceConnectionCollisionError`` (connections are unique per
+    entry). With no device to move, the new owner's platform add creates it.
     """
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
@@ -158,6 +161,18 @@ def transfer_client_device(
     )
     to_device = dev_reg.async_get_device_by_connection(connection, to_entry_id)
     entity_id = ent_reg.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+    # A tracker owned by a third entry is not ours to move: the lookup above
+    # is global, so without this guard a removal would reparent another
+    # entry's live tracker to the target. Cold memory (no departing owner)
+    # keeps moving the tracker — the registry names no owner to guard by.
+    if entity_id is not None and from_entry_id is not None:
+        entity = ent_reg.async_get(entity_id)
+        if (
+            entity is not None
+            and entity.config_entry_id is not None
+            and entity.config_entry_id not in (from_entry_id, to_entry_id)
+        ):
+            entity_id = None
 
     if to_device is not None:
         # Reconcile: point the tracker at the surviving device and re-owner it
@@ -528,9 +543,13 @@ class PresenceEngine:
             )
             if fallback is None:
                 return
+            tracker_macs = set(self._registry_macs(entry_id))
             for mac in self._entry_client_macs(entry_id):
                 device = self._device(mac)
-                device.owner_entry_id = fallback.entry_id
+                # Engine ownership moves with a tracker the departing entry
+                # owns; a device-only MAC keeps its owner (§4, Ownership).
+                if mac in tracker_macs:
+                    device.owner_entry_id = fallback.entry_id
                 transfer_client_device(self._hass, mac, entry_id, fallback.entry_id)
             self._evaluate()
             return
@@ -548,7 +567,11 @@ class PresenceEngine:
                 ),
                 survivors[0],
             )
-            device.owner_entry_id = survivor.entry_id
+            # Engine ownership moves with a tracker the departing entry
+            # owns; a device-only MAC whose tracker belongs to another entry
+            # keeps its owner and its live object there (§4, Ownership).
+            if mac in tracker_macs:
+                device.owner_entry_id = survivor.entry_id
             # Transfer the client device to the survivor before the platform
             # add resolves it: device lookup is scoped to the creating entry,
             # so without the transfer the survivor mints a fresh device and the
