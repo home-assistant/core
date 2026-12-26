@@ -574,7 +574,8 @@ async def _entity_store_data(
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
         if not any(
-            _has_group_address(knx_options.get(key)) for key in args.get("knx", {})
+            _has_group_address(suggested := knx_options.get(key)) and suggested != value
+            for key, value in args.get("knx", {}).items()
         ):
             registry.update(suggestion["suggestions"][platform]["registry"])
         if entity.get("device_info") is None:

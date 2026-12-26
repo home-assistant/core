@@ -1417,6 +1417,12 @@ async def test_create_entity_from_suggestion(
             id="suggested_address_replaced",
         ),
         pytest.param(
+            {"knx": {"ga_switch": {"write": "1/2/3"}}},
+            "switch.suggested_a",
+            "outlet",
+            id="suggested_address_given_again",
+        ),
+        pytest.param(
             {"knx": {"sync_state": "init"}},
             "switch.suggested_a",
             "outlet",
