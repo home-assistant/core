@@ -104,7 +104,17 @@ async def test_update_account_error_starts_reauth(
 
     # Rejections at 0, 15, 30 and 45 minutes keep polling, every 15 minutes
     await _poll(hass, freezer, AccountError, 3)
-    for _ in range(3):
+    with patch(
+        "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+        side_effect=AccountError,
+    ) as mock_reading:
+        # No poll at the normal 3 minute interval after a rejection
+        freezer.tick(timedelta(minutes=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        mock_reading.assert_not_called()
+    await _poll(hass, freezer, AccountError, 12)
+    for _ in range(2):
         await _poll(hass, freezer, AccountError, 15)
         assert not hass.config_entries.flow.async_progress()
         assert not entry.runtime_data.last_update_success

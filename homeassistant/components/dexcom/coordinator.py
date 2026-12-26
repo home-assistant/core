@@ -1,6 +1,6 @@
 """Coordinator for the Dexcom integration."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -54,7 +54,8 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         )
         self.dexcom = dexcom
         self._unchanged_polls = 0
-        self._rejected_since: datetime | None = None
+        # Monotonic loop time of the first rejection in the current run
+        self._rejected_since: float | None = None
 
     @override
     async def _async_update_data(self) -> GlucoseReading | None:
@@ -66,13 +67,13 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
                 self.dexcom.get_current_glucose_reading
             )
         except AccountError as error:
-            now = dt_util.utcnow()
+            now = self.hass.loop.time()
             if self._rejected_since is None:
                 self._rejected_since = now
             # During setup a retry would build a new coordinator and lose the
             # start time, so reauthenticate right away as before
             if (
-                now - self._rejected_since >= _MAX_REJECTED_TIME
+                now - self._rejected_since >= _MAX_REJECTED_TIME.total_seconds()
                 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
             ):
                 raise ConfigEntryAuthFailed(
