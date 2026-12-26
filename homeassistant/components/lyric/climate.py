@@ -317,7 +317,13 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
-            await self.async_set_hvac_mode(hvac_mode)
+            await self.async_handle_set_hvac_mode_service(hvac_mode)
+            # The setpoint is picked from the mode that is read back
+            if not self.coordinator.last_update_success:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="failed_to_set_temperature",
+                )
 
         if self.hvac_mode == HVACMode.OFF:
             return
