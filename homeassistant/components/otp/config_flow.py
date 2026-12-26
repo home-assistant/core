@@ -1,6 +1,7 @@
 """Config flow for One-Time Password (OTP) integration."""
 
 import binascii
+from functools import partial
 import logging
 from re import sub
 from typing import Any, override
@@ -105,9 +106,11 @@ class TOTPConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "invalid_code"
 
         provisioning_uri = await self.hass.async_add_executor_job(
-            pyotp.TOTP(self.user_input[CONF_TOKEN]).provisioning_uri,
-            self.user_input[CONF_NAME],
-            "Home Assistant",
+            partial(
+                pyotp.TOTP(self.user_input[CONF_TOKEN]).provisioning_uri,
+                self.user_input[CONF_NAME],
+                issuer_name="Home Assistant",
+            )
         )
         data_schema = STEP_CONFIRM_DATA_SCHEMA.extend(
             {
