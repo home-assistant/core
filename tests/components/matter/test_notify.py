@@ -23,11 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
-from .common import (
-    set_node_attribute,
-    snapshot_matter_entities,
-    trigger_subscription_callback,
-)
+from .common import snapshot_matter_entities
 
 ENTITY_ID = "notify.mock_tv_messages"
 PRIORITY = clusters.Messages.Enums.MessagePriorityEnum
@@ -196,27 +192,28 @@ async def test_cancel_messages(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test cancelling the messages of our own fabric."""
+    """Test cancelling messages of our own fabric which are not reported yet."""
     message_id = bytes(range(16))
-    set_node_attribute(
-        matter_node,
-        1,
-        clusters.Messages.id,
-        clusters.Messages.Attributes.Messages.attribute_id,
-        [
-            {
-                "0": base64.b64encode(message_id).decode(),
-                "1": 1,
-                "2": 0,
-                "3": None,
-                "4": 60000,
-                "5": "Water leak",
-                "254": 3,
-            },
-            {"254": 1},
-        ],
-    )
-    await trigger_subscription_callback(hass, matter_client)
+
+    async def refresh_attribute(node_id: int, attribute_path: str) -> None:
+        """Store the messages which are on the device."""
+        matter_node.update_attribute(
+            attribute_path,
+            [
+                {
+                    "0": base64.b64encode(message_id).decode(),
+                    "1": 1,
+                    "2": 0,
+                    "3": None,
+                    "4": 60000,
+                    "5": "Water leak",
+                    "254": 3,
+                },
+                {"254": 1},
+            ],
+        )
+
+    matter_client.refresh_attribute.side_effect = refresh_attribute
 
     await hass.services.async_call(
         DOMAIN,
@@ -225,6 +222,9 @@ async def test_cancel_messages(
         blocking=True,
     )
 
+    matter_client.refresh_attribute.assert_awaited_once_with(
+        matter_node.node_id, "1/151/0"
+    )
     assert matter_client.send_device_command.call_args_list == [
         call(
             node_id=matter_node.node_id,
@@ -248,5 +248,24 @@ async def test_cancel_messages_without_messages(
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
+
+    assert matter_client.send_device_command.call_count == 0
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.usefixtures("matter_node")
+async def test_cancel_messages_error(
+    hass: HomeAssistant, matter_client: MagicMock
+) -> None:
+    """Test cancelling fails if the messages cannot be read from the device."""
+    matter_client.refresh_attribute.side_effect = MatterError("Boom")
+
+    with pytest.raises(HomeAssistantError, match="Boom"):
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.CANCEL_MESSAGES,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
 
     assert matter_client.send_device_command.call_count == 0

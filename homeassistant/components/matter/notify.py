@@ -83,6 +83,8 @@ class MatterNotify(MatterEntity, NotifyEntity):
 
     async def async_cancel_messages(self) -> None:
         """Cancel all messages which are queued or showing."""
+        # The subscription may not have reported a message that was just sent
+        await self.refresh_attribute(clusters.Messages.Attributes.Messages)
         messages: list[clusters.Messages.Structs.MessageStruct] = (
             self.get_matter_attribute_value(clusters.Messages.Attributes.Messages) or []
         )
