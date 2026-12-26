@@ -3545,8 +3545,31 @@ async def test_temperature_unit_missing(
                 ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.1,
             },
             25.6,
-            78.1,
-            id="fahrenheit_step_tenths",
+            78.08,
+            id="step_finer_than_homekit",
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 1,
+            },
+            23,
+            # A 1C device: 73F would be 22.8C, which some integrations cut to 22
+            73.4,
+            id="celsius_device_step_1",
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT,
+            {
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.5,
+            },
+            20.5,
+            68.9,
+            id="celsius_device_step_half",
         ),
         pytest.param(
             UnitOfTemperature.CELSIUS,

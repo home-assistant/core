@@ -26,6 +26,12 @@ from .util import get_min_max, temperature_to_homekit, temperature_to_states
 
 ORDERED_FAN_SPEEDS = [FAN_LOW, FAN_MIDDLE, FAN_MEDIUM, FAN_HIGH]
 PRE_DEFINED_FAN_MODES = set(ORDERED_FAN_SPEEDS)
+
+# The Home app rounds to 0.1C, so a setpoint is up to 0.05C (0.09F) off
+HOMEKIT_ROUNDING_FAHRENHEIT = 0.09
+# With finer steps, almost any setpoint is that close to one
+MIN_SNAP_STEP = 0.5
+
 SWING_MODE_PREFERRED_ORDER = [SWING_ON, SWING_BOTH, SWING_HORIZONTAL, SWING_VERTICAL]
 PRE_DEFINED_SWING_MODES = set(SWING_MODE_PREFERRED_ORDER)
 
@@ -177,13 +183,14 @@ def homekit_to_state_setpoint(
     if state is None:
         return setpoint
 
-    # The step is in the device's own unit, which can differ from the state's.
-    # Using it on Fahrenheit is safe either way, as half a step in Fahrenheit
-    # never reaches the next step of a Celsius device. The reverse is not true.
-    if unit == UnitOfTemperature.FAHRENHEIT and (
-        step := state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
-    ):
-        setpoint = round(round(setpoint / step) * step, 2)
+    # Only undo the Home app's rounding. The step is in the device's own unit,
+    # which the state does not expose, so a setpoint further from a step can be
+    # a valid one on a Celsius device: 23C is 73.4F, and 73F would be 22.8C.
+    step = state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
+    if unit == UnitOfTemperature.FAHRENHEIT and step and step >= MIN_SNAP_STEP:
+        snapped = round(round(setpoint / step) * step, 2)
+        if round(abs(snapped - setpoint), 2) <= HOMEKIT_ROUNDING_FAHRENHEIT:
+            setpoint = snapped
 
     min_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
     max_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
