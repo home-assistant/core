@@ -273,7 +273,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> No
     ir.async_delete_issue(hass, DOMAIN, "unsupported_version")
 
     provider = entry.runtime_data = WebRTCProvider(hass, url, session, client)
-    await provider.initialize()
+    try:
+        await provider.initialize()
+    except Go2RtcClientError as err:
+        # The go2rtc server may not have registered the /api/schemes
+        # handler yet at startup; retry setup once it is ready.
+        raise ConfigEntryNotReady(
+            f"Could not connect to go2rtc instance on {url}"
+        ) from err
     entry.async_on_unload(async_register_webrtc_provider(hass, provider))
 
 
