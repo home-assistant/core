@@ -61,7 +61,7 @@ rules:
     status: exempt
     comment: Integration is a cloud service and cannot be discovered.
   docs-data-update: done
-docs-examples:
+  docs-examples:
     status: todo
     comment: Documentation does not yet provide automation examples.
   docs-known-limitations:
