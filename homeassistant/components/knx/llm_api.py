@@ -32,7 +32,15 @@ from homeassistant.util.json import JsonObjectType
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
 from .storage.config_store import ConfigStoreException
-from .storage.const import CONF_AREA, CONF_AREA_FROM_SPACE, CONF_DATA, CONF_REGISTRY
+from .storage.const import (
+    CONF_AREA,
+    CONF_AREA_FROM_SPACE,
+    CONF_DATA,
+    CONF_GA_PASSIVE,
+    CONF_GA_STATE,
+    CONF_GA_WRITE,
+    CONF_REGISTRY,
+)
 from .storage.entity_store_validation import (
     EntityRegistryOptions,
     EntityStoreValidationException,
@@ -537,13 +545,23 @@ async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     }
 
 
+def _has_group_address(option: Any) -> bool:
+    """Whether a `knx` option is a group address option, or a section with one."""
+    return isinstance(option, dict) and (
+        any(key in option for key in (CONF_GA_WRITE, CONF_GA_STATE, CONF_GA_PASSIVE))
+        or any(_has_group_address(value) for value in option.values())
+    )
+
+
 async def _entity_store_data(
     knx: KNXModule, args: Mapping[str, Any]
 ) -> tuple[dict[str, Any], EntityRegistryOptions]:
     """Assemble entity store data and registry options from tool arguments.
 
     A suggestion provides the platform and the `knx` options; arguments given
-    next to it take precedence, so a suggestion can be adjusted on the way. An
+    next to it take precedence, so a suggestion can be adjusted on the way. A
+    suggested device class is applied unless another one is given or a
+    suggested group address is replaced - it may no longer fit then. An
     entity without a device is put in the suggested area, which is created if
     missing - its name leaves out what the area tells apart.
     The registry options are validated when they are applied.
@@ -568,6 +586,11 @@ async def _entity_store_data(
                 f"use one of {', '.join(suggestion['platform_options'])}"
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
+        if not any(
+            _has_group_address(suggested := knx_options.get(key)) and suggested != value
+            for key, value in args.get("knx", {}).items()
+        ):
+            registry.update(suggestion["suggestions"][platform]["registry"])
         if entity.get("device_info") is None:
             if not entity.get("name"):
                 entity["name"] = suggestion["suggested_name"]
@@ -983,7 +1006,9 @@ _ENTITY_MARKERS: dict[Any, Any] = {
             'knx__get_entity_schema: `area` as {"area_id": ...} for a Home '
             'Assistant area or {"area_from_space": space_id} for the area of an '
             "ETS room, which is created if missing, and `device_class` where the "
-            "platform has one. An area given here replaces the suggested one. "
+            "platform has one. An area or device class given here replaces the "
+            "suggested one; the suggested device class is not applied when a "
+            "group address option of the suggestion is replaced. "
             "The main entity of a device takes the area of its device."
         ),
     ): dict,
@@ -1277,7 +1302,8 @@ def _tool_specs() -> list[_ToolSpec]:
             "Entities that could be created, derived from the ETS project "
             "(functional blocks of device channels, building functions) and from "
             "entities already configured for similar channels. Each suggestion "
-            "has a ready-made configuration per platform it can be created as.",
+            "has a ready-made configuration per platform it can be created as: "
+            "its `knx` options and the `registry` options it suggests.",
             probatio.Schema(
                 {
                     probatio.Optional(
@@ -1336,9 +1362,10 @@ def _tool_specs() -> list[_ToolSpec]:
             "Create an entity",
             "Create a KNX entity in Home Assistant from a suggestion, from a "
             "configuration, or from a suggestion adjusted by a configuration. "
-            "An entity from a suggestion without a device is put in the "
-            "suggested area, which is created if missing. Returns the entity id, or the invalid options if "
-            "the configuration is not valid.",
+            "An entity from a suggestion gets the suggested device class, and "
+            "without a device is put in the suggested area, which is created if "
+            "missing. Returns the entity id, or the invalid options if the "
+            "configuration is not valid.",
             probatio.Schema(dict(_ENTITY_MARKERS)),
             _entity_func(create=True),
             _CONFIG_ADD,
