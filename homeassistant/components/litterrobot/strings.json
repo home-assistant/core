@@ -126,6 +126,9 @@
       "food_level": {
         "name": "Food level"
       },
+      "hopper_last_dispensed": {
+        "name": "Hopper last dispensed"
+      },
       "hopper_status": {
         "name": "Hopper status",
         "state": {

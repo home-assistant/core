@@ -203,6 +203,11 @@ async def test_litter_robot_5_sensor(
     assert sensor.state == "2023-02-28T17:01:12+00:00"
     assert sensor.attributes["device_class"] == SensorDeviceClass.TIMESTAMP
 
+    sensor = hass.states.get("sensor.test_hopper_last_dispensed")
+    assert sensor
+    assert sensor.state == "2023-02-27T04:29:37+00:00"
+    assert sensor.attributes["device_class"] == SensorDeviceClass.TIMESTAMP
+
     sensor = hass.states.get("sensor.test_total_cycles")
     assert sensor
     assert sensor.state == "158"
