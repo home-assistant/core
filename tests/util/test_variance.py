@@ -39,3 +39,13 @@ def test_ignore_variance(value_1, value_2, variance, expected) -> None:
     with_ignore = ignore_variance(lambda x: x, variance)
     assert with_ignore(value_1) == value_1
     assert with_ignore(value_2) == expected
+
+
+def test_ignore_variance_none() -> None:
+    """Test ignore_variance passes None through and resets."""
+    values = iter([1, 2, None, 2])
+    with_ignore = ignore_variance(lambda: next(values), 5)
+    assert with_ignore() == 1
+    assert with_ignore() == 1
+    assert with_ignore() is None
+    assert with_ignore() == 2
