@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock
 from pylondonair import LondonAirConnectionError, LondonAirData
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.london_air.const import CONF_LOCATIONS, DOMAIN
+from homeassistant.components.london_air.const import (
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
@@ -31,6 +35,30 @@ async def test_load_unload_entry(
     assert state.state == STATE_UNAVAILABLE
 
 
+async def test_migrate_entry(
+    hass: HomeAssistant,
+    london_air_data: LondonAirData,
+    mock_london_air_client: AsyncMock,
+) -> None:
+    """Test migrating a version 1 entry moves locations to options."""
+    mock_london_air_client.async_update.return_value = london_air_data
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_LOCATIONS: ["Merton"]},
+        title="London Air",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.version == CONFIG_ENTRY_VERSION
+    assert entry.data == {}
+    assert entry.options == {CONF_LOCATIONS: ["Merton"]}
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+
+
 async def test_import_from_yaml(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -48,7 +76,8 @@ async def test_import_from_yaml(
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
-    assert entries[0].data == {CONF_LOCATIONS: ["Merton"]}
+    assert entries[0].data == {}
+    assert entries[0].options == {CONF_LOCATIONS: ["Merton"]}
 
     state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
