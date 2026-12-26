@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tesla_fleet_api.const import NavigationOrder
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallCommandError,
@@ -556,6 +557,78 @@ async def test_service_validation_errors(
             blocking=True,
         )
     assert exc_info.value.translation_key == "service_device_wrong_domain"
+
+
+@pytest.mark.parametrize(
+    ("data", "expected_order"),
+    [
+        pytest.param({}, NavigationOrder.REPLACE, id="omitted"),
+        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="unknown"),
+        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="replace"),
+        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="prepend"),
+        pytest.param({"order": 3}, NavigationOrder.APPEND, id="append"),
+    ],
+)
+async def test_navigation_order(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    data: dict[str, int],
+    expected_order: NavigationOrder,
+) -> None:
+    """Test the Fleet API's trip order numbers reach the library as its enum."""
+    await setup_platform(hass)
+    vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
+
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.navigation_gps_request",
+        return_value=COMMAND_OK,
+    ) as navigation_gps_request:
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.NAVIGATION_GPS_REQUEST,
+            {
+                CommonServiceArgument.DEVICE_ID: vehicle_device,
+                TeslemetryServiceArgument.GPS: {
+                    CONF_LATITUDE: lat,
+                    CONF_LONGITUDE: lon,
+                },
+                **data,
+            },
+            blocking=True,
+        )
+    navigation_gps_request.assert_awaited_once_with(
+        lat=lat, lon=lon, order=expected_order
+    )
+
+
+async def test_navigation_order_out_of_range(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a trip order number the Fleet API does not define is refused."""
+    await setup_platform(hass)
+    vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Vehicle.navigation_gps_request",
+            return_value=COMMAND_OK,
+        ) as navigation_gps_request,
+        pytest.raises(probatio.Invalid, match="order"),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.NAVIGATION_GPS_REQUEST,
+            {
+                CommonServiceArgument.DEVICE_ID: vehicle_device,
+                TeslemetryServiceArgument.GPS: {
+                    CONF_LATITUDE: lat,
+                    CONF_LONGITUDE: lon,
+                },
+                TeslemetryServiceArgument.ORDER: 4,
+            },
+            blocking=True,
+        )
+    navigation_gps_request.assert_not_called()
 
 
 @pytest.mark.parametrize(
