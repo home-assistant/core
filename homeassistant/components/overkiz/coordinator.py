@@ -32,7 +32,7 @@ from pyoverkiz.models import (
     Place,
 )
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     OAuth2TokenRequestError,
@@ -103,6 +103,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.devices: dict[str, Device] = {d.device_url: d for d in devices}
         self.setup_device_urls = set(self.devices)
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
+        # Refreshes planned per device: the timer and the commands it will send
+        self.planned_refreshes: dict[str, tuple[CALLBACK_TYPE, tuple[str, ...]]] = {}
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -204,6 +206,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 areas.update(self._places_to_area(sub_place))
 
         return areas
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the planned refreshes."""
+        for cancel, _ in self.planned_refreshes.values():
+            cancel()
+        self.planned_refreshes.clear()
+        await super().async_shutdown()
 
     @callback
     def async_execution_started(self, exec_id: str, actions: list[Action]) -> None:

@@ -21,7 +21,7 @@ from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES
 from .coordinator import OverkizDataUpdateCoordinator
 from .cover import SUPPORTED_DEVICES as SUPPORTED_COVER_DEVICES
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizZoneRefreshEntity
 
 BOOST_MODE_DURATION_DELAY = 1
 OPERATING_MODE_DELAY = 3
@@ -39,6 +39,8 @@ class OverkizNumberDescription(NumberEntityDescription):
     set_native_value: (
         Callable[[float, Callable[..., Awaitable[None]]], Awaitable[None]] | None
     ) = None
+    # Atlantic Pass APC zone: refresh the zone's target and profile a while later
+    zone_refresh: bool = False
 
 
 async def _async_set_native_value_boost_mode_duration(
@@ -219,6 +221,63 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         device_class=NumberDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
+    # AtlanticPassAPCHeatingAndCoolingZone
+    OverkizNumberDescription(
+        key=OverkizState.CORE_COMFORT_HEATING_TARGET_TEMPERATURE,
+        name="Comfort heating temperature",
+        command=OverkizCommand.SET_COMFORT_HEATING_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=16,
+        native_max_value=24,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        min_value_state_name=OverkizState.CORE_MINIMUM_HEATING_TARGET_TEMPERATURE,
+        max_value_state_name=OverkizState.CORE_MAXIMUM_HEATING_TARGET_TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
+    ),
+    OverkizNumberDescription(
+        key=OverkizState.CORE_ECO_HEATING_TARGET_TEMPERATURE,
+        name="Eco heating temperature",
+        command=OverkizCommand.SET_ECO_HEATING_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=16,
+        native_max_value=24,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        min_value_state_name=OverkizState.CORE_MINIMUM_HEATING_TARGET_TEMPERATURE,
+        max_value_state_name=OverkizState.CORE_MAXIMUM_HEATING_TARGET_TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
+    ),
+    OverkizNumberDescription(
+        key=OverkizState.CORE_COMFORT_COOLING_TARGET_TEMPERATURE,
+        name="Comfort cooling temperature",
+        command=OverkizCommand.SET_COMFORT_COOLING_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=18,
+        native_max_value=27,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        min_value_state_name=OverkizState.CORE_MINIMUM_COOLING_TARGET_TEMPERATURE,
+        max_value_state_name=OverkizState.CORE_MAXIMUM_COOLING_TARGET_TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
+    ),
+    OverkizNumberDescription(
+        key=OverkizState.CORE_ECO_COOLING_TARGET_TEMPERATURE,
+        name="Eco cooling temperature",
+        command=OverkizCommand.SET_ECO_COOLING_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=18,
+        native_max_value=27,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        min_value_state_name=OverkizState.CORE_MINIMUM_COOLING_TARGET_TEMPERATURE,
+        max_value_state_name=OverkizState.CORE_MAXIMUM_COOLING_TARGET_TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
+    ),
 ]
 
 SUPPORTED_STATES = {description.key: description for description in NUMBER_DESCRIPTIONS}
@@ -272,7 +331,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
+class OverkizNumber(OverkizZoneRefreshEntity, NumberEntity):
     """Representation of an Overkiz Number."""
 
     entity_description: OverkizNumberDescription
@@ -327,3 +386,5 @@ class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
         await self.executor.async_execute_command(
             self.entity_description.command, value
         )
+        if self.entity_description.zone_refresh:
+            self.plan_zone_refresh()

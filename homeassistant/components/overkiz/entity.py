@@ -2,7 +2,13 @@
 
 from typing import cast, override
 
-from pyoverkiz.enums import APIType, OverkizAttribute, OverkizCommandParam, OverkizState
+from pyoverkiz.enums import (
+    APIType,
+    OverkizAttribute,
+    OverkizCommand,
+    OverkizCommandParam,
+    OverkizState,
+)
 from pyoverkiz.models import Device
 
 from homeassistant.helpers import device_registry as dr
@@ -175,3 +181,29 @@ class OverkizExecutableEntity(OverkizDescriptiveEntity):
                         return False
 
         return True
+
+
+# An Atlantic Pass APC zone does not report its new target temperature and profile
+# after a change of its settings. Its own refresh commands leave them unchanged; the
+# zone control's refresh of all its zones reports them, once the zone has worked them
+# out again (hence the delay of the planned refresh).
+ZONE_CONTROL_DEVICE_INDEX = 1
+ZONE_REFRESH_COMMANDS = (
+    OverkizCommand.REFRESH_ZONES_TARGET_TEMPERATURE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_HEATING_PROFILE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_COOLING_PROFILE,
+)
+
+
+class OverkizZoneRefreshEntity(OverkizDescriptiveEntity):
+    """Entity of an Atlantic Pass APC zone that refreshes the zone after a change."""
+
+    def plan_zone_refresh(self) -> None:
+        """Plan one refresh of the zones by the zone control, after the last change."""
+        if (
+            zone_control := self.executor.linked_device(ZONE_CONTROL_DEVICE_INDEX)
+        ) is None:
+            return
+        OverkizExecutor(zone_control.device_url, self.coordinator).async_plan_refresh(
+            ZONE_REFRESH_COMMANDS
+        )
