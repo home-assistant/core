@@ -12,15 +12,17 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.lastfm.const import (
     CONF_API_SECRET,
+    CONF_ENABLE_AUTHENTICATION,
     CONF_MAIN_USER,
     CONF_SESSION_KEY,
+    CONF_USER_SESSION_KEYS,
     CONF_USERS,
     DEFAULT_NAME,
     DOMAIN,
     ERROR_CODE_TOKEN_UNAUTHORIZED,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
-from homeassistant.const import CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.util import dt as dt_util
@@ -31,12 +33,14 @@ from . import (
     AUTH_URL,
     CONF_DATA,
     CONF_DATA_WITH_SESSION_KEY,
+    CONF_DATA_WITH_USER_SESSION_KEYS,
     CONF_FRIENDS_DATA,
     CONF_USER_DATA,
     CONF_USER_DATA_WITH_SECRET,
     LOGIN_REQUIRED_ERROR,
     NEW_SESSION_KEY,
     SESSION_KEY,
+    USER_SESSION_KEY,
     USERNAME_1,
     USERNAME_2,
     BlockingAccountUser,
@@ -1409,3 +1413,212 @@ async def test_options_flow_without_friends(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "init"
         assert len(result["data_schema"].schema[CONF_USERS].config["options"]) == 0
+
+
+async def _options_to_menu(
+    hass: HomeAssistant, entry: MockConfigEntry, users: list[str] | None = None
+) -> ConfigFlowResult:
+    """Open the options flow and submit the list of users."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_USERS: users or [USERNAME_1, USERNAME_2]}
+    )
+
+
+async def _options_select(
+    hass: HomeAssistant, result: ConfigFlowResult, next_step_id: str
+) -> ConfigFlowResult:
+    """Pick an option of a menu."""
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": next_step_id}
+    )
+
+
+async def _options_authorize(
+    hass: HomeAssistant, form: ConfigFlowResult
+) -> ConfigFlowResult:
+    """Submit the user picker and the authorization step."""
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], user_input={CONF_USERNAME: USERNAME_2}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "authorize"
+    assert result["description_placeholders"]["auth_url"] == AUTH_URL
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+
+async def test_options_flow_authorize_additional_user(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    authenticated_config_entry: MockConfigEntry,
+    default_user: MockUser,
+    mock_session_key_generator: MagicMock,
+) -> None:
+    """Test authorizing an additional user for scrobbling."""
+    await setup_integration(authenticated_config_entry, default_user)
+    mock_session_key_generator.get_web_auth_session_key_username.return_value = (
+        USER_SESSION_KEY,
+        USERNAME_2,
+    )
+    with patch("pylast.User", return_value=default_user):
+        menu = await _options_to_menu(hass, authenticated_config_entry)
+        assert menu["type"] is FlowResultType.MENU
+        assert menu["step_id"] == "scrobble_menu"
+        assert menu["menu_options"] == ["scrobble_user", "finish"]
+        assert menu["description_placeholders"]["authorized_users"] == (
+            f"**{USERNAME_1}**"
+        )
+
+        form = await _options_select(hass, menu, "scrobble_user")
+        assert form["step_id"] == "scrobble_user"
+        assert form["data_schema"].schema[CONF_USERNAME].config["options"] == [
+            {"value": USERNAME_2, "label": USERNAME_2}
+        ]
+
+        menu = await _options_authorize(hass, form)
+        assert menu["step_id"] == "scrobble_menu"
+        assert menu["description_placeholders"]["authorized_users"] == (
+            f"**{USERNAME_1}**, **{USERNAME_2}**"
+        )
+
+        result = await _options_select(hass, menu, "finish")
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == CONF_DATA_WITH_USER_SESSION_KEYS
+
+
+async def test_options_flow_reauthorize_additional_user(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    scrobble_config_entry: MockConfigEntry,
+    default_user: MockUser,
+    mock_session_key_generator: MagicMock,
+) -> None:
+    """Test an authorized user stays selectable and can be authorized again."""
+    await setup_integration(scrobble_config_entry, default_user)
+    mock_session_key_generator.get_web_auth_session_key_username.return_value = (
+        NEW_SESSION_KEY,
+        USERNAME_2,
+    )
+    with patch("pylast.User", return_value=default_user):
+        menu = await _options_to_menu(hass, scrobble_config_entry)
+        assert menu["description_placeholders"]["authorized_users"] == (
+            f"**{USERNAME_1}**, **{USERNAME_2}**"
+        )
+
+        form = await _options_select(hass, menu, "scrobble_user")
+        assert form["data_schema"].schema[CONF_USERNAME].config["options"] == [
+            {"value": USERNAME_2, "label": f"{USERNAME_2} ✓"}
+        ]
+
+        menu = await _options_authorize(hass, form)
+        result = await _options_select(hass, menu, "finish")
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_USER_SESSION_KEYS] == {USERNAME_2: NEW_SESSION_KEY}
+
+
+async def test_options_flow_removed_user_drops_session_key(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    scrobble_config_entry: MockConfigEntry,
+    default_user: MockUser,
+) -> None:
+    """Test the session key of a removed user is dropped."""
+    await setup_integration(scrobble_config_entry, default_user)
+    with patch("pylast.User", return_value=default_user):
+        result = await _options_to_menu(hass, scrobble_config_entry, [USERNAME_1])
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**CONF_DATA_WITH_SESSION_KEY, CONF_USERS: [USERNAME_1]}
+
+
+@pytest.mark.parametrize(
+    "exchange",
+    [
+        pytest.param(
+            {"side_effect": WSError("network", ERROR_CODE_TOKEN_UNAUTHORIZED, "x")},
+            id="not_authorized",
+        ),
+        pytest.param({"side_effect": WSError("network", "15", "x")}, id="error"),
+        pytest.param(
+            {"return_value": (USER_SESSION_KEY, "someoneelse")}, id="wrong_account"
+        ),
+    ],
+)
+async def test_options_flow_authorization_fails(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    authenticated_config_entry: MockConfigEntry,
+    default_user: MockUser,
+    mock_session_key_generator: MagicMock,
+    exchange: dict,
+) -> None:
+    """Test a failed authorization offers a way back."""
+    await setup_integration(authenticated_config_entry, default_user)
+    session_exchange = mock_session_key_generator.get_web_auth_session_key_username
+    session_exchange.configure_mock(**exchange)
+    with patch("pylast.User", return_value=default_user):
+        menu = await _options_to_menu(hass, authenticated_config_entry)
+        form = await _options_select(hass, menu, "scrobble_user")
+        result = await _options_authorize(hass, form)
+        assert result["type"] is FlowResultType.MENU
+        assert result["step_id"] == "scrobble_failed"
+        assert result["menu_options"] == ["scrobble_user", "scrobble_menu"]
+
+        menu = await _options_select(hass, result, "scrobble_menu")
+        assert menu["step_id"] == "scrobble_menu"
+        result = await _options_select(hass, menu, "finish")
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == CONF_DATA_WITH_SESSION_KEY
+
+
+async def test_options_flow_authorization_start_fails(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    authenticated_config_entry: MockConfigEntry,
+    default_user: MockUser,
+    mock_session_key_generator: MagicMock,
+) -> None:
+    """Test failing to start the authorization offers a way back."""
+    await setup_integration(authenticated_config_entry, default_user)
+    mock_session_key_generator.get_web_auth_url.side_effect = WSError(
+        "network", "10", "Invalid API key"
+    )
+    with patch("pylast.User", return_value=default_user):
+        menu = await _options_to_menu(hass, authenticated_config_entry)
+        form = await _options_select(hass, menu, "scrobble_user")
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], user_input={CONF_USERNAME: USERNAME_2}
+        )
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "scrobble_failed"
+
+
+async def test_reconfigure_disabling_authentication_drops_user_keys(
+    hass: HomeAssistant,
+    setup_integration: ComponentSetup,
+    scrobble_config_entry: MockConfigEntry,
+    default_user: MockUser,
+) -> None:
+    """Test the keys of additional users go when authentication is disabled."""
+    await setup_integration(scrobble_config_entry, default_user)
+    with patch("pylast.User", return_value=default_user):
+        result = await scrobble_config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_API_KEY: API_KEY, CONF_ENABLE_AUTHENTICATION: False},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert scrobble_config_entry.options == CONF_DATA

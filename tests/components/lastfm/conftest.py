@@ -15,6 +15,7 @@ from . import (
     API_KEY,
     AUTH_URL,
     CONF_DATA_WITH_SESSION_KEY,
+    CONF_DATA_WITH_USER_SESSION_KEYS,
     LOGIN_REQUIRED_ERROR,
     SESSION_KEY,
     USERNAME_1,
@@ -63,6 +64,14 @@ def mock_config_entry() -> MockConfigEntry:
 def mock_authenticated_config_entry() -> MockConfigEntry:
     """Create an authenticated LastFM entry in Home Assistant."""
     return MockConfigEntry(domain=DOMAIN, data={}, options=CONF_DATA_WITH_SESSION_KEY)
+
+
+@pytest.fixture(name="scrobble_config_entry")
+def mock_scrobble_config_entry() -> MockConfigEntry:
+    """Create an authenticated entry where a second user can scrobble too."""
+    return MockConfigEntry(
+        domain=DOMAIN, data={}, options=CONF_DATA_WITH_USER_SESSION_KEYS
+    )
 
 
 @pytest.fixture(name="imported_config_entry")
