@@ -207,8 +207,12 @@ async def test_new_device_added(
     await hass.async_block_till_done()
 
     assert len(device_registry.devices) == 2
-    # The system alarm sensor stays with the first device, the rest are per device
-    assert device_entities(robin) == batman_entities - {"123456-7890-1234-has_alarm"}
+    # System bound entities (alarm sensor, smart home mode) stay with the first
+    # device, the rest are per device
+    assert device_entities(robin) == batman_entities - {
+        "123456-7890-1234-has_alarm",
+        "123456-7890-1234-smart_home_mode",
+    }
     assert device_entities(batman) == batman_entities
     assert "does not generate unique IDs" not in caplog.text
 
