@@ -36,7 +36,7 @@ from .const import (
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
-from .coordinator import UbusConfigEntry, normalize_router_address
+from .coordinator import UbusConfigEntry, normalize_router_address, router_config_of
 
 CONF_RESOLUTION = "resolution"
 
@@ -275,7 +275,7 @@ class DuplicateConflictRepairFlow(_MigrationRepairFlow):
             if entry is None or entry.state is not ConfigEntryState.LOADED:
                 return await self._async_show_init_error()
             return self._async_dismiss()
-        survivor_config = _router_config_of(survivor, host)
+        survivor_config = router_config_of(survivor, host)
         if survivor_config is None:
             return await self._async_show_init_error()
         self.hass.config_entries.async_update_entry(entry, data=dict(survivor_config))
@@ -300,19 +300,6 @@ class DuplicateConflictRepairFlow(_MigrationRepairFlow):
             transfer_registry_records(self.hass, self.entry_id, survivor.entry_id)
         await self.hass.config_entries.async_remove(self.entry_id)
         return self._async_dismiss()
-
-
-def _router_config_of(entry: UbusConfigEntry, host: str) -> Mapping[str, Any] | None:
-    """Return the router config an entry holds for an address, any version."""
-    if entry.data.get(CONF_HOST) == host:
-        return entry.data
-    for subentry in entry.subentries.values():
-        if (
-            subentry.subentry_type == SUBENTRY_TYPE_ROUTER
-            and subentry.data.get(CONF_HOST) == host
-        ):
-            return subentry.data
-    return None
 
 
 async def async_create_fix_flow(

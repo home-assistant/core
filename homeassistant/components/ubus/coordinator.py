@@ -263,6 +263,26 @@ def normalize_router_address(address: str) -> str:
     return canonical
 
 
+def router_config_of(entry: UbusConfigEntry, host: str) -> Mapping[str, Any] | None:
+    """Return the router config an entry holds for an address, any version.
+
+    The migration and the conflict repair share this lookup. Both sides
+    compare in canonical form (§3.1), so a stored ``[fd00::1]`` matches the
+    same router entered as ``fd00::1``.
+    """
+    canonical = normalize_router_address(host)
+    stored = entry.data.get(CONF_HOST)
+    if stored is not None and normalize_router_address(stored) == canonical:
+        return entry.data
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type != SUBENTRY_TYPE_ROUTER:
+            continue
+        stored = subentry.data.get(CONF_HOST)
+        if stored is not None and normalize_router_address(stored) == canonical:
+            return subentry.data
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Per-router bookkeeping (DESIGN.md §4)
 # ---------------------------------------------------------------------------

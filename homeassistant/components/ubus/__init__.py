@@ -51,6 +51,7 @@ from .coordinator import (
     UbusZoneCoordinator,
     normalize_router_address,
     read_window,
+    router_config_of,
 )
 from .engine import PresenceEngine, transfer_client_device
 
@@ -418,7 +419,7 @@ def _raise_migration_conflict_issue(
 ) -> None:
     """Raise the duplicate-conflict repair for an entry sharing a router address."""
     host: str = entry.data[CONF_HOST]
-    other_config = _router_config_of(other, host)
+    other_config = router_config_of(other, host)
     differences = (
         _router_config_differences(entry.data, other_config)
         if other_config is not None
@@ -445,25 +446,6 @@ def _raise_migration_conflict_issue(
             "differences": differences,
         },
     )
-
-
-def _router_config_of(entry: UbusConfigEntry, host: str) -> Mapping[str, Any] | None:
-    """Return the router config an entry holds for an address, any version.
-
-    Both sides compare in canonical form (§3.1), so a stored ``[fd00::1]``
-    matches the same router entered as ``fd00::1``.
-    """
-    canonical = normalize_router_address(host)
-    stored = entry.data.get(CONF_HOST)
-    if stored is not None and normalize_router_address(stored) == canonical:
-        return entry.data
-    for subentry in entry.subentries.values():
-        if subentry.subentry_type != SUBENTRY_TYPE_ROUTER:
-            continue
-        stored = subentry.data.get(CONF_HOST)
-        if stored is not None and normalize_router_address(stored) == canonical:
-            return subentry.data
-    return None
 
 
 def _router_config_differences(
