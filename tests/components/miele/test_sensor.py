@@ -409,6 +409,32 @@ async def test_coffee_system_sensor_states(
     await snapshot_platform(hass, entity_registry, snapshot, setup_platform.entry_id)
 
 
+@pytest.mark.parametrize("load_device_file", ["coffee_system.json"])
+@pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
+@pytest.mark.parametrize(
+    ("program_id", "expected"),
+    [(24030, "coffee_pot"), (24031, "tea_pot"), (24400, "coffee_pot")],
+)
+async def test_coffee_system_pot_program(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    setup_platform: MockConfigEntry,
+    device_fixture: MieleDevices,
+    program_id: int,
+    expected: str,
+) -> None:
+    """Test reported coffee and tea pot programs."""
+    device_fixture["DummyAppliance_CoffeeSystem"]["state"]["ProgramID"]["value_raw"] = (
+        program_id
+    )
+    await get_data_callback(mock_miele_client)(device_fixture)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.coffee_system_program")
+    assert state
+    assert state.state == expected
+
+
 @pytest.mark.parametrize("load_device_file", ["laundry.json"])
 @pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
 async def test_laundry_wash_scenario(
