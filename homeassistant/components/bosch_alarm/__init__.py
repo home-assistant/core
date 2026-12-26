@@ -6,6 +6,7 @@ from bosch_alarm_mode2 import Panel
 from bosch_alarm_mode2.const import PANEL_FAMILY
 from yarl import URL
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -14,6 +15,8 @@ from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_INSTALLER_CODE, CONF_USER_CODE, DOMAIN
+from .coordinator import FIRMWARE_COORDINATOR_KEY, BoschAlarmFirmwareCoordinator
+from .entity import network_module_unique_id, network_module_unique_id_prefix
 from .services import async_setup_services
 from .types import BoschAlarmConfigEntry
 
@@ -25,6 +28,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.UPDATE,
 ]
 
 
@@ -84,6 +88,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         model=panel.model.name,
         sw_version=panel.firmware_version,
     )
+
+    coordinator = hass.data.get(FIRMWARE_COORDINATOR_KEY)
+    # Unloading cancels the pending retry, so retry when set up again.
+    if coordinator is None or not coordinator.last_update_success:
+        if coordinator is None:
+            coordinator = BoschAlarmFirmwareCoordinator(hass)
+            hass.data[FIRMWARE_COORDINATOR_KEY] = coordinator
+        # Not tied to the entry, as unloading it would cancel the fetch for all panels.
+        hass.async_create_background_task(
+            coordinator.async_refresh(), "bosch_alarm firmware catalog refresh"
+        )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
@@ -91,3 +107,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) 
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     await entry.runtime_data.disconnect()
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: BoschAlarmConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing the device of a network module the panel no longer reports."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    unique_id = entry.unique_id or entry.entry_id
+    fitted = {
+        network_module_unique_id(unique_id, module.index)
+        for module in entry.runtime_data.network_modules
+    }
+    prefix = network_module_unique_id_prefix(unique_id)
+    return any(
+        domain == DOMAIN and identifier.startswith(prefix) and identifier not in fitted
+        for domain, identifier in device_entry.identifiers
+    )
