@@ -9,7 +9,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.grandstream_home.const import SIGNAL_NOTIFICATION
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 WEBHOOK_ID = "test-webhook-id"
@@ -21,10 +21,16 @@ def notifications(
 ) -> Iterator[list[tuple[str, dict[str, Any]]]]:
     """Capture the notifications the receiver hands to the event entities."""
     received: list[tuple[str, dict[str, Any]]] = []
+
+    # Without @callback the job runs in the executor, so appends can race out of order.
+    @callback
+    def record_notification(kind: str, data: dict[str, Any]) -> None:
+        received.append((kind, data))
+
     unsubscribe = async_dispatcher_connect(
         hass,
         f"{SIGNAL_NOTIFICATION}_{init_integration.entry_id}",
-        lambda kind, data: received.append((kind, data)),
+        record_notification,
     )
     yield received
     unsubscribe()
