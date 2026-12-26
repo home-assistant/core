@@ -1440,6 +1440,126 @@ async def test_cold_handoff_moves_the_persisted_device(
     assert moved_device.config_entry_id == "b"
 
 
+async def test_cold_handoff_recovers_the_owner_of_a_trackerless_device(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A deleted tracker still hands its device over instead of minting a second one.
+
+    The user deleted the tracker's registry entry while entry "a"'s device
+    still carries the MAC. Without recovering the owner from the device
+    registry, the cold hand-off moves nothing and the reporting entry's
+    platform mints a replacement, leaving the original device ID,
+    customizations and automations behind (§4, Ownership).
+    """
+    entry_a = MockConfigEntry(
+        domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"}
+    )
+    entry_b = MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    )
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id="a", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    # The tracker's registry entry is gone — the user deleted it.
+
+    log: list[tuple[str, str, str]] = []
+    coord_b = _register(
+        engine, "b", "zone.home", W180, "10.0.0.2", _FakeController("b", log)
+    )
+    await hass.async_block_till_done()
+
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    assert log == [("b", "create", MAC)]
+    moved = device_registry.async_get(device.id)
+    assert moved is not None
+    assert moved.config_entry_id == "b"
+    # The original device was re-owned, not duplicated.
+    assert (
+        len(
+            device_registry.async_get_devices(
+                connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+            )
+        )
+        == 1
+    )
+
+
+async def test_cold_handoff_leaves_ambiguous_device_owners_alone(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Two ubus entries owning the MAC's devices: no owner can be recovered.
+
+    Legacy duplicates can each hold a device for the same MAC (§11). The
+    hand-off must not pick one arbitrarily: both devices stay put while the
+    platform stands the entity up under the reporting entry (§4).
+    """
+    for entry_id in ("a", "a2"):
+        MockConfigEntry(
+            domain=DOMAIN, entry_id=entry_id, data={CONF_ZONE: "zone.work"}
+        ).add_to_hass(hass)
+    for owner in ("a", "a2"):
+        device_registry.async_get_or_create(
+            config_entry_id=owner, connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+        )
+
+    log: list[tuple[str, str, str]] = []
+    coord_b = _register(
+        engine, "b", "zone.home", W180, "10.0.0.2", _FakeController("b", log)
+    )
+    await hass.async_block_till_done()
+
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    assert log == [("b", "create", MAC)]
+    for owner in ("a", "a2"):
+        kept = device_registry.async_get_devices(
+            connections={(dr.CONNECTION_NETWORK_MAC, MAC)}, config_entry_id=owner
+        )
+        assert len(kept) == 1
+
+
+async def test_cold_handoff_does_not_take_over_a_foreign_device(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A MAC device owned by another integration's entry is not ours to move.
+
+    The owner recovery only reaches ubus entries: taking another integration's
+    device would steal it from that integration (§4, Ownership).
+    """
+    MockConfigEntry(domain="light", entry_id="foreign").add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    ).add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id="foreign", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+
+    log: list[tuple[str, str, str]] = []
+    coord_b = _register(
+        engine, "b", "zone.home", W180, "10.0.0.2", _FakeController("b", log)
+    )
+    await hass.async_block_till_done()
+
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    assert log == [("b", "create", MAC)]
+    kept = device_registry.async_get(device.id)
+    assert kept is not None
+    assert kept.config_entry_id == "foreign"
+
+
 async def test_registration_replays_a_cold_owner_handoff(
     hass: HomeAssistant,
     engine: PresenceEngine,

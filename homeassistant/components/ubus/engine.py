@@ -932,16 +932,34 @@ class PresenceEngine:
 
         The engine's in-memory owner is cold after a restart — or for an owner
         entry that never loaded to seed its records — while the registry entry
-        names the owner regardless (§4, Ownership).
+        names the owner regardless (§4, Ownership). A tracker the user deleted
+        falls back to the unique ubus owner of a device still carrying the MAC.
         """
         ent_reg = er.async_get(self._hass)
         entity_id = ent_reg.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
-        if entity_id is None or (entity := ent_reg.async_get(entity_id)) is None:
+        if entity_id is not None:
+            if (entity := ent_reg.async_get(entity_id)) is None:
+                return None
+            owner = entity.config_entry_id
+            if owner is None or owner == exclude_entry_id:
+                return None
+            return owner
+        # The tracker entry is gone (the user deleted it): recover the unique
+        # ubus owner of a device still carrying the MAC (§4).
+        owners: set[str] = set()
+        for device in dr.async_get(self._hass).async_get_devices(
+            connections={(dr.CONNECTION_NETWORK_MAC, mac)}
+        ):
+            owner = device.config_entry_id
+            if owner is None or owner == exclude_entry_id:
+                continue
+            entry = self._hass.config_entries.async_get_entry(owner)
+            if entry is None or entry.domain != DOMAIN:
+                continue  # not ours to take over
+            owners.add(owner)
+        if len(owners) != 1:
             return None
-        owner = entity.config_entry_id
-        if owner is None or owner == exclude_entry_id:
-            return None
-        return owner
+        return owners.pop()
 
     async def _async_handoff(
         self, mac: str, old_entry_id: str | None, target: _Zone

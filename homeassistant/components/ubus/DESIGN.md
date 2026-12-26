@@ -887,10 +887,12 @@ owner's identity outlives the
 engine's memory: after a restart — or while the owner entry never loaded to
 seed its records — the engine holds no in-memory owner, yet the registry
 still names one; a hand-off over cold memory resolves the persisted owner
-from the entity registry before it moves anything, so the client device
-travels with the tracker (or folds into the new owner's same-MAC device)
-instead of being orphaned under the cold entry while the platform mints a
-replacement. The hand-off order is load-bearing. Release the
+from the entity registry — or, when the user deleted the tracker, from
+the unique ubus owner of a device still carrying the MAC — before it
+moves anything, so the client device travels with the tracker (or folds
+into the new owner's same-MAC device) instead of being orphaned under the
+cold entry while the platform mints a replacement. The hand-off order is
+load-bearing. Release the
 live object, re-parent the registry entry to the new entry, transfer the
 client device to the new entry — reconciling any same-MAC device the new
 entry already owns by folding the old one's links and user settings into it,
