@@ -201,7 +201,8 @@ class ClientPresence:
 
     clients: Mapping[str, Mapping[str, ClientStamp]]
     complete: bool
-    # When the oldest router's witness leaves the keep-home window, or None
+    # When the zone's completeness lapses — the earliest router witness's
+    # horizon, its read's window-capped ``last_success + window`` — or None
     # when the window is inert (polling disabled) or no router has answered.
     # An evaluation reads this to re-check liveness live against the current
     # clock: `complete` is only as fresh as its publish (§8).
@@ -353,6 +354,12 @@ class _RouterState:
     view: ClientView | None = None
     healthy: bool = False
     last_success: datetime | None = None
+    # When the last successful read stops witnessing the zone: read_at plus
+    # the window in effect at the read, re-based downward on every window
+    # change. A widened window must not revive a read whose stamps already
+    # aged out under the window at the read — the witness never outlives the
+    # stamps it produced (§8, one window, one trust horizon).
+    witness_deadline: datetime | None = None
     last_failure: datetime | None = None
     last_error_class: type[Exception] | None = None
 
@@ -430,6 +437,15 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
     def async_set_window(self, window: timedelta) -> None:
         """Apply a new keep-home window live (options flow) and recompute."""
         self._window = window
+        # Re-base every retained witness: the horizon stays capped by the
+        # window in effect at the read, so an enlarged window does not revive
+        # a read whose stamps already aged out under it, and a narrowed one
+        # does not keep vouching past the new horizon (§8, one trust horizon).
+        for state in self._routers.values():
+            if state.last_success is not None and state.witness_deadline is not None:
+                state.witness_deadline = min(
+                    state.witness_deadline, state.last_success + window
+                )
         # Publish the recomputed presence *before* the engine judges the new
         # window: the old presence's completeness and witness horizon were
         # computed under the old window, and an evaluation against them could
@@ -492,6 +508,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                     state.view = None
                     state.healthy = False
                     state.last_success = None
+                    state.witness_deadline = None
                     state.last_failure = None
                     state.last_error_class = None
                     state.known_since = dt_util.utcnow()
@@ -608,6 +625,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
             # own read produced, so the zone cannot attest an absence in a
             # gap where its newest observation still showed the device present.
             state.last_success = outcome.read_at
+            state.witness_deadline = outcome.read_at + self._window
             state.last_error_class = None
             self._async_close_repairs(subentry_id)
         self._async_publish()
@@ -653,17 +671,12 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                 state.view.prune(self._window, now)
             for mac, stamp in state.view.stamps.items():
                 clients.setdefault(mac, {})[subentry_id] = stamp
-        oldest = min(
-            (
-                state.last_success
-                for state in self._routers.values()
-                if state.last_success is not None
-            ),
-            default=None,
-        )
-        witness_expires_at = (
-            None if not self._polling or oldest is None else oldest + self._window
-        )
+        lapses = [
+            lapse
+            for state in self._routers.values()
+            if (lapse := self._witness_lapse(state)) is not None
+        ]
+        witness_expires_at = None if not self._polling or not lapses else min(lapses)
         presence = ClientPresence(
             clients, self._compute_complete(now), witness_expires_at
         )
@@ -676,7 +689,8 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         """Return whether every configured router is a witness.
 
         A witness is a router whose last successful table read is within the
-        window, the clock anchored to the read (§4, `_RouterState`).
+        window, the clock anchored to the read and capped by the window in
+        effect at it (§4, `_RouterState`).
         """
         if not self._routers:
             return True  # vacuously complete; lists no devices
@@ -686,9 +700,20 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                 state.last_success is not None for state in self._routers.values()
             )
         return all(
-            state.last_success is not None and now - state.last_success < self._window
+            (lapse := self._witness_lapse(state)) is not None and now < lapse
             for state in self._routers.values()
         )
+
+    def _witness_lapse(self, state: _RouterState) -> datetime | None:
+        """Return when a router's last read stops witnessing the zone (§8).
+
+        The read's own window caps the horizon: an enlarged consider_home
+        must not revive a read whose stamps already aged out under the window
+        at the read, or the witness would outlive the stamps it produced.
+        """
+        if state.last_success is None or state.witness_deadline is None:
+            return None
+        return min(state.last_success + self._window, state.witness_deadline)
 
     @callback
     def _async_arm_expiry(self, presence: ClientPresence) -> None:
@@ -697,7 +722,8 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         One timer serves two kinds of deadline. The *sighting* deadline is the
         earliest retained stamp's ``time + window`` — the next claim to age out,
         so no stamp keeps claiming its zone past its own deadline. The *witness*
-        deadline is the oldest router's ``last_success + window`` — the moment
+        deadline is the earliest router lapse — each read's ``last_success +
+        window``, capped by the window in effect at the read (§8) — the moment
         the zone's ``complete`` flag lapses; the publication that fires on it
         republishes ``complete`` false (a *completeness publication*) before
         another zone's expiry can attest absence through the stale flag. The
@@ -712,33 +738,36 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         if not self._polling:
             return
         now = dt_util.utcnow()
-        deadline: datetime | None = None
+        arm_at: datetime | None = None
         if presence.clients:
             # Pruning drops age >= window, so a retained stamp's deadline
             # (time + window) is always strictly after now.
-            deadline = min(
-                stamp.time
-                for sub in presence.clients.values()
-                for stamp in sub.values()
+            arm_at = (
+                min(
+                    stamp.time
+                    for sub in presence.clients.values()
+                    for stamp in sub.values()
+                )
+                + self._window
             )
-        # The witness deadline is the oldest router's last success: complete
-        # needs *every* router fresh, so the first to lapse ends the zone's
-        # ability to vouch. Arm it only while still in the future.
-        oldest_success = min(
+        # The witness deadline is the earliest router lapse still in the
+        # future: complete needs *every* router fresh, so the first to lapse
+        # ends the zone's ability to vouch. Arm it only while still in the
+        # future.
+        lapse = min(
             (
-                state.last_success
+                value
                 for state in self._routers.values()
-                if state.last_success is not None
+                if (value := self._witness_lapse(state)) is not None
             ),
             default=None,
         )
-        if oldest_success is not None and oldest_success + self._window > now:
-            if deadline is None or oldest_success < deadline:
-                deadline = oldest_success
-        if deadline is None:
+        if lapse is not None and lapse > now and (arm_at is None or lapse < arm_at):
+            arm_at = lapse
+        if arm_at is None:
             return
         self._expiry_unsub = async_track_point_in_utc_time(
-            self._hass, self._async_expiry, deadline + self._window
+            self._hass, self._async_expiry, arm_at
         )
 
     @callback

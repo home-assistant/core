@@ -503,6 +503,28 @@ async def test_set_controller_does_not_resurrect_an_unlisted_owned_device(
     assert log == [("a", "create", MAC), ("a", "create", MAC)]
 
 
+async def test_set_controller_attests_seeded_offline_trackers(
+    hass: HomeAssistant, engine: PresenceEngine, entity_registry: er.EntityRegistry
+) -> None:
+    """Controller registration evaluates the seeded merge (§4, bootstrap).
+
+    A registry tracker the first table never lists stands up with its absence
+    attested, instead of waiting for a next evaluation that a
+    polling-disabled entry never runs.
+    """
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"})
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry
+    )
+    coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.async_publish_zone(coord, _not_listing())
+    engine.async_set_controller("a", _FakeController("a", []))
+    verdict = engine.async_get_verdict(MAC)
+    assert verdict.state == STATE_NOT_HOME
+    assert verdict.available is True
+
+
 async def test_subscribe_delivers_until_age_out(
     hass: HomeAssistant, engine: PresenceEngine, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -841,6 +863,51 @@ async def test_zoneless_attestation_is_sticky_for_the_default_window(
     verdict = engine.async_get_verdict(MAC)
     assert verdict.state is None
     assert verdict.available is False
+
+
+async def test_empty_scope_attests_no_absence(
+    engine: PresenceEngine, freezer: FrozenDateTimeFactory
+) -> None:
+    """An empty veto scope vouches for no absence (§8, R4).
+
+    A never-sighted registered device whose last zone withdrew falls to
+    unavailable instead of taking a vacuous not_home that would outlive the
+    withdrawal: no failure state may invent a verdict.
+    """
+    coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
+    engine.async_publish_zone(coord, _not_listing())
+    # The loaded, complete zone attests the never-sighted device's absence.
+    assert engine.async_get_verdict(MAC).state == STATE_NOT_HOME
+
+    # The zone withdraws with the device never sighted: past the default
+    # window the attestation decays, and the empty scope attests nothing.
+    freezer.tick(timedelta(seconds=181))
+    engine.async_unregister_zone("a")
+    verdict = engine.async_get_verdict(MAC)
+    assert verdict.state is None
+    assert verdict.available is False
+
+
+async def test_permanent_removal_attests_absence_for_sighted_devices(
+    engine: PresenceEngine,
+) -> None:
+    """A permanent removal attests absence for the devices its zone sighted (§9).
+
+    The retirement drops the zone from Seen(D); with no zone left loaded the
+    removal itself vouches, so the device reports not_home instead of staying
+    pinned by a veto that can never be answered.
+    """
+    coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.subscribe(MAC, _Recorder())
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    assert engine.async_get_verdict(MAC).state == "Work"
+
+    engine.async_unregister_zone("a")
+    engine.async_forget_entry("a")
+    verdict = engine.async_get_verdict(MAC)
+    assert verdict.state == STATE_NOT_HOME
+    assert verdict.available is True
 
 
 async def test_resighting_narrows_the_fallback_scope(

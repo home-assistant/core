@@ -424,8 +424,10 @@ def _complete_migration(
             unique_id=host,
         ),
     )
+    # Minor 1 matches UbusConfigFlow's MINOR_VERSION — a mismatched version
+    # pair re-runs the migration on every setup.
     hass.config_entries.async_update_entry(
-        entry, data={CONF_ZONE: zone_id}, version=CEV_3, minor_version=0
+        entry, data={CONF_ZONE: zone_id}, version=CEV_3, minor_version=1
     )
 
 

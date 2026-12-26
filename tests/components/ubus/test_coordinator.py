@@ -740,6 +740,43 @@ async def test_window_change_recomputes_the_zone_live(
     assert client.get_presence.call_count == polls
 
 
+async def test_window_enlargement_does_not_revive_an_aged_out_read(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An enlarged window does not restore completeness from an aged-out read.
+
+    The stamps a read produced age out under the window in effect at the
+    read; reviving its witness under a wider window would attest an absence
+    the evidence no longer stands behind (§8, one window, one trust horizon).
+    """
+    entry = _entry(hass)
+    coordinator = _coordinator(hass, engine, entry)
+    _manual_rounds_only(coordinator)
+    await _follow_up_round(hass, coordinator)
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+    # Narrow the window, then let the router go quiet: the stamp ages out at
+    # 60s and its witness lapses with it — the zone stops vouching and the
+    # device falls to unavailable.
+    coordinator.async_set_window(timedelta(seconds=60))
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=70))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert engine.async_get_verdict(MAC_PHONE).available is False
+
+    # Enlarging the window past the read's own horizon must not revive it:
+    # no poll answered since, and the read's stamps are already gone.
+    coordinator.async_set_window(timedelta(seconds=180))
+    await hass.async_block_till_done()
+    verdict = engine.async_get_verdict(MAC_PHONE)
+    assert verdict.state is None
+    assert verdict.available is False
+
+
 async def test_polling_disabled_replaces_the_table(
     hass: HomeAssistant,
     engine: PresenceEngine,

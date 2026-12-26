@@ -155,11 +155,11 @@
       "title": "Zone decision needed for {entry}"
     },
     "router_no_interfaces": {
-      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no enabled Wi-Fi access point. Check that Wi-Fi is enabled on the router. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
+      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no enabled Wi-Fi access point. Check that Wi-Fi is enabled on the router. If interval polling is disabled, refresh an enabled tracker after correcting the problem, or reload this entry from its integration page if no tracker is enabled. This issue clears after the next successful poll.",
       "title": "Router has no enabled Wi-Fi access point"
     },
     "router_unreachable": {
-      "description": "The OpenWrt (ubus) router at {router} is not answering polls successfully. Check that the router is powered on, reachable from Home Assistant, and serving ubus. Reconfigure the router subentry if its address has changed. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
+      "description": "The OpenWrt (ubus) router at {router} is not answering polls successfully. Check that the router is powered on, reachable from Home Assistant, and serving ubus. Reconfigure the router subentry if its address has changed. If interval polling is disabled, refresh an enabled tracker after correcting the problem, or reload this entry from its integration page if no tracker is enabled. This issue clears after the next successful poll.",
       "title": "Router unreachable"
     },
     "yaml_import_cannot_connect": {

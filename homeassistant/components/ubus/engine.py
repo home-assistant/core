@@ -264,7 +264,19 @@ class PresenceEngine:
         the veto waiting for a reload, a permanent removal does not.
         """
         if (zone_id := self._entry_zone_ids.pop(entry_id, None)) is not None:
-            self._retire_zone_id(zone_id)
+            retired = [
+                device for device in self._devices.values() if zone_id in device.seen
+            ]
+            for device in retired:
+                device.seen.discard(zone_id)
+            # With no zone left loaded nothing remains to vouch for absence:
+            # the removal itself attests it for the devices the zone sighted
+            # (§9). A device the zone never sighted gets no attestation — an
+            # empty scope vouches for nothing (R4).
+            if not self._zones:
+                now = dt_util.utcnow()
+                for device in retired:
+                    device.attestation = Attestation(time=now, zone_id=None)
         self._evaluate()
 
     def _retire_zone_id(self, zone_id: str) -> None:
@@ -300,11 +312,15 @@ class PresenceEngine:
 
         Seeds the merge from the entry's registry trackers, then stands up the
         entities this entry owns: the platform may come up after the
-        coordinator's first publication.
+        coordinator's first publication. The evaluation that follows attests
+        the seeded records against the first tables, so an offline tracker
+        stands up with its verdict instead of waiting for a next evaluation
+        that a polling-disabled entry never runs (§4, registry bootstrap).
         """
         if (zone := self._zones.get(entry_id)) is not None:
             zone.controller = controller
             self._seed_registry(entry_id)
+            self._evaluate()
 
     @callback
     def async_adopt_registry(self, entry_id: str) -> None:
@@ -382,6 +398,27 @@ class PresenceEngine:
             for entity in er.async_entries_for_config_entry(entity_registry, entry_id)
             if entity.platform == DOMAIN and entity.unique_id is not None
         ]
+
+    def _entry_client_macs(self, entry_id: str) -> list[str]:
+        """Return every MAC the departing entry's registry records name.
+
+        The transfer list is the departing entry's registry records (§4,
+        Ownership): its trackers and its client devices. A device whose
+        tracker the user deleted has no entity to move, but its device record
+        still belongs to the departing entry — the removal's purge deletes it
+        with the entry, taking the device automations keyed to it, unless the
+        record moves to a survivor first.
+        """
+        macs = self._registry_macs(entry_id)
+        dev_reg = dr.async_get(self._hass)
+        known = set(macs)
+        device_macs = {
+            dr.format_mac(connection_id)
+            for device in dr.async_entries_for_config_entry(dev_reg, entry_id)
+            for connection_type, connection_id in device.connections
+            if connection_type == dr.CONNECTION_NETWORK_MAC
+        }
+        return [*macs, *sorted(device_macs - known)]
 
     # -- publication from a coordinator ---------------------------------------
 
@@ -491,13 +528,14 @@ class PresenceEngine:
             )
             if fallback is None:
                 return
-            for mac in self._registry_macs(entry_id):
+            for mac in self._entry_client_macs(entry_id):
                 device = self._device(mac)
                 device.owner_entry_id = fallback.entry_id
                 transfer_client_device(self._hass, mac, entry_id, fallback.entry_id)
             self._evaluate()
             return
-        for mac in self._registry_macs(entry_id):
+        tracker_macs = set(self._registry_macs(entry_id))
+        for mac in self._entry_client_macs(entry_id):
             device = self._device(mac)
             # Prefer the survivor whose zone last sighted the device; any
             # loaded survivor may stand it up.
@@ -517,7 +555,9 @@ class PresenceEngine:
             # deletion's purge takes the old one's id and user customizations
             # (§4, Ownership — the move mirrors the roam hand-off).
             transfer_client_device(self._hass, mac, entry_id, survivor.entry_id)
-            if survivor.controller is not None:
+            # A tracker the user deleted is not resurrected (R10): its device
+            # record still moves, but no entity stands up for it.
+            if mac in tracker_macs and survivor.controller is not None:
                 await survivor.controller.create(mac)
         self._evaluate()
 
@@ -711,14 +751,17 @@ class PresenceEngine:
         The scope is ``Seen(D)`` when the device has been seen since the last
         start; otherwise every loaded zone — the conservative fallback, wider
         than any ``Seen(D)``, so it can only add vetoing zones, never remove
-        one. A zone vetoes when it is not complete, or when it still holds the
-        device's active sighting; a zone holding only superseded stamps does
-        not hold the device and carries no veto. A withdrawn zone in
-        ``Seen(D)`` is not complete and keeps vetoing until it loads again and
-        answers a poll (§9); the fallback scope never contains a withdrawn
+        one. An empty scope — nothing loaded, nothing seen — vouches for no
+        absence (R4). A zone vetoes when it is not complete, or when it still
+        holds the device's active sighting; a zone holding only superseded
+        stamps does not hold the device and carries no veto. A withdrawn zone
+        in ``Seen(D)`` is not complete and keeps vetoing until it loads again
+        and answers a poll (§9); the fallback scope never contains a withdrawn
         zone.
         """
         scope = device.seen or {zone.zone_id for zone in self._zones.values()}
+        if not scope:
+            return False
         active = device.active
         for zone_id in scope:
             if (zone := self._zone_for_id(zone_id)) is None:

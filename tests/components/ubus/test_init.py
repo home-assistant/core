@@ -207,7 +207,7 @@ async def test_migrate_legacy_version_2_entry(hass: HomeAssistant) -> None:
 
     assert entry.state is ConfigEntryState.LOADED
     assert entry.version == CEV_3
-    assert entry.minor_version == 0
+    assert entry.minor_version == 1
     assert entry.data == {CONF_ZONE: "zone.home"}
     subentry = next(iter(entry.subentries.values()))
     assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
@@ -1501,6 +1501,111 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
     assert moved_device is not None
     assert moved_device.config_entry_id == survivor.entry_id
     assert moved_device.name_by_user == "My Phone"
+
+
+async def test_remove_entry_moves_client_devices_whose_trackers_were_deleted(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A client device moves to the survivor even when its tracker was deleted.
+
+    The transfer list is the departing entry's registry records (§4,
+    Ownership): the deletion's purge deletes the device with the entry and
+    device automations lose it, unless the device record moves first — but
+    the deleted tracker is not resurrected (R10).
+    """
+    # Only the owner sights the device: the survivor's router answers with an
+    # empty table.
+    owner_client = mock_ubus_client.return_value
+    survivor_client = MagicMock()
+    survivor_client.close = AsyncMock()
+    survivor_client.get_presence = AsyncMock(return_value=wifi_presence({}))
+    mock_ubus_client.side_effect = lambda *args, **kwargs: (
+        owner_client if args[0] == MOCK_HOST else survivor_client
+    )
+
+    owner = _cev3_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
+    survivor = _cev3_entry(
+        hass, entry_id="survivor", zone_id="zone.home", host=OTHER_HOST
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert owner.state is ConfigEntryState.LOADED
+    assert survivor.state is ConfigEntryState.LOADED
+
+    # The user deletes the tracker; the device record stays behind the owner.
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    entity_registry.async_remove(entity_id)
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), owner.entry_id
+    )
+    assert device is not None
+    device_registry.async_update_device(device.id, name_by_user="My Phone")
+
+    await hass.config_entries.async_remove(owner.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The device moved to the survivor — id, customization and all — while
+    # the deleted tracker stayed deleted (R10).
+    moved = device_registry.async_get(device.id)
+    assert moved is not None
+    assert moved.config_entry_id == survivor.entry_id
+    assert moved.name_by_user == "My Phone"
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
+        is None
+    )
+
+
+async def test_remove_entry_moves_client_devices_to_a_configured_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """With no loaded survivor, a deleted tracker's device still re-parents.
+
+    The records move to the other configured entry and stand up when it loads
+    and seeds the merge from its registry (§4, Ownership) — the deletion's
+    purge must not delete the device record with the entry.
+    """
+    owner = _cev3_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
+    other = _cev3_entry(
+        hass,
+        entry_id="other",
+        zone_id="zone.home",
+        host=OTHER_HOST,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert owner.state is ConfigEntryState.LOADED
+    assert other.state is ConfigEntryState.NOT_LOADED
+
+    # The user deletes the tracker; the device record stays behind the owner.
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    entity_registry.async_remove(entity_id)
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), owner.entry_id
+    )
+    assert device is not None
+
+    await hass.config_entries.async_remove(owner.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    moved = device_registry.async_get(device.id)
+    assert moved is not None
+    assert moved.config_entry_id == other.entry_id
 
 
 async def test_remove_last_entry_retires_seen_and_attests_absence(
