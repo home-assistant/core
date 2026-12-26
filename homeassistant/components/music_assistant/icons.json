@@ -42,6 +42,8 @@
     "clear_sleep_timer": { "service": "mdi:sleep-off" },
     "get_library": { "service": "mdi:music-box-multiple" },
     "get_queue": { "service": "mdi:playlist-music" },
+    "get_recommendation_items": { "service": "mdi:star-box" },
+    "get_recommendations": { "service": "mdi:star-box-multiple" },
     "move_queue_item": { "service": "mdi:swap-vertical" },
     "play_announcement": { "service": "mdi:bullhorn" },
     "play_media": { "service": "mdi:play" },

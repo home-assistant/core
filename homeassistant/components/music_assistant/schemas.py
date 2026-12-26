@@ -42,6 +42,7 @@ from .const import (
     ATTR_QUEUE_ITEM_ID,
     ATTR_QUEUE_ITEMS,
     ATTR_RADIO,
+    ATTR_RECOMMENDATIONS,
     ATTR_REPEAT_MODE,
     ATTR_SAMPLE_RATE,
     ATTR_SHUFFLE_ENABLED,
@@ -150,6 +151,24 @@ LIBRARY_RESULTS_SCHEMA = probatio.Schema(
         probatio.Required(ATTR_ORDER_BY): str,
         probatio.Required(ATTR_MEDIA_TYPE): probatio.Coerce(MediaType),
     }
+)
+
+RECOMMENDATIONS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(ATTR_RECOMMENDATIONS): [
+            probatio.Schema(
+                {
+                    probatio.Required(ATTR_NAME): cv.string,
+                    probatio.Required(ATTR_PROVIDER): cv.string,
+                    probatio.Required(ATTR_ITEM_ID): cv.string,
+                }
+            )
+        ],
+    }
+)
+
+RECOMMENDATION_ITEMS_SCHEMA = probatio.Schema(
+    {probatio.Required(ATTR_ITEMS): [MEDIA_ITEM_SCHEMA]}
 )
 
 AUDIO_FORMAT_SCHEMA = probatio.Schema(

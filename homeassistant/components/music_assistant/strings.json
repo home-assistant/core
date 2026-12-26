@@ -577,6 +577,42 @@
       },
       "name": "Get playerQueue details"
     },
+    "get_recommendation_items": {
+      "description": "Retrieves the items of one recommendation row of Music Assistant.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Select the Music Assistant instance to use.",
+          "name": "[%key:component::music_assistant::services::search::fields::config_entry_id::name%]"
+        },
+        "item_id": {
+          "description": "Item ID of the row, from the 'Get recommendations' action.",
+          "name": "Item ID"
+        },
+        "provider": {
+          "description": "Provider of the row, from the 'Get recommendations' action.",
+          "name": "Provider"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Get recommendation items"
+    },
+    "get_recommendations": {
+      "description": "Retrieves the recommendation rows of Music Assistant, such as recently played items, without their items. Use the 'Get recommendation items' action to retrieve the items of a row.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Select the Music Assistant instance to use.",
+          "name": "[%key:component::music_assistant::services::search::fields::config_entry_id::name%]"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Get recommendations"
+    },
     "move_queue_item": {
       "description": "Moves an item of the currently active queue of a Music Assistant player.",
       "fields": {

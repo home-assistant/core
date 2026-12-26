@@ -214,6 +214,40 @@ search:
       selector:
         text:
 
+get_recommendations:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: music_assistant
+    username:
+      example: "john"
+      selector:
+        text:
+
+get_recommendation_items:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: music_assistant
+    provider:
+      required: true
+      example: "recommendations"
+      selector:
+        text:
+    item_id:
+      required: true
+      example: "recently_played"
+      selector:
+        text:
+    username:
+      example: "john"
+      selector:
+        text:
+
 get_library:
   fields:
     config_entry_id:

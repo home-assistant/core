@@ -1,14 +1,21 @@
 """Test Music Assistant actions."""
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
+from music_assistant_client.exceptions import InvalidServerVersion
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType
 from music_assistant_models.errors import UserNotFoundError
-from music_assistant_models.media_items import SearchResults
+from music_assistant_models.media_items import (
+    BrowseFolder,
+    RecommendationFolder,
+    SearchResults,
+    Track,
+)
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.music_assistant.const import DOMAIN
@@ -340,3 +347,202 @@ async def test_get_library_action_with_unknown_username(
         )
     assert err.value.translation_key == "invalid_username"
     assert err.value.translation_placeholders == {"username": "nobody"}
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "extra_data", "expected_kwargs"),
+    [
+        pytest.param(
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            {"require_schema": 101, "user": "john"},
+            id="given_user",
+        ),
+        pytest.param(
+            101,
+            {},
+            {
+                "require_schema": 101,
+                "user": {
+                    "provider": "homeassistant",
+                    "user_id": "ha_user_1",
+                    "required": False,
+                },
+            },
+            id="calling_user",
+        ),
+        pytest.param(100, {}, {"require_schema": None}, id="older_server"),
+    ],
+)
+async def test_get_recommendations_action(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    schema_version: int,
+    extra_data: dict[str, Any],
+    expected_kwargs: dict[str, Any],
+) -> None:
+    """Test get_recommendations returns every row of the user, without its items."""
+    music_assistant_client.server_info.schema_version = schema_version
+    entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.return_value = [
+        RecommendationFolder(
+            item_id="recently_played",
+            provider="recommendations",
+            name="Recently played",
+            enabled_by_default=True,
+        ).to_dict(),
+        RecommendationFolder(
+            item_id="forgotten_tracks",
+            provider="recommendations",
+            name="Forgotten tracks",
+        ).to_dict(),
+    ]
+    MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
+    response = await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.GET_RECOMMENDATIONS,
+        {CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id} | extra_data,
+        blocking=True,
+        return_response=True,
+        context=Context(user_id="ha_user_1"),
+    )
+    assert music_assistant_client.send_command.call_args_list == [
+        call("music/recommendations", **expected_kwargs)
+    ]
+    assert response == {
+        "recommendations": [
+            {
+                "name": "Recently played",
+                "provider": "recommendations",
+                "item_id": "recently_played",
+            },
+            {
+                "name": "Forgotten tracks",
+                "provider": "recommendations",
+                "item_id": "forgotten_tracks",
+            },
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("extra_data", "expected_kwargs"),
+    [
+        pytest.param(
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            {"require_schema": 101, "user": "john"},
+            id="given_user",
+        ),
+        pytest.param(
+            {},
+            {
+                "require_schema": 101,
+                "user": {
+                    "provider": "homeassistant",
+                    "user_id": "ha_user_1",
+                    "required": False,
+                },
+            },
+            id="calling_user",
+        ),
+    ],
+)
+async def test_get_recommendation_items_action(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    extra_data: dict[str, Any],
+    expected_kwargs: dict[str, Any],
+) -> None:
+    """Test get_recommendation_items returns the playable items of a row."""
+    music_assistant_client.server_info.schema_version = 101
+    entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.return_value = [
+        Track(
+            item_id="1", provider="library", name="Track 1", provider_mappings=set()
+        ).to_dict(),
+        BrowseFolder(item_id="folder_1", provider="library", name="Folder 1").to_dict(),
+    ]
+    MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
+    response = await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.GET_RECOMMENDATION_ITEMS,
+        {
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+            MusicAssistantServiceArgument.PROVIDER: "recommendations",
+            MusicAssistantServiceArgument.ITEM_ID: "recently_played",
+        }
+        | extra_data,
+        blocking=True,
+        return_response=True,
+        context=Context(user_id="ha_user_1"),
+    )
+    assert music_assistant_client.send_command.call_args == call(
+        "music/recommendations/items",
+        provider="recommendations",
+        item_id="recently_played",
+        providers=None,
+        hide_played=False,
+        **expected_kwargs,
+    )
+    assert [item["uri"] for item in response["items"]] == ["library://track/1"]
+
+
+@pytest.mark.parametrize(
+    ("service", "action_data"),
+    [
+        pytest.param(
+            MusicAssistantService.GET_RECOMMENDATIONS, {}, id="get_recommendations"
+        ),
+        pytest.param(
+            MusicAssistantService.GET_RECOMMENDATION_ITEMS,
+            {
+                MusicAssistantServiceArgument.PROVIDER: "recommendations",
+                MusicAssistantServiceArgument.ITEM_ID: "recently_played",
+            },
+            id="get_recommendation_items",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            InvalidServerVersion("Command requires schema 101"),
+            "server_too_old",
+            None,
+            id="older_server",
+        ),
+        pytest.param(
+            UserNotFoundError("A user with user id or name john is not available."),
+            "invalid_username",
+            {"username": "john"},
+            id="unknown_username",
+        ),
+    ],
+)
+async def test_recommendation_actions_errors(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    service: MusicAssistantService,
+    action_data: dict[str, str],
+    error: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
+) -> None:
+    """Test the recommendation actions raise translated errors for a given username."""
+    entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.side_effect = error
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {
+                CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+                MusicAssistantServiceArgument.USERNAME: "john",
+            }
+            | action_data,
+            blocking=True,
+            return_response=True,
+        )
+    assert err.value.translation_key == translation_key
+    assert err.value.translation_placeholders == translation_placeholders
