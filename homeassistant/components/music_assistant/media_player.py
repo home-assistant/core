@@ -910,7 +910,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.player_id,
             user_from_context(self._context),
         )
-        if network.is_internal_request(self.hass):
+        if self._use_direct_artwork():
             return result
         self._proxy_thumbnail(result)
         for child in result.children or ():
@@ -923,11 +923,31 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         result = await async_search_media(
             self.mass, query, user_from_context(self._context)
         )
-        if network.is_internal_request(self.hass):
+        if self._use_direct_artwork():
             return result
         for item in result.result:
             self._proxy_thumbnail(item)
         return result
+
+    def _use_direct_artwork(self) -> bool:
+        """Only send private URLs to unambiguously internal clients."""
+        if not network.is_internal_request(self.hass):
+            return False
+        if not self.hass.config.external_url:
+            return True
+
+        # With split DNS the same host and port can also serve remote clients.
+        try:
+            network.get_url(
+                self.hass,
+                require_current_request=True,
+                allow_internal=False,
+                allow_cloud=False,
+                allow_ip=True,
+            )
+        except network.NoURLAvailableError:
+            return True
+        return False
 
     def _proxy_thumbnail(self, item: BrowseMedia) -> None:
         """Route Music Assistant's local artwork through Home Assistant."""

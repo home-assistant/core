@@ -2301,26 +2301,50 @@ async def test_search_media_acts_as_calling_user(
     assert search.call_args.kwargs["user"] == expected_user
 
 
+@pytest.mark.parametrize(
+    ("external_url", "expected_prefix"),
+    [
+        pytest.param(None, "http://localhost:8095/", id="internal-only"),
+        pytest.param(
+            "https://remote.example.org", "http://localhost:8095/", id="distinct"
+        ),
+        pytest.param(
+            "https://ha.example.org:8443", "http://localhost:8095/", id="other-port"
+        ),
+        pytest.param("https://ha.example.org", "/api/media_player_proxy/", id="shared"),
+        pytest.param(
+            "https://ha.example.org:443/", "/api/media_player_proxy/", id="default-port"
+        ),
+    ],
+)
 async def test_internal_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
+    external_url: str | None,
+    expected_prefix: str,
 ) -> None:
-    """Test internal clients receive direct artwork URLs for browse and search."""
+    """Test direct artwork is limited to unambiguous internal requests."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     artwork = f"{music_assistant_client.server_info.base_url}/imageproxy/cover?size=0"
     tracks = create_library_tracks_from_fixture()[:1]
     music_assistant_client.music.get_library_tracks.return_value = tracks
     music_assistant_client.get_media_item_image_url.return_value = artwork
+    hass.config.internal_url = "https://ha.example.org"
+    hass.config.external_url = external_url
+    request = MagicMock(
+        headers={"Host": "ha.example.org"}, url=URL(hass.config.internal_url)
+    )
     ws = await hass_ws_client(hass)
     with (
-        patch("homeassistant.helpers.network.is_internal_request", return_value=True),
+        patch("homeassistant.helpers.network.http") as network_http,
         patch.object(
             music_assistant_client.music,
             "search",
             return_value=SearchResults(tracks=tracks),
         ),
     ):
+        network_http.current_request.get.return_value = request
         await ws.send_json_auto_id(
             {
                 "type": "media_player/browse_media",
@@ -2341,8 +2365,8 @@ async def test_internal_thumbnails(
 
     assert browse["success"]
     assert search["success"]
-    assert browse["result"]["children"][0]["thumbnail"] == artwork
-    assert search["result"]["result"][0]["thumbnail"] == artwork
+    assert browse["result"]["children"][0]["thumbnail"].startswith(expected_prefix)
+    assert search["result"]["result"][0]["thumbnail"].startswith(expected_prefix)
 
 
 @patch(
