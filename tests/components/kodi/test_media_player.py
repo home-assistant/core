@@ -3010,6 +3010,16 @@ async def add_to_playlist(hass: HomeAssistant, **data: str) -> None:
             id="song_of_artist_with_dot",
         ),
         pytest.param(
+            {
+                "media_type": "SONG",
+                "media_name": "Night Drive",
+                "artist_name": "Mr. Lamps",
+            },
+            "add_song_to_playlist",
+            23,
+            id="dot_in_word_search",
+        ),
+        pytest.param(
             {"media_type": "SONG", "media_name": "morning  drive "},
             "add_song_to_playlist",
             20,
@@ -3118,6 +3128,11 @@ async def test_add_to_playlist(
             {"media_name": "ALL", "artist_name": "the lanterns"}, [10, 11], id="all"
         ),
         pytest.param({"artist_name": "[Missing Tag]"}, [13], id="artist_with_brackets"),
+        pytest.param(
+            {"artist_name": "[Missing Tag] Records"},
+            [13],
+            id="brackets_in_word_search",
+        ),
         pytest.param(
             {"artist_name": "Blue  Band"}, [14], id="exact_artist_with_two_spaces"
         ),
