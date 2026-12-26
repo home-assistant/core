@@ -7,6 +7,8 @@ should_poll suppression, the enabled-ness battery (R10), the suppressed
 and the legacy YAML platform import (§11).
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -32,8 +34,12 @@ from homeassistant.components.ubus.const import (
     DOMAIN,
     POLL_INTERVAL,
 )
-from homeassistant.components.ubus.coordinator import LEASE_REREAD_INTERVAL
+from homeassistant.components.ubus.coordinator import (
+    LEASE_REREAD_INTERVAL,
+    UbusConfigEntry,
+)
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
+from homeassistant.components.ubus.engine import PresenceEngine
 from homeassistant.config_entries import (
     RELOAD_AFTER_UPDATE_DELAY,
     SOURCE_IMPORT,
@@ -78,6 +84,29 @@ def _state(hass: HomeAssistant, mac: str) -> Any:
     entity_id = _entity_id(hass, mac)
     assert entity_id is not None
     return hass.states.get(entity_id)
+
+
+@contextmanager
+def _count_constructions(built: list[str]) -> Iterator[None]:
+    """Patch the tracker's constructor to record which MACs it builds.
+
+    Entity construction is the work a rejected disabled add repeats on every
+    sighting when the controller keeps no registry-only bookkeeping (R10).
+    """
+    real_init = UbusScannerEntity.__init__
+
+    def counting_init(
+        self: UbusScannerEntity,
+        hass: HomeAssistant,
+        engine: PresenceEngine,
+        config_entry: UbusConfigEntry,
+        mac: str,
+    ) -> None:
+        built.append(mac)
+        real_init(self, hass, engine, config_entry, mac)
+
+    with patch.object(UbusScannerEntity, "__init__", counting_init):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +618,190 @@ async def test_deleted_tracker_recreated_in_state_at_deletion(
     assert (recreated.disabled_by is not None) is expected_disabled
     if not expected_disabled:
         assert _state(hass, MAC_PHONE) is not None
+
+
+async def test_disabled_tracker_is_not_rebuilt_every_sighting(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A born-disabled tracker is memoized, not rebuilt on every sighting.
+
+    Core aborts the platform add while the registry entry is disabled, and
+    the abort retires the MAC from the controller's live set — without the
+    registry-only bookkeeping every poll reconstructed the entity and
+    repeated the platform and registry work (R10).
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+        pref_disable_new_entities=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = _entity_id(hass, MAC_PHONE)
+    assert entity_id is not None
+    assert (
+        entity_registry.async_get(entity_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert _state(hass, MAC_PHONE) is None
+
+    built: list[str] = []
+    with _count_constructions(built):
+        for _ in range(3):
+            freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert built == []
+    assert _state(hass, MAC_PHONE) is None
+
+
+async def test_enabling_a_disabled_tracker_stands_it_up_at_once(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Enabling the memoized tracker retries the stand-up without a poll.
+
+    The registry listener stands the tracker up at once; Core's batched
+    entry reload stays the backstop (RELOAD_AFTER_UPDATE_DELAY).
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+        pref_disable_new_entities=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = _entity_id(hass, MAC_PHONE)
+    assert entity_id is not None
+    assert _state(hass, MAC_PHONE) is None
+
+    built: list[str] = []
+    with _count_constructions(built):
+        entity_registry.async_update_entity(entity_id, disabled_by=None)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert built == [MAC_PHONE]
+        state = _state(hass, MAC_PHONE)
+        assert state is not None
+        assert state.state == STATE_HOME
+
+
+async def test_deleted_disabled_tracker_is_recreated_on_next_sighting(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Deleting the memoized tracker's record lets the next sighting recreate it.
+
+    The memo dies with the deletion; the recreated entry's state follows
+    R10's tombstone rule, covered by the deleted-tracker test above.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+        pref_disable_new_entities=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = _entity_id(hass, MAC_PHONE)
+    assert entity_id is not None
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+
+    built: list[str] = []
+    with _count_constructions(built):
+        freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert MAC_PHONE in built
+    assert entity_registry.async_get(entity_id) is not None
+
+
+async def test_disabled_tracker_device_name_follows_the_router(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The memoized path still applies the latest hostname to the device.
+
+    The platform add that would carry the device info is skipped while the
+    tracker is disabled, so the controller refreshes the name through the
+    device registry directly (R10). A newly authorized client without a
+    lease forces the coordinator's immediate lease reread, and the renamed
+    lease gives the phone its new stamp hostname on that poll.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+        pref_disable_new_entities=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    connection = (dr.CONNECTION_NETWORK_MAC, MAC_PHONE)
+
+    # The renamed lease plus a newly authorized, lease-less client forces
+    # the coordinator's immediate lease reread on the next poll; the merge
+    # keeps the laptop's name and the phone's stamp picks up the rename.
+    mock_ubus_client.return_value.get_dnsmasq_leases.return_value = (
+        parse_dnsmasq_leases(
+            "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 renamed-phone *\n"
+        )
+    )
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = None
+    mock_ubus_client.return_value.get_hostapd_clients.return_value = (
+        HostapdClients.from_json(
+            "phy0-ap0",
+            {
+                "clients": {
+                    MAC_PHONE: {"authorized": True},
+                    MAC_GUEST: {"authorized": True},
+                }
+            },
+        )
+    )
+
+    built: list[str] = []
+    with _count_constructions(built):
+        freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert MAC_PHONE not in built  # memoized: still no rebuild
+    device = device_registry.async_get_device_by_connection(connection, entry.entry_id)
+    assert device is not None
+    assert device.name == "renamed-phone"
 
 
 async def test_migrated_trackers_keep_enabled_state(

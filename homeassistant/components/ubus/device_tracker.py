@@ -11,6 +11,7 @@ from homeassistant.components.device_tracker import (
     ScannerEntity,
 )
 from homeassistant.components.device_tracker.const import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     DeviceTrackerEntityStateAttribute,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
@@ -26,6 +27,7 @@ from homeassistant.const import (
 from homeassistant.core import (
     CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
     HomeAssistant,
     callback,
 )
@@ -33,6 +35,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
+    entity_registry as er,
     issue_registry as ir,
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -146,6 +149,12 @@ class UbusEntryController:
     seize the registry entry by the shared MAC unique ID — Core rejects a
     create that overlaps the old owner's live object, and a released tracker
     reads unavailable until the new owner's create takes its state over.
+
+    An add Core aborts because the registry entry is disabled leaves the
+    entry behind: the MAC is memoized as registry-only bookkeeping (R10)
+    instead of being rebuilt on every sighting, and the registry listener
+    retries the stand-up on enablement or drops the memo on deletion or a
+    re-parent.
     """
 
     def __init__(
@@ -162,6 +171,14 @@ class UbusEntryController:
         self._engine = engine
         self._live: dict[str, UbusScannerEntity] = {}
         self._pending: set[str] = set()
+        # MACs whose platform add Core aborted because their registry entry
+        # is disabled, mapped to the entity ID standing in for the tracker.
+        self._disabled_registered: dict[str, str] = {}
+        self._config_entry.async_on_unload(
+            hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._async_registry_updated
+            )
+        )
 
     def is_up(self, mac: str) -> bool:
         """Return whether the entity for this MAC is live behind this entry."""
@@ -170,6 +187,12 @@ class UbusEntryController:
     async def create(self, mac: str) -> None:
         """Stand the tracker for a MAC up on this entry's platform."""
         if mac in self._live or mac in self._pending:
+            return
+        if mac in self._disabled_registered:
+            # The disabled registry entry stands in for the tracker: no
+            # platform add, only the device-name refresh the add would have
+            # applied (R10).
+            self._refresh_device_name(mac)
             return
         self._pending.add(mac)
         try:
@@ -187,12 +210,85 @@ class UbusEntryController:
         finally:
             self._pending.discard(mac)
 
+    @callback
+    def _refresh_device_name(self, mac: str) -> None:
+        """Apply the latest sighting's hostname to the device, without an add.
+
+        The platform add that would carry the device info is skipped while
+        the registry entry is disabled, so the name goes through the same
+        device-registry entry point the platform's attach uses — keeping the
+        device named after the router's report even with no live tracker.
+        """
+        if not (hostname := self._engine.async_get_verdict(mac).hostname):
+            return
+        device_registry = dr.async_get(self._hass)
+        connection = (dr.CONNECTION_NETWORK_MAC, mac)
+        device = device_registry.async_get_device_by_connection(
+            connection, self._config_entry.entry_id
+        )
+        if device is not None and device.name != hostname:
+            device_registry.async_get_or_create_from_info(
+                config_entry_id=self._config_entry.entry_id,
+                device_info=dr.DeviceInfo(connections={connection}, name=hostname),
+            )
+
+    @callback
+    def _async_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """React to a registry change touching a memoized disabled tracker.
+
+        Enablement stands the tracker up at once instead of at the next
+        sighting; deletion drops the memo so the next sighting recreates the
+        tracker (R10); a re-parent leaves the record to the entry that now
+        owns it, whose engine directs its own create.
+        """
+        entity_id: str = event.data["entity_id"]
+        mac = next(
+            (
+                memoized
+                for memoized, memoized_entity in self._disabled_registered.items()
+                if memoized_entity == entity_id
+            ),
+            None,
+        )
+        if mac is None:
+            return
+        entry = er.async_get(self._hass).async_get(entity_id)
+        if entry is None or entry.config_entry_id != self._config_entry.entry_id:
+            del self._disabled_registered[mac]
+        elif entry.disabled_by is None:
+            del self._disabled_registered[mac]
+            self._hass.async_create_background_task(
+                self.create(mac), f"{DOMAIN}_create_{mac}"
+            )
+
     def _make_retired(self, mac: str) -> Callable[[], None]:
-        """Build the on-removal callback that retires a MAC from the live set."""
+        """Build the on-removal callback that retires a MAC from the live set.
+
+        A disabled registry entry aborts the add and leaves its record
+        behind: the MAC is memoized so sightings do not rebuild the entity
+        every poll. Any other retirement — the record deleted, re-parented or
+        enabled — drops the memo and lets the next sighting act on it.
+        """
+        registry = er.async_get(self._hass)
 
         @callback
         def _retired() -> None:
             self._live.pop(mac, None)
+            entity_id = registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+            if entity_id is None:
+                self._disabled_registered.pop(mac, None)
+                return
+            entry = registry.async_get(entity_id)
+            if (
+                entry is not None
+                and entry.disabled_by is not None
+                and entry.config_entry_id == self._config_entry.entry_id
+            ):
+                self._disabled_registered[mac] = entity_id
+            else:
+                self._disabled_registered.pop(mac, None)
 
         return _retired
 
