@@ -5,6 +5,7 @@
   "codeowners": ["@kellerza", "@rklomp", "@erwindouna"],
   "config_flow": true,
   "connectivity": ["network"],
+  "dependencies": ["network"],
   "dhcp": [
     {
       "hostname": "sma*",
