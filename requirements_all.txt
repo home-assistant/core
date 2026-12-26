@@ -799,7 +799,7 @@ brother==7.0.0
 brottsplatskartan==1.0.5
 
 # homeassistant.components.bthome
-bthome-ble==3.25.0
+bthome-ble==3.27.2
 
 # homeassistant.components.bt_home_hub_5
 bthomehub5-devicelist==0.1.1
