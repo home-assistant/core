@@ -1379,11 +1379,17 @@
     "preset_builtin_not_removable": {
       "message": "Built-in presets cannot be removed."
     },
+    "preset_cooling_setpoint_not_supported": {
+      "message": "This thermostat does not support cooling, so a preset can't have a cooling setpoint."
+    },
     "preset_cooling_setpoint_out_of_range": {
       "message": "The cooling setpoint must be between {min} and {max} °C on this thermostat."
     },
     "preset_cooling_setpoint_required": {
       "message": "A cooling setpoint is required for a new preset on this thermostat."
+    },
+    "preset_heating_setpoint_not_supported": {
+      "message": "This thermostat does not support heating, so a preset can't have a heating setpoint."
     },
     "preset_heating_setpoint_out_of_range": {
       "message": "The heating setpoint must be between {min} and {max} °C on this thermostat."
@@ -1396,6 +1402,9 @@
     },
     "preset_name_missing": {
       "message": "Another preset of this scenario has no name. Give this one a name."
+    },
+    "preset_name_not_supported": {
+      "message": "This thermostat can't name presets of this scenario."
     },
     "preset_name_not_unique": {
       "message": "Preset names must be unique within the same scenario."
@@ -1429,6 +1438,9 @@
     },
     "preset_server_too_old": {
       "message": "The Matter server is too old to update thermostat presets. Update the Matter server."
+    },
+    "preset_setpoint_deadband": {
+      "message": "The cooling setpoint must be at least {deadband} °C above the heating setpoint on this thermostat."
     },
     "preset_unknown": {
       "message": "Unknown preset mode `{preset_mode}`."
@@ -1710,7 +1722,7 @@
           "name": "Heating setpoint"
         },
         "name": {
-          "description": "The display name for the preset. Only used for scenarios that support custom names.",
+          "description": "The display name for the preset. Only accepted for scenarios the thermostat can name.",
           "name": "Name"
         },
         "preset_mode": {

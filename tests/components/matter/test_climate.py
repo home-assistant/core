@@ -1592,6 +1592,13 @@ async def test_set_thermostat_preset_edit_applies_immediately(
     assert "Eco Mode" in state.attributes["preset_modes"]
     assert "Eco" not in state.attributes["preset_modes"]
 
+    # A report of another attribute doesn't bring the old name back
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "Eco Mode" in state.attributes["preset_modes"]
+    assert "Eco" not in state.attributes["preset_modes"]
+
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 @pytest.mark.parametrize("attributes", [{"1/513/72": TWO_OCCUPIED_PRESET_TYPES}])
@@ -1745,6 +1752,12 @@ async def test_clear_thermostat_preset_removes_last_live_preset(
     assert state
     assert state.attributes["preset_modes"] == [PRESET_NONE]
     assert state.attributes["preset_mode"] == PRESET_NONE
+
+    # A report of another attribute doesn't bring the removed preset back
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
@@ -2557,6 +2570,52 @@ async def test_set_thermostat_preset_data_version_mismatch_exhausted(
             "preset_cooling_setpoint_out_of_range",
             id="cooling_out_of_range",
         ),
+        pytest.param(
+            {"1/513/72": TWO_OCCUPIED_PRESET_TYPES, "1/513/21": 1500},
+            {ATTR_PRESET_SCENARIO: "occupied", ATTR_HEATING_SETPOINT: 12.0},
+            "preset_heating_setpoint_out_of_range",
+            id="heating_below_user_limit",
+        ),
+        pytest.param(
+            {"1/513/72": TWO_OCCUPIED_PRESET_TYPES},
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_HEATING_SETPOINT: 20.0,
+                ATTR_COOLING_SETPOINT: 24.0,
+            },
+            "preset_cooling_setpoint_not_supported",
+            id="cooling_not_supported",
+        ),
+        pytest.param(
+            {"1/513/72": TWO_OCCUPIED_PRESET_TYPES, "1/513/65532": 258},
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_HEATING_SETPOINT: 20.0,
+                ATTR_COOLING_SETPOINT: 24.0,
+            },
+            "preset_heating_setpoint_not_supported",
+            id="heating_not_supported",
+        ),
+        pytest.param(
+            {"1/513/72": TWO_OCCUPIED_PRESET_TYPES, "1/513/65532": 291},
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_HEATING_SETPOINT: 20.0,
+                ATTR_COOLING_SETPOINT: 21.0,
+            },
+            "preset_setpoint_deadband",
+            id="default_deadband",
+        ),
+        pytest.param(
+            {"1/513/72": [{"0": 1, "1": 2, "2": 0}]},
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_PRESET_NAME: "Guests",
+                ATTR_HEATING_SETPOINT: 20.0,
+            },
+            "preset_name_not_supported",
+            id="name_not_supported",
+        ),
     ],
 )
 async def test_set_thermostat_preset_add_refused_by_limits(
@@ -2601,6 +2660,82 @@ async def test_set_thermostat_preset_edit_setpoint_out_of_range(
     assert err.value.translation_key == "preset_heating_setpoint_out_of_range"
     assert err.value.translation_placeholders == {"min": "10.0", "max": "30.0"}
     matter_client.read.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
+    ("attributes", "service_data", "translation_key"),
+    [
+        pytest.param(
+            {"1/513/72": [{"0": 3, "1": 1, "2": 0}]},
+            {ATTR_PRESET_NAME: "Night"},
+            "preset_name_not_supported",
+            id="name_not_supported",
+        ),
+        pytest.param(
+            {},
+            {ATTR_COOLING_SETPOINT: 20.0},
+            "preset_cooling_setpoint_not_supported",
+            id="cooling_not_supported",
+        ),
+        pytest.param(
+            {"1/513/65532": 291, "1/513/25": 25},
+            {ATTR_HEATING_SETPOINT: 22.0},
+            "preset_setpoint_deadband",
+            id="deadband_with_current_cooling_setpoint",
+        ),
+    ],
+)
+async def test_set_thermostat_preset_edit_refused(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service_data: dict[str, Any],
+    translation_key: str,
+) -> None:
+    """An edit the thermostat can't store is refused before writing."""
+    sleep = _preset(b"\x03", 3, None)
+    sleep.coolingSetpoint = 2400
+    _mock_preset_write(matter_client, [sleep])
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "set_thermostat_preset",
+            {
+                ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "sleep",
+                **service_data,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == translation_key
+    matter_client.write_atomic_attribute.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize("attributes", [{"1/513/65532": 291, "1/513/25": 25}])
+async def test_set_thermostat_preset_edit_at_deadband(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Setpoints exactly the deadband apart are written."""
+    sleep = _preset(b"\x03", 3, None)
+    sleep.coolingSetpoint = 2400
+    _mock_preset_write(matter_client, [sleep])
+    await hass.services.async_call(
+        DOMAIN,
+        "set_thermostat_preset",
+        {
+            ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: "sleep",
+            ATTR_HEATING_SETPOINT: 21.5,
+        },
+        blocking=True,
+    )
+    written = matter_client.write_atomic_attribute.call_args.kwargs["value"]
+    assert written[0].heatingSetpoint == 2150
+    assert written[0].coolingSetpoint == 2400
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
@@ -2760,6 +2895,116 @@ async def test_empty_presets_during_write_keep_preset_mode(
         },
         blocking=True,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize("attributes", [{"1/513/72": TWO_OCCUPIED_PRESET_TYPES}])
+@pytest.mark.parametrize(
+    ("service_name", "service_data", "expected_modes"),
+    [
+        pytest.param(
+            "set_thermostat_preset",
+            {ClimateServiceArgument.PRESET_MODE: "Eco", ATTR_HEATING_SETPOINT: 17.0},
+            ["sleep (Nap)", "sleep", "Eco", PRESET_NONE],
+            id="edit",
+        ),
+        pytest.param(
+            "clear_thermostat_preset",
+            {ClimateServiceArgument.PRESET_MODE: "Eco"},
+            ["sleep (Nap)", "sleep", PRESET_NONE],
+            id="remove",
+        ),
+        pytest.param(
+            "set_thermostat_preset",
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_PRESET_NAME: "Guests",
+                ATTR_HEATING_SETPOINT: 21.0,
+            },
+            ["sleep (Nap)", "sleep", "Eco", PRESET_NONE],
+            id="add",
+        ),
+    ],
+)
+async def test_late_presets_report_after_write_keeps_names(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service_name: str,
+    service_data: dict[str, Any],
+    expected_modes: list[str],
+) -> None:
+    """Presets stay listed until the device's final list arrives after the write."""
+    night = _preset(b"\x10", 3, "Night")
+    nap = _preset(b"\x05", 3, "Nap")
+    eco = _preset(b"\x20", 254, "Eco")
+    await _set_presets(hass, matter_client, matter_node, [night, eco])
+    await _set_presets(hass, matter_client, matter_node, [nap, night, eco])
+    _mock_preset_write(matter_client, [nap, night, eco])
+
+    async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
+        await _set_presets(hass, matter_client, matter_node, [])
+        return [{"Status": 0}]
+
+    matter_client.write_atomic_attribute.side_effect = write_with_empty_report
+
+    await hass.services.async_call(
+        DOMAIN,
+        service_name,
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, **service_data},
+        blocking=True,
+    )
+    # A report of another attribute re-reads the node's cached presets
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == expected_modes
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_empty_presets_report_keeps_name_assignments(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Presets reported again after an empty list get their previous names."""
+    night = _preset(b"\x10", 3, "Night")
+    nap = _preset(b"\x05", 3, "Nap")
+    set_node_attribute(matter_node, 1, 513, 78, b"\x10")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    await _set_presets(hass, matter_client, matter_node, [nap, night])
+
+    await _set_presets(hass, matter_client, matter_node, [])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
+    assert state.attributes["preset_mode"] == PRESET_NONE
+
+    await _set_presets(hass, matter_client, matter_node, [nap, night])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == ["sleep (Nap)", "sleep", PRESET_NONE]
+    assert state.attributes["preset_mode"] == "sleep"
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_renamed_plain_name_owner_keeps_name(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Renaming a plain-name owner while a sibling is added keeps its name."""
+    await _set_presets(hass, matter_client, matter_node, [_preset(b"\x10", 3, "Night")])
+    await _set_presets(
+        hass,
+        matter_client,
+        matter_node,
+        [_preset(b"\x05", 3, "Nap"), _preset(b"\x10", 3, "Late")],
+    )
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == ["sleep (Nap)", "sleep", PRESET_NONE]
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_room_airconditioner"])

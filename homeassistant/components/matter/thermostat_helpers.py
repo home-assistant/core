@@ -6,7 +6,7 @@ an atomic write (Matter 1.4 spec §7.15 "Atomic Request"). The server runs that
 handshake behind `write_atomic_attribute`. The device still applies its own
 write rules (§4.3.11.50) on commit, and this module checks what it can of
 them beforehand (scenario support, required name/setpoints, preset and
-per-scenario limits, name uniqueness, and the setpoint limits) so a
+per-scenario limits, name uniqueness, setpoint limits and deadband) so a
 conforming device's refusal shows as a clear, translated error instead of a
 bare status number.
 """
@@ -48,6 +48,9 @@ _PRESET_WRITE_HINTS: dict[int, str] = {
     _Status.kBusy: "preset_write_busy",
     _Status.kInvalidInState: "preset_write_invalid_in_state",
 }
+
+# Matter default of the MinSetpointDeadBand attribute, in tenths of a degree.
+_DEFAULT_SETPOINT_DEADBAND = 20
 
 # Matter defaults of the Abs{Min,Max}{Heat,Cool}SetpointLimit attributes, in centidegrees.
 _DEFAULT_HEAT_SETPOINT_LIMITS = (700, 3000)
@@ -108,13 +111,17 @@ def _normalize[T](value: T) -> T | None:
     return None if value is NullValue else value
 
 
-def _ensure_presets_supported(endpoint: MatterEndpoint) -> None:
-    """Raise if the endpoint does not advertise the Presets feature."""
-    feature_map = (
+def _feature_map(endpoint: MatterEndpoint) -> int:
+    """Return the Thermostat cluster's FeatureMap."""
+    return (
         endpoint.get_attribute_value(None, clusters.Thermostat.Attributes.FeatureMap)
         or 0
     )
-    if not feature_map & _ThermostatFeature.kPresets:
+
+
+def _ensure_presets_supported(endpoint: MatterEndpoint) -> None:
+    """Raise if the endpoint does not advertise the Presets feature."""
+    if not _feature_map(endpoint) & _ThermostatFeature.kPresets:
         raise PresetsNotSupportedError
 
 
@@ -132,33 +139,31 @@ def _resolve_name(
     scenario: int,
     name: str | None,
 ) -> str | None:
-    """Return the name to write for a preset of `scenario`.
+    """Return the name to write for a preset of `scenario`, or None without one.
 
-    A name is dropped (not written as an explicit null) for a scenario that
-    does not support names: the CHIP SDK treats an explicit null Name as set
-    and the device rejects it for such a scenario.
+    Raises if a name is given for a scenario that does not support names.
     """
-    if not _preset_type_supports_names(preset_types, scenario):
+    if not name or not (stripped_name := name.strip()):
         return None
-    return name.strip() if name and name.strip() else None
+    if not _preset_type_supports_names(preset_types, scenario):
+        raise InvalidPresetDataError("preset_name_not_supported")
+    return stripped_name
 
 
 def _validate_setpoint(
     endpoint: MatterEndpoint,
     setpoint: int | None,
-    min_attribute: type[clusters.ClusterAttributeDescriptor],
-    max_attribute: type[clusters.ClusterAttributeDescriptor],
+    min_attributes: tuple[type[clusters.ClusterAttributeDescriptor], ...],
+    max_attributes: tuple[type[clusters.ClusterAttributeDescriptor], ...],
     default_limits: tuple[int, int],
     translation_key: str,
 ) -> None:
-    """Raise if `setpoint` is outside the thermostat's absolute limits."""
+    """Raise if `setpoint` is outside the narrowest limits the thermostat reports."""
     if setpoint is None:
         return
-    minimum = _normalize(endpoint.get_attribute_value(None, min_attribute))
-    maximum = _normalize(endpoint.get_attribute_value(None, max_attribute))
     default_minimum, default_maximum = default_limits
-    minimum = default_minimum if minimum is None else minimum
-    maximum = default_maximum if maximum is None else maximum
+    minimum = max(_reported_values(endpoint, min_attributes), default=default_minimum)
+    maximum = min(_reported_values(endpoint, max_attributes), default=default_maximum)
     if not minimum <= setpoint <= maximum:
         raise InvalidPresetDataError(
             translation_key,
@@ -166,28 +171,83 @@ def _validate_setpoint(
         )
 
 
+def _reported_values(
+    endpoint: MatterEndpoint,
+    attributes: tuple[type[clusters.ClusterAttributeDescriptor], ...],
+) -> list[int]:
+    """Return the values of the `attributes` the thermostat reports."""
+    return [
+        value
+        for attribute in attributes
+        if (value := _normalize(endpoint.get_attribute_value(None, attribute)))
+        is not None
+    ]
+
+
 def _validate_setpoints(
     endpoint: MatterEndpoint,
     heating_setpoint: int | None,
     cooling_setpoint: int | None,
 ) -> None:
-    """Raise if a setpoint is outside the thermostat's absolute limits."""
+    """Raise if a setpoint is not supported by the thermostat or outside its limits."""
+    feature_map = _feature_map(endpoint)
+    if heating_setpoint is not None and not feature_map & _ThermostatFeature.kHeating:
+        raise InvalidPresetDataError("preset_heating_setpoint_not_supported")
+    if cooling_setpoint is not None and not feature_map & _ThermostatFeature.kCooling:
+        raise InvalidPresetDataError("preset_cooling_setpoint_not_supported")
     _validate_setpoint(
         endpoint,
         heating_setpoint,
-        clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
-        clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+        (
+            clusters.Thermostat.Attributes.MinHeatSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
+        ),
+        (
+            clusters.Thermostat.Attributes.MaxHeatSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+        ),
         _DEFAULT_HEAT_SETPOINT_LIMITS,
         "preset_heating_setpoint_out_of_range",
     )
     _validate_setpoint(
         endpoint,
         cooling_setpoint,
-        clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
-        clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+        (
+            clusters.Thermostat.Attributes.MinCoolSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
+        ),
+        (
+            clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
+            clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+        ),
         _DEFAULT_COOL_SETPOINT_LIMITS,
         "preset_cooling_setpoint_out_of_range",
     )
+
+
+def _validate_setpoint_deadband(
+    endpoint: MatterEndpoint,
+    heating_setpoint: int | None,
+    cooling_setpoint: int | None,
+) -> None:
+    """Raise if the setpoints are closer than the deadband an AUTO thermostat needs."""
+    if (
+        heating_setpoint is None
+        or cooling_setpoint is None
+        or not _feature_map(endpoint) & _ThermostatFeature.kAutoMode
+    ):
+        return
+    deadband = _normalize(
+        endpoint.get_attribute_value(
+            None, clusters.Thermostat.Attributes.MinSetpointDeadBand
+        )
+    )
+    if deadband is None:
+        deadband = _DEFAULT_SETPOINT_DEADBAND
+    if cooling_setpoint - heating_setpoint < deadband * 10:
+        raise InvalidPresetDataError(
+            "preset_setpoint_deadband", {"deadband": str(deadband / 10)}
+        )
 
 
 def _validate_new_preset(
@@ -213,15 +273,13 @@ def _validate_new_preset(
             raise InvalidPresetDataError("preset_user_defined_names_unsupported")
         if not (name and name.strip()):
             raise InvalidPresetDataError("preset_name_required")
-    feature_map = (
-        endpoint.get_attribute_value(None, clusters.Thermostat.Attributes.FeatureMap)
-        or 0
-    )
+    feature_map = _feature_map(endpoint)
     if feature_map & _ThermostatFeature.kHeating and heating_setpoint is None:
         raise InvalidPresetDataError("preset_heating_setpoint_required")
     if feature_map & _ThermostatFeature.kCooling and cooling_setpoint is None:
         raise InvalidPresetDataError("preset_cooling_setpoint_required")
     _validate_setpoints(endpoint, heating_setpoint, cooling_setpoint)
+    _validate_setpoint_deadband(endpoint, heating_setpoint, cooling_setpoint)
     return preset_type
 
 
@@ -271,8 +329,8 @@ async def _write_presets(
     matter_client: MatterClient,
     endpoint: MatterEndpoint,
     build_next: Callable[[list[Any]], list[Any]],
-) -> None:
-    """Replace the device's Presets list with the list `build_next` derives from it.
+) -> list[Any]:
+    """Write the list `build_next` derives from the device's Presets, and return it.
 
     The result is the full intended list, not a diff: per §4.3.11.50 a handle
     missing from it is a removal, and a preset with `presetHandle` null is an
@@ -288,6 +346,7 @@ async def _write_presets(
     )
     cluster_path = f"{endpoint.endpoint_id}/{clusters.Thermostat.id}"
     status: int | None = None
+    next_presets: list[Any] = []
     for attempt in range(PRESET_WRITE_ATTEMPTS):
         report = await matter_client.read(node.node_id, [presets_path])
         data_version = (report.data_versions or {}).get(cluster_path)
@@ -300,10 +359,11 @@ async def _write_presets(
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="presets_not_reported"
             )
+        next_presets = build_next(current_presets)
         result = await matter_client.write_atomic_attribute(
             node_id=node.node_id,
             attribute_path=presets_path,
-            value=build_next(current_presets),
+            value=next_presets,
             data_version=data_version,
         )
         status = _write_error_status(result)
@@ -314,6 +374,7 @@ async def _write_presets(
             break
     if status is not None:
         raise PresetWriteRejectedError(status)
+    return next_presets
 
 
 async def set_thermostat_preset(
@@ -325,7 +386,7 @@ async def set_thermostat_preset(
     name: str | None,
     heating_setpoint: int | None,
     cooling_setpoint: int | None,
-) -> list[Any] | None:
+) -> list[Any]:
     """Add a new preset, or edit an existing one, on the thermostat.
 
     `preset_handle` is None to add a preset (then `preset_scenario` is
@@ -333,10 +394,8 @@ async def set_thermostat_preset(
     and built-in flag are kept unchanged. Setpoints are in centidegrees; a
     setpoint of None keeps the current value of an existing preset.
 
-    Returns the final list when editing, from the live list read just before
-    the write, so the caller can apply it directly instead of waiting on the
-    device's own report of it. Returns None when adding: the device assigns
-    the new preset's handle, so the result can't be applied optimistically.
+    Returns the written list. An added preset has a null handle in it, since
+    the device assigns the handle.
     """
     _ensure_presets_supported(endpoint)
     preset_types = (
@@ -366,25 +425,20 @@ async def set_thermostat_preset(
 
         def build_add(current_presets: list[Any]) -> list[Any]:
             _validate_preset_limits(endpoint, current_presets, preset_type)
-            resolved_name = new_preset.name
-
             _validate_unique_preset_name(
                 current_presets,
                 preset_types,
                 preset_scenario,
-                resolved_name,
+                new_preset.name,
             )
 
             return [*current_presets, new_preset]
 
-        await _write_presets(matter_client, endpoint, build_add)
-        return None
+        return await _write_presets(matter_client, endpoint, build_add)
 
     _validate_setpoints(endpoint, heating_setpoint, cooling_setpoint)
-    next_presets: list[Any] = []
 
     def build_next(current_presets: list[Any]) -> list[Any]:
-        nonlocal next_presets
         for preset in current_presets:
             if preset.presetHandle == preset_handle:
                 break
@@ -412,6 +466,10 @@ async def set_thermostat_preset(
             ),
             builtIn=_normalize(preset.builtIn) is True,
         )
+        if heating_setpoint is not None or cooling_setpoint is not None:
+            _validate_setpoint_deadband(
+                endpoint, edited_preset.heatingSetpoint, edited_preset.coolingSetpoint
+            )
 
         if _normalize(edited_preset.name) != current_name:
             _validate_unique_preset_name(
@@ -422,14 +480,12 @@ async def set_thermostat_preset(
                 exclude_handle=preset_handle,
             )
 
-        next_presets = [
+        return [
             edited_preset if preset.presetHandle == preset_handle else preset
             for preset in current_presets
         ]
-        return next_presets
 
-    await _write_presets(matter_client, endpoint, build_next)
-    return next_presets
+    return await _write_presets(matter_client, endpoint, build_next)
 
 
 def _validate_unique_preset_name(
@@ -463,26 +519,19 @@ async def remove_thermostat_preset(
     matter_client: MatterClient,
     endpoint: MatterEndpoint,
     preset_handle: bytes,
-) -> bool:
-    """Remove a preset from the thermostat.
+) -> list[Any]:
+    """Remove a preset from the thermostat and return the written list.
 
     A preset that a schedule references is refused by the device's own write
-    rules (§4.3.11.50). Returns whether the thermostat has no presets left,
-    from the live list read just before the write, so the caller can apply
-    that result directly instead of waiting on the device's own report of it.
+    rules (§4.3.11.50).
     """
     _ensure_presets_supported(endpoint)
-    is_empty = False
 
     def build_next(current_presets: list[Any]) -> list[Any]:
-        nonlocal is_empty
         if not any(preset.presetHandle == preset_handle for preset in current_presets):
             raise PresetNotFoundError
-        next_presets = [
+        return [
             preset for preset in current_presets if preset.presetHandle != preset_handle
         ]
-        is_empty = not next_presets
-        return next_presets
 
-    await _write_presets(matter_client, endpoint, build_next)
-    return is_empty
+    return await _write_presets(matter_client, endpoint, build_next)
