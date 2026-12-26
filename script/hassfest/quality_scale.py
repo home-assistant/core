@@ -1017,7 +1017,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airvisual_pro",
     "airzone",
     "airzone_cloud",
-    "aladdin_connect",
     "alarmdecoder",
     "alert",
     "alexa",
