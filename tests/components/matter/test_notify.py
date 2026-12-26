@@ -1,5 +1,7 @@
 """Test Matter notify entities."""
 
+import base64
+from typing import Any
 from unittest.mock import ANY, MagicMock, call
 
 from chip.clusters import Objects as clusters
@@ -9,6 +11,8 @@ from matter_server.common.errors import MatterError
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.matter import DOMAIN
+from homeassistant.components.matter.const import MatterService, MatterServiceArgument
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
@@ -19,9 +23,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
-from .common import snapshot_matter_entities
+from .common import (
+    set_node_attribute,
+    snapshot_matter_entities,
+    trigger_subscription_callback,
+)
 
 ENTITY_ID = "notify.mock_tv_messages"
+PRIORITY = clusters.Messages.Enums.MessagePriorityEnum
 
 
 @pytest.fixture
@@ -41,11 +50,48 @@ async def test_notify_entities(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.parametrize(
+    ("domain", "service", "service_data", "priority", "duration"),
+    [
+        pytest.param(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {},
+            PRIORITY.kMedium,
+            60000,
+            id="send_message",
+        ),
+        pytest.param(
+            DOMAIN,
+            MatterService.PRESENT_MESSAGE,
+            {},
+            PRIORITY.kMedium,
+            60000,
+            id="present_message_defaults",
+        ),
+        pytest.param(
+            DOMAIN,
+            MatterService.PRESENT_MESSAGE,
+            {
+                MatterServiceArgument.PRIORITY: "critical",
+                MatterServiceArgument.DURATION: 5,
+            },
+            PRIORITY.kCritical,
+            5000,
+            id="present_message",
+        ),
+    ],
+)
 async def test_present_message(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
     freezer: FrozenDateTimeFactory,
+    domain: str,
+    service: str,
+    service_data: dict[str, Any],
+    priority: clusters.Messages.Enums.MessagePriorityEnum,
+    duration: int,
 ) -> None:
     """Test presenting a message."""
     freezer.move_to("2026-12-26T12:00:00+00:00")
@@ -54,11 +100,12 @@ async def test_present_message(
     assert state.state == STATE_UNKNOWN
 
     await hass.services.async_call(
-        NOTIFY_DOMAIN,
-        NotifyService.SEND_MESSAGE,
+        domain,
+        service,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             NotifyServiceArgument.MESSAGE: "Water leak",
+            **service_data,
         },
         blocking=True,
     )
@@ -69,8 +116,8 @@ async def test_present_message(
             endpoint_id=1,
             command=clusters.Messages.Commands.PresentMessagesRequest(
                 messageID=ANY,
-                priority=clusters.Messages.Enums.MessagePriorityEnum.kMedium,
-                duration=60000,
+                priority=priority,
+                duration=duration,
                 messageText="Water leak",
             ),
         )
@@ -118,11 +165,11 @@ async def test_present_message_error(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            NOTIFY_DOMAIN,
-            NotifyService.SEND_MESSAGE,
+            DOMAIN,
+            MatterService.PRESENT_MESSAGE,
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
-                NotifyServiceArgument.MESSAGE: "Water leak",
+                MatterServiceArgument.MESSAGE: "Water leak",
             },
             blocking=True,
         )
@@ -130,3 +177,65 @@ async def test_present_message_error(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_tv"])
+async def test_cancel_messages(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test cancelling the messages of our own fabric."""
+    message_id = bytes(range(16))
+    set_node_attribute(
+        matter_node,
+        1,
+        clusters.Messages.id,
+        clusters.Messages.Attributes.Messages.attribute_id,
+        [
+            {
+                "0": base64.b64encode(message_id).decode(),
+                "1": 1,
+                "2": 0,
+                "3": None,
+                "4": 60000,
+                "5": "Water leak",
+                "254": 3,
+            },
+            {"254": 1},
+        ],
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.CANCEL_MESSAGES,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.Messages.Commands.CancelMessagesRequest(
+                messageIDs=[message_id]
+            ),
+        )
+    ]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.usefixtures("matter_node")
+async def test_cancel_messages_without_messages(
+    hass: HomeAssistant, matter_client: MagicMock
+) -> None:
+    """Test cancelling does not send a command when there are no messages."""
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.CANCEL_MESSAGES,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
