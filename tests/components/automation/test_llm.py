@@ -350,9 +350,12 @@ async def test_edit_automation(
 
     config = {"alias": "Moon", "triggers": [], "actions": []}
     invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
-    result = await call("create_automation", {**invalid})
-    assert result["message"].startswith("Message malformed: ")
-    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
+    result = await api.async_call_tool(
+        llm.ToolInput("automation__create_automation", {**invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
     assert not path.exists()
 
     created = await call(
@@ -380,8 +383,11 @@ async def test_edit_automation(
     with pytest.raises(HomeAssistantError, match="not found"):
         await call("delete_automation", unknown)
 
-    result = await call("update_automation", {**revision, **invalid})
-    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
+    result = await api.async_call_tool(
+        llm.ToolInput("automation__update_automation", {**revision, **invalid})
+    )
+    assert result.error
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
 
     updated = {**stored, "description": "Changed"}
     await call("update_automation", {**revision, "config": json.dumps(updated)})
