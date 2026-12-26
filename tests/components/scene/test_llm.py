@@ -305,6 +305,7 @@ async def test_edit_scene(
     )
     stored = {"id": created["scene_id"], **config}
     assert stored["id"] != "original"
+    assert created["entity_id"] == "scene.moon"
     assert yaml_util.parse_yaml(path.read_text()) == [stored]
     assert hass.states.get("scene.moon") is not None
 
@@ -340,3 +341,8 @@ async def test_edit_scene(
     assert deleted["deleted_config"] == updated
     assert yaml_util.parse_yaml(path.read_text()) == []
     assert entity_registry.async_get("scene.moon") is None
+
+    # Without the include, the saved scene never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call("create_scene", {"config": json.dumps(config)})
+    assert list(created) == ["scene_id"]

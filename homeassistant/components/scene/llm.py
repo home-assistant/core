@@ -1,5 +1,6 @@
 """LLM tools for the scene integration."""
 
+import asyncio
 from typing import Any, override
 
 import probatio
@@ -33,6 +34,7 @@ from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN
 
 _LIMIT = 50
+_RELOAD_TIMEOUT = 5
 
 
 class ListScenesTool(Tool):
@@ -212,8 +214,8 @@ class CreateSceneTool(Tool):
     name = "scene__create_scene"
     title = "Create scene"
     description = (
-        "Create a scene. It loads in the background. "
-        "Use scene__list_scenes to find its entity_id."
+        "Create a scene. The result has no entity_id if loading takes long. "
+        "Use scene__list_scenes to find it later."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
@@ -237,8 +239,15 @@ class CreateSceneTool(Tool):
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         scene_id = random_uuid_hex()
-        await async_get_config_editor(hass).async_save(scene_id, config)
-        return ToolResult(data={"scene_id": scene_id})
+        reload = await async_get_config_editor(hass).async_save(scene_id, config)
+        # The entity is registered by the reload.
+        await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
+        data: JsonObjectType = {"scene_id": scene_id}
+        if entity_id := er.async_get(hass).async_get_entity_id(
+            DOMAIN, HOMEASSISTANT_DOMAIN, scene_id
+        ):
+            data["entity_id"] = entity_id
+        return ToolResult(data=data)
 
 
 class UpdateSceneTool(Tool):
