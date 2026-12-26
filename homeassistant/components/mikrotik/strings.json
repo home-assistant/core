@@ -5,8 +5,12 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "default_trust_store_error": "Home Assistant's default CA bundle could not be loaded.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "name_exists": "Name exists"
+      "invalid_ca": "The CA certificate could not be loaded. Check the path and that the file contains a PEM certificate.",
+      "invalid_certificate": "The TLS certificate of the router could not be verified. Use the hostname that the certificate is issued for, or install a certificate from a trusted certificate authority.",
+      "name_exists": "Name exists",
+      "ssl_ca_requires_ssl": "The CA certificate requires SSL to be enabled."
     },
     "step": {
       "reauth_confirm": {
@@ -24,6 +28,7 @@
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
           "port": "[%key:common::config_flow::data::port%]",
+          "ssl_ca": "[%key:component::mikrotik::config::step::user::data::ssl_ca%]",
           "username": "[%key:common::config_flow::data::username%]",
           "verify_ssl": "[%key:common::config_flow::data::ssl%]"
         },
@@ -31,6 +36,7 @@
           "host": "[%key:component::mikrotik::config::step::user::data_description::host%]",
           "password": "[%key:component::mikrotik::config::step::user::data_description::password%]",
           "port": "[%key:component::mikrotik::config::step::user::data_description::port%]",
+          "ssl_ca": "[%key:component::mikrotik::config::step::user::data_description::ssl_ca%]",
           "username": "[%key:component::mikrotik::config::step::user::data_description::username%]",
           "verify_ssl": "[%key:component::mikrotik::config::step::user::data_description::verify_ssl%]"
         },
@@ -42,6 +48,7 @@
           "name": "[%key:common::config_flow::data::name%]",
           "password": "[%key:common::config_flow::data::password%]",
           "port": "[%key:common::config_flow::data::port%]",
+          "ssl_ca": "CA certificate",
           "username": "[%key:common::config_flow::data::username%]",
           "verify_ssl": "[%key:common::config_flow::data::ssl%]"
         },
@@ -50,6 +57,7 @@
           "name": "The name of your Mikrotik router.",
           "password": "The password for your Mikrotik router.",
           "port": "The port of your Mikrotik router.",
+          "ssl_ca": "Path to a CA certificate bundle to trust in addition to Home Assistant's default trust store, relative to the configuration directory or absolute. Leave empty to trust only the default trust store.",
           "username": "The username for your Mikrotik router.",
           "verify_ssl": "Verify SSL certificate of your Mikrotik router."
         },
@@ -129,11 +137,23 @@
     "cannot_retrieve_data": {
       "message": "Error retrieving data: {error}"
     },
+    "default_trust_store_error": {
+      "message": "[%key:component::mikrotik::config::error::default_trust_store_error%]"
+    },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"
     },
+    "invalid_ca": {
+      "message": "[%key:component::mikrotik::config::error::invalid_ca%]"
+    },
+    "invalid_certificate": {
+      "message": "The TLS certificate of the router could not be verified. Use the hostname that the certificate is issued for, or install a certificate from a trusted certificate authority."
+    },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"
+    },
+    "ssl_ca_requires_ssl": {
+      "message": "[%key:component::mikrotik::config::error::ssl_ca_requires_ssl%]"
     }
   },
   "options": {

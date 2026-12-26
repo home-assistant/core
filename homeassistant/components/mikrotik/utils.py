@@ -8,6 +8,7 @@ from librouteros.exceptions import ConnectionClosed, LibRouterosError
 
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
@@ -16,7 +17,14 @@ from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
-from .errors import CannotConnect, LoginError
+from .errors import (
+    CannotConnect,
+    DefaultTrustStoreError,
+    InvalidCA,
+    InvalidCertificate,
+    LoginError,
+    SSLCARequiresSSL,
+)
 
 
 def interface_identifier(scope: str, name: str) -> str:
@@ -86,6 +94,46 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
+    except DefaultTrustStoreError as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="default_trust_store_error",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="default_trust_store_error",
+        ) from err
+    except SSLCARequiresSSL as err:
+        if during_setup:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="ssl_ca_requires_ssl",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="ssl_ca_requires_ssl",
+        ) from err
+    except InvalidCA as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="invalid_ca",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_ca",
+        ) from err
+    except InvalidCertificate as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="invalid_certificate",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_certificate",
+        ) from err
     except LoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
