@@ -406,7 +406,7 @@ class HomeKitHeaterCoolerEntity(HomeKitBaseClimateEntity):
 
     @property
     @override
-    def hvac_mode(self) -> HVACMode:
+    def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation ie. heat, cool mode."""
         # This characteristic describes the target mode
         # E.g. should the device start heating a room if the temperature
@@ -418,7 +418,7 @@ class HomeKitHeaterCoolerEntity(HomeKitBaseClimateEntity):
         ):
             return HVACMode.OFF
         value = self.service.value(CharacteristicsTypes.TARGET_HEATER_COOLER_STATE)
-        return TARGET_HEATER_COOLER_STATE_HOMEKIT_TO_HASS[value]
+        return TARGET_HEATER_COOLER_STATE_HOMEKIT_TO_HASS.get(value)
 
     @cached_property
     @override
@@ -719,14 +719,14 @@ class HomeKitClimateEntity(HomeKitBaseClimateEntity):
 
     @property
     @override
-    def hvac_mode(self) -> HVACMode:
+    def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation ie. heat, cool mode."""
         # This characteristic describes the target mode
         # E.g. should the device start heating a room if the temperature
         # falls below the target temperature.
         # Can be 0 - 3 (Off, Heat, Cool, Auto)
         value = self.service.value(CharacteristicsTypes.HEATING_COOLING_TARGET)
-        return MODE_HOMEKIT_TO_HASS[value]
+        return MODE_HOMEKIT_TO_HASS.get(value)
 
     @cached_property
     @override

@@ -21,6 +21,7 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -719,6 +720,29 @@ async def test_hvac_mode_vs_hvac_action_current_mode_wrong(
     assert state.attributes["hvac_action"] == "idle"
 
 
+async def test_hvac_mode_unknown_when_target_mode_missing(
+    hass: HomeAssistant, get_next_aid: Callable[[], int]
+) -> None:
+    """Check that we cope with a device briefly reporting no target mode."""
+    helper = await setup_test_component(hass, get_next_aid(), create_thermostat_service)
+
+    await helper.async_update(
+        ServicesTypes.THERMOSTAT,
+        {CharacteristicsTypes.HEATING_COOLING_TARGET: None},
+    )
+
+    state = await helper.poll_and_get_state()
+    assert state.state == STATE_UNKNOWN
+
+    await helper.async_update(
+        ServicesTypes.THERMOSTAT,
+        {CharacteristicsTypes.HEATING_COOLING_TARGET: HeatingCoolingTargetValues.HEAT},
+    )
+
+    state = await helper.poll_and_get_state()
+    assert state.state == HVACMode.HEAT
+
+
 def create_heater_cooler_service(accessory: Accessory) -> None:
     """Define thermostat characteristics."""
     service = accessory.add_service(ServicesTypes.HEATER_COOLER)
@@ -1234,6 +1258,35 @@ async def test_heater_cooler_turn_off(
     state = await helper.poll_and_get_state()
     assert state.state == "off"
     assert state.attributes["hvac_action"] == "off"
+
+
+async def test_heater_cooler_hvac_mode_unknown_when_target_mode_missing(
+    hass: HomeAssistant, get_next_aid: Callable[[], int]
+) -> None:
+    """Check that we cope with a device briefly reporting no target mode."""
+    helper = await setup_test_component(
+        hass, get_next_aid(), create_heater_cooler_service
+    )
+
+    await helper.async_update(
+        ServicesTypes.HEATER_COOLER,
+        {CharacteristicsTypes.TARGET_HEATER_COOLER_STATE: None},
+    )
+
+    state = await helper.poll_and_get_state()
+    assert state.state == STATE_UNKNOWN
+
+    await helper.async_update(
+        ServicesTypes.HEATER_COOLER,
+        {
+            CharacteristicsTypes.TARGET_HEATER_COOLER_STATE: (
+                TargetHeaterCoolerStateValues.HEAT
+            )
+        },
+    )
+
+    state = await helper.poll_and_get_state()
+    assert state.state == HVACMode.HEAT
 
 
 async def test_migrate_unique_id(
