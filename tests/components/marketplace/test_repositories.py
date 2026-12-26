@@ -53,9 +53,13 @@ from homeassistant.components.marketplace.exceptions import (
     NotModifiedError,
     RepositoryArchivedError,
     RepositoryManifestUnreadableError,
+    VersionNotInRepositoryError,
 )
 from homeassistant.components.marketplace.repositories import REPOSITORY_CLASSES
 from homeassistant.components.marketplace.repositories.base import (
+    DEFAULT_BRANCH_COMMIT_QUERY,
+    UPSTREAM_COMMIT_QUERY,
+    UPSTREAM_REF_QUERY,
     FileInformation,
     Repository,
     RepositoryData,
@@ -80,7 +84,15 @@ from . import (
     mocked_response,
 )
 from .conftest import MarketplaceResponses
-from .const import REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN
+from .const import (
+    COMMIT_ON_FEATURE,
+    COMMIT_ON_FORK,
+    COMMIT_ON_MAIN,
+    NOT_UPSTREAM_VERSIONS,
+    REPOSITORY_INTEGRATION,
+    REPOSITORY_PLUGIN,
+    TOKEN,
+)
 
 RATE_LIMITED = {"message": "API rate limit exceeded for 127.0.0.1."}
 BIG_FILE = github_raw_file(repository="owner/repository", ref="main", path="big")
@@ -1716,6 +1728,7 @@ async def test_update_repository(
 
     repository.data.installed = True
     repository.data.installed_version = category_test_data["version_base"]
+    repository.data.published_tags = [category_test_data["version_update"]]
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
@@ -2054,7 +2067,7 @@ async def test_repository_releases(
 async def test_releases_with_an_unusable_tag_are_left_out(
     marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
 ) -> None:
-    """Test a release whose tag breaks the URLs it is installed by is not offered."""
+    """Test a draft, or a release whose tag breaks the URLs it is installed by, is not offered."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
     releases = [
@@ -2063,9 +2076,14 @@ async def test_releases_with_an_unusable_tag_are_left_out(
             "tag_name": tag,
             "published_at": "2019-02-26T15:02:39Z",
             "prerelease": False,
-            "draft": False,
+            "draft": draft,
         }
-        for tag in ("2.0.0#latest", "1.5%2F..", "1.0.0")
+        for tag, draft in (
+            ("3.0.0", True),
+            ("2.0.0#latest", False),
+            ("1.5%2F..", False),
+            ("1.0.0", False),
+        )
     ]
     response_mocker.add(url, mocked_response(url, json_content=releases), keep=True)
 
@@ -4733,3 +4751,489 @@ async def test_detect_integration_in_the_root(
 
     with patch.object(IntegrationRepository, "common_update_data", update_data):
         assert await marketplace.async_detect_categories("owner/in-root") == categories
+
+
+def _requests_made(
+    aioclient_mock: AiohttpClientMocker,
+) -> list[tuple[str, str, dict[str, Any] | None]]:
+    """Return the requests made, with the GraphQL variables."""
+    return [
+        (method, str(url), data["variables"] if url.path == "/graphql" else None)
+        for method, url, data, _ in aioclient_mock.mock_calls
+    ]
+
+
+@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+@pytest.mark.parametrize(
+    ("version", "resolved"),
+    [
+        pytest.param("main", "main", id="default_branch"),
+        pytest.param("feature", "feature", id="branch"),
+        pytest.param("2.0.0", "2.0.0", id="tag"),
+        # Named like a commit, they stay the tag or branch and not their commit
+        pytest.param("20240101", "20240101", id="tag_like_a_commit"),
+        # No branch holds it, it is found as a tag
+        pytest.param("20230101", "20230101", id="tag_like_a_commit_off_branches"),
+        pytest.param("deadbee", "deadbee", id="branch_like_a_commit"),
+        pytest.param(COMMIT_ON_MAIN, COMMIT_ON_MAIN, id="commit_on_default_branch"),
+        # The download asks for the commit checked, not what the SHA resolves to then
+        pytest.param(
+            COMMIT_ON_MAIN[:7], COMMIT_ON_MAIN, id="short_commit_on_default_branch"
+        ),
+    ],
+)
+async def test_ensure_repository_version_upstream(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    snapshot: SnapshotAssertion,
+    version: str,
+    resolved: str,
+) -> None:
+    """Test a branch, tag or branch commit of the repository is accepted."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    aioclient_mock.mock_calls.clear()
+
+    assert await repository.async_ensure_repository_version(version) == resolved
+
+    assert _requests_made(aioclient_mock) == snapshot
+
+
+@pytest.mark.parametrize("github_token", [None])
+async def test_ensure_repository_version_without_the_default_branch(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a commit is checked before a refresh has read the default branch."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = None
+
+    assert await repository.async_ensure_repository_version(COMMIT_ON_MAIN) == (
+        COMMIT_ON_MAIN
+    )
+    assert repository.data.default_branch == "main"
+
+
+COMMITS_ON_ANOTHER_BRANCH = [
+    pytest.param(COMMIT_ON_FEATURE, id="commit"),
+    pytest.param(COMMIT_ON_FEATURE[:7], id="short_commit"),
+]
+
+
+@pytest.mark.parametrize("github_token", [TOKEN])
+@pytest.mark.parametrize("version", COMMITS_ON_ANOTHER_BRANCH)
+async def test_ensure_repository_version_commit_on_another_branch(
+    marketplace: MarketplaceManager, version: str
+) -> None:
+    """Test a commit only another branch holds is accepted with a GitHub account."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+
+    assert (
+        await repository.async_ensure_repository_version(version) == COMMIT_ON_FEATURE
+    )
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.parametrize("version", COMMITS_ON_ANOTHER_BRANCH)
+async def test_ensure_repository_version_commit_on_another_branch_anonymous(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    version: str,
+) -> None:
+    """Test without an account only the default branch is compared with a commit.
+
+    Comparing with every branch would use up the anonymous requests.
+    """
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    aioclient_mock.mock_calls.clear()
+
+    with pytest.raises(VersionNotInRepositoryError):
+        await repository.async_ensure_repository_version(version)
+
+    assert not [
+        url
+        for _, url, _, _ in aioclient_mock.mock_calls
+        if url.path.endswith("/branches")
+    ]
+
+
+@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+@pytest.mark.parametrize("version", NOT_UPSTREAM_VERSIONS)
+async def test_ensure_repository_version_not_upstream(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    snapshot: SnapshotAssertion,
+    version: str,
+) -> None:
+    """Test a version only a fork holds, or nothing holds, is refused."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    aioclient_mock.mock_calls.clear()
+
+    with pytest.raises(VersionNotInRepositoryError):
+        await repository.async_ensure_repository_version(version)
+
+    assert _requests_made(aioclient_mock) == snapshot
+
+
+@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+async def test_ensure_repository_version_prerelease(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the pre-release the repository offers is accepted without asking GitHub."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.prerelease = "3.0.0"
+    aioclient_mock.mock_calls.clear()
+
+    assert await repository.async_ensure_repository_version("3.0.0") == "3.0.0"
+
+    assert aioclient_mock.mock_calls == []
+
+
+@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+@pytest.mark.parametrize(
+    ("last_version", "resolved", "checked"),
+    [
+        # The newest commit installs from the default branch, not by its SHA
+        pytest.param(None, COMMIT_ON_MAIN[:7], False, id="without_releases"),
+        pytest.param("1.0.0", COMMIT_ON_MAIN, True, id="with_releases"),
+    ],
+)
+async def test_ensure_repository_version_last_commit(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    last_version: str | None,
+    resolved: str,
+    checked: bool,
+) -> None:
+    """Test the newest commit is only resolved when it is downloaded by its SHA."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    repository.data.last_version = last_version
+    repository.data.last_commit = COMMIT_ON_MAIN[:7]
+    aioclient_mock.mock_calls.clear()
+
+    assert (
+        await repository.async_ensure_repository_version(COMMIT_ON_MAIN[:7]) == resolved
+    )
+
+    assert bool(aioclient_mock.mock_calls) is checked
+
+
+async def test_ensure_repository_version_graphql_not_a_commit(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a SHA that resolves to another object than a commit is refused."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    # GitHub leaves out the oid of another object than a commit, like a tree
+    refs = {"data": {"repository": {"branch": None, "tag": None, "object": {}}}}
+    graphql = AsyncMock(return_value=MagicMock(data=refs))
+
+    with (
+        patch.object(marketplace.githubapi, "graphql", graphql),
+        pytest.raises(VersionNotInRepositoryError),
+    ):
+        await repository.async_ensure_repository_version(COMMIT_ON_MAIN)
+
+    assert graphql.await_count == 1
+
+
+async def test_ensure_repository_version_graphql_pages(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the branches are compared page by page until one holds the commit."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    refs = {
+        "data": {
+            "repository": {
+                "branch": None,
+                "tag": None,
+                "object": {"oid": COMMIT_ON_FEATURE},
+            }
+        }
+    }
+    # Not a default branch to compare with first, like an empty repository
+    default_branch = {"data": {"repository": {"defaultBranchRef": None}}}
+    first_page = {
+        "data": {
+            "repository": {
+                "refs": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "page-1"},
+                    "nodes": [{"compare": {"status": "DIVERGED"}}],
+                }
+            }
+        }
+    }
+    second_page = {
+        "data": {
+            "repository": {
+                "refs": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": "page-2"},
+                    "nodes": [{"compare": {"status": "BEHIND"}}],
+                }
+            }
+        }
+    }
+    graphql = AsyncMock(
+        side_effect=[
+            MagicMock(data=refs),
+            MagicMock(data=default_branch),
+            MagicMock(data=first_page),
+            MagicMock(data=second_page),
+        ]
+    )
+
+    with patch.object(marketplace.githubapi, "graphql", graphql):
+        assert (
+            await repository.async_ensure_repository_version(COMMIT_ON_FEATURE[:7])
+            == COMMIT_ON_FEATURE
+        )
+
+    # The branches are compared with the commit the abbreviated SHA resolved to
+    assert [
+        (
+            call.kwargs["query"],
+            call.kwargs["variables"]["ref"],
+            call.kwargs["variables"].get("cursor"),
+        )
+        for call in graphql.mock_calls
+    ] == [
+        (UPSTREAM_REF_QUERY, COMMIT_ON_FEATURE[:7], None),
+        (DEFAULT_BRANCH_COMMIT_QUERY, COMMIT_ON_FEATURE, None),
+        (UPSTREAM_COMMIT_QUERY, COMMIT_ON_FEATURE, None),
+        (UPSTREAM_COMMIT_QUERY, COMMIT_ON_FEATURE, "page-1"),
+    ]
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.parametrize(
+    ("status", "content", "error"),
+    [
+        pytest.param(
+            HTTPStatus.FORBIDDEN,
+            RATE_LIMITED,
+            GitHubAnonymousRateLimitError,
+            id="rate_limited",
+        ),
+        # Only a missing comparison means the branch does not hold the commit
+        pytest.param(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            {"message": "Server Error"},
+            MarketplaceError,
+            id="server_error",
+        ),
+    ],
+)
+async def test_ensure_repository_version_check_fails(
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    status: HTTPStatus,
+    content: dict[str, Any],
+    error: type[MarketplaceError],
+) -> None:
+    """Test a check GitHub fails accepts nothing, and does not refuse either."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    url = (
+        f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
+        f"/compare/main...{COMMIT_ON_FEATURE}?per_page=1"
+    )
+    response_mocker.add(url, mocked_response(url, status=status, json_content=content))
+
+    with pytest.raises(MarketplaceError) as exc_info:
+        await repository.async_ensure_repository_version(COMMIT_ON_FEATURE)
+
+    assert type(exc_info.value) is error
+
+
+@pytest.mark.parametrize(
+    ("releases", "stored_tag", "installed"),
+    [
+        # By commit the default branch or a tag on offer is installed as selected
+        pytest.param(False, "main", ("github", "main"), id="by_commit_default_branch"),
+        pytest.param(False, "2.0.0", ("github", "2.0.0"), id="by_commit_tag"),
+        # Any other selection is forgotten, the catalog version is installed
+        pytest.param(
+            False, COMMIT_ON_FEATURE, ("catalog", "1.0.0"), id="by_commit_upstream"
+        ),
+        pytest.param(False, COMMIT_ON_FORK, ("catalog", "1.0.0"), id="by_commit_fork"),
+        # Its dot segments would collapse into the URLs of another repository
+        pytest.param(
+            False,
+            "x/../../../../other/repo/branches/main",
+            ("catalog", "1.0.0"),
+            id="by_commit_path",
+        ),
+        # By version the newest one is installed
+        pytest.param(True, COMMIT_ON_FORK, ("catalog", "1.0.0"), id="by_version_fork"),
+    ],
+)
+async def test_install_forgets_a_stored_selected_tag_it_would_not_install(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    releases: bool,
+    stored_tag: str,
+    installed: tuple[str, str | None],
+) -> None:
+    """Test an install without a version keeps no stored version it does not check."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    repository.data.releases = releases
+    repository.data.published_tags = ["2.0.0"]
+    repository.data.selected_tag = stored_tag
+    aioclient_mock.mock_calls.clear()
+    installs: list[tuple[str, str | None]] = []
+
+    # The stored version the install kept
+    async def install_via_github(*, version: str | None) -> None:
+        installs.append(("github", repository.data.selected_tag))
+
+    async def install_from_catalog(version: str, *, requested: str | None) -> None:
+        installs.append(("catalog", version))
+
+    with (
+        patch.object(repository, "_ensure_install_capabilities", AsyncMock()),
+        patch.object(repository, "update_repository", AsyncMock()),
+        patch.object(repository, "_async_install_via_github_api", install_via_github),
+        patch.object(
+            repository, "_async_install_catalog_version", install_from_catalog
+        ),
+    ):
+        await repository.async_install_repository()
+
+    assert installs == [installed]
+    # Nothing is asked of GitHub, a rate limit can not fail the install
+    assert _requests_made(aioclient_mock) == []
+
+
+async def test_install_by_version_refreshes_without_the_stored_selected_tag(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the refresh before writing the newest version does not read a stored one."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.releases = True
+    repository.data.selected_tag = COMMIT_ON_FORK
+    refreshed: list[str | None] = []
+
+    # The refresh picks its version from the stored selection
+    async def update_repository(*, force: bool = False) -> None:
+        refreshed.append(repository.data.selected_tag)
+
+    # Outside the catalog the install refreshes through the GitHub API
+    with (
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(repository, "_ensure_install_capabilities", AsyncMock()),
+        patch.object(repository, "update_repository", update_repository),
+        patch.object(repository, "_async_install_via_github_api", AsyncMock()),
+    ):
+        await repository.async_install_repository()
+
+    assert refreshed == [None]
+
+
+class _RefreshDone(Exception):
+    """Stop an install once it refreshed."""
+
+
+@pytest.mark.parametrize(
+    ("releases", "last_version", "version", "tree_ref", "forced"),
+    [
+        pytest.param(True, "1.0.0", "1.0.0", "1.0.0", False, id="tree_of_the_version"),
+        # Read by a refresh of a stored selection, an etag would keep it
+        pytest.param(
+            True, "1.0.0", "1.0.0", "refs/pull/1/head", True, id="tree_of_another_ref"
+        ),
+        # Left by a catalog install that fell back to the GitHub API
+        pytest.param(False, None, COMMIT_ON_FEATURE, None, True, id="tree_not_known"),
+        # By commit the refresh reads the default branch, forcing it gains nothing
+        pytest.param(False, None, COMMIT_ON_FEATURE, "main", False, id="by_commit"),
+        # Releases failed to load, the refresh reads the version kept from before
+        pytest.param(
+            False,
+            "1.0.0",
+            "1.0.0",
+            "refs/pull/1/head",
+            True,
+            id="by_commit_tree_of_another_ref",
+        ),
+    ],
+)
+async def test_install_refreshes_a_tree_of_another_version(
+    marketplace: MarketplaceManager,
+    releases: bool,
+    last_version: str | None,
+    version: str,
+    tree_ref: str | None,
+    forced: bool,
+) -> None:
+    """Test when the install refreshes in full, an etag can keep a tree of another ref."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.releases = releases
+    repository.data.last_version = last_version
+    repository.tree_ref = tree_ref
+    update_repository = AsyncMock(side_effect=_RefreshDone)
+
+    with (
+        patch.object(repository, "update_repository", update_repository),
+        pytest.raises(_RefreshDone),
+    ):
+        await repository._async_write_version(version=version)
+
+    update_repository.assert_awaited_once_with(force=forced)
+
+
+async def test_install_from_the_catalog_falls_back_without_its_tree(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the GitHub API path does not take the tree of the archive as its own."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.tree_ref = "main"
+    tree_refs: list[str | None] = []
+
+    # Like an archive that leaves the content out, its tree is known by then
+    async def install_from_catalog(version: str, *, requested: str | None) -> None:
+        repository.tree_ref = version
+        raise CatalogContentUnresolvedError(
+            translation_domain=DOMAIN, translation_key="catalog_without_domain"
+        )
+
+    async def install_via_github(*, version: str | None) -> None:
+        tree_refs.append(repository.tree_ref)
+
+    catalog = AsyncMock(side_effect=install_from_catalog)
+    with (
+        patch.object(repository, "_async_install_catalog_version", catalog),
+        patch.object(repository, "_ensure_install_capabilities", AsyncMock()),
+        patch.object(repository, "_async_install_via_github_api", install_via_github),
+    ):
+        await repository.async_install_repository(ref="1.0.0")
+
+    catalog.assert_awaited_once_with("1.0.0", requested="1.0.0")
+    # Not known, the install refreshes it in full
+    assert tree_refs == [None]
+
+
+async def test_install_of_a_version_forgets_the_stored_selected_tag(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a stored version plays no part in installing another one."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    repository.data.releases = False
+    repository.data.selected_tag = "refs/pull/1/head"
+    stored: list[str | None] = []
+
+    # The refresh before writing picks its version from the stored selection
+    async def install_via_github(*, version: str | None) -> None:
+        stored.append(repository.data.selected_tag)
+
+    with (
+        patch.object(repository, "_ensure_install_capabilities", AsyncMock()),
+        patch.object(repository, "_async_install_via_github_api", install_via_github),
+    ):
+        await repository.async_install_repository(ref=COMMIT_ON_FEATURE)
+
+    assert stored == [None]

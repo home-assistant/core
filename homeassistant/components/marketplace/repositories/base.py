@@ -46,6 +46,7 @@ from ..exceptions import (
     RepositoryBusyError,
     RepositoryExistsError,
     RepositoryManifestUnreadableError,
+    VersionNotInRepositoryError,
 )
 from ..types import DownloadableContent
 from ..utils.backup import Backup
@@ -140,6 +141,54 @@ TOPIC_FILTER = (
     "theme",
     "themes",
 )
+
+# A full or abbreviated commit SHA
+COMMIT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+# Only refs/heads and refs/tags are the versions of the repository, refs/pull
+# holds pull requests from forks too. A compare with a commit that does not
+# exist fails the whole query, the commit is resolved first.
+UPSTREAM_REF_QUERY = """
+query ($owner: String!, $name: String!, $ref: String!, $branch: String!, $tag: String!) {
+  repository(owner: $owner, name: $name) {
+    branch: ref(qualifiedName: $branch) { name }
+    tag: ref(qualifiedName: $tag) { name }
+    object(expression: $ref) { ... on Commit { oid } }
+  }
+}
+"""
+
+# The default branch holds most commits, it is compared before the others
+DEFAULT_BRANCH_COMMIT_QUERY = """
+query ($owner: String!, $name: String!, $ref: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { compare(headRef: $ref) { status } }
+  }
+}
+"""
+
+UPSTREAM_COMMIT_QUERY = """
+query ($owner: String!, $name: String!, $ref: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    refs(refPrefix: "refs/heads/", first: 100, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { compare(headRef: $ref) { status } }
+    }
+  }
+}
+"""
+
+# Compared with a branch, a commit the branch holds is behind it or the same
+CONTAINED_STATUSES = ("behind", "identical")
+
+
+def branch_holds(comparison: dict[str, Any] | None) -> bool:
+    """Return if the branch of a comparison holds the commit compared with it.
+
+    GraphQL writes the status in capitals, REST in lowercase. GraphQL has no
+    comparison when it can not compare.
+    """
+    return comparison is not None and comparison["status"].lower() in CONTAINED_STATUSES
 
 
 # What a catalog entry leaves out is reset to these
@@ -1395,8 +1444,23 @@ class Repository:
 
     async def _async_write_version(self, *, version: str | None = None) -> None:
         """Install a version through the GitHub API."""
-        force_update = version is None or (
-            self.data.last_version is not None and version != self.data.last_version
+        # A refresh answered from its etag keeps the tree read before, of
+        # whatever version that refresh picked
+        force_update = (
+            version is None
+            # Not known after the catalog gave up on its archive
+            or self.tree_ref is None
+            # By commit the refresh reads the version it would install itself,
+            # the default branch or a version kept from releases read before
+            or self.tree_ref
+            != (
+                version
+                if self.display_version_or_commit == "version"
+                else self.version_to_install()
+            )
+            or (
+                self.data.last_version is not None and version != self.data.last_version
+            )
         )
         await self.update_repository(force=force_update)
         if self.content.path.local is None:
@@ -2277,8 +2341,179 @@ class Repository:
         async with self._install_lock:
             return
 
+    async def async_ensure_repository_version(self, ref: str) -> str:
+        """Refuse a version that is not a branch, tag or commit of the repository.
+
+        GitHub serves pull requests, also those from forks, and every commit of
+        the fork network under the name of the repository. Return the version
+        to install, a commit by its full SHA. An abbreviated SHA could resolve
+        to another commit of the fork network when downloading. The newest
+        commit without releases stays as is, it installs from the default
+        branch.
+        """
+        # A stored selection was not validated, it ends up in the URLs asked
+        if not is_valid_ref(ref):
+            raise VersionNotInRepositoryError(self.data.full_name, ref)
+
+        if ref in (
+            self.data.default_branch,
+            self.data.last_version,
+            self.data.prerelease,
+            *self.data.published_tags,
+        ):
+            return ref
+
+        # Without releases the newest commit installs from the default branch,
+        # with them it is resolved like any other SHA
+        if self.data.last_version is None and ref == self.data.last_commit:
+            return ref
+
+        # Without a connected account GraphQL is not available
+        if self.marketplace.github_connected:
+            version = await self._async_graphql_resolve_ref(ref)
+        else:
+            version = await self._async_rest_resolve_ref(ref)
+
+        if version is None:
+            raise VersionNotInRepositoryError(self.data.full_name, ref)
+        return version
+
+    async def _async_graphql_resolve_ref(self, ref: str) -> str | None:
+        """Return the ref as a branch or tag, or a branch commit by its full SHA.
+
+        None when the ref is none of them.
+        """
+        owner, name = self.data.full_name.split("/")
+        response = await self.marketplace.async_github_api_method(
+            method=self.marketplace.githubapi.graphql,
+            query=UPSTREAM_REF_QUERY,
+            variables={
+                "owner": owner,
+                "name": name,
+                "ref": ref,
+                "branch": f"refs/heads/{ref}",
+                "tag": f"refs/tags/{ref}",
+            },
+        )
+        repository = response.data["data"]["repository"]
+        if repository["branch"] is not None or repository["tag"] is not None:
+            return ref
+        # Another object than a commit, like a tree, comes back without its oid
+        commit_object = repository["object"] or {}
+        if not COMMIT_SHA.match(ref) or "oid" not in commit_object:
+            return None
+
+        commit: str = commit_object["oid"]
+        response = await self.marketplace.async_github_api_method(
+            method=self.marketplace.githubapi.graphql,
+            query=DEFAULT_BRANCH_COMMIT_QUERY,
+            variables={"owner": owner, "name": name, "ref": commit},
+        )
+        default_branch = response.data["data"]["repository"]["defaultBranchRef"]
+        # An empty repository has no default branch
+        if default_branch is not None and branch_holds(default_branch["compare"]):
+            return commit
+
+        cursor: str | None = None
+        while True:
+            response = await self.marketplace.async_github_api_method(
+                method=self.marketplace.githubapi.graphql,
+                query=UPSTREAM_COMMIT_QUERY,
+                variables={
+                    "owner": owner,
+                    "name": name,
+                    "ref": commit,
+                    "cursor": cursor,
+                },
+            )
+            refs = response.data["data"]["repository"]["refs"]
+            if any(branch_holds(node["compare"]) for node in refs["nodes"]):
+                return commit
+            if not refs["pageInfo"]["hasNextPage"]:
+                return None
+            cursor = refs["pageInfo"]["endCursor"]
+
+    async def _async_rest_resolve_ref(self, ref: str) -> str | None:
+        """Return the ref as a branch or tag, or a branch commit by its full SHA.
+
+        None when the ref is none of them.
+        """
+        # Most refs that look like a commit are one, the branches are asked first
+        if COMMIT_SHA.match(ref) and (
+            commit := await self._async_rest_branch_commit(ref)
+        ):
+            # A tag or branch named like a commit stays a tag or branch
+            return commit if commit.startswith(ref) else ref
+
+        repository = self.data.full_name
+        for endpoint in (
+            f"/repos/{repository}/branches/{ref}",
+            f"/repos/{repository}/git/ref/tags/{ref}",
+        ):
+            if await self._async_github_get(endpoint) is not None:
+                return ref
+        return None
+
+    async def _async_rest_branch_commit(self, ref: str) -> str | None:
+        """Return the full SHA of the commit when the default branch holds it.
+
+        None when it does not. Comparing with every branch would use up the
+        anonymous requests, a commit only another branch holds needs a GitHub
+        account. A branch or tag named like a commit is compared as that ref,
+        the SHA returned is the commit it points at.
+        """
+        # A catalog repository not refreshed yet has no default branch
+        if (default_branch := self.data.default_branch) is None:
+            repository = await self._async_github_get(f"/repos/{self.data.full_name}")
+            if repository is None:
+                return None
+            default_branch = self.data.default_branch = repository["default_branch"]
+        # Only the status is needed, not the commits compared
+        comparison = await self._async_github_get(
+            f"/repos/{self.data.full_name}/compare/{default_branch}...{ref}",
+            params={"per_page": 1},
+        )
+        # The branch holds the commit, it is where the histories meet
+        if comparison is None or not branch_holds(comparison):
+            return None
+        commit: str = comparison["merge_base_commit"]["sha"]
+        return commit
+
+    async def _async_github_get(
+        self, endpoint: str, params: dict[str, Any] | None = None
+    ) -> Any:
+        """Return what the GitHub API has at the endpoint, None when nothing."""
+        try:
+            response = await self.marketplace.async_github_api_method(
+                method=self.marketplace.githubapi.generic,
+                endpoint=endpoint,
+                params=params,
+            )
+        except MarketplaceError as exception:
+            if isinstance(exception.__cause__, GitHubNotFoundException):
+                return None
+            raise
+        return response.data
+
     async def _async_install_repository(self, ref: str | None) -> None:
         """Install a repository, one install at a time."""
+        if ref:
+            ref = await self.async_ensure_repository_version(ref)
+            # The install forgets the stored selection, the refresh before
+            # writing would read it
+            self.data.selected_tag = None
+        elif (selected_tag := self.data.selected_tag) is not None and (
+            # By version the newest one is installed, by commit the default
+            # branch or a tag on offer. Another selection is not checked, a
+            # release the refresh before writing finds would install it.
+            self.display_version_or_commit == "version"
+            or (
+                selected_tag != self.data.default_branch
+                and selected_tag not in self.data.published_tags
+            )
+        ):
+            self.data.selected_tag = None
+
         if (catalog_version := self._catalog_version(ref)) is not None:
             try:
                 await self._async_install_catalog_version(
@@ -2288,6 +2523,8 @@ class Repository:
                 self.logger.info(
                     "%s %s, installing through the GitHub API", self.string, exception
                 )
+                # The tree left is of the archive, not of the GitHub API
+                self.tree_ref = None
             else:
                 return
 
@@ -2514,15 +2751,20 @@ class Repository:
             self.data.installed_version = version
 
     async def async_get_releases(self) -> list[GitHubReleaseModel]:
-        """Get the last 30 releases of a repository, newest first."""
+        """Get the last 30 releases of a repository, newest first.
+
+        The 30 releases are the page GitHub serves, sorted afterwards.
+        """
         response = await self.marketplace.async_github_api_method(
             method=self.marketplace.githubapi.repos.releases.list,
             repository=self.data.full_name,
-            kwargs={"per_page": 30},
         )
-        # A tag ends up in the URLs the version is installed by
+        # A draft is not published, and a tag ends up in the URLs the version
+        # is installed by
         releases: list[GitHubReleaseModel] = [
-            release for release in response.data or [] if is_valid_ref(release.tag_name)
+            release
+            for release in response.data or []
+            if not release.draft and is_valid_ref(release.tag_name)
         ]
         return _sort_releases(releases)
 

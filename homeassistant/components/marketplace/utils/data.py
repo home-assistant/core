@@ -426,6 +426,10 @@ class MarketplaceData:
         repository.data.releases = repository_data.get("releases", False)
         repository.data.installed = repository_data.get("installed", False)
         repository.data.new = repository_data.get("new", False)
+        # A commit selected is checked against the default branch first
+        repository.data.default_branch = repository_data.get(
+            "default_branch", repository.data.default_branch
+        )
         repository.data.selected_tag = repository_data.get("selected_tag")
         repository.data.show_beta = repository_data.get("show_beta", False)
         repository.data.last_version = repository_data.get("last_version")
