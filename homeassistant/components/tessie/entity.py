@@ -143,9 +143,12 @@ class TessieStreamEntity(Entity):
     _disconnect_unsub: CALLBACK_TYPE | None = None
     _poll_unsub: CALLBACK_TYPE | None = None
     _poll_received: bool = False
+    _live_updates = 0
     _last_live_update_at: float = 0.0
     _last_live_update_has_ts: bool = False
     _last_stream_valid: bool = True
+    _command_sequence = 0
+    _last_successful_command = 0
     _last_command_at: float = 0.0
     _command_pending: bool = False
     _last_stream_ts_ms: float = 0.0
@@ -281,6 +284,7 @@ class TessieStreamEntity(Entity):
             parsed = self._parse_value(value)
             if parsed is not None:
                 if not is_resend:
+                    self._live_updates += 1
                     self._last_live_update_at = time.monotonic()
                     self._last_live_update_has_ts = frame_ts is not None
                 self._last_stream_valid = True
@@ -419,11 +423,20 @@ class TessieStreamEntity(Entity):
         if self._poll_received and coordinator.last_update_success:
             if self._handle_rehydrate(coordinator.data, time.monotonic()):
                 return
-            # A repeat of the pre-command value can arrive before the cache catches up.
-            if (
-                self._command_pending
-                and self._parse_value(coordinator.data.get(self.data_key)) is not None
+            # A successful command is better evidence than an old or missing field.
+            if self._command_pending:
+                self._restore_available()
+                return
+            snapshot_ts = self._snapshot_timestamp_ms(coordinator.data)
+            last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+            if self._parse_value(coordinator.data.get(self.data_key)) is None and (
+                snapshot_ts is None or snapshot_ts >= last_vehicle_ts
             ):
+                # The poll succeeded but did not report this field.
+                self._apply_snapshot(coordinator.data)
+                self._attr_available = True
+                self._last_stream_valid = False
+                self.async_write_ha_state()
                 return
         if self._attr_available:
             self._attr_available = False
@@ -444,8 +457,10 @@ class TessieStreamEntity(Entity):
         command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
         **kargs: Any,
     ) -> bool:
-        """Run a command and return True if no live telemetry arrived during execution."""
-        live_before = self._last_live_update_at
+        """Apply the command result only if no newer command or live update won."""
+        self._command_sequence += 1
+        sequence = self._command_sequence
+        live_before = self._live_updates
         coordinator = self.vehicle.data_coordinator
         data_before = coordinator.data
         if isawaitable(command):
@@ -460,7 +475,10 @@ class TessieStreamEntity(Entity):
                 ),
                 name=getattr(self, "name", self.entity_id),
             )
-        if self._last_live_update_at != live_before:
+        if sequence < self._last_successful_command:
+            return False
+        self._last_successful_command = sequence
+        if self._live_updates != live_before:
             return False
         self._record_snapshot_timestamp(data_before)
         if coordinator.data is not data_before:

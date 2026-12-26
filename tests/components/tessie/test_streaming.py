@@ -693,12 +693,18 @@ async def test_streaming_polling_during_outage(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
-    # A missing field cannot keep the optimistic state available indefinitely.
+    # An unchanged cache is not evidence that a successful unlock failed.
+    freezer.tick(STREAM_DISCONNECT_GRACE_PERIOD * 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+
+    # An incomplete poll cannot contradict a successful command.
     mock_get_state.return_value = {"charge_state": snapshot["charge_state"]}
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(DOOR_LOCK).state == STATE_UNAVAILABLE
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
     assert hass.states.get(CABLE_LOCK).state == LockState.UNLOCKED
 
     mock_get_state.return_value = snapshot
@@ -2040,3 +2046,63 @@ async def test_streaming_live_update_during_retry(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_not_awaited()
+
+
+async def test_out_of_order_command_responses(
+    hass: HomeAssistant, mock_fleet_telemetry_config: AsyncMock
+) -> None:
+    """An older unlock response cannot overwrite a subsequent successful lock."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    await setup_platform(hass, [Platform.LOCK])
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_unlock(**kwargs: Any) -> dict[str, bool]:
+        started.set()
+        await release.wait()
+        return {"result": True}
+
+    async def send(service: LockService) -> None:
+        await hass.services.async_call(
+            LOCK_DOMAIN, service, {TargetKey.ENTITY_ID: DOOR_LOCK}, blocking=True
+        )
+
+    with (
+        patch("homeassistant.components.tessie.lock.unlock", side_effect=slow_unlock),
+        patch(
+            "homeassistant.components.tessie.lock.lock", return_value={"result": True}
+        ),
+    ):
+        first = hass.async_create_task(send(LockService.UNLOCK))
+        await started.wait()
+        await send(LockService.LOCK)
+        release.set()
+        await first
+
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+
+
+async def test_partial_poll_during_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """A missing field leaves only that lock unknown during polling fallback."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    await setup_platform(hass, [Platform.LOCK])
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"].pop("locked")
+    snapshot["vehicle_state"]["timestamp"] += 10000
+    mock_get_state.return_value = snapshot
+    freezer.tick(STREAM_DISCONNECT_GRACE_PERIOD)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
+    assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
+
+    snapshot["vehicle_state"]["locked"] = False
+    freezer.tick(TESSIE_SYNC_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
