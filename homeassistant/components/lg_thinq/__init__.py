@@ -127,7 +127,15 @@ def async_cleanup_device_registry(hass: HomeAssistant, entry: ThinqConfigEntry) 
 
     # Remove devices that are no longer exist.
     for old_entry in existing_entries:
-        old_unique_id = next(iter(old_entry.identifiers))[1]
+        # A device can carry identifiers from other integrations, so only
+        # match the identifier registered by this integration.
+        old_unique_id = next(
+            (value for domain, value in old_entry.identifiers if domain == DOMAIN),
+            None,
+        )
+        # Not one of our devices, leave it alone.
+        if old_unique_id is None:
+            continue
         if old_unique_id not in new_device_unique_ids:
             device_registry.async_remove_device(old_entry.id)
             _LOGGER.debug("Remove device_registry: device_id=%s", old_entry.id)
