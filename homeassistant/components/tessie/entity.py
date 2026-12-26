@@ -319,11 +319,7 @@ class TessieStreamEntity(Entity):
             )
         ):
             return False
-        elif (
-            self._last_stream_ts_ms > 0
-            and snapshot_ts == self._last_stream_ts_ms
-            and self._last_stream_valid
-        ):
+        elif 0 < self._last_stream_ts_ms == snapshot_ts and self._last_stream_valid:
             self._restore_available()
             return True
         self._initial_data = data

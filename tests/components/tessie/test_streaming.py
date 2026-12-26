@@ -1200,7 +1200,7 @@ async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_rese
     """Test pre-command coordinator poll and equal-timestamp resend do not revert unlock."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
-    entry = await setup_platform(hass, [Platform.LOCK])
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
 
@@ -1211,7 +1211,8 @@ async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_rese
     polled_state["vehicle_state"]["timestamp"] = polled_ts
     mock_get_state.return_value = polled_state
 
-    await vehicle.data_coordinator.async_refresh()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
