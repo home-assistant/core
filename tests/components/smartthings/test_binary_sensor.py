@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import (
+    set_attribute_value,
     setup_integration,
     snapshot_smartthings_entities,
     trigger_health_update,
@@ -63,6 +64,87 @@ async def test_state_update(
         hass.states.get("binary_sensor.theater_refrigerator_fridge_door").state
         == STATE_ON
     )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ref_normal_100001"])
+@pytest.mark.parametrize(
+    ("model_number", "cooler_setpoint", "freezer_setpoint"),
+    [
+        pytest.param("DONGLE_0281|test", 1, None, id="refrigerator"),
+        pytest.param("DONGLE_0280|test", None, -22, id="freezer"),
+    ],
+)
+async def test_legacy_refrigerator_door(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    model_number: str,
+    cooler_setpoint: int | None,
+    freezer_setpoint: int | None,
+) -> None:
+    """Test the single physical door on legacy refrigerator and freezer profiles."""
+    device = devices.get_devices.return_value[0]
+    assert device.ocf is not None
+    device.ocf.model_number = model_number
+
+    set_attribute_value(
+        devices,
+        Capability.THERMOSTAT_COOLING_SETPOINT,
+        Attribute.COOLING_SETPOINT,
+        cooler_setpoint,
+        component="cooler",
+    )
+    set_attribute_value(
+        devices,
+        Capability.THERMOSTAT_COOLING_SETPOINT,
+        Attribute.COOLING_SETPOINT,
+        freezer_setpoint,
+        component="freezer",
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "binary_sensor.kjoleskap_door"
+    device_id = device.device_id
+
+    assert hass.states.get(entity_id).state == STATE_OFF
+    assert hass.states.get("binary_sensor.kjoleskap_fridge_door") is None
+    assert hass.states.get("binary_sensor.kjoleskap_freezer_door") is None
+    assert hass.states.get("binary_sensor.kjoleskap_coolselect_door") is None
+
+    assert [
+        call.args[1]
+        for call in devices.add_device_capability_event_listener.call_args_list
+        if call.args[0] == device_id and call.args[2] == Capability.CONTACT_SENSOR
+    ] == ["main"]
+
+    await trigger_update(
+        hass, devices, device_id, Capability.CONTACT_SENSOR, Attribute.CONTACT, "open"
+    )
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    await trigger_update(
+        hass, devices, device_id, Capability.CONTACT_SENSOR, Attribute.CONTACT, "closed"
+    )
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ref_normal_100001"])
+async def test_other_refrigerator_with_null_compartment_contacts(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Keep existing compartment entities for unrelated refrigerator models."""
+    device = devices.get_devices.return_value[0]
+    assert device.ocf is not None
+    device.ocf.model_number = "TP2X_REF_20K|test"
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("binary_sensor.kjoleskap_door") is None
+    assert hass.states.get("binary_sensor.kjoleskap_fridge_door") is not None
+    assert hass.states.get("binary_sensor.kjoleskap_freezer_door") is not None
+    assert hass.states.get("binary_sensor.kjoleskap_coolselect_door") is not None
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ref_normal_000001"])

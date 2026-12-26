@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pysmartthings import Attribute, Capability, Category, SmartThings, Status
+from pysmartthings import Attribute, Capability, Category, SmartThings
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -27,15 +27,27 @@ class SmartThingsBinarySensorEntityDescription(BinarySensorEntityDescription):
     is_on_key: str
     category_device_class: dict[Category | str, BinarySensorDeviceClass] | None = None
     category: set[Category] | None = None
-    exists_fn: (
-        Callable[
-            [str, dict[str, dict[Capability | str, dict[Attribute | str, Status]]]],
-            bool,
-        ]
-        | None
-    ) = None
+    exists_fn: Callable[[str, FullDevice], bool] | None = None
     component_translation_key: dict[str, str] | None = None
     supported_states_attributes: Attribute | None = None
+
+
+def _contact_sensor_exists(component: str, device: FullDevice) -> bool:
+    """Determine which refrigerator components represent physical doors."""
+    # These legacy single-door dongles report contacts on main, not the compartments.
+    if (
+        (ocf := device.device.ocf) is not None
+        and ocf.device_type == "oic.d.refrigerator"
+        and ocf.model_number
+        and ocf.model_number.split("|", 1)[0] in ("DONGLE_0280", "DONGLE_0281")
+        and Attribute.CONTACT
+        in device.status.get(MAIN, {}).get(Capability.CONTACT_SENSOR, {})
+    ):
+        return component == MAIN
+
+    return component != MAIN or not (
+        "freezer" in device.status and "cooler" in device.status
+    )
 
 
 CAPABILITY_TO_SENSORS: dict[
@@ -59,11 +71,7 @@ CAPABILITY_TO_SENSORS: dict[
                 Category.DOOR: BinarySensorDeviceClass.DOOR,
                 Category.WINDOW: BinarySensorDeviceClass.WINDOW,
             },
-            exists_fn=lambda component, status: (
-                not ("freezer" in status and "cooler" in status)
-                if component == MAIN
-                else True
-            ),
+            exists_fn=_contact_sensor_exists,
             component_translation_key={
                 "freezer": "freezer_door",
                 "cooler": "cooler_door",
@@ -288,7 +296,7 @@ async def async_setup_entry(
             )
             and (
                 description.exists_fn is None
-                or description.exists_fn(component, device.status)
+                or description.exists_fn(component, device)
             )
             and (
                 not description.category
