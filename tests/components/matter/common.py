@@ -136,6 +136,7 @@ FIXTURES = [
     "resideo_x2s_thermostat",
     "roborock_saros_10",
     "secuyou_smart_lock",
+    "shelly_pro_3em",
     "silabs_closure",
     "silabs_dishwasher",
     "silabs_evse_charging",
@@ -187,6 +188,115 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
     **{f"{endpoint_id}/29/65532": 1 for endpoint_id in range(1, 7)},
 }
 
+
+# Three phase sensors composed under the bridged device of "mock_composed_bridge"
+# (endpoint 2): its two plain TemperatureSensor composed parts (endpoints 4 and
+# 5) become ElectricalSensor endpoints tagged ACPhase1/ACPhase2, and a new
+# endpoint 6 is added to the composition, tagged ACPhase3.
+MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
+    "2/29/3": [3, 4, 5, 6],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "4/29/4": [{"0": None, "1": 10, "2": 2}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "5/29/4": [{"0": None, "1": 10, "2": 3}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [1026, 29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/4": [{"0": None, "1": 10, "2": 4}],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+    "6/1026/0": 3000,
+}
+
+# Same three composed ElectricalSensor endpoints, without the tags that name them.
+MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
+    "2/29/3": MOCK_COMPOSED_BRIDGE_PHASE_SENSORS["2/29/3"],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+}
+
+# Three On/Off Plug-in Unit outlets composed under the bridged device of
+# "mock_composed_bridge" (endpoint 2): its existing composed part (endpoint 3)
+# and its two plain TemperatureSensor composed parts (endpoints 4 and 5) all
+# become outlets, named by Common Number tags, like a bridged multi-outlet
+# power strip.
+MOCK_COMPOSED_BRIDGE_OUTLETS = {
+    "3/29/4": [{"0": None, "1": 7, "2": 1}],
+    "4/29/0": [{"0": 266, "1": 1}],
+    "4/29/4": [{"0": None, "1": 7, "2": 2}],
+    "5/29/0": [{"0": 266, "1": 1}],
+    "5/29/4": [{"0": None, "1": 7, "2": 3}],
+}
+
+
+def _new_composed_part(
+    endpoint_id: int, device_type: int, server_list: list[int]
+) -> dict[str, Any]:
+    """Return the Descriptor attributes of a new part without parts of its own."""
+    return {
+        f"{endpoint_id}/29/0": [{"0": device_type, "1": 1}],
+        f"{endpoint_id}/29/1": server_list,
+        f"{endpoint_id}/29/2": [],
+        f"{endpoint_id}/29/3": [],
+        f"{endpoint_id}/29/65528": [],
+        f"{endpoint_id}/29/65529": [],
+        f"{endpoint_id}/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+        f"{endpoint_id}/29/65532": 0,
+        f"{endpoint_id}/29/65533": 3,
+    }
+
+
+# A Temperature Sensor endpoint 6 nested below outlet 3 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS.
+MOCK_COMPOSED_BRIDGE_NESTED_OUTLET_PART = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6],
+    "3/29/3": [6],
+    **_new_composed_part(6, 770, [29]),
+}
+
+# An Electrical Sensor endpoint 6 to 8 per outlet 3 to 5 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS, composed under the bridged device, whose Power
+# Topology (Set Topology) names its outlet.
+MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6, 7, 8],
+    **{
+        attribute_path: value
+        for endpoint_id, outlet_id in ((6, 3), (7, 4), (8, 5))
+        for attribute_path, value in {
+            **_new_composed_part(endpoint_id, 1296, [29, 156]),
+            f"{endpoint_id}/156/0": [outlet_id],
+            f"{endpoint_id}/156/65532": 4,
+            f"{endpoint_id}/156/65533": 1,
+            f"{endpoint_id}/156/65531": [0, 65528, 65529, 65531, 65532, 65533],
+            f"{endpoint_id}/156/65529": [],
+            f"{endpoint_id}/156/65528": [],
+        }.items()
+    },
+}
+
+# The Electrical Sensors of MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS, tagged with
+# the same Common Number as their outlet.
+MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+    "6/29/4": [{"0": None, "1": 7, "2": 1}],
+    "7/29/4": [{"0": None, "1": 7, "2": 2}],
+    "8/29/4": [{"0": None, "1": 7, "2": 3}],
+}
 
 # The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
 EVSE_V2X_ATTRIBUTES = {
