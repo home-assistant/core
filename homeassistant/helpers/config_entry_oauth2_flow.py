@@ -29,6 +29,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
     ImplementationUnavailableError,
+    OAuth2TokenRequestBaseError,
     OAuth2TokenRequestConnectionError,
     OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
@@ -1187,6 +1188,7 @@ class OAuth2Session:
         self.config_entry = config_entry
         self.implementation = implementation
         self._token_lock = Lock()
+        self._last_refresh: dict | None = None
 
     @property
     def token(self) -> dict:
@@ -1201,19 +1203,39 @@ class OAuth2Session:
             > time.time() + CLOCK_OUT_OF_SYNC_MAX_SEC
         )
 
+    def _raise_if_token_replaced(self, *expected: dict | None) -> None:
+        """Stop pending requests if the new grant could belong to another account."""
+        current = self.token
+        for token in expected:
+            if token is None:
+                continue
+            # Some integrations force a refresh by resetting only the expiry.
+            if current is token or current == {**token, "expires_at": 0}:
+                return
+        raise OAuth2TokenRequestConnectionError(
+            domain=self.implementation.service_domain
+        )
+
     async def async_ensure_token_valid(self) -> None:
         """Ensure that the current token is valid."""
+        pending_token = self.token
         async with self._token_lock:
+            token = self.token
+            # Queued requests can share a refresh completed by this session.
+            self._raise_if_token_replaced(pending_token, self._last_refresh)
             if self.valid_token:
                 return
 
             try:
-                new_token = await self.implementation.async_refresh_token(self.token)
-            except ConfigEntryAuthFailed:
-                # Start reauth here so it also happens for callers that map the
-                # error onto a recoverable one, which would retry indefinitely.
-                self.config_entry.async_start_reauth_if_available(self.hass)
+                new_token = await self.implementation.async_refresh_token(token)
+            except (ConfigEntryAuthFailed, OAuth2TokenRequestBaseError) as err:
+                self._raise_if_token_replaced(token)
+                if isinstance(err, ConfigEntryAuthFailed):
+                    # Callers may map this error to a recoverable one and retry forever.
+                    self.config_entry.async_start_reauth_if_available(self.hass)
                 raise
+
+            self._raise_if_token_replaced(token)
 
             # Checked before storing, so reads can trust what is on the entry.
             if any(
@@ -1227,6 +1249,7 @@ class OAuth2Session:
             self.hass.config_entries.async_update_entry(
                 self.config_entry, data={**self.config_entry.data, "token": new_token}
             )
+            self._last_refresh = new_token
 
     async def async_request(
         self, method: str, url: str, **kwargs: Any

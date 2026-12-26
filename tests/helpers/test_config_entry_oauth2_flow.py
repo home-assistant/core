@@ -1856,6 +1856,154 @@ async def test_oauth_session(
     assert round(config_entry.data["token"]["expires_at"] - now) == 100
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param({"json": TOKEN_RESPONSE}, id="success"),
+        pytest.param({"status": HTTPStatus.BAD_REQUEST}, id="rejected"),
+        pytest.param({"status": HTTPStatus.TOO_MANY_REQUESTS}, id="rate-limit"),
+        pytest.param({"status": HTTPStatus.SERVICE_UNAVAILABLE}, id="unavailable"),
+        pytest.param({"exc": ClientError()}, id="connection-error"),
+    ],
+)
+async def test_oauth_session_replaced_during_refresh(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+    aioclient_mock: AiohttpClientMocker,
+    response: dict[str, Any],
+) -> None:
+    """Pending requests must not use the replacement account."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN,
+        data={
+            "auth_implementation": TEST_DOMAIN,
+            "token": {**TOKEN_RESPONSE, "expires_at": 0},
+        },
+    )
+    entry.add_to_hass(hass)
+    replacement = {
+        "auth_implementation": "other-provider",
+        "token": {"access_token": ACCESS_TOKEN_2, "expires_at": FUTURE_EXPIRES_AT},
+    }
+
+    async def reconfigure(
+        method: str, url: URL, data: dict[str, Any]
+    ) -> AiohttpClientMockResponse:
+        # Let the second command queue behind the refresh.
+        await asyncio.sleep(0)
+        hass.config_entries.async_update_entry(entry, data=replacement)
+        return AiohttpClientMockResponse(method=method, url=url, **response)
+
+    aioclient_mock.post(TOKEN_URL, side_effect=reconfigure)
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    aioclient_mock.post("https://example.com/command")
+    with patch.object(entry, "async_start_reauth_if_available") as start_reauth:
+        results = await asyncio.gather(
+            session.async_request("post", "https://example.com/command"),
+            session.async_request("post", "https://example.com/command"),
+            return_exceptions=True,
+        )
+
+    assert all(
+        isinstance(result, OAuth2TokenRequestConnectionError) for result in results
+    )
+    assert len(aioclient_mock.mock_calls) == 1
+    start_reauth.assert_not_called()
+    assert entry.data == replacement
+
+
+async def test_oauth_session_expiry_reset_during_refresh(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """An expiry reset must not discard a rotated refresh token."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, data={"token": {**TOKEN_RESPONSE, "expires_at": 1}}
+    )
+    entry.add_to_hass(hass)
+
+    async def invalidate(
+        method: str, url: URL, data: dict[str, Any]
+    ) -> AiohttpClientMockResponse:
+        await asyncio.sleep(0)
+        hass.config_entries.async_update_entry(
+            entry, data={"token": {**entry.data["token"], "expires_at": 0}}
+        )
+        return AiohttpClientMockResponse(
+            method=method,
+            url=url,
+            json={
+                **TOKEN_RESPONSE,
+                "access_token": ACCESS_TOKEN_2,
+                "refresh_token": "rotated",
+            },
+        )
+
+    aioclient_mock.post(TOKEN_URL, side_effect=invalidate)
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    await asyncio.gather(
+        session.async_ensure_token_valid(), session.async_ensure_token_valid()
+    )
+    assert len(aioclient_mock.mock_calls) == 1
+    assert session.token["access_token"] == ACCESS_TOKEN_2
+    assert session.token["refresh_token"] == "rotated"
+
+
+async def test_oauth_session_expiry_reset_after_refresh(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+) -> None:
+    """A queued request can refresh again if only the new expiry was reset."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, data={"token": {**TOKEN_RESPONSE, "expires_at": 0}}
+    )
+    entry.add_to_hass(hass)
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+
+    async def refresh(token: dict) -> dict:
+        await asyncio.sleep(0)
+        return {**token, "refresh_token": "rotated", "expires_at": FUTURE_EXPIRES_AT}
+
+    async def refresh_and_invalidate() -> None:
+        await session.async_ensure_token_valid()
+        hass.config_entries.async_update_entry(
+            entry, data={"token": {**session.token, "expires_at": 0}}
+        )
+
+    with patch.object(local_impl, "async_refresh_token", side_effect=refresh) as renew:
+        await asyncio.gather(
+            refresh_and_invalidate(), session.async_ensure_token_valid()
+        )
+
+    assert renew.await_count == 2
+    assert renew.await_args.args[0]["refresh_token"] == "rotated"
+    assert session.valid_token
+
+
+async def test_oauth_session_replaced_with_expired_token(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+) -> None:
+    """An expired replacement must not authorize the pending request."""
+    entry = MockConfigEntry(domain=TEST_DOMAIN, data={"token": {"expires_at": 0}})
+    entry.add_to_hass(hass)
+    replacement = {"access_token": ACCESS_TOKEN_2, "expires_at": 0}
+
+    async def reconfigure(token: dict) -> dict:
+        hass.config_entries.async_update_entry(entry, data={"token": replacement})
+        return {**TOKEN_RESPONSE, "expires_at": FUTURE_EXPIRES_AT}
+
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    with (
+        patch.object(local_impl, "async_refresh_token", side_effect=reconfigure),
+        pytest.raises(OAuth2TokenRequestConnectionError),
+    ):
+        await session.async_ensure_token_valid()
+
+    assert session.token == replacement
+
+
 async def test_oauth_session_with_clock_slightly_out_of_sync(
     hass: HomeAssistant,
     flow_handler: type[config_entry_oauth2_flow.AbstractOAuth2FlowHandler],
