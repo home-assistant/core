@@ -11,10 +11,13 @@ none yet and maps its roles to config keys itself).
 
 - A stored role of the function type is used when the selector of its config key
   accepts the DPT of the group address.
-- A group address without a stored role only gets one when its DPT fits exactly
-  one free function point of the type, and no other such address fits that point.
-  Otherwise, and without a DPT, it is left unmatched: a wrong guess writes to the
-  wrong address, which is worse than no suggestion.
+- A group address without a stored role, or with a user-defined one, only gets
+  one when its DPT fits exactly one free function point of the type, and no other
+  such address fits that point. The communication objects linked to it tell
+  whether it is a command or a state, and narrow the points down to those of
+  that direction (see `role_inference`). Otherwise, and without a DPT, it is left
+  unmatched: a wrong guess writes to the wrong address, which is worse than no
+  suggestion.
 - A command role (written by the entity) only goes to a group address a linked
   communication object receives (communication and write flags), as far as the
   project knows its links.
@@ -54,9 +57,9 @@ from .functional_blocks import (
     GaSlot,
     _collect_dpa_index,
     _dpt_select_value,
-    _ga_dpt_valid_for_selector,
     _iter_ga_selectors,
 )
+from .role_inference import FunctionRoles, LinkedObjects, function_roles, linked_objects
 
 if TYPE_CHECKING:
     from ...knx_module import KNXModule
@@ -280,124 +283,20 @@ class FunctionHints(TypedDict, total=False):
     function_types_found: list[str]
 
 
-@dataclass(frozen=True)
-class LinkedObjects:
-    """What the communication objects linked to each group address do.
-
-    Only objects with the communication flag take part on the bus. Group
-    addresses without a linked object in the project are not included: whether
-    anything receives or answers them is unknown.
-    """
-
-    # a linked object receives the group address (write flag)
-    receives: dict[str, bool]
-    # a linked object answers reads of the group address (read flag): only on its
-    # first group address, as a response is sent on the object's sending address
-    answers: dict[str, bool]
-
-
-def _linked_objects(project: KNXProject) -> LinkedObjects:
-    """Collect what the communication objects linked to each group address do."""
-    receives: dict[str, bool] = {}
-    answers: dict[str, bool] = {}
-    for com_object in (project.get("communication_objects") or {}).values():
-        flags = com_object["flags"]
-        for index, address in enumerate(com_object["group_address_links"]):
-            receives[address] = receives.get(address, False) or (
-                flags["communication"] and flags["write"]
-            )
-            answers[address] = answers.get(address, False) or (
-                index == 0 and flags["communication"] and flags["read"]
-            )
-    return LinkedObjects(receives, answers)
-
-
-def _fits(dpt: DPTType, point: tuple[int, int]) -> bool:
-    """Whether a group address of `dpt` fits a function point of DPT `point`.
-
-    One with only a main number fits the points of that number. A subtype has to
-    be the point's: another one of the same main number can be encoded
-    differently (5.010 is a count, 5.001 a percentage).
-    """
-    main, sub = point
-    return dpt["main"] == main and dpt["sub"] in (None, sub)
-
-
-@dataclass
-class FunctionRoles:
-    """The group address of each role of a function, and the inferred roles."""
-
-    addresses: dict[str, str] = field(default_factory=dict)
-    inferred: set[str] = field(default_factory=set)
-
-
 def _function_roles(
     project: KNXProject,
     function: Function,
     linked: LinkedObjects | None = None,
 ) -> FunctionRoles:
-    """Map the roles of a function to the address of their group address.
-
-    A stored role is kept when the selector of its config key accepts the group
-    address; a further group address stored with the same role is left
-    unmatched, so a second status address never becomes a command. A group
-    address without a stored role gets one only when its DPT fits a single free
-    function point that no other such address fits. One stored with a role the
-    function type doesn't have is left unmatched: it was given another purpose.
-    """
-    if linked is None:
-        linked = _linked_objects(project)
+    """Map the roles of a function to the address of their group address."""
     function_type = function["function_type"]
-    point_dpts = dict(FUNCTION_POINTS.get(function_type, ()))
-    targets = _role_targets(function_type)
-    roles = FunctionRoles()
-
-    def dpt_of(address: str) -> DPTType | None:
-        group_address = project["group_addresses"].get(address)
-        return group_address["dpt"] if group_address is not None else None
-
-    def takes(address: str, role: str) -> bool:
-        if role not in targets:
-            return False
-        dpt = dpt_of(address)
-        # a stored role on an address without DPT is the user's statement
-        if dpt is not None and not all(
-            _ga_dpt_valid_for_selector(dpt, target.selector) for target in targets[role]
-        ):
-            return False
-        # known receivers that all don't write: a command would reach no one
-        is_command = any(target.slot == "write" for target in targets[role])
-        return not is_command or linked.receives.get(address, True)
-
-    without_role: list[str] = []
-    for ref in function["group_addresses"].values():
-        role, address = ref["role"], ref["address"]
-        if not role:
-            without_role.append(address)
-        elif (
-            role in point_dpts and role not in roles.addresses and takes(address, role)
-        ):
-            roles.addresses[role] = address
-
-    free = [role for role in point_dpts if role not in roles.addresses]
-    fitting: dict[str, list[str]] = {}
-    for address in without_role:
-        if address in fitting or address in roles.addresses.values():
-            continue
-        if (dpt := dpt_of(address)) is None:
-            continue
-        fitting[address] = [role for role in free if _fits(dpt, point_dpts[role])]
-    # a point that several addresses fit would be a guess as well, also when
-    # another of them fits further points
-    fitted_by = Counter(role for points in fitting.values() for role in points)
-    for address, points in fitting.items():
-        if len(points) != 1:
-            continue
-        role = points[0]
-        if fitted_by[role] == 1 and takes(address, role):
-            roles.addresses[role] = address
-            roles.inferred.add(role)
-    return roles
+    return function_roles(
+        project,
+        function,
+        dict(FUNCTION_POINTS.get(function_type, ())),
+        _role_targets(function_type),
+        linked,
+    )
 
 
 def _set_ga(
@@ -427,7 +326,7 @@ def _build_platform_suggestion(
     if (entity := FUNCTION_ENTITIES.get(function["function_type"])) is None:
         return None
     if linked is None:
-        linked = _linked_objects(project)
+        linked = linked_objects(project)
     roles = _function_roles(project, function, linked)
     if any(role not in roles.addresses for role in entity.required):
         return None
@@ -539,7 +438,7 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all functions of a type with an entity."""
     locations = project.get("locations") or {}
     group_names = space_names(locations)
-    linked = _linked_objects(project)
+    linked = linked_objects(project)
     suggestions: list[ProviderSuggestion] = []
     for function_id, function in (project.get("functions") or {}).items():
         if (built := _build_platform_suggestion(project, function, linked)) is None:
@@ -558,6 +457,7 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 metadata={
                     "function_type": function["function_type"],
                     # role -> "stored" in the project or "inferred" from the DPT
+                    # and the flags of the linked objects
                     "roles": used_roles,
                 },
             )
