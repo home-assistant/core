@@ -474,9 +474,19 @@ TVOC_DEVICE_CLASS_MAP: dict[int, SensorDeviceClass] = {
 HUMIDITY_SCALING_FACTOR = 100
 TEMPERATURE_SCALING_FACTOR = 100
 
-_thermostat_suggestion_not_following_reason = (
+_NotFollowingReason = (
     clusters.Thermostat.Bitmaps.ThermostatSuggestionNotFollowingReasonBitmap
 )
+THERMOSTAT_SUGGESTION_NOT_FOLLOWING_REASON_MAP = {
+    _NotFollowingReason.kDemandResponseEvent: "demand_response_event",
+    _NotFollowingReason.kOngoingHold: "ongoing_hold",
+    _NotFollowingReason.kSchedule: "schedule",
+    _NotFollowingReason.kOccupancy: "occupancy",
+    _NotFollowingReason.kVacationMode: "vacation_mode",
+    _NotFollowingReason.kTimeOfUseCostSavings: "time_of_use_cost_savings",
+    _NotFollowingReason.kPreCoolingOrPreHeating: "pre_cooling_or_pre_heating",
+    _NotFollowingReason.kConflictingSuggestions: "conflicting_suggestions",
+}
 
 AQARA_INSTALL_STATUS_MAP = {
     AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kLevelFacingUp: "level_facing_up",
@@ -931,6 +941,36 @@ class MatterOperationalStateSensor(MatterSensor):
         self._attr_native_value = states_map.get(
             self.get_matter_attribute_value(self.entity_description.state_attribute)
         )
+
+
+class MatterThermostatSuggestionStatusSensor(MatterSensor):
+    """Sensor for whether the thermostat follows the current suggestion, or why not."""
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        reason = self.get_matter_attribute_value(
+            clusters.Thermostat.Attributes.ThermostatSuggestionNotFollowingReason
+        )
+        if reason in (None, NullValue):
+            suggestion = self.get_matter_attribute_value(
+                clusters.Thermostat.Attributes.CurrentThermostatSuggestion
+            )
+            self._attr_native_value = (
+                None if suggestion in (None, NullValue) else "following"
+            )
+            return
+        reasons = [
+            name
+            for flag, name in THERMOSTAT_SUGGESTION_NOT_FOLLOWING_REASON_MAP.items()
+            if reason & flag
+        ]
+        if len(reasons) > 1:
+            self._attr_native_value = "multiple"
+        else:
+            # 0 means a reason that is not in the bitmap
+            self._attr_native_value = reasons[0] if reasons else "other"
 
 
 class MatterListSensor(MatterSensor):
@@ -2052,25 +2092,23 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
-            key="ThermostatSuggestionNotFollowingReason",
-            translation_key="thermostat_suggestion_not_following_reason",
+            key="ThermostatSuggestionStatus",
+            translation_key="thermostat_suggestion_status",
+            device_class=SensorDeviceClass.ENUM,
             entity_category=EntityCategory.DIAGNOSTIC,
-            # several reasons can be active at once, so render every set flag
-            # rather than modeling it as a single ENUM. The parsed value is a
-            # plain int for composite (multi-flag) values, so iterate the
-            # bitmap class itself instead of type(bitmap).
-            device_to_ha=lambda bitmap: (
-                ", ".join(
-                    flag.name.removeprefix("k")
-                    for flag in _thermostat_suggestion_not_following_reason
-                    if flag & bitmap
-                )
-                or None
-            ),
+            options=[
+                "following",
+                *THERMOSTAT_SUGGESTION_NOT_FOLLOWING_REASON_MAP.values(),
+                "multiple",
+                "other",
+            ],
         ),
-        entity_class=MatterSensor,
+        entity_class=MatterThermostatSuggestionStatusSensor,
         required_attributes=(
             clusters.Thermostat.Attributes.ThermostatSuggestionNotFollowingReason,
+        ),
+        optional_attributes=(
+            clusters.Thermostat.Attributes.CurrentThermostatSuggestion,
         ),
         device_type=(device_types.Thermostat,),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,

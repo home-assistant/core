@@ -1204,8 +1204,21 @@
       "thermostat_suggestion_expiration_time": {
         "name": "Suggestion expires"
       },
-      "thermostat_suggestion_not_following_reason": {
-        "name": "Suggestion not followed reason"
+      "thermostat_suggestion_status": {
+        "name": "Suggestion status",
+        "state": {
+          "conflicting_suggestions": "Not followed: conflicting suggestions",
+          "demand_response_event": "Not followed: demand response event",
+          "following": "Following",
+          "multiple": "Not followed: multiple reasons",
+          "occupancy": "Not followed: occupancy",
+          "ongoing_hold": "Not followed: ongoing hold",
+          "other": "Not followed: other reason",
+          "pre_cooling_or_pre_heating": "Not followed: precooling or preheating",
+          "schedule": "Not followed: schedule",
+          "time_of_use_cost_savings": "Not followed: time-of-use cost savings",
+          "vacation_mode": "Not followed: vacation mode"
+        }
       },
       "thread_channel": {
         "name": "Thread channel"

@@ -1515,7 +1515,7 @@ async def test_thermostat_suggestion_sensors_without_suggestion_at_setup(
     entity_ids = [
         "sensor.mock_thermostat_with_suggestions_suggestion_effective",
         "sensor.mock_thermostat_with_suggestions_suggestion_expires",
-        "sensor.mock_thermostat_with_suggestions_suggestion_not_followed_reason",
+        "sensor.mock_thermostat_with_suggestions_suggestion_status",
     ]
     for entity_id in entity_ids:
         state = hass.states.get(entity_id)
@@ -1531,42 +1531,63 @@ async def test_thermostat_suggestion_sensors_without_suggestion_at_setup(
     assert [hass.states.get(entity_id).state for entity_id in entity_ids] == [
         "2055-01-01T00:00:00+00:00",
         "2055-01-01T01:00:00+00:00",
-        "DemandResponseEvent",
+        "demand_response_event",
     ]
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
 @pytest.mark.parametrize(
-    ("reason_bitmap", "expected_state"),
+    ("attributes", "expected_state"),
     [
-        pytest.param(0, STATE_UNKNOWN, id="no_reason"),
-        pytest.param(1, "DemandResponseEvent", id="single_reason"),
-        pytest.param(3, "DemandResponseEvent, OngoingHold", id="multiple_reasons"),
+        pytest.param({"1/513/86": None}, "following", id="following"),
+        pytest.param(
+            {"1/513/85": None, "1/513/86": None}, STATE_UNKNOWN, id="no_suggestion"
+        ),
+        pytest.param({"1/513/86": 0}, "other", id="reason_outside_bitmap"),
+        pytest.param({"1/513/86": 1 << 8}, "other", id="undefined_bit"),
+        pytest.param({"1/513/86": 1}, "demand_response_event", id="demand_response"),
+        pytest.param({"1/513/86": 2}, "ongoing_hold", id="ongoing_hold"),
+        pytest.param({"1/513/86": 4}, "schedule", id="schedule"),
+        pytest.param({"1/513/86": 8}, "occupancy", id="occupancy"),
+        pytest.param({"1/513/86": 16}, "vacation_mode", id="vacation_mode"),
+        pytest.param({"1/513/86": 32}, "time_of_use_cost_savings", id="time_of_use"),
+        pytest.param(
+            {"1/513/86": 64}, "pre_cooling_or_pre_heating", id="pre_conditioning"
+        ),
+        pytest.param(
+            {"1/513/85": None, "1/513/86": 128},
+            "conflicting_suggestions",
+            id="conflicting_suggestions",
+        ),
+        pytest.param({"1/513/86": 3}, "multiple", id="multiple_reasons"),
     ],
 )
-async def test_thermostat_suggestion_not_following_reason_sensor(
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_suggestion_status_sensor(
+    hass: HomeAssistant, expected_state: str
+) -> None:
+    """Test the suggestion status sensor."""
+    state = hass.states.get("sensor.mock_thermostat_with_suggestions_suggestion_status")
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize("attributes", [{"1/513/85": None, "1/513/86": None}])
+async def test_thermostat_suggestion_status_follows_current_suggestion(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
-    reason_bitmap: int,
-    expected_state: str,
 ) -> None:
-    """Test the not-following-reason sensor renders every set flag."""
+    """Test the status updates when only the current suggestion changes."""
     set_node_attribute(
-        matter_node,
-        1,
-        513,
-        clusters.Thermostat.Attributes.ThermostatSuggestionNotFollowingReason.attribute_id,
-        reason_bitmap,
+        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 1735689600, "3": 1735693200}
     )
-    await trigger_subscription_callback(hass, matter_client)
+    await trigger_subscription_callback(hass, matter_client, attribute_path="1/513/85")
 
-    state = hass.states.get(
-        "sensor.mock_thermostat_with_suggestions_suggestion_not_followed_reason"
-    )
+    state = hass.states.get("sensor.mock_thermostat_with_suggestions_suggestion_status")
     assert state
-    assert state.state == expected_state
+    assert state.state == "following"
 
 
 @pytest.mark.parametrize(
