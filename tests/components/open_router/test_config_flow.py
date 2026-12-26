@@ -12,7 +12,6 @@ from homeassistant.components.open_router.const import (
     CONF_REASONING,
     CONF_WEB_SEARCH,
     DOMAIN,
-    RECOMMENDED_EVALUATION_MODEL,
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL
@@ -403,7 +402,7 @@ async def test_create_ai_task_evaluate(
     assert result["step_id"] == "init"
     schema = result["data_schema"].schema
     model_key = next(key for key in schema if key == CONF_MODEL)
-    assert model_key.default() == RECOMMENDED_EVALUATION_MODEL
+    assert model_key.default() is None
     assert schema[model_key].config["options"] == [
         {"value": "openai/gpt-4", "label": "OpenAI: GPT-4"},
         {

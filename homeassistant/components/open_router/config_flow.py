@@ -39,7 +39,6 @@ from .const import (
     CONF_WEB_SEARCH,
     DOMAIN,
     RECOMMENDED_CONVERSATION_OPTIONS,
-    RECOMMENDED_EVALUATION_MODEL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -433,17 +432,13 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
             for model in self.models.values()
             if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
         ]
-        eligible_models = {option["value"] for option in options}
-        default_model = self.options.get(CONF_MODEL)
-        if default_model is None and RECOMMENDED_EVALUATION_MODEL in eligible_models:
-            default_model = RECOMMENDED_EVALUATION_MODEL
 
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
-                        CONF_MODEL, default=default_model
+                        CONF_MODEL, default=self.options.get(CONF_MODEL)
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
