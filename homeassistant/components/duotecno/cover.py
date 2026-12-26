@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.enum import try_parse_enum
 
-from . import DuotecnoConfigEntry
+from . import DuotecnoConfigEntry, id_prefix
 from .entity import DuotecnoEntity, api_call
 
 
@@ -24,7 +24,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the duoswitch endities."""
     async_add_entities(
-        DuotecnoCover(channel)
+        DuotecnoCover(channel, id_prefix(entry))
         for channel in entry.runtime_data.get_units("DuoswitchUnit")
     )
 
@@ -37,9 +37,9 @@ class DuotecnoCover(DuotecnoEntity, CoverEntity):
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
 
-    def __init__(self, unit: BaseUnit) -> None:
+    def __init__(self, unit: BaseUnit, prefix: str) -> None:
         """Initialize the cover."""
-        super().__init__(unit)
+        super().__init__(unit, prefix)
         self._attr_device_class = try_parse_enum(CoverDeviceClass, unit.device_class)
 
     @property

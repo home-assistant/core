@@ -10,7 +10,7 @@ from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .conftest import mock_unit, setup_units
+from .conftest import GATEWAY_ID, mock_unit, setup_units
 
 
 async def test_line_breaks(
@@ -31,7 +31,7 @@ async def test_line_breaks(
         == "Ground floor Breakfast short"
     )
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "12"), mock_config_entry.entry_id
+        (DOMAIN, f"{GATEWAY_ID}-12"), mock_config_entry.entry_id
     )
     assert device is not None
     assert device.name == "Ground floor"

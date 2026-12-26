@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.enum import try_parse_enum
 
-from . import DuotecnoConfigEntry
+from . import DuotecnoConfigEntry, id_prefix
 from .entity import DuotecnoEntity
 
 
@@ -23,7 +23,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Duotecno binary sensor on config_entry."""
     async_add_entities(
-        DuotecnoBinarySensor(channel)
+        DuotecnoBinarySensor(channel, id_prefix(entry))
         for channel in entry.runtime_data.get_units(["ControlUnit", "VirtualUnit"])
     )
 
@@ -33,9 +33,9 @@ class DuotecnoBinarySensor(DuotecnoEntity, BinarySensorEntity):
 
     _unit: ControlUnit | VirtualUnit
 
-    def __init__(self, unit: BaseUnit) -> None:
+    def __init__(self, unit: BaseUnit, prefix: str) -> None:
         """Initialize the binary sensor."""
-        super().__init__(unit)
+        super().__init__(unit, prefix)
         self._attr_device_class = try_parse_enum(
             BinarySensorDeviceClass, unit.device_class
         )
