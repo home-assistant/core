@@ -8,13 +8,11 @@ from aiohomekit.model.characteristics.structs import SupportedVideoStreamConfigu
 from aiohomekit.model.services import ServicesTypes
 
 from homeassistant.components.camera import Camera
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .connection import HKDevice
-from .const import KNOWN_DEVICES
+from .connection import HomeKitControllerConfigEntry
 from .entity import AccessoryEntity
 
 DEFAULT_IMAGE_WIDTH = 640
@@ -104,12 +102,11 @@ def _snapshot_size(
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: HomeKitControllerConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Homekit sensors."""
-    hkid: str = config_entry.data["AccessoryPairingID"]
-    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    conn = config_entry.runtime_data
 
     @callback
     def async_add_accessory(accessory: Accessory) -> bool:

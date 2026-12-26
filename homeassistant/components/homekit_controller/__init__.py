@@ -16,7 +16,7 @@ from aiohomekit.exceptions import (
     EncryptionError,
 )
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -25,7 +25,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.async_ import create_eager_task
 
 from .config_flow import normalize_hkid
-from .connection import HKDevice
+from .connection import HKDevice, HomeKitControllerConfigEntry
 from .const import DOMAIN, KNOWN_DEVICES
 from .utils import async_get_controller
 
@@ -43,9 +43,15 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: HomeKitControllerConfigEntry
+) -> None:
     """Set up a HomeKit connection on a config entry."""
     conn = HKDevice(hass, entry, entry.data)
+    entry.runtime_data = conn
+    # Still filled in for custom integrations that look connections up here.
+    # They should move to entry.runtime_data. Removing KNOWN_DEVICES needs a
+    # deprecation plan first, so it is not done in this change.
     hass.data[KNOWN_DEVICES][conn.unique_id] = conn
 
     # For backwards compat
@@ -63,6 +69,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         AccessoryDisconnectedError,
     ) as ex:
         del hass.data[KNOWN_DEVICES][conn.unique_id]
+        del entry.runtime_data
         with contextlib.suppress(TimeoutError):
             await conn.pairing.close()
         raise ConfigEntryNotReady from ex
@@ -87,16 +94,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: HomeKitControllerConfigEntry
+) -> None:
     """Disconnect from HomeKit devices before unloading entry."""
-    hkid = entry.data["AccessoryPairingID"]
-
-    if hkid in hass.data[KNOWN_DEVICES]:
-        connection: HKDevice = hass.data[KNOWN_DEVICES][hkid]
-        await connection.async_unload()
+    await entry.runtime_data.async_unload()
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_remove_entry(
+    hass: HomeAssistant, entry: HomeKitControllerConfigEntry
+) -> None:
     """Cleanup caches before removing config entry."""
     hkid = entry.data["AccessoryPairingID"]
 
@@ -119,11 +126,14 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+    hass: HomeAssistant,
+    config_entry: HomeKitControllerConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove homekit_controller config entry from a device."""
-    hkid = config_entry.data["AccessoryPairingID"]
-    connection: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    connection = config_entry.runtime_data
     if device_entry.id in connection.child_devices.values():
         return False
     return not any(

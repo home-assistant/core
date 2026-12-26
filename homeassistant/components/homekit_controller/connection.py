@@ -89,13 +89,16 @@ def valid_serial_number(serial: str) -> bool:
         return True
 
 
+type HomeKitControllerConfigEntry = ConfigEntry[HKDevice]
+
+
 class HKDevice:
     """HomeKit device."""
 
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: ConfigEntry,
+        config_entry: HomeKitControllerConfigEntry,
         pairing_data: MappingProxyType[str, Any],
     ) -> None:
         """Initialise a generic HomeKit device."""

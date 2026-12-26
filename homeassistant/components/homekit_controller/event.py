@@ -12,12 +12,10 @@ from homeassistant.components.event import (
     EventEntity,
     EventEntityDescription,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .connection import HKDevice
-from .const import KNOWN_DEVICES
+from .connection import HKDevice, HomeKitControllerConfigEntry
 from .entity import BaseCharacteristicEntity
 
 INPUT_EVENT_VALUES = {
@@ -100,12 +98,11 @@ class HomeKitEventEntity(BaseCharacteristicEntity, EventEntity):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: HomeKitControllerConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Homekit event."""
-    hkid: str = config_entry.data["AccessoryPairingID"]
-    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    conn = config_entry.runtime_data
 
     @callback
     def async_add_service(service: Service) -> bool:
