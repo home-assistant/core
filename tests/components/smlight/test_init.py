@@ -483,3 +483,49 @@ async def test_setup_retry_other_device_at_host(
     assert [device.connections for device in devices] == [
         {(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")}
     ]
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "interval"),
+    [
+        pytest.param("sensor.mock_title_core_chip_temp", SCAN_INTERVAL, id="data"),
+        pytest.param(
+            "update.mock_title_core_firmware", SCAN_FIRMWARE_INTERVAL, id="firmware"
+        ),
+    ],
+)
+async def test_other_device_at_host_after_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    entity_id: str,
+    interval: timedelta,
+) -> None:
+    """Test entities are unavailable while another device answers at the host."""
+    entry = await setup_integration(hass, mock_config_entry)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+    get_info = mock_smlight_client.get_info.side_effect
+    mock_smlight_client.get_info.side_effect = lambda: replace(
+        get_info(), MAC="AA:BB:CC:11:22:33"
+    )
+    freezer.tick(interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_smlight_client.get_info.side_effect = get_info
+    freezer.tick(interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE

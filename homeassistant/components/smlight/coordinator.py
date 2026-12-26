@@ -92,6 +92,19 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         self.unique_id: str | None = None
         self.legacy_api: int = 0
 
+    def _verify_device(self, info: Info) -> None:
+        """Raise if another device answers at the configured host."""
+        if (found := format_mac(info.MAC)) != self.config_entry.unique_id:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="unexpected_device",
+                translation_placeholders={
+                    "host": self.config_entry.data[CONF_HOST],
+                    "expected": str(self.config_entry.unique_id),
+                    "found": found,
+                },
+            )
+
     @override
     async def _async_setup(self) -> None:
         """Authenticate if needed during initial setup."""
@@ -111,18 +124,8 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         except SmlightAuthError as err:
             raise ConfigEntryAuthFailed from err
 
+        self._verify_device(info)
         self.unique_id = format_mac(info.MAC)
-        if self.unique_id != self.config_entry.unique_id:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="unexpected_device",
-                translation_placeholders={
-                    "host": self.config_entry.data[CONF_HOST],
-                    "expected": str(self.config_entry.unique_id),
-                    "found": self.unique_id,
-                },
-            )
-
         self.legacy_api = info.legacy_api
 
         issue_id = f"unsupported_firmware_{self.config_entry.entry_id}"
@@ -209,10 +212,10 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
         if not self.legacy_api:
             sensors = await self.client.get_sensors()
 
-        return SmData(
-            sensors=sensors,
-            info=await self.client.get_info(),
-        )
+        info = await self.client.get_info()
+        self._verify_device(info)
+
+        return SmData(sensors=sensors, info=info)
 
 
 class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
@@ -232,6 +235,8 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
     async def _internal_update_data(self) -> SmFwData:
         """Fetch data from the SMLIGHT device."""
         info = await self.client.get_info()
+        self._verify_device(info)
+
         # Defer cloud discovery until the platforms have loaded.
         if (data := self.data_or_none) is None:
             return SmFwData(info=info, esp_firmware=[], zb_firmware=[])
