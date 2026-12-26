@@ -2,15 +2,23 @@
 
 from datetime import datetime, timedelta
 
-from astral import LocationInfo
+from astral import LocationInfo, Observer
 import astral.sun
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.components import sun
-from homeassistant.const import EntityCategory
+from homeassistant.components.sun.const import SIGNAL_EVENTS_CHANGED
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    SUN_EVENT_SUNRISE,
+    EntityCategory,
+    UnitOfLength,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.sun import get_observer_astral_event_next
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -174,3 +182,109 @@ async def test_setting_rising(
     assert entity
     assert entity.entity_category is EntityCategory.DIAGNOSTIC
     assert entity.unique_id == f"{entry_ids[0].entry_id}-solar_azimuth"
+
+
+@pytest.mark.parametrize(
+    ("key", "expected_state", "expected_unit"),
+    [
+        ("observer_latitude", "59.9139", None),
+        ("observer_longitude", "10.7522", None),
+        ("observer_elevation", "23.0", UnitOfLength.METERS),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_observer_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    key: str,
+    expected_state: str,
+    expected_unit: str | None,
+) -> None:
+    """Test the initial state of the observer sensors."""
+    await hass.config.async_update(latitude=59.9139, longitude=10.7522, elevation=23)
+    assert await async_setup_component(hass, sun.DOMAIN, {})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(f"sensor.sun_{key}")
+    assert state.state == expected_state
+    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+
+    entry = hass.config_entries.async_entries(sun.DOMAIN)[0]
+    entity = entity_registry.async_get(state.entity_id)
+    assert entity.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity.unique_id == f"{entry.entry_id}-{key}"
+
+
+@pytest.mark.parametrize(
+    "config_update",
+    [
+        pytest.param({"latitude": -33.8688, "longitude": 151.2093}, id="location"),
+        pytest.param({"elevation": 2500}, id="elevation"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_observer_sensors_follow_recalculation(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_update: dict[str, float],
+) -> None:
+    """Test published sun values can be reproduced from the published observer."""
+    now = datetime(2016, 11, 1, 8, 0, 0, tzinfo=dt_util.UTC)
+    freezer.move_to(now)
+    await hass.config.async_update(latitude=59.9139, longitude=10.7522, elevation=23)
+    assert await async_setup_component(hass, sun.DOMAIN, {})
+    await hass.async_block_till_done()
+    rising_before = hass.states.get("sensor.sun_next_rising").state
+
+    await hass.config.async_update(**config_update)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.sun_next_rising").state != rising_before
+    observer = Observer(
+        *(
+            float(hass.states.get(f"sensor.sun_observer_{key}").state)
+            for key in ("latitude", "longitude", "elevation")
+        )
+    )
+    assert observer == Observer(
+        hass.config.latitude, hass.config.longitude, hass.config.elevation
+    )
+    assert dt_util.parse_datetime(
+        hass.states.get("sensor.sun_next_rising").state
+    ) == get_observer_astral_event_next(observer, SUN_EVENT_SUNRISE, now).replace(
+        microsecond=0
+    )
+    assert float(hass.states.get("sensor.sun_solar_azimuth").state) == round(
+        astral.sun.azimuth(observer, now), 2
+    )
+    assert float(hass.states.get("sensor.sun_solar_elevation").state) == round(
+        astral.sun.elevation(observer, now), 2
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_observer_sensors_expose_observer_in_use(hass: HomeAssistant) -> None:
+    """Test the observer sensors do not mirror the core configuration."""
+    assert await async_setup_component(hass, sun.DOMAIN, {})
+    await hass.async_block_till_done()
+    latitude = hass.states.get("sensor.sun_observer_latitude").state
+
+    # Changed without a core config update event, so the sun is not recalculated
+    hass.config.latitude = 10
+    async_dispatcher_send(hass, SIGNAL_EVENTS_CHANGED)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.sun_observer_latitude").state == latitude
+
+
+async def test_observer_sensors_disabled_by_default(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the observer sensors are disabled by default."""
+    assert await async_setup_component(hass, sun.DOMAIN, {})
+    await hass.async_block_till_done()
+
+    for key in ("latitude", "longitude", "elevation"):
+        entity = entity_registry.async_get(f"sensor.sun_observer_{key}")
+        assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity.entity_id) is None
