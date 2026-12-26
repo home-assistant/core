@@ -15,7 +15,7 @@ from matter_server.common.helpers.util import (
 )
 from matter_server.common.models import InteractionReport
 import pytest
-from pytest_homeassistant.common import mock_restore_cache_with_extra_data
+from pytest_homeassistant.common import MockUser, mock_restore_cache_with_extra_data
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
@@ -37,8 +37,12 @@ from homeassistant.components.matter.thermostat_helpers import (
     _validate_unique_preset_name,
 )
 from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
-from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
@@ -2487,6 +2491,46 @@ async def test_thermostat_preset_client_error(
             blocking=True,
         )
     assert err.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+@pytest.mark.parametrize(
+    ("service_name", "service_data"),
+    [
+        pytest.param(
+            "set_thermostat_preset",
+            {ClimateServiceArgument.PRESET_MODE: "sleep", ATTR_HEATING_SETPOINT: 20.0},
+            id="set",
+        ),
+        pytest.param(
+            "clear_thermostat_preset",
+            {ClimateServiceArgument.PRESET_MODE: "sleep"},
+            id="clear",
+        ),
+    ],
+)
+async def test_thermostat_preset_requires_admin(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_read_only_user: MockUser,
+    service_name: str,
+    service_data: dict[str, Any],
+) -> None:
+    """A user who may only control entities can't change the stored presets."""
+    hass_read_only_user.mock_policy({"entities": {"all": {"control": True}}})
+    _mock_preset_write(matter_client)
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            service_name,
+            {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, **service_data},
+            blocking=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    matter_client.read.assert_not_called()
+    matter_client.write_atomic_attribute.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

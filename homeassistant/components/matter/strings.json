@@ -1728,11 +1728,11 @@
       "description": "Creates a new thermostat preset, or edits an existing one.",
       "fields": {
         "cooling_setpoint": {
-          "description": "The cooling setpoint for the preset. Leave empty to keep the current value.",
+          "description": "Required when creating a preset on a thermostat that supports cooling. When editing, leave empty to keep the current value.",
           "name": "Cooling setpoint"
         },
         "heating_setpoint": {
-          "description": "The heating setpoint for the preset. Leave empty to keep the current value.",
+          "description": "Required when creating a preset on a thermostat that supports heating. When editing, leave empty to keep the current value.",
           "name": "Heating setpoint"
         },
         "name": {

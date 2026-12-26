@@ -89,6 +89,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_set_thermostat_preset",
+        admin_only=True,
     )
 
     service.async_register_platform_entity_service(
@@ -100,6 +101,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Required(ClimateServiceArgument.PRESET_MODE): cv.string,
         },
         func="async_clear_thermostat_preset",
+        admin_only=True,
     )
 
     # Lock services - Full user CRUD
