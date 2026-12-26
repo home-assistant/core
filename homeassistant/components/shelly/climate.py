@@ -186,6 +186,9 @@ class RpcLinkedgoThermostatClimate(ShellyRpcAttributeEntity, ClimateEntity):
     @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current running hvac operation."""
+        if self.coordinator.model != MODEL_LINKEDGO_ST1820_THERMOSTAT:
+            return None
+
         if self._relay_status_key is None:
             return None
 
