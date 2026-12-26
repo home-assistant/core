@@ -9,6 +9,7 @@ from pyhik.hikvision import HikCamera
 import requests
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -19,6 +20,13 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(minutes=2)
+
+# pyHik retries a refused event stream this rarely too: trying rejected
+# credentials more often can lock the account.
+AUTH_FAILED_RETRY_SECONDS = 1800
+
+# Every camera of the device reports the same dropped event stream
+REFRESH_DELAY_SECONDS = 1
 
 
 class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
@@ -40,6 +48,9 @@ class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
             config_entry=entry,
             name=DOMAIN,
             update_interval=SCAN_INTERVAL,
+            request_refresh_debouncer=Debouncer(
+                hass, _LOGGER, cooldown=REFRESH_DELAY_SECONDS, immediate=False
+            ),
             always_update=False,
         )
         self._camera = camera
@@ -53,5 +64,10 @@ class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
             info = await self.hass.async_add_executor_job(self._camera.get_device_info)
         except (requests.exceptions.RequestException, ParseError) as err:
             raise UpdateFailed(f"Error communicating with the device: {err}") from err
+        if self._camera.auth_failed:
+            raise UpdateFailed(
+                "The device rejected the credentials",
+                retry_after=AUTH_FAILED_RETRY_SECONDS,
+            )
         if info is None:
             raise UpdateFailed("The device did not return its device information")
