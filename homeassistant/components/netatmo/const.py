@@ -35,10 +35,14 @@ HOME_DATA = "netatmo_home_data"
 SIGNAL_NAME = "signal_name"
 
 API_SCOPES_EXCLUDED_FROM_CLOUD = [
+    "access_cameraextnoc2",
     "access_camerapro",
     "access_doorbell",
+    "read_boreal",
+    "read_cameraextnoc2",
     "read_doorbell",
     "read_mhs1",
+    "write_cameraextnoc2",
     "write_mhs1",
 ]
 
