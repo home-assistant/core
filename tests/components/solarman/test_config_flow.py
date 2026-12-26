@@ -249,3 +249,56 @@ async def test_zeroconf_error(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == expected_error
+
+
+@pytest.mark.parametrize("device_fixture", ["SP-2W-EU"], indirect=True)
+@pytest.mark.parametrize(
+    "properties",
+    [
+        {"serial": TEST_DEVICE_SN},
+        {"product_type": "SP-2W-EU"},
+        {"product_type": "P1-2WR", "serial": TEST_DEVICE_SN},
+    ],
+    ids=["no_product_type", "no_serial", "unknown_product_type"],
+)
+async def test_zeroconf_unsupported_device(
+    hass: HomeAssistant, mock_solarman: AsyncMock, properties: dict[str, str]
+) -> None:
+    """Test zeroconf discovery aborts for devices that are not supported."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(TEST_HOST),
+            ip_addresses=[ip_address(TEST_HOST)],
+            name="mock_name",
+            port=8080,
+            hostname="mock_hostname",
+            type="_solarman._tcp.local.",
+            properties=properties,
+        ),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unsupported_device"
+    mock_solarman.get_config.assert_not_called()
+
+
+@pytest.mark.parametrize("device_fixture", ["SP-2W-EU"], indirect=True)
+async def test_flow_unsupported_device(
+    hass: HomeAssistant, mock_solarman: AsyncMock
+) -> None:
+    """Test the user flow aborts when the device type is not supported."""
+    mock_solarman.get_config.return_value = {
+        "device": {"type": "MR1-D5-W", "sn": TEST_DEVICE_SN, "mac": "AABBCCDDEEFF"}
+    }
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: TEST_HOST}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unsupported_device"
