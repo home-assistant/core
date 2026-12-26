@@ -1,11 +1,16 @@
 """Test trigger template entity."""
 
 import asyncio
+from typing import Any
 from unittest.mock import Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import assert_setup_component, async_fire_time_changed
+from pytest_homeassistant.common import (
+    assert_setup_component,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
 from homeassistant.components.template import DOMAIN, trigger_entity
 from homeassistant.components.template.const import TemplateService
@@ -20,7 +25,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
 )
-from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.core import Context, CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.helpers import (
     condition,
     config_validation as cv,
@@ -35,6 +40,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import async_trigger
 
 _ICON_TEMPLATE = 'mdi:o{{ "n" if value=="on" else "ff" }}'
+TEST_SENSOR = "sensor.test"
 _PICTURE_TEMPLATE = '/local/picture_o{{ "n" if value=="on" else "ff" }}'
 
 
@@ -254,6 +260,72 @@ async def test_script_variables_from_coordinator(
     assert state.attributes["a"] == 1
     assert state.attributes["b"] == 2
     assert state.attributes["c"] == 1
+
+
+@pytest.mark.parametrize(
+    ("restored_states", "expected_previous"),
+    [
+        pytest.param([], STATE_UNKNOWN, id="no_restore"),
+        pytest.param(
+            [
+                (
+                    State(TEST_SENSOR, "restored"),
+                    {"native_value": "restored", "native_unit_of_measurement": None},
+                )
+            ],
+            "restored",
+            id="restored",
+        ),
+    ],
+)
+async def test_entity_variables_this(
+    hass: HomeAssistant,
+    restored_states: list[tuple[State, dict[str, Any]]],
+    expected_previous: str,
+) -> None:
+    """Test entity variables can reference this."""
+    hass.set_state(CoreState.not_running)
+    mock_restore_cache_with_extra_data(hass, restored_states)
+    with assert_setup_component(1, DOMAIN):
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                "template": {
+                    "triggers": {
+                        "trigger": "state",
+                        "entity_id": ["sensor.trigger"],
+                    },
+                    "sensor": {
+                        "name": "test",
+                        "state": "{{ trigger.to_state.state }}",
+                        "variables": {
+                            "entity": "{{ this.entity_id }}",
+                            "previous": "{{ this.state }}",
+                        },
+                        "attributes": {
+                            "entity": "{{ entity }}",
+                            "previous": "{{ previous }}",
+                        },
+                    },
+                },
+            },
+        )
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    await async_trigger(hass, "sensor.trigger", "first")
+    state = hass.states.get(TEST_SENSOR)
+    assert state
+    assert state.state == "first"
+    assert state.attributes["entity"] == TEST_SENSOR
+    assert state.attributes["previous"] == expected_previous
+
+    await async_trigger(hass, "sensor.trigger", "second")
+    state = hass.states.get(TEST_SENSOR)
+    assert state
+    assert state.state == "second"
+    assert state.attributes["previous"] == "first"
 
 
 async def test_trigger_variables(
