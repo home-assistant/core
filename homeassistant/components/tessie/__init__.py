@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import datetime
 import logging
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError
 from tesla_fleet_api.const import Scope
@@ -332,7 +332,8 @@ class _VehicleStreamRehydrator:
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the vehicle stream rehydrator."""
-        assert vehicle.stream_vehicle is not None
+        if TYPE_CHECKING:
+            assert vehicle.stream_vehicle is not None
         self._hass = hass
         self._entry = entry
         self._vehicle = vehicle

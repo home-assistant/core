@@ -279,15 +279,17 @@ class TessieStreamEntity(Entity):
     @callback
     def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> bool:
         """Rehydrate from /state unless a fresher update arrived; return True when done."""
+        snapshot_ts = self._snapshot_timestamp_ms(data)
         if (
             self._command_pending
             and self.vehicle.data_coordinator.last_refresh_started_at
             < self._last_command_at
         ):
+            if data.get(self.data_key) is not None and snapshot_ts is not None:
+                self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
             return False
         if data.get(self.data_key) is None:
             return self._last_live_update_at >= connected_at and self._last_stream_valid
-        snapshot_ts = self._snapshot_timestamp_ms(data)
         last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
         if (
             self._last_live_update_at >= connected_at

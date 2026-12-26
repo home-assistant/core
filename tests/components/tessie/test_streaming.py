@@ -1511,6 +1511,7 @@ async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears
 
 async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_get_state: AsyncMock,
 ) -> None:
@@ -1535,6 +1536,7 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     await asyncio.sleep(0)
 
     # User unlocks while the pre-command reconnect /state is still in flight
+    freezer.tick(timedelta(seconds=1))
     with patch("homeassistant.components.tessie.lock.unlock"):
         await hass.services.async_call(
             LOCK_DOMAIN,
@@ -1548,3 +1550,20 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # Next cached retry returning the identical T+5s snapshot must also not revert unlock
+    mock_get_state.side_effect = None
+    mock_get_state.return_value = intermediate_state
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # A strictly newer snapshot supersedes the pending command
+    newer_state = deepcopy(intermediate_state)
+    newer_state["vehicle_state"]["timestamp"] += 5_000
+    mock_get_state.return_value = newer_state
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
