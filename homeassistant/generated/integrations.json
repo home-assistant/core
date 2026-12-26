@@ -6340,6 +6340,15 @@
       "config_flow": true,
       "iot_class": "local_polling"
     },
+    "hisense_connectlife": {
+      "name": "Hisense ConnectLife",
+      "integration_type": "hub",
+      "categories": [
+        "climate.heat_pumps_air_conditioning"
+      ],
+      "config_flow": true,
+      "iot_class": "cloud_polling"
+    },
     "hitron_coda": {
       "name": "Rogers Hitron CODA",
       "integration_type": "hub",
