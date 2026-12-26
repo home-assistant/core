@@ -77,6 +77,32 @@ async def test_connection_failure(
 
 
 @pytest.mark.usefixtures("mock_receiver")
+async def test_connection_failure_recovery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connect: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test recovery on retry after an initial connection failure."""
+    mock_connect.side_effect = OSError
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+
+    mock_connect.side_effect = None
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "has already been setup" not in caplog.text
+    assert (state := hass.states.get("media_player.tx_nr7100")) is not None
+    assert state.state == "on"
+
+
+@pytest.mark.usefixtures("mock_receiver")
 async def test_reconnect(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

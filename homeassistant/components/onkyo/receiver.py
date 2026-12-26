@@ -47,6 +47,7 @@ class ReceiverManager:
     callbacks: Callbacks
 
     _started: asyncio.Event
+    _ready: asyncio.Event
 
     def __init__(
         self, hass: HomeAssistant, entry: OnkyoConfigEntry, info: ReceiverInfo
@@ -57,6 +58,11 @@ class ReceiverManager:
         self.info = info
         self.callbacks = Callbacks()
         self._started = asyncio.Event()
+        self._ready = asyncio.Event()
+
+    def set_ready(self) -> None:
+        """Signal that platforms are set up and callbacks are registered."""
+        self._ready.set()
 
     async def start(self) -> Awaitable[None] | None:
         """Start the receiver manager run.
@@ -89,6 +95,7 @@ class ReceiverManager:
                     self.connected = True
                     if not reconnect:
                         self._started.set()
+                        await self._ready.wait()
                     else:
                         _LOGGER.info("Reconnected: %s", self.info)
 
