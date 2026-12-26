@@ -377,6 +377,9 @@ class TessieStreamEntity(Entity):
             and self._last_stream_valid
             and (self._undated_live_update or parsed_value != self._last_stream_value)
         ):
+            # During fallback the next poll is automatic. On reconnect we need a retry.
+            if self.stream_vehicle.connected and self.state is None:
+                return False
             self._restore_available()
             return True
         self._apply_snapshot(data)

@@ -16,6 +16,7 @@ from tesla_fleet_api.exceptions import (
     NotFound,
     TeslaFleetError,
 )
+from tesla_fleet_api.tessie import TessieStreamVehicle
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -1993,13 +1994,13 @@ async def test_out_of_order_command_responses(
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
-async def test_partial_poll_during_outage(
+async def _setup_partial_poll(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_get_state: AsyncMock,
-) -> None:
-    """A missing field leaves only that lock unknown during polling fallback."""
+) -> tuple[TessieStreamVehicle, dict[str, Any]]:
+    """Start an outage with one missing lock reading after a live unlock."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
     entry = await setup_platform(hass, [Platform.LOCK])
     snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -2022,6 +2023,19 @@ async def test_partial_poll_during_outage(
     assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
     assert hass.states.get(CABLE_LOCK).state == LockState.LOCKED
 
+    return stream, snapshot
+
+
+async def test_partial_poll_during_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """A missing field leaves only that lock unknown during polling fallback."""
+    _, snapshot = await _setup_partial_poll(
+        hass, freezer, mock_fleet_telemetry_config, mock_get_state
+    )
     snapshot["vehicle_state"]["locked"] = True
     await _advance_poll_interval(hass, freezer)
     assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
@@ -2035,6 +2049,45 @@ async def test_partial_poll_during_outage(
     snapshot["vehicle_state"]["timestamp"] += 1000
     await _advance_poll_interval(hass, freezer)
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+
+
+@pytest.mark.parametrize(
+    ("offset", "locked", "expected"),
+    [
+        pytest.param(0, False, LockState.UNLOCKED, id="matching"),
+        pytest.param(1000, True, LockState.LOCKED, id="newer"),
+    ],
+)
+async def test_reconnect_after_partial_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+    offset: int,
+    locked: bool,
+    expected: LockState,
+) -> None:
+    """A conflicting reconnect snapshot must not end recovery for an unknown lock."""
+    stream, snapshot = await _setup_partial_poll(
+        hass, freezer, mock_fleet_telemetry_config, mock_get_state
+    )
+    snapshot["vehicle_state"]["locked"] = True
+    mock_get_state.reset_mock()
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
+
+    snapshot["vehicle_state"]["timestamp"] += offset
+    snapshot["vehicle_state"]["locked"] = locked
+    mock_get_state.reset_mock()
+    await _advance_poll_interval(hass, freezer)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.get(DOOR_LOCK).state == expected
+
+    mock_get_state.reset_mock()
+    await _advance_poll_interval(hass, freezer)
+    mock_get_state.assert_not_awaited()
 
 
 async def test_retry_stops_when_locks_disabled(
