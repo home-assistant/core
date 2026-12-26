@@ -8,7 +8,7 @@ import logging
 import ssl
 
 from deebot_client.api_client import ApiClient
-from deebot_client.authentication import Authenticator, create_rest_config
+from deebot_client.authentication import create_rest_config
 from deebot_client.const import UNDEFINED, UndefinedType
 from deebot_client.device import Device
 from deebot_client.events import FirmwareEvent, NetworkInfoEvent
@@ -42,6 +42,7 @@ from .const import (
     CONF_VERIFY_MQTT_CERTIFICATE,
     DOMAIN,
 )
+from .deebot_patch.authentication import AccountAuthenticator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class EcovacsController:
         self._country = config[CONF_COUNTRY]
         self._continent = get_continent(self._country)
 
-        self._authenticator = Authenticator(
+        self._authenticator = AccountAuthenticator(
             create_rest_config(
                 aiohttp_client.async_get_clientsession(self._hass),
                 device_id=self._device_id,
@@ -71,6 +72,7 @@ class EcovacsController:
             ),
             config[CONF_USERNAME],
             md5(config[CONF_PASSWORD]),
+            password=None if rest_url else config[CONF_PASSWORD],
             # Renewing with the stored account credentials avoids the password
             # login, which keeps asking some accounts for device verification
             account_credentials=(

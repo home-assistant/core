@@ -70,11 +70,11 @@ def mock_authenticator_class(device_fixture: str) -> Generator[Mock]:
     """Mock the authenticator class."""
     with (
         patch(
-            "homeassistant.components.ecovacs.controller.Authenticator",
+            "homeassistant.components.ecovacs.controller.AccountAuthenticator",
             autospec=True,
         ) as mock,
         patch(
-            "homeassistant.components.ecovacs.config_flow.Authenticator",
+            "homeassistant.components.ecovacs.config_flow.AccountAuthenticator",
             new=mock,
         ),
     ):
