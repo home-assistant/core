@@ -18,17 +18,33 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from . import (
+    TEST_CONTROLLER_INFO,
     TEST_HOST,
     TEST_INFO,
     TEST_SERIAL,
-    TEST_UNSUPPORTED_CONTROLLER_INFO,
     ZEROCONF_DISCOVERY,
 )
 
 
-@pytest.mark.usefixtures("mock_setup_entry", "mock_haven_client")
+@pytest.fixture(
+    params=[
+        pytest.param(TEST_INFO, id="monitor"),
+        pytest.param(TEST_CONTROLLER_INFO, id="controller"),
+    ]
+)
+def supported_device(
+    request: pytest.FixtureRequest, mock_haven_client: AsyncMock
+) -> DeviceInfo:
+    """Provide a supported device for both setup paths."""
+    info = DeviceInfo.from_dict(request.param)
+    mock_haven_client.get_info.return_value = info
+    return info
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_flow_success(
     hass: HomeAssistant,
+    supported_device: DeviceInfo,
 ) -> None:
     """Test manual setup."""
     result = await hass.config_entries.flow.async_init(
@@ -42,9 +58,11 @@ async def test_user_flow_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == f"Room Air Monitor {TEST_SERIAL}"
+    assert (
+        result["title"] == f"{supported_device.model} {supported_device.serial_number}"
+    )
     assert result["data"] == {CONF_HOST: TEST_HOST}
-    assert result["result"].unique_id == TEST_SERIAL
+    assert result["result"].unique_id == supported_device.serial_number
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -67,9 +85,9 @@ async def test_user_flow_success(
             id="unsupported-product",
         ),
         pytest.param(
-            DeviceInfo.from_dict(TEST_UNSUPPORTED_CONTROLLER_INFO),
+            DeviceInfo.from_dict({**TEST_CONTROLLER_INFO, "capabilities": []}),
             "unsupported_product",
-            id="missing-air-quality-capability",
+            id="missing-supported-capability",
         ),
     ],
 )
@@ -132,6 +150,7 @@ async def test_user_flow_aborts_duplicate(
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_zeroconf_flow_success(
     hass: HomeAssistant,
+    supported_device: DeviceInfo,
     mock_haven_client: AsyncMock,
 ) -> None:
     """Test zeroconf discovery."""
@@ -150,9 +169,11 @@ async def test_zeroconf_flow_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == f"Room Air Monitor {TEST_SERIAL}"
+    assert (
+        result["title"] == f"{supported_device.model} {supported_device.serial_number}"
+    )
     assert result["data"] == {CONF_HOST: TEST_HOST}
-    assert result["result"].unique_id == TEST_SERIAL
+    assert result["result"].unique_id == supported_device.serial_number
 
 
 async def test_zeroconf_updates_existing_entry(
