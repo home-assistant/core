@@ -162,7 +162,19 @@
         "data_description": {
           "process": "Select a running process from the list or add a custom value. Multiple selections/custom values are supported"
         },
-        "description": "Configure a monitoring sensor for a running process"
+        "description": "Configure a monitoring sensor for a running process",
+        "sections": {
+          "legacy": {
+            "data": {
+              "resources": "Resources"
+            },
+            "data_description": {
+              "resources": "Deselect a resource to remove it. Removed disks that are not mounted also have their sensors removed."
+            },
+            "description": "Resources that were imported from the YAML configuration.",
+            "name": "Imported YAML resources"
+          }
+        }
       }
     }
   }
