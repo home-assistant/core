@@ -1,6 +1,7 @@
 """DataUpdateCoordinator for the OpenWrt (ubus) integration."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
 from ipaddress import ip_address
 import logging
@@ -17,11 +18,13 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 
-from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
+from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN, SIGNAL_CLIENTS_UPDATED
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +35,51 @@ WIFI_ERRORS = {
 }
 
 type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
+
+
+@dataclass
+class UbusData:
+    """Clients seen by all loaded entries, so a roaming client keeps one tracker."""
+
+    hass: HomeAssistant
+    coordinators: dict[str, UbusDataUpdateCoordinator] = field(default_factory=dict)
+    # MAC address -> ID of the entry which created its tracker.
+    owners: dict[str, str] = field(default_factory=dict)
+    # MAC address -> hostname of the clients connected to any loaded entry.
+    clients: dict[str, str | None] = field(default_factory=dict)
+    # Whether every enabled entry is loaded and has current data.
+    complete: bool = True
+
+    @callback
+    def async_update(self) -> None:
+        """Merge the clients of all loaded entries and notify the trackers."""
+        clients: dict[str, str | None] = {}
+        for coordinator in self.coordinators.values():
+            if not coordinator.last_update_success:
+                continue
+            for mac, name in coordinator.data.items():
+                if name or mac not in clients:
+                    clients[mac] = name
+        self.clients = clients
+        self.complete = all(
+            (entry_coordinator := self.coordinators.get(entry.entry_id)) is not None
+            and entry_coordinator.last_update_success
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False
+            )
+        )
+        async_dispatcher_send(self.hass, SIGNAL_CLIENTS_UPDATED)
+
+
+DATA_UBUS: HassKey[UbusData] = HassKey(DOMAIN)
+
+
+@callback
+def async_get_ubus_data(hass: HomeAssistant) -> UbusData:
+    """Return the data shared by all entries of the domain."""
+    if (data := hass.data.get(DATA_UBUS)) is None:
+        data = hass.data[DATA_UBUS] = UbusData(hass)
+    return data
 
 
 def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusClient:
