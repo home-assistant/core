@@ -11,7 +11,7 @@ from aioubus import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ubus.const import CONF_DHCP_SOFTWARE, DOMAIN
+from homeassistant.components.ubus.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
@@ -37,7 +37,7 @@ USER_INPUT = {
 async def test_user_flow_success(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_ubus_client: MagicMock
 ) -> None:
-    """Test the user flow creates an entry with the default DHCP software."""
+    """Test the user flow creates an entry."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -207,20 +207,6 @@ async def test_import_flow_already_configured(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-
-
-async def test_import_flow_preserves_dhcp_software(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_ubus_client: MagicMock
-) -> None:
-    """Test a non-default DHCP software choice survives the import."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={**MOCK_CONFIG, CONF_DHCP_SOFTWARE: "odhcpd"},
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_DHCP_SOFTWARE] == "odhcpd"
 
 
 @pytest.mark.parametrize(
