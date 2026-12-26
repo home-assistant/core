@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientConnectorError, ServerDisconnectedError
 from pyoverkiz.client import OverkizClient
-from pyoverkiz.enums import EventName, ExecutionState, Protocol
+from pyoverkiz.enums import APIType, EventName, ExecutionState, Protocol
 from pyoverkiz.exceptions import (
     BadCredentialsError,
     InvalidEventListenerIdError,
@@ -32,6 +32,7 @@ from pyoverkiz.models import (
     Place,
 )
 
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -47,8 +48,10 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util.decorator import Registry
 
 from .const import (
+    CONF_API_TYPE,
     DOMAIN,
     IGNORED_OVERKIZ_DEVICES,
+    LOCAL_REAUTH_RETRY_INTERVAL,
     LOGGER,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
@@ -111,6 +114,9 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.areas = self._places_to_area(places) if places else None
         self._default_update_interval = UPDATE_INTERVAL
         self.reload_requested = False
+        self._is_local_api = (
+            config_entry.data.get(CONF_API_TYPE, APIType.CLOUD) == APIType.LOCAL
+        )
 
         self.is_stateless = all(
             device.identifier.protocol in (Protocol.RTS, Protocol.INTERNAL)
@@ -124,11 +130,9 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         """Fetch Overkiz data via event listener."""
         try:
             events = await self.client.fetch_events()
-        except (
-            BadCredentialsError,
-            NotAuthenticatedError,
-            OAuth2TokenRequestReauthError,
-        ) as exception:
+        except NotAuthenticatedError as exception:
+            raise self._not_authenticated_error() from exception
+        except (BadCredentialsError, OAuth2TokenRequestReauthError) as exception:
             raise ConfigEntryAuthFailed("Invalid authentication.") from exception
         except OAuth2TokenRequestError as exception:
             raise UpdateFailed("Failed to refresh OAuth2 token.") from exception
@@ -165,13 +169,17 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             try:
                 await self.client.login()
                 self.devices = await self._get_devices()
-            except (BadCredentialsError, NotAuthenticatedError) as exception:
+            except NotAuthenticatedError as exception:
+                raise self._not_authenticated_error() from exception
+            except BadCredentialsError as exception:
                 raise ConfigEntryAuthFailed("Invalid authentication.") from exception
             except TooManyRequestsError as exception:
                 raise UpdateFailed("Too many requests, try again later.") from exception
 
+            self._end_reauth()
             return self.devices
 
+        self._end_reauth()
         self.reload_requested = False
         for event in events:
             LOGGER.debug(event)
@@ -192,6 +200,31 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         """Fetch devices."""
         LOGGER.debug("Fetching all devices and state via /setup/devices")
         return {d.device_url: d for d in await self.client.get_devices(refresh=True)}
+
+    def _not_authenticated_error(self) -> UpdateFailed | ConfigEntryAuthFailed:
+        """Return the error for a rejected session or token."""
+        if not self._is_local_api:
+            return ConfigEntryAuthFailed("Invalid authentication.")
+
+        # A local gateway rejects valid tokens for a while after it boots, with
+        # the same response it gives for a revoked token. Ask for reauth, but
+        # keep polling slowly, as the token may work again on its own.
+        self.config_entry.async_start_reauth(self.hass)
+        return UpdateFailed(
+            "Gateway rejected the token.",
+            retry_after=LOCAL_REAUTH_RETRY_INTERVAL.total_seconds(),
+        )
+
+    def _end_reauth(self) -> None:
+        """Drop the reauth request once the token works again on its own."""
+        # Also drops a request from a failed setup attempt, made by an
+        # earlier coordinator.
+        if not self._is_local_api:
+            return
+        for flow in self.config_entry.async_get_active_flows(
+            self.hass, {SOURCE_REAUTH}
+        ):
+            self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
     def _places_to_area(self, place: Place) -> dict[str, str]:
         """Convert places with sub_places to a flat dictionary [placeoid, label])."""
