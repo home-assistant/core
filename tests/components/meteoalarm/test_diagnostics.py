@@ -46,3 +46,21 @@ async def test_diagnostics_entry_not_loaded(
         await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
         == snapshot
     )
+
+
+@pytest.mark.usefixtures("mock_update_geocodes")
+async def test_diagnostics_location(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    location_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test diagnostics of a location redact its point and areas."""
+    location_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(location_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        await get_diagnostics_for_config_entry(hass, hass_client, location_entry)
+        == snapshot
+    )
