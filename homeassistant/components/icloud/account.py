@@ -163,6 +163,17 @@ def _is_setup_mfa_challenge(err: BaseException) -> bool:
     )
 
 
+def _has_verification_challenge(
+    err: BaseException, service: PyiCloudService | None
+) -> bool:
+    """An explicit account lock overrides a stale verification flag."""
+    if isinstance(err, PyiCloudAccountLockedException):
+        return False
+    return _is_setup_mfa_challenge(err) or (
+        service is not None and service.requires_2fa
+    )
+
+
 def _is_auth_failure(err: BaseException) -> bool:
     """Return True if iCloud rejected the session rather than the request."""
     if isinstance(
@@ -459,7 +470,7 @@ class IcloudAccount:
             # setup as an authentication failure rather than something to
             # retry: Home Assistant starts the reauth flow and stops
             # re-attempting a login that cannot succeed until they are done.
-            challenged = service.requires_2fa
+            challenged = _has_verification_challenge(err, service)
             self._handle_auth_required(
                 two_factor=challenged, keep_session=challenged, start_reauth=False
             )
@@ -771,9 +782,7 @@ class IcloudAccount:
         through pyicloud's existing-code route. Only a genuine rejection
         drops the session and asks for the password.
         """
-        challenge = _is_setup_mfa_challenge(err) or (
-            self.api is not None and self.api.requires_2fa
-        )
+        challenge = _has_verification_challenge(err, self.api)
         self._handle_auth_required(
             two_factor=challenge, keep_session=challenge, start_reauth=True
         )
@@ -961,7 +970,7 @@ class IcloudAccount:
             try:
                 self.update_devices()
             except Exception as update_err:
-                if _is_setup_mfa_challenge(update_err) or replacement.requires_2fa:
+                if _has_verification_challenge(update_err, replacement):
                     self._handle_auth_required(two_factor=True, keep_session=True)
                     return
                 raise
