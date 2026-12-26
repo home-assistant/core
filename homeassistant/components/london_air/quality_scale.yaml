@@ -91,9 +91,7 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues:
-    status: exempt
-    comment: Integration has no issues that require user repair.
+  repair-issues: done
   stale-devices: done
 
   # Platinum
