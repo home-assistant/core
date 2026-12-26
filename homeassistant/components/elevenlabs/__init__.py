@@ -9,6 +9,9 @@ from elevenlabs.core import ApiError
 from elevenlabs.types import Voice
 from httpx2 import ConnectError
 
+# The client's response parsing imports this lazily in the event loop.
+from pydantic import TypeAdapter  # noqa: F401
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant
