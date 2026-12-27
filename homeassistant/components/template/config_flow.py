@@ -1051,7 +1051,7 @@ async def _validate_wake_on_lan_import(
 ) -> dict[str, Any]:
     """Abort if an equivalent Template switch already exists.
 
-    Can be removed when Wake on LAN import is removed in 2027.6.
+    Can be removed when Wake on LAN import is removed in 2027.8.
     """
     options = {"template_type": Platform.SWITCH} | user_input
     compared_keys = (
@@ -1193,7 +1193,7 @@ CONFIG_FLOW = {
         description_placeholders=_get_forecast_description_place_holders,
     ),
     "import": SchemaFlowFormStep(
-        # Can be removed when Wake on LAN import is removed in 2027.6
+        # Can be removed when Wake on LAN import is removed in 2027.8
         config_schema(Platform.SWITCH),
         validate_user_input=_validate_wake_on_lan_import,
     ),

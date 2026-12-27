@@ -121,4 +121,4 @@ async def test_send_magic_packet_raise_repair(
     issue = issue_registry.async_get_issue(DOMAIN, "wol_service_deprecated")
     assert issue
     assert issue.translation_key == "wol_service_deprecated"
-    assert issue.breaks_in_ha_version == "2027.6.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
