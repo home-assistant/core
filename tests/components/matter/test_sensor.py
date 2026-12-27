@@ -1778,8 +1778,8 @@ async def test_commodity_price_sensor_real_device(
     assert state.attributes["unit_of_measurement"] == "EUR/kWh"
 
 
-AUXILIARY_LOAD_REQUIRED_STATE = (
-    "sensor.mock_electrical_energy_tariff_auxiliary_load_required_state"
+REQUIRED_AUXILIARY_LOAD_STATE = (
+    "sensor.mock_electrical_energy_tariff_required_auxiliary_load_state"
 )
 
 
@@ -1821,7 +1821,7 @@ AUXILIARY_LOAD_REQUIRED_STATE = (
         pytest.param(None, STATE_UNKNOWN, id="null_components"),
     ],
 )
-async def test_auxiliary_load_required_state(
+async def test_required_auxiliary_load_state(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
@@ -1829,12 +1829,12 @@ async def test_auxiliary_load_required_state(
     expected_state: str,
 ) -> None:
     """Test the state the current tariff requires for the auxiliary load switch."""
-    assert hass.states.get(AUXILIARY_LOAD_REQUIRED_STATE).state == "on"
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == "on"
 
     set_node_attribute(matter_node, 1, 1792, 15, components)
     await trigger_subscription_callback(hass, matter_client)
 
-    assert hass.states.get(AUXILIARY_LOAD_REQUIRED_STATE).state == expected_state
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == expected_state
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_electrical_energy_tariff"])
@@ -1842,7 +1842,7 @@ async def test_auxiliary_load_required_state(
 @pytest.mark.usefixtures("matter_node")
 async def test_auxiliary_load_null_at_startup(hass: HomeAssistant) -> None:
     """Test the sensor is created before the device publishes a tariff."""
-    assert hass.states.get(AUXILIARY_LOAD_REQUIRED_STATE).state == STATE_UNKNOWN
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE).state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_electrical_energy_tariff"])
@@ -1850,7 +1850,7 @@ async def test_auxiliary_load_null_at_startup(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("matter_node")
 async def test_auxiliary_load_feature_not_supported(hass: HomeAssistant) -> None:
     """Test the sensor is not created without the AuxiliaryLoad feature."""
-    assert hass.states.get(AUXILIARY_LOAD_REQUIRED_STATE) is None
+    assert hass.states.get(REQUIRED_AUXILIARY_LOAD_STATE) is None
 
 
 GRID_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_grid_carbon_intensity"

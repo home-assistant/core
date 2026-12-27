@@ -33552,7 +33552,7 @@
     'state': '0',
   })
 # ---
-# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_auxiliary_load_required_state-entry]
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_required_auxiliary_load_state-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -33572,7 +33572,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.mock_electrical_energy_tariff_auxiliary_load_required_state',
+    'entity_id': 'sensor.mock_electrical_energy_tariff_required_auxiliary_load_state',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -33580,12 +33580,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Auxiliary load required state',
+    'object_id_base': 'Required auxiliary load state',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
     'original_icon': None,
-    'original_name': 'Auxiliary load required state',
+    'original_name': 'Required auxiliary load state',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -33595,11 +33595,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_auxiliary_load_required_state-state]
+# name: test_sensors[mock_electrical_energy_tariff][sensor.mock_electrical_energy_tariff_required_auxiliary_load_state-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Electrical Energy Tariff Auxiliary load required state',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Electrical Energy Tariff Required auxiliary load state',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'off',
         'on',
@@ -33607,7 +33607,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.mock_electrical_energy_tariff_auxiliary_load_required_state',
+    'entity_id': 'sensor.mock_electrical_energy_tariff_required_auxiliary_load_state',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

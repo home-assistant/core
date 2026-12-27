@@ -892,9 +892,9 @@
         "name": "Auto-close time"
       },
       "auxiliary_load_required_state": {
-        "name": "Auxiliary load required state",
+        "name": "Required auxiliary load state",
         "state": {
-          "not_required": "Not required",
+          "not_required": "No requirement",
           "off": "[%key:common::state::off%]",
           "on": "[%key:common::state::on%]"
         }
