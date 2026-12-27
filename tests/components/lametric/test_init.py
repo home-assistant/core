@@ -12,7 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
-from homeassistant.components.select import ATTR_OPTIONS
+from homeassistant.components.select import SelectEntityCapabilityAttribute
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -103,7 +103,7 @@ async def test_setup_apps_unavailable(
     assert state.state == "Clock"
     state = hass.states.get("select.frenck_s_lametric_app")
     assert state
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "Clock",
         "Weather",
         "Message Board",
