@@ -55,6 +55,7 @@ from homeassistant.helpers.device_registry import (
     ChildDeviceInfo,
     DeviceInfo,
 )
+from homeassistant.helpers.event import async_track_device_registry_updated_event
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .const import (
@@ -1008,33 +1009,23 @@ def get_block_device_info(
 
 
 @callback
-def async_is_blu_trv_handled_by_other_gateway(
+def async_get_blu_trv_blocking_device_ids(
     hass: HomeAssistant, config_entry_id: str, ble_addr: str
-) -> bool:
-    """Return True if the BLU TRV is a sub-device of another gateway."""
+) -> set[str]:
+    """Return ids of other gateways' devices that own the BLU TRV."""
     devices = dr.async_get(hass).async_get_devices(identifiers={(DOMAIN, ble_addr)})
     own = next((dev for dev in devices if dev.config_entry_id == config_entry_id), None)
-    return any(
-        dev.config_entry_id != config_entry_id
+    return {
+        dev.id
+        for dev in devices
+        if dev.config_entry_id != config_entry_id
         and dev.via_device_id
         and dev.disabled_by is None
         # Keep the older device when the TRV is already duplicated
-        and (own is None or (dev.created_at, dev.id) < (own.created_at, own.id))
-        for dev in devices
-    )
-
-
-@callback
-def async_get_blu_trv_skipped_keys(
-    hass: HomeAssistant, config_entry_id: str, config: dict[str, Any]
-) -> set[str]:
-    """Return BLU TRV keys that are handled by another gateway."""
-    return {
-        key
-        for key in config
-        if key.startswith(f"{BLU_TRV_IDENTIFIER}:")
-        and async_is_blu_trv_handled_by_other_gateway(
-            hass, config_entry_id, config[key]["addr"]
+        and (
+            own is None
+            or own.disabled_by is not None
+            or (dev.created_at, dev.id) < (own.created_at, own.id)
         )
     }
 
@@ -1047,7 +1038,14 @@ def async_claim_blu_trv_devices(
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
-    skipped_keys = async_get_blu_trv_skipped_keys(hass, entry.entry_id, config)
+    blockers = {
+        key: async_get_blu_trv_blocking_device_ids(
+            hass, entry.entry_id, config[key]["addr"]
+        )
+        for key in config
+        if key.startswith(f"{BLU_TRV_IDENTIFIER}:")
+    }
+    skipped_keys = {key for key, device_ids in blockers.items() if device_ids}
     for key in skipped_keys:
         LOGGER.warning(
             "BLU TRV %s is already set up via another gateway and is skipped for %s",
@@ -1094,6 +1092,21 @@ def async_claim_blu_trv_devices(
                     rpc_device.status[key].get("fw_ver"),
                 ),
             )
+
+    if blocking_ids := set().union(*(blockers[key] for key in skipped_keys)):
+
+        @callback
+        def _async_blocking_device_updated(
+            event: Event[dr.EventDeviceRegistryUpdatedData],
+        ) -> None:
+            if event.data["action"] == "remove":
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+        entry.async_on_unload(
+            async_track_device_registry_updated_event(
+                hass, blocking_ids, _async_blocking_device_updated
+            )
+        )
 
     return skipped_keys
 
