@@ -7,10 +7,12 @@ import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     DATA_COMPONENT,
+    DOMAIN,
     LIGHT_TURN_OFF_SCHEMA,
     LIGHT_TURN_ON_SCHEMA,
     LightService,
@@ -35,6 +37,19 @@ def _preprocess_data(hass: HomeAssistant, data: dict[str, Any]) -> VolDictType:
         for entity_field in cv.ENTITY_SERVICE_FIELDS
         if entity_field in data
     }
+
+    if (
+        white := data.get(LightServiceArgument.WHITE)
+    ) is not None and white is not True:
+        async_create_issue(
+            hass,
+            DOMAIN,
+            "deprecated_white_brightness",
+            breaks_in_ha_version="2027.7.0",
+            is_fixable=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="deprecated_white_brightness",
+        )
 
     preprocess_turn_on_alternatives(hass, data)
     base["params"] = data

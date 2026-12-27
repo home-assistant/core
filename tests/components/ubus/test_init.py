@@ -2,99 +2,124 @@
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
+from aioubus import (
+    CapabilityReason,
+    PresenceSource,
+    UbusAuthenticationError,
+    UbusConnectionError,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.ubus.const import DOMAIN
+from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_SSL, CONF_VERIFY_SSL
+from homeassistant.const import CONF_HOST, CONF_SSL, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST
+from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST, wifi_presence
 
 
 @pytest.mark.parametrize(
-    ("method", "behavior", "dhcp_software"),
+    ("behavior", "translation_key"),
     [
         pytest.param(
-            "connect", {"side_effect": TypeError}, "dnsmasq", id="unreachable"
+            {"side_effect": UbusConnectionError("boom")}, None, id="unreachable"
         ),
         pytest.param(
-            "connect", {"side_effect": PermissionError}, "dnsmasq", id="access_denied"
+            {"side_effect": UbusAuthenticationError("login rejected")},
+            None,
+            id="invalid_auth",
         ),
         pytest.param(
-            "connect",
-            {"side_effect": None, "return_value": None},
-            "dnsmasq",
-            id="no_session",
+            {"return_value": wifi_presence({}, CapabilityReason.NOT_APPLICABLE)},
+            "no_access_points",
+            id="no_access_points",
         ),
         pytest.param(
-            "get_hostapd_clients",
-            {"side_effect": PermissionError},
-            "dnsmasq",
-            id="session_stays_denied",
+            {"return_value": wifi_presence({}, CapabilityReason.ACL_DENIED)},
+            "wifi_acl_denied",
+            id="acl_denied",
         ),
         pytest.param(
-            "get_hostapd", {"return_value": {}}, "dnsmasq", id="no_hostapd_data"
-        ),
-        pytest.param(
-            "get_hostapd_clients",
-            {"side_effect": ConnectionError},
-            "dnsmasq",
-            id="client_query_error",
-        ),
-        pytest.param(
-            "file_read",
-            {"side_effect": ConnectionError},
-            "dnsmasq",
-            id="dnsmasq_lease_error",
-        ),
-        pytest.param(
-            "get_dhcp_method",
-            {"side_effect": ConnectionError},
-            "odhcpd",
-            id="odhcpd_lease_error",
+            {"return_value": wifi_presence({}, CapabilityReason.ERROR)},
+            "wifi_error",
+            id="error",
         ),
     ],
 )
 async def test_setup_retry(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
-    method: str,
     behavior: dict[str, Any],
+    translation_key: str | None,
 ) -> None:
     """Test the config entry retries setup when the router can't be read."""
-    getattr(mock_ubus.return_value, method).configure_mock(**behavior)
+    mock_ubus_client.return_value.get_presence.configure_mock(**behavior)
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 @pytest.mark.parametrize(
-    ("ssl", "verify_ssl"),
+    ("host", "expected_host", "expected_port"),
     [
-        pytest.param(False, False, id="http"),
-        pytest.param(True, False, id="https"),
-        pytest.param(True, True, id="https_verified"),
+        pytest.param("192.168.1.1", "192.168.1.1", None, id="ipv4"),
+        pytest.param("router.lan", "router.lan", None, id="hostname"),
+        pytest.param("192.168.1.1:8080", "192.168.1.1", 8080, id="ipv4_port"),
+        pytest.param("fd00::1", "fd00::1", None, id="ipv6"),
+        pytest.param("[fd00::1]", "fd00::1", None, id="ipv6_brackets"),
+        pytest.param("[fd00::1]:8080", "fd00::1", 8080, id="ipv6_port"),
+    ],
+)
+async def test_host_formats(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    host: str,
+    expected_host: str,
+    expected_port: int | None,
+) -> None:
+    """Test stored hosts with a port or bracketed IPv6 address still connect."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host}, version=2
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_ubus_client.call_args.args[0] == expected_host
+    assert mock_ubus_client.call_args.kwargs["port"] == expected_port
+
+
+@pytest.mark.parametrize(
+    ("ssl", "verify_ssl", "expected_scheme", "expected_verify_ssl"),
+    [
+        pytest.param(False, True, "http", True, id="http"),
+        pytest.param(False, False, "http", False, id="http_unverified"),
+        pytest.param(True, False, "https", False, id="https"),
+        pytest.param(True, True, "https", True, id="https_verified"),
     ],
 )
 async def test_ubus_client_construction(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     ssl: bool,
     verify_ssl: bool,
+    expected_scheme: str,
+    expected_verify_ssl: bool,
 ) -> None:
     """Test the ubus client uses the configured scheme and verification."""
     mock_config_entry.add_to_hass(hass)
@@ -105,20 +130,18 @@ async def test_ubus_client_construction(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    mock_ubus.assert_called_once_with(
-        f"{'https' if ssl else 'http'}://{MOCK_HOST}/ubus",
-        "root",
-        "password",
-        verify=verify_ssl,
-    )
+    mock_ubus_client.assert_called_once()
+    assert mock_ubus_client.call_args.args == (MOCK_HOST, "root", "password")
+    assert mock_ubus_client.call_args.kwargs["scheme"] == expected_scheme
+    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is expected_verify_ssl
 
 
 async def test_ubus_client_defaults_without_ssl_options(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test an entry without the SSL options defaults to HTTP and verification."""
+    """Test an entry without the SSL options uses HTTP with verification."""
     data = {**MOCK_CONFIG}
     del data[CONF_SSL]
     del data[CONF_VERIFY_SSL]
@@ -127,43 +150,56 @@ async def test_ubus_client_defaults_without_ssl_options(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    mock_ubus.assert_called_once_with(
-        f"http://{MOCK_HOST}/ubus", "root", "password", verify=True
-    )
+    assert mock_ubus_client.call_args.kwargs["scheme"] == "http"
+    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is True
 
 
-async def test_session_refreshed_after_permission_error(
+async def test_only_wifi_clients_are_polled(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a dropped session is re-authenticated and the scan retried."""
-    mock_ubus.return_value.get_hostapd_clients.side_effect = [
-        PermissionError,
-        {
-            "clients": {
-                MAC_PHONE: {"authorized": True},
-                MAC_LAPTOP: {"authorized": True},
-            }
-        },
-        {"clients": {}},
-    ]
-
+    """Test every update reads only the Wi-Fi clients."""
+    get_presence = mock_ubus_client.return_value.get_presence
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_ubus.return_value.connect.call_count == 2
-    entries = er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert get_presence.call_args_list == [
+        call(sources={PresenceSource.WIFI}),
+        call(sources={PresenceSource.WIFI}),
+    ]
+
+
+@pytest.mark.usefixtures("mock_ubus_client")
+async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
+    """Test the DHCP software is dropped from an entry of version 1."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, "dhcp_software": "odhcpd"},
+        title=MOCK_HOST,
+        version=1,
     )
-    assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP}
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == 2
+    assert entry.minor_version == 1
+    assert entry.data == MOCK_CONFIG
 
 
 async def test_unload_entry(
-    hass: HomeAssistant, mock_ubus: MagicMock, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the config entry unloads cleanly."""
     mock_config_entry.add_to_hass(hass)
@@ -181,7 +217,7 @@ async def test_unload_entry(
 )
 async def test_remove_config_entry_device(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
@@ -209,11 +245,9 @@ async def test_remove_config_entry_device(
     assert not response["success"]
     assert device_registry.async_get(device_entry.id)
 
-    clients = mock_ubus.return_value.get_hostapd_clients
-    connected = clients.side_effect
-    clients.side_effect = lambda interface: {
-        "clients": {MAC_LAPTOP: {"authorized": True}}
-    }
+    get_presence = mock_ubus_client.return_value.get_presence
+    connected = get_presence.return_value
+    get_presence.return_value = wifi_presence({MAC_LAPTOP: "my-laptop"})
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -224,7 +258,7 @@ async def test_remove_config_entry_device(
     assert not entity_registry.async_get_entity_id("device_tracker", DOMAIN, MAC_PHONE)
 
     # A removed client is tracked again when it reconnects.
-    clients.side_effect = connected
+    get_presence.return_value = connected
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -239,7 +273,7 @@ async def test_remove_config_entry_device(
 
 async def test_remove_config_entry_device_rejects_child_device(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
@@ -268,7 +302,7 @@ async def test_remove_config_entry_device_rejects_child_device(
 
 async def test_remove_device_of_unloaded_entry(
     hass: HomeAssistant,
-    mock_ubus: MagicMock,
+    mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,

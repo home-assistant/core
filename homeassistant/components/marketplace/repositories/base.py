@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from functools import partial
+from http import HTTPStatus
 import io
 import os
 from pathlib import Path
@@ -35,6 +36,7 @@ from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
     CatalogContentUnresolvedError,
+    DownloadFailedError,
     GitHubAnonymousRateLimitError,
     GitHubRateLimitError,
     MarketplaceError,
@@ -43,11 +45,12 @@ from ..exceptions import (
     RepositoryArchivedError,
     RepositoryBusyError,
     RepositoryExistsError,
+    RepositoryManifestUnreadableError,
 )
 from ..types import DownloadableContent
 from ..utils.backup import Backup
 from ..utils.decode import decode_content
-from ..utils.decorator import concurrent, return_none_on_exception
+from ..utils.decorator import concurrent
 from ..utils.file_system import (
     async_exists,
     async_lexists,
@@ -2115,31 +2118,48 @@ class Repository:
             else None
         )
 
-    @return_none_on_exception
     async def get_repository_manifest(
         self, *, version: str | None
     ) -> RepositoryManifest | None:
-        """Get the hacs.json file of the repository."""
+        """Get the hacs.json file of the repository, None when the version has none.
+
+        Raises RepositoryManifestUnreadableError when it could not be read.
+        """
         if (result := await self.get_repository_manifest_raw(version=version)) is None:
             return None
         return RepositoryManifest.from_dict(result, self.data.full_name)
 
-    @return_none_on_exception
     async def get_repository_manifest_raw(
         self,
         *,
         version: str | None,
     ) -> dict[str, Any] | None:
-        """Get the hacs.json file of the repository."""
+        """Get the hacs.json file of the repository, None when the version has none.
+
+        Only a 404 tells it is missing, any other failure raises.
+        """
         self.logger.debug("%s Getting hacs.json for version=%s", self.string, version)
-        result = await self.marketplace.async_download_file(
-            github_raw_file(
-                repository=self.data.full_name, ref=version, path="hacs.json"
-            ),
-            nolog=True,
-            handle_rate_limit=True,
-        )
-        return json_loads_object(result) if result else None
+        try:
+            result = await self.marketplace.async_download_file_or_raise(
+                github_raw_file(
+                    repository=self.data.full_name, ref=version, path="hacs.json"
+                ),
+                nolog=True,
+                handle_rate_limit=True,
+            )
+        except DownloadFailedError as exception:
+            if exception.status == HTTPStatus.NOT_FOUND:
+                return None
+            raise RepositoryManifestUnreadableError(
+                self.data.full_name, version, exception
+            ) from exception
+
+        try:
+            return json_loads_object(result)
+        except ValueError as exception:
+            raise RepositoryManifestUnreadableError(
+                self.data.full_name, version
+            ) from exception
 
     def _find_target_asset(
         self,
@@ -2350,7 +2370,16 @@ class Repository:
         repository is left as the GitHub API path expects to find it.
         """
         self.validate.errors.clear()
-        if (manifest := await self.get_repository_manifest(version=version)) is None:
+        try:
+            manifest = await self.get_repository_manifest(version=version)
+        except RepositoryManifestUnreadableError as exception:
+            raise CatalogContentUnresolvedError(
+                translation_domain=DOMAIN,
+                translation_key=exception.translation_key,
+                translation_placeholders=exception.translation_placeholders,
+            ) from exception
+
+        if manifest is None:
             raise CatalogContentUnresolvedError(
                 translation_domain=DOMAIN,
                 translation_key="catalog_version_without_manifest",

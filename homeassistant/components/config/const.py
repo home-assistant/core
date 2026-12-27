@@ -1,7 +1,5 @@
 """Constants for config."""
 
-ACTION_CREATE_UPDATE = "create_update"
-ACTION_DELETE = "delete"
 DOMAIN = "config"
 
 SUPPORTED_LABEL_THEME_COLORS = {

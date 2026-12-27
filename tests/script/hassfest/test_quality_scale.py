@@ -180,6 +180,18 @@ def test_config_flow_cannot_have_legacy_quality_scale(
             id="unique_config_entry_infrared_consumer_own_user_step",
         ),
         pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n    pass\n",
+            id="unique_config_entry_rf_consumer_flow",
+        ),
+        pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n"
+            "    async def async_step_user(self, user_input=None):\n"
+            "        self._async_abort_rf_entities_match(user_input)\n",
+            id="unique_config_entry_rf_consumer_own_user_step",
+        ),
+        pytest.param(
             "reconfiguration-flow",
             "class Flow(ConfigFlow, domain='test'):\n"
             "    async def async_step_reconfigure(self, user_input=None):\n"
@@ -196,6 +208,11 @@ def test_config_flow_cannot_have_legacy_quality_scale(
             "class Flow(infrared.InfraredConsumerConfigFlow, domain='test'):\n"
             "    pass\n",
             id="reconfiguration_flow_infrared_consumer_flow_module",
+        ),
+        pytest.param(
+            "reconfiguration-flow",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n    pass\n",
+            id="reconfiguration_flow_rf_consumer_flow",
         ),
     ],
 )
@@ -226,6 +243,15 @@ def test_config_flow_rule_done(
             "Integration doesn't prevent the same device or service from being"
             " set up twice in {config_flow_file}",
             id="unique_config_entry_infrared_consumer_own_user_step_no_check",
+        ),
+        pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n"
+            "    async def async_step_user(self, user_input=None):\n"
+            "        return self.async_create_entry()\n",
+            "Integration doesn't prevent the same device or service from being"
+            " set up twice in {config_flow_file}",
+            id="unique_config_entry_rf_consumer_own_user_step_no_check",
         ),
         pytest.param(
             "reconfiguration-flow",
