@@ -6,9 +6,9 @@ from astral import LocationInfo, Observer
 import astral.sun
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import sun
-from homeassistant.components.sun.const import SIGNAL_EVENTS_CHANGED
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     SUN_EVENT_SUNRISE,
@@ -17,7 +17,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.sun import get_observer_astral_event_next
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -263,17 +262,28 @@ async def test_observer_sensors_follow_recalculation(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_observer_sensors_expose_observer_in_use(hass: HomeAssistant) -> None:
+async def test_observer_sensors_expose_observer_in_use(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test the observer sensors do not mirror the core configuration."""
+    freezer.move_to(datetime(2016, 11, 1, 8, 0, 0, tzinfo=dt_util.UTC))
     assert await async_setup_component(hass, sun.DOMAIN, {})
     await hass.async_block_till_done()
     latitude = hass.states.get("sensor.sun_observer_latitude").state
+    next_rising = dt_util.parse_datetime(
+        hass.states.get("sensor.sun_next_rising").state
+    )
 
-    # Changed without a core config update event, so the sun is not recalculated
+    # Changed without a core config update event, so the observer is not updated
     hass.config.latitude = 10
-    async_dispatcher_send(hass, SIGNAL_EVENTS_CHANGED)
+    freezer.move_to(next_rising + timedelta(minutes=1))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert (
+        dt_util.parse_datetime(hass.states.get("sensor.sun_next_rising").state)
+        > next_rising
+    )
     assert hass.states.get("sensor.sun_observer_latitude").state == latitude
 
 
