@@ -3,6 +3,7 @@
 import asyncio
 import copy
 from http import HTTPStatus
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiogithubapi import (
@@ -408,6 +409,21 @@ async def test_forge_rate_limit_stays_a_rate_limit(
     assert (
         await mock_repository.async_api_method(limited, raise_exception=False) is None
     )
+
+
+@pytest.mark.parametrize(
+    ("answer", "contents"),
+    [("<html>Sign in</html>", None), (["v1"], None), ({"assets": None}, [])],
+)
+async def test_forge_release_answer_is_checked(
+    mock_repository: Repository, answer: Any, contents: list | None
+) -> None:
+    """A release answered as anything but a release has no files to install."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    with patch.object(
+        mock_repository.api, "generic", AsyncMock(return_value=MagicMock(data=answer))
+    ):
+        assert await mock_repository.release_contents("v1") == contents
 
 
 async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> None:

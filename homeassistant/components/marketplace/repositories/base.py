@@ -2114,10 +2114,11 @@ class Repository:
             endpoint=f"/repos/{self.api_name}/releases/tags/{version}",
             raise_exception=False,
         )
-        if release is None:
+        # A server in front of a forge can answer with a page of its own
+        if release is None or not isinstance(release.data, dict):
             return None
 
-        assets = release.data.get("assets", [])
+        assets = release.data.get("assets") or []
 
         # Every asset is downloaded, together they have to fit the download limit
         if sum(asset.get("size") or 0 for asset in assets) > MAX_DOWNLOAD_SIZE:
