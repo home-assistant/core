@@ -1,6 +1,7 @@
 """The go2rtc component."""
 
 import asyncio
+import atexit
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -8,6 +9,7 @@ import re
 from secrets import token_hex
 import shutil
 from tempfile import mkdtemp
+import threading
 from typing import override
 
 from aiohttp import ClientSession, UnixConnector, encode_basic_auth
@@ -183,6 +185,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
         remove_temp_dir = partial(_remove_working_dir, temp_dir)
 
+        def clean_up_at_exit() -> None:
+            # An interrupted startup exits without firing the stop event
+            server.kill()
+            # Not in the event loop's thread, where blocking calls are reported
+            thread = threading.Thread(target=remove_temp_dir)
+            thread.start()
+            thread.join()
+
+        atexit.register(clean_up_at_exit)
+
         async def clean_up_working_dir() -> None:
             # Wait for the removal, also when cancelled again
             removal = hass.loop.run_in_executor(None, remove_temp_dir)
@@ -195,6 +207,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                         await asyncio.wait([removal])
                     except asyncio.CancelledError:
                         cancelled = True
+                atexit.unregister(clean_up_at_exit)
                 if cancelled:
                     raise asyncio.CancelledError
 

@@ -260,7 +260,7 @@ class Server:
         except (Exception, asyncio.CancelledError) as err:
             if isinstance(err, asyncio.CancelledError):
                 # The final shutdown doesn't wait long enough for a graceful stop
-                self._kill()
+                self.kill()
             # Shielded from further cancellation, as there may be no later stop
             cleanup = asyncio.create_task(
                 self._clean_up_failed_start(
@@ -278,7 +278,7 @@ class Server:
                     cancelled = True
             if cleanup.cancelled():
                 # The caller removes the working directory, so finish writing first
-                self._kill()
+                self.kill()
                 while not write_config_file.done():
                     try:
                         await asyncio.wait([write_config_file])
@@ -403,11 +403,11 @@ class Server:
             await self._stop_watchdog()
         except asyncio.CancelledError:
             # A cancelled stop may never be completed
-            self._kill()
+            self.kill()
             raise
         await self._stop()
 
-    def _kill(self) -> None:
+    def kill(self) -> None:
         """Kill the process without waiting for it."""
         if process := self._process:
             with suppress(ProcessLookupError):
@@ -440,7 +440,7 @@ class Server:
                     _LOGGER.warning("Could not wait for the killed go2rtc server")
             except asyncio.CancelledError:
                 # See stop()
-                self._kill()
+                self.kill()
                 raise
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")

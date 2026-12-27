@@ -1640,6 +1640,61 @@ async def test_working_dir_removed_on_stop(
     "rest_client",
     "server",
 )
+async def test_server_killed_and_working_dir_removed_at_exit(
+    hass: HomeAssistant, server_dir: Path, mock_create_subprocess: AsyncMock
+) -> None:
+    """Test cleaning up when Home Assistant exits without a stop event.
+
+    SIGINT during startup exits without firing it, also after the server started.
+    """
+    process = mock_create_subprocess.return_value
+    registered_when_created: list[bool] = []
+    exists_when_killed: list[bool] = []
+    process.kill.side_effect = lambda: exists_when_killed.append(server_dir.exists())
+    removal_threads: list[int] = []
+    rmtree = shutil.rmtree
+
+    def recorded_rmtree(*args: Any, **kwargs: Any) -> None:
+        removal_threads.append(threading.get_ident())
+        rmtree(*args, **kwargs)
+
+    with (
+        patch("homeassistant.components.go2rtc.atexit") as mock_atexit,
+        patch("homeassistant.components.go2rtc.shutil.rmtree", recorded_rmtree),
+    ):
+
+        def create_process(*args: Any, **kwargs: Any) -> AsyncMock:
+            registered_when_created.append(mock_atexit.register.called)
+            return process
+
+        mock_create_subprocess.side_effect = create_process
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert registered_when_created == [True]
+        mock_atexit.unregister.assert_not_called()
+        clean_up_at_exit = mock_atexit.register.call_args.args[0]
+        clean_up_at_exit()
+
+        assert exists_when_killed == [True]
+        assert not server_dir.exists()
+        # Home Assistant reports blocking calls in the event loop's thread
+        assert len(removal_threads) == 1
+        assert removal_threads[0] != threading.get_ident()
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+
+        mock_atexit.unregister.assert_called_once_with(clean_up_at_exit)
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
 @pytest.mark.parametrize("ticks", range(8))
 async def test_server_killed_before_working_dir_removed_when_stop_cancelled(
     hass: HomeAssistant,
