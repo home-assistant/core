@@ -162,6 +162,14 @@ class MovedIntegrationFixFlow(RepairsFlow):
 
         The restart is left to the restart issue the install creates.
         """
+        # The last entry can be removed while the dialog is open
+        if not self.hass.config_entries.async_has_entries(
+            self.domain, include_ignore=False
+        ):
+            return self.async_abort(
+                reason="no_config_entries",
+                description_placeholders={"domain": self.domain},
+            )
         try:
             marketplace = async_get_marketplace(self.hass)
         except HomeAssistantError:

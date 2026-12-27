@@ -14,13 +14,13 @@ The custom integration is third-party code. Read it as data with `gh api`. Never
 ## 1. Release and catalog
 
 - The pinned version is a release tag of the repository: `gh release view <version> --repo <repository>`. A tag without a release, or a pre-release, is a finding.
-- The Marketplace catalog lists the repository as an integration. The repair refuses repositories that are not in the catalog: `gh api repos/hacs/default/contents/integration -H "Accept: application/vnd.github.raw"`. The comparison ignores case.
+- The published Marketplace catalog lists the repository as an integration. The repair refuses repositories that are not in it. The comparison ignores case. Read the catalog at `https://data-v2.hacs.xyz/integration/data.json`, an object of entries with a `full_name`. The `hacs/default` source list is not enough, a repository can be there before it is in the published catalog. When you cannot reach the catalog, report this check as **unverified**.
 
 ## 2. Domain and manifest
 
 Read `hacs.json` at the tag. When it sets `content_in_root`, the integration is in the repository root, else in `custom_components/<domain>/`. Read the files at the tag with `gh api "repos/<repository>/contents/<path>?ref=<version>" -H "Accept: application/vnd.github.raw"`. When it sets `zip_release`, the Marketplace installs the release asset named in `filename`. It still reads `manifest.json` from the tree at the tag first and refuses the install without it, so check the tree manifest too. Then download the asset with `gh release download <version> --repo <repository> --pattern <filename>` into a new empty directory in the scratchpad, unzip it there and read the files. The checks below apply to both.
 
-- `manifest.json` has the same `domain` as the built-in integration, and a `version`.
+- `manifest.json` has the same `domain` as the built-in integration, and a `version`. In a release ZIP, `manifest.json` must be at the root of the archive. The Marketplace extracts the ZIP into `custom_components/<domain>` as it is, it does not remove a parent folder.
 - When the built-in integration has `config_flow: true`, the custom integration has it too.
 
 ## 3. Config entries

@@ -271,6 +271,26 @@ async def test_moved_integration_fix_flow(
 
 
 @pytest.mark.usefixtures("moved_issue")
+async def test_moved_integration_fix_flow_entry_removed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    moved_entry: MockConfigEntry,
+    mock_install: AsyncMock,
+) -> None:
+    """Test the repair does not install after the last entry is removed."""
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    assert data["step_id"] == "confirm"
+
+    await hass.config_entries.async_remove(moved_entry.entry_id)
+    data = await process_repair_fix_flow(client, data["flow_id"])
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "no_config_entries"
+    mock_install.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("moved_issue")
 @pytest.mark.parametrize(
     ("side_effect", "reason"),
     [
