@@ -32,9 +32,10 @@ from .const import DOMAIN, REDACTED
 _MAX_SIZE = 20000
 # Best effort on top of the redaction of the integration
 _SECRET_KEY = re.compile(
-    r"token|password|passwd|secret|api[_-]?key|authorization|latitude|longitude"
-    r"|^(?:lat|lon|lng|location|coordinates)$",
-    re.IGNORECASE,
+    r"token|password|passwd|secret|api[_-]?key|authorization", re.IGNORECASE
+)
+_LOCATION_KEY = re.compile(
+    r"latitude|longitude|^(?:lat|lon|lng|location|coordinates)$", re.IGNORECASE
 )
 
 
@@ -49,11 +50,27 @@ def _parse_int(value: str) -> int | str:
     return number if -(2**63) <= number < 2**64 else value
 
 
+def _loads_json(text: str) -> tuple[JsonValueType, bool]:
+    """Decode JSON text, and tell if an object in it has duplicate keys."""
+    duplicates = False
+
+    def _object(pairs: list[tuple[str, JsonValueType]]) -> dict[str, JsonValueType]:
+        nonlocal duplicates
+        value = dict(pairs)
+        duplicates = duplicates or len(value) < len(pairs)
+        return value
+
+    return json.loads(text, object_pairs_hook=_object), duplicates
+
+
 def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
     """Mask secrets, locations and authorization headers."""
     if isinstance(value, dict):
         return {
-            key: _mask_secrets(item, secret or bool(_SECRET_KEY.search(key)))
+            key: _mask_secrets(
+                item,
+                secret or bool(_SECRET_KEY.search(key) or _LOCATION_KEY.search(key)),
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
@@ -65,16 +82,20 @@ def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
         # Some integrations keep JSON payloads as text, such as MQTT messages
         if value.lstrip().startswith(("{", "[")):
             try:
-                masked = _mask_secrets(json.loads(value))
+                decoded, duplicates = _loads_json(value)
+                masked = _mask_secrets(decoded)
             except RecursionError:
                 # Too deeply nested to check
                 return REDACTED
             except ValueError:
                 pass
             else:
-                # The original text can hold duplicate keys that decoding dropped
+                # Encoding again can change numbers, so keep the original text
+                # unless it holds a secret or duplicate keys that decoding dropped
+                if masked == decoded and not duplicates:
+                    return value
                 return json.dumps(masked)
-        return mask_secrets_in_text(value, REDACTED)
+        return mask_secrets_in_text(value, REDACTED, _LOCATION_KEY)
     return value
 
 

@@ -51,6 +51,9 @@ SECRET_DATA = {
     "request": {"Authorization": "Token abc", "Proxy-Authorization": "Basic x"},
     "log": "Login with password='hunter2' to https://x.invalid/api?api_key=abc&a=1",
     "bytes": """b'{"password":"hunter2","state":"on"}'""",
+    "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
+    "position": "latitude=32.87336 longitude=-117.22743",
+    "position_bytes": """b'{"latitude":32.87336,"longitude":-117.22743}'""",
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -503,6 +506,11 @@ async def test_secrets_are_masked(
                 f"https://x.invalid/api?api_key={REDACTED}&a=1"
             ),
             "bytes": f"""b'{{"password":"{REDACTED}","state":"on"}}'""",
+            "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
+            "position": f"latitude={REDACTED} longitude={REDACTED}",
+            "position_bytes": (
+                f"""b'{{"latitude":{REDACTED},"longitude":{REDACTED}}}'"""
+            ),
         }
     }
 

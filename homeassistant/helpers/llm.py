@@ -682,14 +682,22 @@ _TEXT_SECRET_KEY = re.compile(
 )
 
 
-def mask_secrets_in_text(text: str, mask: str = "***") -> str:
-    """Mask the values of authorization schemes and keys that name a secret."""
+def mask_secrets_in_text(
+    text: str, mask: str = "***", extra_key: re.Pattern[str] | None = None
+) -> str:
+    """Mask the values of authorization schemes and keys that name a secret.
+
+    Values of keys that match extra_key are masked too.
+    """
     text = _TEXT_AUTHORIZATION.sub(rf"\1{mask}", text)
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
         # Keys inside a masked value were masked with it
-        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+        if key.start() < position or not (
+            _TEXT_SECRET_KEY.search(key[0])
+            or (extra_key is not None and extra_key.search(key[0]))
+        ):
             continue
         if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
             continue
