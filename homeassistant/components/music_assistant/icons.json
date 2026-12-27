@@ -27,6 +27,9 @@
       }
     },
     "switch": {
+      "dsp": {
+        "default": "mdi:equalizer"
+      },
       "queue_autoplay": {
         "default": "mdi:infinity"
       },
@@ -39,6 +42,7 @@
     "clear_sleep_timer": { "service": "mdi:sleep-off" },
     "get_library": { "service": "mdi:music-box-multiple" },
     "get_queue": { "service": "mdi:playlist-music" },
+    "move_queue_item": { "service": "mdi:swap-vertical" },
     "play_announcement": { "service": "mdi:bullhorn" },
     "play_media": { "service": "mdi:play" },
     "play_queue_item": { "service": "mdi:playlist-play" },
