@@ -496,7 +496,7 @@ aiostreammagic==2.13.2
 aioswitcher==6.9.0
 
 # homeassistant.components.syncthing
-aiosyncthing==0.7.1
+aiosyncthing==0.8.0
 
 # homeassistant.components.tankerkoenig
 aiotankerkoenig==0.5.5
