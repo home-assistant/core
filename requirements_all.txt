@@ -3004,7 +3004,7 @@ pywillow==0.1.2
 pywizlight==0.6.7
 
 # homeassistant.components.wmspro
-pywmspro==0.5.0
+pywmspro==0.5.1
 
 # homeassistant.components.ws66i
 pyws66i==1.1
