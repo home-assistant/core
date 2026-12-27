@@ -1,0 +1,137 @@
+# serializer version: 1
+# name: test_get_helper_fields
+  dict({
+    'domain': 'counter',
+    'fields': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'icon': dict({
+        }),
+        'initial': dict({
+          'default': 0,
+          'type': 'integer',
+        }),
+        'maximum': dict({
+          'default': None,
+          'nullable': True,
+          'type': 'integer',
+        }),
+        'minimum': dict({
+          'default': None,
+          'nullable': True,
+          'type': 'integer',
+        }),
+        'name': dict({
+        }),
+        'restore': dict({
+          'default': True,
+        }),
+        'step': dict({
+          'default': 1,
+          'minimum': 0,
+          'type': 'integer',
+        }),
+      }),
+      'required': list([
+        'name',
+      ]),
+      'type': 'object',
+    }),
+  })
+# ---
+# name: test_parameters_openapi
+  dict({
+    'config__create_helper': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'config': dict({
+          'additionalProperties': True,
+          'description': 'The fields of the helper.',
+          'type': 'object',
+        }),
+        'domain': dict({
+          'description': 'The helper domain: input_boolean, counter, schedule.',
+          'enum': list([
+            'input_boolean',
+            'counter',
+            'schedule',
+          ]),
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'domain',
+        'config',
+      ]),
+      'type': 'object',
+    }),
+    'config__delete_helper': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'entity_id': dict({
+          'description': 'The entity_id of the helper.',
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entity_id',
+      ]),
+      'type': 'object',
+    }),
+    'config__get_helper': dict({
+      'additionalProperties': False,
+      'allOf': list([
+        dict({
+          'not': dict({
+            'anyOf': list([
+              dict({
+                'required': list([
+                  'entity_id',
+                  'domain',
+                ]),
+              }),
+            ]),
+          }),
+        }),
+      ]),
+      'properties': dict({
+        'domain': dict({
+          'description': 'A helper domain: input_boolean, counter, schedule.',
+          'enum': list([
+            'input_boolean',
+            'counter',
+            'schedule',
+          ]),
+          'type': 'string',
+        }),
+        'entity_id': dict({
+          'description': 'The entity_id of the helper.',
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'type': 'object',
+    }),
+    'config__update_helper': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'changes': dict({
+          'additionalProperties': True,
+          'description': 'The fields to change.',
+          'type': 'object',
+        }),
+        'entity_id': dict({
+          'description': 'The entity_id of the helper.',
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entity_id',
+        'changes',
+      ]),
+      'type': 'object',
+    }),
+  })
+# ---

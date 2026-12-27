@@ -6,6 +6,7 @@ import heapq
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
+from probatio.humanize import humanize_error
 
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.components.llm import LLMTools, flow as llm_flow
@@ -24,6 +25,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_RESTORED,
+    CONF_ID,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
 )
@@ -40,6 +42,7 @@ from homeassistant.helpers import (
     label_registry as lr,
     translation,
 )
+from homeassistant.helpers.collection import DATA_HELPER_COLLECTIONS, HelperCollection
 from homeassistant.helpers.entity import entity_sources, get_unit_of_measurement
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -2408,6 +2411,241 @@ class UpdateDeviceSettingsTool(Tool):
         return ToolResult(data={"result": _format_device_settings(updated)})
 
 
+def _get_helper(
+    hass: HomeAssistant, helpers: Mapping[str, HelperCollection], entity_id: str
+) -> tuple[str, HelperCollection, str]:
+    """Return the domain, collection and item ID of a helper made in the UI."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if (
+        entry is None
+        or entry.platform != entry.domain
+        or (helper := helpers.get(entry.domain)) is None
+    ):
+        raise HomeAssistantError(f"Entity '{entity_id}' is not a helper.")
+    if entry.unique_id not in helper.storage_collection.data:
+        raise HomeAssistantError(
+            f"Helper '{entity_id}' is defined in YAML and cannot be changed here."
+        )
+    return entry.domain, helper, entry.unique_id
+
+
+def _format_helper_config(item: Mapping[str, Any]) -> JsonObjectType:
+    """Return the config of a helper without its internal ID."""
+    return {key: value for key, value in item.items() if key != CONF_ID}
+
+
+class GetHelperTool(Tool):
+    """LLM Tool to get the config of a helper, or the fields of a helper domain."""
+
+    name = "config__get_helper"
+    title = "Get helper"
+    description = (
+        "Get the config of a helper that was made in the UI, by entity_id, or "
+        "the fields of a helper domain, by domain. Use the fields to create a "
+        "helper with config__create_helper or to change one with "
+        "config__update_helper."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
+        """Initialize the tool with the helper domains."""
+        self._helpers = helpers
+        self.parameters = probatio.Schema(
+            {
+                probatio.Exclusive(
+                    "entity_id",
+                    "helper",
+                    description="The entity_id of the helper.",
+                ): _NON_EMPTY_STRING,
+                probatio.Exclusive(
+                    "domain",
+                    "helper",
+                    description=f"A helper domain: {', '.join(helpers)}.",
+                ): probatio.In(list(helpers)),
+            }
+        )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the config or the fields."""
+        args = self.parameters(tool_input.tool_args)
+        if "entity_id" in args:
+            domain, helper, item_id = _get_helper(
+                hass, self._helpers, args["entity_id"]
+            )
+            result: JsonObjectType = {
+                "domain": domain,
+                "entity_id": args["entity_id"],
+                "config": _format_helper_config(
+                    helper.storage_collection.data[item_id]
+                ),
+            }
+        elif "domain" in args:
+            domain = args["domain"]
+            result = {"domain": domain}
+        else:
+            raise HomeAssistantError("Give an entity_id or a domain.")
+        result["fields"] = probatio.to_openapi(
+            probatio.Schema(self._helpers[domain].fields)
+        )
+        return ToolResult(data={"result": result})
+
+
+class CreateHelperTool(Tool):
+    """LLM Tool to create a helper."""
+
+    name = "config__create_helper"
+    title = "Create helper"
+    description = (
+        "Create a helper, like a toggle (input_boolean), a number "
+        "(input_number), a dropdown (input_select), a counter or a timer. Get "
+        "the fields of the domain with config__get_helper first. Returns the "
+        "entity_id and the config of the new helper."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+
+    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
+        """Initialize the tool with the helper domains."""
+        self._helpers = helpers
+        self.parameters = probatio.Schema(
+            {
+                probatio.Required(
+                    "domain",
+                    description=f"The helper domain: {', '.join(helpers)}.",
+                ): probatio.In(list(helpers)),
+                probatio.Required(
+                    "config", description="The fields of the helper."
+                ): dict,
+            }
+        )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Create the helper and return its entity_id and config."""
+        args = self.parameters(tool_input.tool_args)
+        domain = args["domain"]
+        helper = self._helpers[domain]
+        try:
+            # Validate like the websocket API, as some collections store the input
+            item = await helper.storage_collection.async_create_item(
+                probatio.Schema(helper.fields)(args["config"])
+            )
+        except probatio.Invalid as err:
+            raise HomeAssistantError(humanize_error(args["config"], err)) from err
+        return ToolResult(
+            data={
+                "result": {
+                    "entity_id": er.async_get(hass).async_get_entity_id(
+                        domain, domain, item[CONF_ID]
+                    ),
+                    "config": _format_helper_config(item),
+                }
+            }
+        )
+
+
+class UpdateHelperTool(Tool):
+    """LLM Tool to change a helper."""
+
+    name = "config__update_helper"
+    title = "Update helper"
+    description = (
+        "Change the config of a helper that was made in the UI. Only the given "
+        "fields change; set a field to null to remove it. Returns the new config."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
+        """Initialize the tool with the helper domains."""
+        self._helpers = helpers
+
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entity_id", description="The entity_id of the helper."
+            ): _NON_EMPTY_STRING,
+            probatio.Required("changes", description="The fields to change."): dict,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Change the helper and return its new config."""
+        args = self.parameters(tool_input.tool_args)
+        _, helper, item_id = _get_helper(hass, self._helpers, args["entity_id"])
+        # The collection replaces the whole item, so merge the changes into it
+        config = {
+            key: value
+            for key, value in (
+                helper.storage_collection.data[item_id] | args["changes"]
+            ).items()
+            if key != CONF_ID and value is not None
+        }
+        try:
+            item = await helper.storage_collection.async_update_item(
+                item_id, probatio.Schema(helper.fields)(config)
+            )
+        except probatio.Invalid as err:
+            raise HomeAssistantError(humanize_error(config, err)) from err
+        return ToolResult(
+            data={
+                "result": {
+                    "entity_id": args["entity_id"],
+                    "config": _format_helper_config(item),
+                }
+            }
+        )
+
+
+class DeleteHelperTool(Tool):
+    """LLM Tool to delete a helper."""
+
+    name = "config__delete_helper"
+    title = "Delete helper"
+    description = "Delete a helper that was made in the UI, and its entity."
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
+        """Initialize the tool with the helper domains."""
+        self._helpers = helpers
+
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entity_id", description="The entity_id of the helper."
+            ): _NON_EMPTY_STRING
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete the helper."""
+        entity_id = self.parameters(tool_input.tool_args)["entity_id"]
+        _, helper, item_id = _get_helper(hass, self._helpers, entity_id)
+        await helper.storage_collection.async_delete_item(item_id)
+        return ToolResult(data={"result": {"entity_id": entity_id}})
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -2416,7 +2654,7 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(
+    llm_tools = LLMTools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
@@ -2446,3 +2684,13 @@ def async_get_tools(
             UpdateDeviceSettingsTool(),
         ]
     )
+    if helpers := hass.data.get(DATA_HELPER_COLLECTIONS):
+        llm_tools.tools.extend(
+            [
+                GetHelperTool(helpers),
+                CreateHelperTool(helpers),
+                UpdateHelperTool(helpers),
+                DeleteHelperTool(helpers),
+            ]
+        )
+    return llm_tools
