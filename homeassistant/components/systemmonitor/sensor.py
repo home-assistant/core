@@ -172,6 +172,7 @@ class SysMonitorSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[SystemMonitorSensor], StateType | datetime]
     add_to_update: Callable[[SystemMonitorSensor], tuple[str, str]]
     none_is_unavailable: bool = False
+    available_fn: Callable[[SystemMonitorSensor], bool] = lambda entity: True
     mandatory_arg: bool = False
     placeholder: str | None = None
 
@@ -197,7 +198,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         translation_key="battery_empty",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=battery_time_ends,
-        none_is_unavailable=True,
+        available_fn=lambda entity: entity.coordinator.data.battery is not None,
         add_to_update=lambda entity: ("battery", ""),
     ),
     "disk_free": SysMonitorSensorEntityDescription(
@@ -983,4 +984,4 @@ class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEnt
                 self.coordinator.last_update_success is True
                 and self.native_value is not None
             )
-        return super().available
+        return super().available and self.entity_description.available_fn(self)

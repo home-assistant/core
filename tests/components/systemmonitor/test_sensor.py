@@ -5,6 +5,7 @@ import socket
 from unittest.mock import Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from psutil import POWER_TIME_UNLIMITED
 from psutil._ntuples import sdiskpart, sdiskusage, sfan, shwtemp, snetio, snicaddr
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -918,6 +919,27 @@ async def test_battery_sensors_not_loaded_without_battery(
     assert hass.states.get("sensor.system_monitor_processor_use")
     assert hass.states.get("sensor.system_monitor_battery") is None
     assert hass.states.get("sensor.system_monitor_battery_empty") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_empty_unknown_without_estimate(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the battery empty sensor is unknown when psutil has no estimate."""
+    mock_psutil.sensors_battery.return_value = (
+        mock_psutil.sensors_battery.return_value._replace(
+            secsleft=POWER_TIME_UNLIMITED, power_plugged=True
+        )
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    battery_empty_sensor = hass.states.get("sensor.system_monitor_battery_empty")
+    assert battery_empty_sensor is not None
+    assert battery_empty_sensor.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
