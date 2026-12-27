@@ -124,3 +124,30 @@ async def test_time_to_full_charge_ignores_variance(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_time
+
+
+async def test_time_to_full_charge_after_pause(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test the old time to full charge is not shown after a charging pause."""
+    entity_id = "sensor.test_time_to_full_charge"
+    freezer.move_to("2024-01-01 00:00:00+00:00")
+    await setup_platform(hass, [Platform.SENSOR])
+
+    for minutes_to_full_charge, expected_time in (
+        (30, "2024-01-01T00:30:10+00:00"),
+        (0, STATE_UNKNOWN),
+        (31, "2024-01-01T00:31:30+00:00"),
+    ):
+        vehicle_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+        vehicle_state["charge_state"]["minutes_to_full_charge"] = minutes_to_full_charge
+        mock_get_state.return_value = vehicle_state
+        freezer.tick(TESSIE_SYNC_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected_time
