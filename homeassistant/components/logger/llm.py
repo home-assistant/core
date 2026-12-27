@@ -15,7 +15,12 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
-from homeassistant.loader import IntegrationNotFound, async_get_integration
+from homeassistant.loader import (
+    Integration,
+    IntegrationNotFound,
+    async_get_integration,
+    async_get_integrations,
+)
 from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN
@@ -28,6 +33,8 @@ from .helpers import (
 )
 
 _LEVELS = ["debug", "info", "warning", "error", "critical"]
+# The websocket API also stores the aliases WARN and FATAL
+_LEVEL_ALIASES = {"warn": "warning", "fatal": "critical"}
 
 
 def _level_name(logger: str) -> str:
@@ -41,7 +48,11 @@ def _format_setting(
     """Format a stored setting of a type for LLM consumption."""
     if setting is None or setting.type != setting_type:
         return None
-    return {"level": setting.level.lower(), "persistence": setting.persistence}
+    level = setting.level.lower()
+    return {
+        "level": _LEVEL_ALIASES.get(level, level),
+        "persistence": setting.persistence,
+    }
 
 
 class GetLogLevelsTool(Tool):
@@ -94,6 +105,15 @@ class GetLogLevelsTool(Tool):
                 for name, setting in settings.items()
                 if setting.type == LogSettingsType.MODULE
             )
+        loaded = await async_get_integrations(hass, integrations)
+        integration_loggers = {
+            domain: (
+                integration.pkg_path
+                if isinstance(integration := loaded[domain], Integration)
+                else f"homeassistant.components.{domain}"
+            )
+            for domain in integrations
+        }
 
         return ToolResult(
             data={
@@ -101,7 +121,7 @@ class GetLogLevelsTool(Tool):
                 "integrations": [
                     {
                         "domain": domain,
-                        "level": _level_name(f"homeassistant.components.{domain}"),
+                        "level": _level_name(integration_loggers[domain]),
                         "setting": _format_setting(
                             settings.get(domain), LogSettingsType.INTEGRATION
                         ),
@@ -130,9 +150,12 @@ class SetLogLevelTool(Tool):
     description = (
         "Set the log level of an integration, including the libraries it uses, "
         "or of a Python module. Use 'debug' to get detailed logs while you find "
-        "the cause of a problem, then read them with system_log__get_logs. "
-        "Set the level back to 'notset' when you are done, which removes the "
-        "setting. Debug logs can be large and slow down the system."
+        "the cause of a problem, then read them with hassio__get_logs or "
+        "system_log__get_logs, whichever is available. Before you change a "
+        "level, get the current level and persistence with "
+        "logger__get_log_levels. When you are done, restore that setting, or "
+        "set 'notset' if there was no setting, which removes it. Debug logs "
+        "can be large and slow down the system."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=True, open_world=False
@@ -140,16 +163,20 @@ class SetLogLevelTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Exclusive(
+            # Exclusive exports an allOf that some LLM clients cannot parse
+            probatio.Optional(
                 "integration",
-                "target",
-                description="Integration domain, e.g. 'zwave_js'.",
-            ): str,
-            probatio.Exclusive(
+                description=(
+                    "Integration domain, e.g. 'zwave_js'. Give this or 'module'."
+                ),
+            ): probatio.All(str, probatio.Length(min=1)),
+            probatio.Optional(
                 "module",
-                "target",
-                description="Python module or logger name, e.g. 'aiohue'.",
-            ): str,
+                description=(
+                    "Python module or logger name, e.g. 'aiohue'. Give this or "
+                    "'integration'."
+                ),
+            ): probatio.All(str, probatio.Length(min=1)),
             probatio.Required(
                 "level",
                 description="Log level. 'notset' removes the setting.",
@@ -172,16 +199,21 @@ class SetLogLevelTool(Tool):
     ) -> ToolResult:
         """Set the log level."""
         args = self.parameters(tool_input.tool_args)
+        if "integration" in args and "module" in args:
+            return ToolResult(
+                data={"error": "Give an integration or a module, not both"},
+                error=True,
+            )
         if "integration" in args:
             name = args["integration"]
             setting_type = LogSettingsType.INTEGRATION
-            logger = f"homeassistant.components.{name}"
             try:
-                await async_get_integration(hass, name)
-            except IntegrationNotFound:
+                integration = await async_get_integration(hass, name)
+            except IntegrationNotFound, ValueError:
                 return ToolResult(
                     data={"error": f"Integration {name} not found"}, error=True
                 )
+            logger = integration.pkg_path
         elif "module" in args:
             name = logger = args["module"]
             setting_type = LogSettingsType.MODULE

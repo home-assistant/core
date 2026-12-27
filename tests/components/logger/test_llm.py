@@ -1,5 +1,6 @@
 """Tests for the logger LLM tools."""
 
+from collections.abc import Generator
 import logging
 
 import probatio
@@ -7,7 +8,7 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.logger import DOMAIN
-from homeassistant.components.logger.helpers import DATA_LOGGER
+from homeassistant.components.logger.helpers import DATA_LOGGER, LoggerSetting
 from homeassistant.components.logger.llm import (
     GetLogLevelsTool,
     SetLogLevelTool,
@@ -29,6 +30,26 @@ def llm_context() -> llm.LLMContext:
         assistant="conversation",
         device_id=None,
     )
+
+
+@pytest.fixture(autouse=True)
+def restore_logger_levels() -> Generator[None]:
+    """Restore the levels of the loggers the tests change."""
+    loggers = [
+        logging.getLogger(name)
+        for name in (
+            "aiohue",
+            "custom_components.test",
+            "homeassistant.components",
+            "homeassistant.components.sun",
+            "homeassistant.components.test",
+        )
+    ]
+    levels = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, levels, strict=True):
+        # Bypass the logger integration, which ignores overridden loggers
+        logging.Logger.setLevel(logger, level)
 
 
 @pytest.fixture
@@ -178,41 +199,121 @@ async def test_set_and_get_log_levels(
     assert result.data["integrations"] == []
 
 
-@pytest.mark.usefixtures("setup_logger")
-async def test_set_log_level_unknown_integration(
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_custom_integration_log_level(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
-    """Test setting the log level of an integration that does not exist."""
+    """Test the tools report the level of the custom integration package."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {DOMAIN: {"default": "warning", "logs": {"homeassistant.components": "error"}}},
+    )
+
+    result = await _call(
+        hass, llm_context, GetLogLevelsTool(), {"integrations": ["test"]}
+    )
+    assert result.data["integrations"] == [
+        {"domain": "test", "level": "warning", "setting": None}
+    ]
+
+    result = await _call(
+        hass, llm_context, SetLogLevelTool(), {"integration": "test", "level": "debug"}
+    )
+    assert result.data == {"level": "debug"}
+
+    result = await _call(
+        hass, llm_context, SetLogLevelTool(), {"integration": "test", "level": "notset"}
+    )
+    assert result.data == {"level": "warning"}
+
+
+@pytest.mark.usefixtures("setup_logger")
+async def test_get_log_level_invalid_domain(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test getting the log level of an invalid integration domain."""
     result = await _call(
         hass,
         llm_context,
-        SetLogLevelTool(),
-        {"integration": "not_an_integration", "level": "debug"},
+        GetLogLevelsTool(),
+        {"integrations": ["homeassistant.components.sun"]},
     )
 
-    assert result.error
-    assert result.data == {"error": "Integration not_an_integration not found"}
-    assert hass.data[DATA_LOGGER].settings.async_get_settings() == {}
+    assert result.data["integrations"] == [
+        {"domain": "homeassistant.components.sun", "level": "warning", "setting": None}
+    ]
 
 
+@pytest.mark.parametrize(
+    ("stored_level", "level"),
+    [("WARN", "warning"), ("FATAL", "critical")],
+)
 @pytest.mark.usefixtures("setup_logger")
-async def test_set_log_level_without_target(
-    hass: HomeAssistant, llm_context: llm.LLMContext
+async def test_get_log_level_alias(
+    hass: HomeAssistant, llm_context: llm.LLMContext, stored_level: str, level: str
 ) -> None:
-    """Test setting a log level without an integration or a module."""
-    result = await _call(hass, llm_context, SetLogLevelTool(), {"level": "debug"})
+    """Test a stored level alias is returned with the name the set tool accepts."""
+    await hass.data[DATA_LOGGER].settings.async_update(
+        hass,
+        "sun",
+        LoggerSetting(level=stored_level, persistence="none", type="integration"),
+    )
+
+    result = await _call(hass, llm_context, GetLogLevelsTool(), {})
+
+    assert result.data["integrations"] == [
+        {
+            "domain": "sun",
+            "level": level,
+            "setting": {"level": level, "persistence": "none"},
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "error"),
+    [
+        pytest.param(
+            {"integration": "not_an_integration", "level": "debug"},
+            "Integration not_an_integration not found",
+            id="unknown_integration",
+        ),
+        pytest.param(
+            {"integration": "homeassistant.components.sun", "level": "debug"},
+            "Integration homeassistant.components.sun not found",
+            id="invalid_domain",
+        ),
+        pytest.param(
+            {"level": "debug"}, "Give an integration or a module", id="no_target"
+        ),
+        pytest.param(
+            {"integration": "sun", "module": "aiohue", "level": "debug"},
+            "Give an integration or a module, not both",
+            id="integration_and_module",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_logger")
+async def test_set_log_level_error(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    tool_args: JsonObjectType,
+    error: str,
+) -> None:
+    """Test the set tool returns an error and changes nothing."""
+    result = await _call(hass, llm_context, SetLogLevelTool(), tool_args)
 
     assert result.error
-    assert result.data == {"error": "Give an integration or a module"}
+    assert result.data == {"error": error}
+    assert hass.data[DATA_LOGGER].settings.async_get_settings() == {}
 
 
 @pytest.mark.parametrize(
     "tool_args",
     [
-        pytest.param(
-            {"integration": "sun", "module": "aiohue", "level": "debug"},
-            id="integration_and_module",
-        ),
+        pytest.param({"integration": "", "level": "debug"}, id="empty_integration"),
+        pytest.param({"module": "", "level": "debug"}, id="empty_module"),
         pytest.param({"integration": "sun", "level": "verbose"}, id="invalid_level"),
         pytest.param({"integration": "sun"}, id="missing_level"),
         pytest.param(

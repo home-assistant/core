@@ -24,23 +24,10 @@
 # name: test_parameters_openapi[set_log_level]
   dict({
     'additionalProperties': False,
-    'allOf': list([
-      dict({
-        'not': dict({
-          'anyOf': list([
-            dict({
-              'required': list([
-                'integration',
-                'module',
-              ]),
-            }),
-          ]),
-        }),
-      }),
-    ]),
     'properties': dict({
       'integration': dict({
-        'description': "Integration domain, e.g. 'zwave_js'.",
+        'description': "Integration domain, e.g. 'zwave_js'. Give this or 'module'.",
+        'minLength': 1,
         'type': 'string',
       }),
       'level': dict({
@@ -57,7 +44,8 @@
         'type': 'string',
       }),
       'module': dict({
-        'description': "Python module or logger name, e.g. 'aiohue'.",
+        'description': "Python module or logger name, e.g. 'aiohue'. Give this or 'integration'.",
+        'minLength': 1,
         'type': 'string',
       }),
       'persistence': dict({
