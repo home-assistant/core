@@ -1,7 +1,9 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
 from collections import defaultdict
+import copy
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
+from zwave_js_server.model.value import MetaDataType
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
@@ -43,6 +46,7 @@ from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
+    STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
     EntityStateAttribute,
@@ -651,6 +655,163 @@ async def test_notification_value_sensor_discovery(
     assert [
         (info.platform, info.entity_class) for info in discovery_infos
     ] == expected_infos
+
+
+@pytest.fixture(name="config_parameter_node")
+def config_parameter_node_fixture(
+    client: MagicMock, hank_binary_switch_state: dict[str, Any], metadata: MetaDataType
+) -> Node:
+    """Mock a node with a configuration parameter with the given metadata."""
+    state = copy.deepcopy(hank_binary_switch_state)
+    state["values"].append(
+        {
+            "commandClass": CommandClass.CONFIGURATION,
+            "commandClassName": "Configuration",
+            "endpoint": 0,
+            "property": 200,
+            "propertyName": "Test parameter",
+            "metadata": {"type": "number", **metadata},
+            "value": 1,
+        }
+    )
+    node = Node(client, state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("metadata", "entity_id", "expected_state"),
+    [
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            "select.smart_plug_with_two_usb_ports_test_parameter",
+            "Low",
+            id="enumerated",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "number.smart_plug_with_two_usb_ports_test_parameter",
+            "1.0",
+            id="range",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "states": {"0": "Disabled"},
+                "allowManualEntry": True,
+            },
+            "number.smart_plug_with_two_usb_ports_test_parameter",
+            "1.0",
+            id="manual_entry",
+        ),
+        pytest.param(
+            {"readable": True, "writeable": True, "min": 0, "max": 1},
+            "switch.smart_plug_with_two_usb_ports_test_parameter",
+            STATE_ON,
+            id="boolean",
+        ),
+    ],
+)
+async def test_writeable_config_parameter_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    expected_state: str,
+) -> None:
+    """Test the entity created for a writeable configuration parameter."""
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.unique_id == (
+        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
+    )
+    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    "platform",
+    [
+        Platform.BINARY_SENSOR,
+        Platform.NUMBER,
+        Platform.SELECT,
+        Platform.SENSOR,
+        Platform.SWITCH,
+    ],
+)
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param(
+            {"readable": True, "writeable": True, "min": 0, "max": 0},
+            id="undefined",
+        ),
+        pytest.param(
+            {"readable": False, "writeable": True, "min": 0, "max": 1},
+            id="write_only_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": False,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": True,
+            },
+            id="write_only_manual_entry",
+        ),
+        pytest.param(
+            {
+                "readable": False,
+                "writeable": True,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            id="write_only_enumerated",
+        ),
+    ],
+)
+async def test_writeable_config_parameter_no_entity(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+    platform: Platform,
+) -> None:
+    """Test writeable configuration parameters that must not get an entity."""
+    assert not entity_registry.async_get_entity_id(
+        platform,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200",
+    )
 
 
 async def test_nabu_casa_zwa2(

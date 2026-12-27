@@ -280,6 +280,10 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property_key={None},
 )
 
+CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.CONFIGURATION}, readable=True, writeable=True
+)
+
 DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.DOOR_LOCK},
     property={CURRENT_MODE_PROPERTY},
