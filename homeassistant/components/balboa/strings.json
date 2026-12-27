@@ -113,11 +113,6 @@
       }
     }
   },
-  "exceptions": {
-    "not_connected": {
-      "message": "The spa at {host} is not connected, so the command was not sent."
-    }
-  },
   "options": {
     "step": {
       "init": {

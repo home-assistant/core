@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BalboaConfigEntry
-from .entity import BalboaEntity, balboa_command
+from .entity import BalboaEntity
 
 
 async def async_setup_entry(
@@ -39,13 +39,11 @@ class BalboaSwitchEntity(BalboaEntity, SwitchEntity):
         return self._client.filter_cycle_2_enabled
 
     @override
-    @balboa_command
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         await self._client.configure_filter_cycle(2, enabled=True)
 
     @override
-    @balboa_command
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self._client.configure_filter_cycle(2, enabled=False)

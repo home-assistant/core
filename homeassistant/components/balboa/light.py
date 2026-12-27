@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BalboaConfigEntry
-from .entity import BalboaEntity, balboa_command
+from .entity import BalboaEntity
 
 
 async def async_setup_entry(
@@ -41,13 +41,11 @@ class BalboaLightEntity(BalboaEntity, LightEntity):
         }
 
     @override
-    @balboa_command
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         await self._control.set_state(OffOnState.OFF)
 
     @override
-    @balboa_command
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         await self._control.set_state(OffOnState.ON)
