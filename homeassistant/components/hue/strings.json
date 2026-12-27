@@ -148,6 +148,7 @@
           "connected": "[%key:common::state::connected%]",
           "connectivity_issue": "Connectivity issue",
           "disconnected": "[%key:common::state::disconnected%]",
+          "pending_discovery": "Pending discovery",
           "unidirectional_incoming": "Unidirectional incoming"
         }
       }

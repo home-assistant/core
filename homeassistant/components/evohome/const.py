@@ -7,7 +7,6 @@ from typing import Final
 DOMAIN: Final = "evohome"
 
 STORAGE_VER: Final = 1
-STORAGE_KEY: Final = DOMAIN
 
 CONF_LOCATION_IDX: Final = "location_idx"
 
