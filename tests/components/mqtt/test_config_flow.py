@@ -2183,6 +2183,8 @@ async def test_reconfigure_user_connection_fails(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
 
 async def test_options_bad_birth_message_fails(
@@ -3222,6 +3224,8 @@ async def test_reconfigure_with_certificate_files(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     # The uploaded certificates are replaced by the file paths
     assert config_entry.data == {
