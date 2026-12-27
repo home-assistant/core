@@ -9,10 +9,12 @@ from google.genai.types import (
     Candidate,
     Content,
     FinishReason,
+    FunctionCall,
     GenerateContentResponse,
     GenerateContentResponsePromptFeedback,
     GenerateContentResponseUsageMetadata,
     LiveServerMessage,
+    LiveServerToolCall,
     Part,
     UsageMetadata,
 )
@@ -24,7 +26,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components import ai_task, conversation, stt
+from homeassistant.components import ai_task, conversation, media_source, stt
 from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_CHAT_MODEL,
     DEFAULT_LIVE_NAME,
@@ -36,6 +38,11 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from tests.components.conversation import (
+    MockChatLog,
+    mock_chat_log,  # noqa: F401
+)
 
 CONVERSATION_SENSORS = {
     "sensor.google_ai_conversation_input_tokens": "1500",
@@ -77,13 +84,15 @@ def create_usage(
 
 
 async def converse(
-    hass: HomeAssistant, agent_id: str = "conversation.google_ai_conversation"
+    hass: HomeAssistant,
+    agent_id: str = "conversation.google_ai_conversation",
+    conversation_id: str | None = None,
 ) -> conversation.ConversationResult:
     """Send a message to a conversation agent."""
     return await conversation.async_converse(
         hass,
         "hello",
-        None,
+        conversation_id,
         Context(),
         agent_id=agent_id,
     )
@@ -242,6 +251,72 @@ async def test_conversation_usage(
     _assert_state(hass, "sensor.google_ai_task_input_tokens", "0")
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_conversation_tool_call_usage(
+    hass: HomeAssistant,
+    mock_config_entry_with_assist: MockConfigEntry,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test multi-step tool-call conversation accumulates each step once."""
+    await setup_integration(hass, mock_config_entry_with_assist)
+    mock_chat_log.mock_tool_results({"call-1": {"result": "ok"}})
+    mock_send_message_stream.return_value = [
+        # Step 1: multi-chunk stream ending in a function call
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Checking...")],
+                usage_metadata=create_usage(
+                    prompt=1000, cached=400, candidates=5, thoughts=8
+                ),
+            ),
+            GenerateContentResponse(
+                candidates=[
+                    Candidate(
+                        content=Content(
+                            role="model",
+                            parts=[
+                                Part(
+                                    function_call=FunctionCall(
+                                        name="test_tool",
+                                        args={},
+                                    )
+                                )
+                            ],
+                        ),
+                        finish_reason=FinishReason.STOP,
+                    )
+                ],
+                usage_metadata=create_usage(
+                    prompt=1000, cached=400, candidates=15, thoughts=12
+                ),
+            ),
+        ],
+        # Step 2: multi-chunk stream after tool response
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Done ")],
+                usage_metadata=create_usage(
+                    prompt=1200, cached=800, candidates=4, thoughts=3
+                ),
+            ),
+            GenerateContentResponse(
+                candidates=[_text_candidate("now!", FinishReason.STOP)],
+                usage_metadata=create_usage(
+                    prompt=1200, cached=800, candidates=20, thoughts=6
+                ),
+            ),
+        ],
+    ]
+    with patch("homeassistant.helpers.llm.ulid_now", return_value="call-1"):
+        await converse(hass, conversation_id=mock_chat_log.conversation_id)
+
+    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2200")
+    _assert_state(hass, "sensor.google_ai_conversation_cached_input_tokens", "1200")
+    _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "35")
+    _assert_state(hass, "sensor.google_ai_conversation_thought_tokens", "18")
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
 @pytest.mark.parametrize(
     "chunk",
@@ -321,12 +396,17 @@ async def test_ai_task_usage(
         ],
         usage_metadata=create_usage(prompt=200, cached=0, candidates=1290, thoughts=0),
     )
-    await ai_task.async_generate_image(
-        hass,
-        task_name="Test Image",
-        entity_id="ai_task.google_ai_task",
-        instructions="Draw a cat",
-    )
+    with patch.object(
+        media_source.local_source.LocalSource,
+        "async_upload_media",
+        return_value="media-source://ai_task/image/test.png",
+    ):
+        await ai_task.async_generate_image(
+            hass,
+            task_name="Test Image",
+            entity_id="ai_task.google_ai_task",
+            instructions="Draw a cat",
+        )
 
     _assert_state(hass, "sensor.google_ai_task_input_tokens", "1700")
     _assert_state(hass, "sensor.google_ai_task_output_tokens", "1332")
@@ -339,8 +419,9 @@ async def test_ai_task_usage(
 async def test_live_usage(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
-    """Test token usage reported by the Live API conversation agent."""
+    """Test Live API deduplicates usage within a step and sums across tool steps."""
     hass.config_entries.async_add_subentry(
         mock_config_entry,
         ConfigSubentry(
@@ -352,36 +433,91 @@ async def test_live_usage(
         ),
     )
     await setup_integration(hass, mock_config_entry)
+    mock_chat_log.mock_tool_results({"live-call-1": "Done"})
+
+    steps = iter(
+        [
+            # Step 1: two messages with cumulative usage_metadata + a tool call;
+            # only the final metadata in this step must be added.
+            [
+                LiveServerMessage(
+                    server_content=types.LiveServerContent(
+                        output_transcription=types.Transcription(text="Checking..."),
+                    ),
+                    usage_metadata=UsageMetadata(
+                        prompt_token_count=300,
+                        cached_content_token_count=100,
+                        response_token_count=10,
+                        thoughts_token_count=5,
+                    ),
+                ),
+                LiveServerMessage(
+                    tool_call=LiveServerToolCall(
+                        function_calls=[
+                            FunctionCall(
+                                id="live-call-1",
+                                name="HassTurnOn",
+                                args={"name": "kitchen light"},
+                            )
+                        ]
+                    ),
+                    server_content=types.LiveServerContent(
+                        generation_complete=True,
+                        turn_complete=True,
+                    ),
+                    usage_metadata=UsageMetadata(
+                        prompt_token_count=300,
+                        cached_content_token_count=100,
+                        response_token_count=55,
+                        thoughts_token_count=25,
+                    ),
+                ),
+            ],
+            # Step 2: post-tool-response model step adds its own usage
+            [
+                LiveServerMessage(
+                    server_content=types.LiveServerContent(
+                        output_transcription=types.Transcription(
+                            text="The light is on."
+                        ),
+                        generation_complete=True,
+                        turn_complete=True,
+                    ),
+                    usage_metadata=UsageMetadata(
+                        prompt_token_count=450,
+                        cached_content_token_count=200,
+                        response_token_count=40,
+                        thoughts_token_count=15,
+                    ),
+                ),
+            ],
+        ]
+    )
 
     async def fake_receive() -> AsyncIterable[LiveServerMessage]:
-        yield LiveServerMessage(
-            server_content=types.LiveServerContent(
-                output_transcription=types.Transcription(text="Hello from Live!"),
-                generation_complete=True,
-                turn_complete=True,
-            ),
-            usage_metadata=UsageMetadata(
-                prompt_token_count=300,
-                cached_content_token_count=100,
-                response_token_count=55,
-                thoughts_token_count=25,
-            ),
-        )
+        for message in next(steps):
+            yield message
 
     session = MagicMock()
     session.send_client_content = AsyncMock()
+    session.send_tool_response = AsyncMock()
     session.receive = MagicMock(side_effect=fake_receive)
     cm = MagicMock()
     cm.__aenter__ = AsyncMock(return_value=session)
     cm.__aexit__ = AsyncMock(return_value=None)
 
     with patch("google.genai.live.AsyncLive.connect", return_value=cm):
-        await converse(hass, agent_id="conversation.google_ai_live")
+        await converse(
+            hass,
+            agent_id="conversation.google_ai_live",
+            conversation_id=mock_chat_log.conversation_id,
+        )
 
-    _assert_state(hass, "sensor.google_ai_live_input_tokens", "300")
-    _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "100")
-    _assert_state(hass, "sensor.google_ai_live_output_tokens", "55")
-    _assert_state(hass, "sensor.google_ai_live_thought_tokens", "25")
+    session.send_tool_response.assert_awaited_once()
+    _assert_state(hass, "sensor.google_ai_live_input_tokens", "750")
+    _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "300")
+    _assert_state(hass, "sensor.google_ai_live_output_tokens", "95")
+    _assert_state(hass, "sensor.google_ai_live_thought_tokens", "40")
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")

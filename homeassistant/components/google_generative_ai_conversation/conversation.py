@@ -19,6 +19,7 @@ from google.genai.types import (
     Part,
     PrebuiltVoiceConfig,
     SpeechConfig,
+    UsageMetadata,
     VoiceActivityType,
     VoiceConfig,
 )
@@ -413,24 +414,31 @@ class _LiveTurn:
         """Convert the messages of one model step to chat log deltas."""
         started = False
         tool_called = False
+        last_usage: UsageMetadata | None = None
         messages = session.receive()
-        while (message := await self._async_next_message(messages)) is not None:
-            deltas = self._async_handle_message(message)
-            if message.tool_call is not None:
-                tool_called = True
-            if (
-                content := message.server_content
-            ) is not None and content.generation_complete:
-                # Pieces of the transcript of the user come before
-                self._async_add_transcript()
-                if not tool_called and self._response_audio is not None:
-                    # The model waits for the tool results to speak again
-                    self._response_audio.async_finish()
-            for delta in deltas:
-                if not started:
-                    started = True
-                    yield {"role": "assistant"}
-                yield delta
+        try:
+            while (message := await self._async_next_message(messages)) is not None:
+                if (usage := message.usage_metadata) is not None:
+                    last_usage = usage
+                deltas = self._async_handle_message(message)
+                if message.tool_call is not None:
+                    tool_called = True
+                if (
+                    content := message.server_content
+                ) is not None and content.generation_complete:
+                    # Pieces of the transcript of the user come before
+                    self._async_add_transcript()
+                    if not tool_called and self._response_audio is not None:
+                        # The model waits for the tool results to speak again
+                        self._response_audio.async_finish()
+                for delta in deltas:
+                    if not started:
+                        started = True
+                        yield {"role": "assistant"}
+                    yield delta
+        finally:
+            if last_usage is not None and self._usage_callback is not None:
+                self._usage_callback(TokenUsage.from_live_usage(last_usage))
 
     async def _async_next_message(
         self, messages: AsyncIterator[LiveServerMessage]
@@ -468,8 +476,6 @@ class _LiveTurn:
                     }
                 }
             )
-            if self._usage_callback is not None:
-                self._usage_callback(TokenUsage.from_live_usage(usage))
 
         if (activity := message.voice_activity) is not None:
             if activity.voice_activity_type is VoiceActivityType.ACTIVITY_START:
