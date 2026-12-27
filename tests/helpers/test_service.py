@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from copy import deepcopy
 import io
+import logging
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call as mock_call, patch
@@ -1863,8 +1864,16 @@ async def test_call_logs_each_failed_entity(
             ),
         )
 
-    assert "Action failed for light.kitchen: Device did not respond" in caplog.text
-    assert "Action failed for light.bedroom: HomeAssistantError" in caplog.text
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.kitchen: Device did not respond",
+    ) in caplog.record_tuples
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.bedroom: HomeAssistantError",
+    ) in caplog.record_tuples
     assert "light.living_room" not in caplog.text
 
 
