@@ -5,7 +5,7 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from wled import Device as WLEDDevice, WLEDConnectionClosedError, WLEDConnectionError
 
 from homeassistant.components.wled.const import DOMAIN
@@ -125,10 +125,10 @@ async def test_reload_does_not_leak_websocket(
 
 
 @pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
-async def test_unload_during_refresh_does_not_leak_websocket(
+async def test_unload_during_refresh_stays_unloaded(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_wled: AsyncMock
 ) -> None:
-    """Test a refresh that outlives the unload does not connect a WebSocket."""
+    """Test a refresh that outlives the unload does not reconnect or reload."""
     connection_closed = hass.loop.create_future()
     refresh_started = asyncio.Event()
     device_responds = asyncio.Event()
@@ -155,6 +155,11 @@ async def test_unload_during_refresh_does_not_leak_websocket(
     await refresh_started.wait()
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    # A changed LED setup reloads a loaded entry.
+    data = await async_load_json_object_fixture(hass, "rgb_websocket.json", DOMAIN)
+    data["info"]["leds"]["seglc"] = [3]
+    device.update_from_dict(data)
     device_responds.set()
     await hass.async_block_till_done()
 
