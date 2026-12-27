@@ -2,8 +2,10 @@
 
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+import time
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -15,8 +17,9 @@ from volvocarsapi.auth import (
 )
 from volvocarsapi.models import VolvoAuthException
 
-from homeassistant.components.volvo.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.volvo.api import TOKEN_REFRESH_FORBIDDEN_GRACE
+from homeassistant.components.volvo.const import DATA_REFRESH_FORBIDDEN, DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -90,23 +93,15 @@ async def test_token_refresh_fail(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
-@pytest.mark.parametrize(
-    ("token_response"),
-    [
-        (HTTPStatus.BAD_REQUEST),
-        (HTTPStatus.FORBIDDEN),
-    ],
-)
 async def test_token_refresh_reauth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     setup_integration: Callable[[], Awaitable[bool]],
-    token_response: HTTPStatus,
 ) -> None:
     """Test where token refresh indicates unauthorized."""
 
-    aioclient_mock.post(VOLVOID_SERVER.token_url, status=token_response)
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.BAD_REQUEST)
 
     assert not await setup_integration()
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
@@ -115,6 +110,60 @@ async def test_token_refresh_reauth(
     assert flows
     assert flows[0]["handler"] == DOMAIN
     assert flows[0]["step_id"] == "reauth_confirm"
+
+
+async def test_token_refresh_forbidden_retries_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test a forbidden token refresh retries setup until the grace period ends."""
+    # The token expired long ago, like after Home Assistant was stopped
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_TOKEN: {
+                **mock_config_entry.data[CONF_TOKEN],
+                "expires_at": time.time()
+                - 2 * TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds(),
+            },
+        },
+    )
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+
+    # The grace period counts from the first forbidden refresh, across retries
+    freezer.tick(TOKEN_REFRESH_FORBIDDEN_GRACE)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_remove_entry_clears_forbidden_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test removing the entry forgets its forbidden token refresh."""
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.entry_id in hass.data[DATA_REFRESH_FORBIDDEN]
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+
+    assert mock_config_entry.entry_id not in hass.data[DATA_REFRESH_FORBIDDEN]
 
 
 async def test_no_vehicle(

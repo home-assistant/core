@@ -853,6 +853,13 @@ SPOTIFY_ROOT = BrowseFolder(
     uri="spotify://",
     name="Spotify",
 )
+BUILTIN_ROOT = BrowseFolder(
+    item_id="root",
+    provider="builtin",
+    path="builtin://",
+    uri="builtin://",
+    name="Music Assistant",
+)
 LIVE_SOURCES_ROOT = BrowseFolder(
     item_id="root",
     provider="live_sources",
@@ -870,7 +877,7 @@ async def test_browse_root_lists_the_browse_tree(
     """The root lists the browse tree of the server after the library folders."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.music.browse = AsyncMock(
-        return_value=[SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
+        return_value=[BUILTIN_ROOT, SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
     )
     client = await hass_ws_client()
     await client.send_json_auto_id(
@@ -883,6 +890,8 @@ async def test_browse_root_lists_the_browse_tree(
     assert response["success"]
 
     children = response["result"]["children"]
+    # the library folders already list the items of the builtin provider
+    assert "Music Assistant" not in [child["title"] for child in children]
     assert [child["title"] for child in children][7:9] == ["Spotify", "Live sources"]
     assert children[8] == {
         "title": "Live sources",
@@ -894,7 +903,7 @@ async def test_browse_root_lists_the_browse_tree(
         "can_expand": True,
         "can_search": False,
         "search_media_classes": None,
-        "thumbnail": None,
+        "thumbnail": "/api/brands/integration/music_assistant/logo.png",
     }
     # the live sources are the ones this player can play
     music_assistant_client.music.browse.assert_awaited_once()

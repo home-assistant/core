@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, fields
 import logging
+import os
 from pathlib import Path
 from typing import Any, Self, cast, override
 
@@ -387,6 +388,15 @@ class AddonFlowManager:
         return discovery_info_config
 
 
+def _is_stored_adapter(device: str, usb_paths: list[str]) -> bool:
+    """Return whether one of the stored serial ports is the given device.
+
+    An adapter can have several by-id links, so the resolved paths are compared.
+    """
+    device = os.path.realpath(device)
+    return any(os.path.realpath(usb_path) == device for usb_path in usb_paths)
+
+
 class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Z-Wave JS."""
 
@@ -663,6 +673,17 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 None,
             )
             if not self._reconfigure_config_entry:
+                # The adapter of a server not managed by the app
+                if await self.hass.async_add_executor_job(
+                    _is_stored_adapter,
+                    discovery_info.device,
+                    [
+                        usb_path
+                        for entry in current_config_entries
+                        if (usb_path := entry.data.get(CONF_USB_PATH))
+                    ],
+                ):
+                    return self.async_abort(reason="already_configured")
                 return self.async_abort(
                     reason="addon_required",
                     description_placeholders={

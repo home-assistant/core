@@ -1,8 +1,10 @@
 """Tests Starlink integration init/unload."""
 
+import asyncio
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime, timedelta
+import threading
 from unittest.mock import MagicMock, patch
 
 from freezegun import freeze_time
@@ -455,3 +457,41 @@ async def test_last_restart_state(
             await hass.async_block_till_done(wait_background_tasks=True)
 
         assert hass.states.get(entity_id).state == "2025-10-22T13:30:04+00:00"
+
+
+async def test_slow_poll_keeps_entities_available(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_status_data: MagicMock,
+    status_data: JsonArrayType,
+) -> None:
+    """Test a poll that takes longer than four seconds still updates the entities."""
+    download_before = float(_entity_state(hass, "sensor.starlink_download"))
+    started = threading.Event()
+    release = threading.Event()
+
+    # A different ping, so the coordinator sees new data and updates the entities.
+    slow_reply = deepcopy(status_data)
+    slow_reply[0]["pop_ping_latency_ms"] = 99.0
+
+    def slow_status_data(context: object) -> JsonArrayType:
+        started.set()
+        release.wait(10)
+        return slow_reply
+
+    mock_status_data.side_effect = slow_status_data
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
+    assert await hass.async_add_executor_job(started.wait, 10)
+
+    # Run every timer that would be due while the dish takes 5 seconds to reply.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+    await asyncio.sleep(0)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert init_integration.runtime_data.last_update_success is True
+    assert _entity_state(hass, "binary_sensor.starlink_connectivity") == "on"
+    assert _entity_state(hass, "sensor.starlink_ping") == "99.0"
+    assert float(_entity_state(hass, "sensor.starlink_download")) > download_before

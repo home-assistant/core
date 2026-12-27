@@ -30,4 +30,4 @@ async def async_get_config_entry_diagnostics(
             {package: json.loads(app.to_json()) for package, app in apps.items()},
             {"settings"},
         )
-    return async_redact_data(data, TO_REDACT)
+    return async_redact_data(data, TO_REDACT)  # type: ignore[no-any-return]

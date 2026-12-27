@@ -71,7 +71,7 @@ NEW_HOST = "192.168.86.2"
 NEW_RESOURCE_URL = f"http://{NEW_HOST}{ENDPOINT}"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_form(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -97,7 +97,7 @@ async def test_form(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_import(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -116,7 +116,7 @@ async def test_import(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_import_keeps_entity_namespace(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -133,7 +133,7 @@ async def test_import_keeps_entity_namespace(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_import_already_configured(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -198,7 +198,7 @@ async def test_user_concurrent_same_host(hass: HomeAssistant) -> None:
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_user_already_configured(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -390,7 +390,7 @@ async def test_reconfigure_success(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-@pytest.mark.usefixtures("mock_setup_entry", "mock_success")
+@pytest.mark.usefixtures("mock_setup_entry", "mock_default_status_response")
 async def test_reconfigure_same_host(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:

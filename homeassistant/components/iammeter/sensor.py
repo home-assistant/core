@@ -3,7 +3,7 @@
 from asyncio import timeout
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import Any, override
 
@@ -127,7 +127,7 @@ async def async_setup_platform(
     async def async_update_data() -> dict[str, Any]:
         try:
             async with timeout(PLATFORM_TIMEOUT):
-                return await hass.async_add_executor_job(api.client.get_data)
+                return await hass.async_add_executor_job(api.client.get_data)  # type: ignore[no-any-return]
         except TimeoutError as err:
             raise UpdateFailed from err
 
@@ -185,10 +185,12 @@ class IammeterSensor(
 
     @property
     @override
-    def native_value(self):
+    def native_value(self) -> float | int | None:
         """Return the native sensor value."""
-        raw_attr = self.coordinator.data.get(self.entity_description.key, None)
-        if self.entity_description.value:
+        raw_attr: float | int | None = self.coordinator.data.get(
+            self.entity_description.key
+        )
+        if raw_attr is not None and self.entity_description.value:
             return self.entity_description.value(raw_attr)
         return raw_attr
 
@@ -197,7 +199,7 @@ class IammeterSensor(
 class IammeterSensorEntityDescription(SensorEntityDescription):
     """Describes Iammeter sensor entity."""
 
-    value: Callable[[float | int], float] | Callable[[datetime], datetime] | None = None
+    value: Callable[[float | int], float] | None = None
 
 
 SENSOR_TYPES_3080: tuple[IammeterSensorEntityDescription, ...] = (

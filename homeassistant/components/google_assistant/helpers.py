@@ -532,8 +532,9 @@ class GoogleEntity:
             return self._traits
         state = self.state
         self._traits = [
-            Trait(self.hass, state, self.config)
+            trait_
             for Trait in supported_traits_for_state(state)
+            if (trait_ := Trait(self.hass, state, self.config)).supported_by_entity()
         ]
         return self._traits
 
@@ -612,9 +613,19 @@ class GoogleEntity:
             self.hass, entity_entry, state=state, allow_empty=False
         )
         name, *aliases = aliases
-        name = entity_config.get(CONF_NAME) or name
+        # Google rejects the whole SYNC response if any device has an empty name
+        name = (
+            entity_config.get(CONF_NAME, "").strip()
+            or name
+            or state.name.strip()
+            or state.object_id.replace("_", " ")
+        )
+        config_aliases = [
+            alias for alias in entity_config.get(CONF_ALIASES, []) if alias.strip()
+        ]
+        aliases = [alias for alias in aliases if alias]
         device["name"] = {"name": name}
-        if (config_aliases := entity_config.get(CONF_ALIASES, [])) or aliases:
+        if config_aliases or aliases:
             device["name"]["nicknames"] = [name, *config_aliases, *aliases]
 
         # Add local SDK info if enabled
@@ -780,7 +791,10 @@ def async_get_google_entity_if_supported(
     features: int | None = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
     entity = GoogleEntity(hass, config, state)
     is_supported = bool(entity.traits())
-    config.is_supported_cache[state.entity_id] = (features, is_supported)
+    # Support that depends on the entity, not just the state (e.g. a camera's
+    # HLS stream), can change without the features changing, so isn't cached
+    if not any(Trait.depends_on_entity for Trait in supported_traits_for_state(state)):
+        config.is_supported_cache[state.entity_id] = (features, is_supported)
     return entity if is_supported else None
 
 
