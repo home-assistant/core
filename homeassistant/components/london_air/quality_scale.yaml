@@ -7,7 +7,9 @@ rules:
   brands: done
   common-modules: done
   config-flow-test-coverage: done
-  config-flow: done
+  config-flow:
+    status: todo
+    comment: Locations should be moved from data to options.
   dependency-transparency: done
   docs-actions:
     status: exempt
@@ -42,9 +44,7 @@ rules:
     comment: Integration has no installation parameters.
   entity-unavailable: done
   integration-owner: done
-  log-when-unavailable:
-    status: todo
-    comment: Does not log once when the service becomes available again.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt
@@ -81,9 +81,7 @@ rules:
     status: exempt
     comment: Devices correspond to configured locations and are created at setup or reconfigure, not discovered dynamically.
   entity-category: done
-  entity-device-class:
-    status: todo
-    comment: Sensor state is a categorical status; the ENUM device class fits but is not yet set.
+  entity-device-class: done
   entity-disabled-by-default:
     status: exempt
     comment: No entities are noisy or rarely used; none are disabled by default.
