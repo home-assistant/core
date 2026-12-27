@@ -12,6 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.ubus.const import CONF_DHCP_SOFTWARE, DOMAIN
+from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -676,6 +677,25 @@ async def test_update_entity_refreshes_all_entries(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_trackers_do_not_poll(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test enabled trackers don't query the router between coordinator updates."""
+    await _async_setup_entries(hass, mock_config_entry)
+    get_presence = mock_ubus_client.return_value.get_presence
+    get_presence.reset_mock()
+
+    freezer.tick(UPDATE_INTERVAL - timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    get_presence.assert_not_called()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_cancelled_setup_drops_clients(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -711,18 +731,19 @@ async def test_cancelled_setup_drops_clients(
         setup_task = hass.async_create_task(
             hass.config_entries.async_setup(mock_ap_entry.entry_id)
         )
-        await platform_started.wait()
-        assert hass.states.get(entity_id).state == STATE_HOME
-        setup_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await setup_task
+        try:
+            await platform_started.wait()
+            assert hass.states.get(entity_id).state == STATE_HOME
+            setup_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await setup_task
 
-    assert mock_ap_entry.state is ConfigEntryState.SETUP_ERROR
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-
-    # The platform setup is shielded from the cancellation.
-    release_platform.set()
-    await hass.async_block_till_done()
+            assert mock_ap_entry.state is ConfigEntryState.SETUP_ERROR
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        finally:
+            # The platform setup is shielded from the cancellation.
+            release_platform.set()
+            await hass.async_block_till_done()
 
 
 async def _async_remove_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:

@@ -174,6 +174,8 @@ async def async_setup_entry(
 class UbusScannerEntity(ScannerEntity):
     """A client of any loaded OpenWrt router, owned by one config entry."""
 
+    _attr_should_poll = False
+
     def __init__(
         self, hass: HomeAssistant, entry_id: str, mac: str, name: str | None
     ) -> None:
