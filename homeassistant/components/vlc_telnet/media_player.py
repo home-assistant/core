@@ -11,8 +11,10 @@ from aiovlc.exceptions import AuthError, CommandError, ConnectError
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
     BrowseMedia,
+    MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     async_process_play_media_url,
@@ -20,7 +22,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -124,6 +126,7 @@ class VlcDevice(MediaPlayerEntity):
     _attr_media_content_type = MediaType.MUSIC
     _attr_supported_features = (
         MediaPlayerEntityFeature.CLEAR_PLAYLIST
+        | MediaPlayerEntityFeature.MEDIA_ENQUEUE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.PLAY
@@ -328,6 +331,15 @@ class VlcDevice(MediaPlayerEntity):
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
         """Play media from a URL or file."""
+        enqueue: MediaPlayerEnqueue | None = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE
+        )
+        if enqueue == MediaPlayerEnqueue.NEXT:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="enqueue_next_not_supported",
+            )
+
         # Handle media_source
         if media_source.is_media_source_id(media_id):
             sourced_media = await media_source.async_resolve_media(
@@ -339,6 +351,13 @@ class VlcDevice(MediaPlayerEntity):
         media_id = async_process_play_media_url(
             self.hass, media_id, for_supervisor_network=self._using_addon
         )
+
+        if enqueue == MediaPlayerEnqueue.ADD:
+            await self._vlc.enqueue(media_id)
+            return
+
+        if enqueue == MediaPlayerEnqueue.REPLACE:
+            await self._vlc.clear()
 
         await self._vlc.add(media_id)
         self._attr_state = MediaPlayerState.PLAYING
