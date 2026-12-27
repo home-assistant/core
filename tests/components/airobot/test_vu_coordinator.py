@@ -288,3 +288,41 @@ async def test_vu_identity_rechecked_after_link_drop(
     await _poll()
     assert hass.states.get(CO2_ENTITY).state != STATE_UNAVAILABLE
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_vu_link_drop_during_identity_check(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_vu_client: AsyncMock,
+    mock_vu_config_entry: MockConfigEntry,
+) -> None:
+    """Test readings are discarded if the link drops during the identity check."""
+    connection = MockModbusConnection()
+    mock_vu_client.connected = True
+    mock_vu_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.airobot.async_get_unit",
+        return_value=connection.for_unit(1),
+    ):
+        await hass.config_entries.async_setup(mock_vu_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert hass.states.get(CO2_ENTITY).state == "450"
+
+    def _drop_during_check() -> AirobotIdentity:
+        connection.simulate_connection_lost()
+        return mock_vu_client.async_get_identity.return_value
+
+    connection.simulate_connection_lost()
+    mock_vu_client.async_get_identity.side_effect = _drop_during_check
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_vu_client.async_get_identity.call_count == 2
+    assert hass.states.get(CO2_ENTITY).state == STATE_UNAVAILABLE
+
+    mock_vu_client.async_get_identity.side_effect = None
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_vu_client.async_get_identity.call_count == 3
+    assert hass.states.get(CO2_ENTITY).state == "450"

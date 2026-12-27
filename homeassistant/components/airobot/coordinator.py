@@ -107,7 +107,6 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
 
     async def _async_verify_identity(self) -> None:
         """Make sure the configured unit is the one answering at the host."""
-        self._verify_identity = True
         identity = await self.client.async_get_identity()
         if identity.serial_number == INVALID_VU_SERIAL:
             raise UpdateFailed(
@@ -137,7 +136,6 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
             )
         ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self.identity = identity
-        self._verify_identity = False
 
     @override
     async def _async_update_data(self) -> AirobotVUData:
@@ -145,8 +143,13 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
         try:
             # Explicit disconnects don't trigger the connection-lost callback.
             if self._verify_identity or not self.client.connected:
+                # Clear first so a link drop during the check is not lost.
+                self._verify_identity = False
                 await self._async_verify_identity()
             data = await self.client.async_get_data()
+        except UpdateFailed:
+            self._verify_identity = True
+            raise
         except VUError as err:
             self._verify_identity = True
             raise UpdateFailed(
