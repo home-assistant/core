@@ -577,7 +577,9 @@ async def test_disk_error_logged_once(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert [record.getMessage() for record in caplog.records].count(message) == 1
+    assert [(record.levelname, record.getMessage()) for record in caplog.records].count(
+        ("INFO", message)
+    ) == 1
     disk_sensor = hass.states.get("sensor.system_monitor_disk_free")
     assert disk_sensor is not None
     assert disk_sensor.state == STATE_UNAVAILABLE

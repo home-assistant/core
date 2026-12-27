@@ -237,13 +237,13 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                     _LOGGER.debug("sdiskusagefor %s: %s", argument, usage)
                 except PermissionError as err:
                     if argument not in self._unavailable_disks:
-                        _LOGGER.warning(
+                        _LOGGER.info(
                             "No permission to access %s, error %s", argument, err
                         )
                     self._unavailable_disks.add(argument)
                 except OSError as err:
                     if argument not in self._unavailable_disks:
-                        _LOGGER.warning("OS error for %s, error %s", argument, err)
+                        _LOGGER.info("OS error for %s, error %s", argument, err)
                     self._unavailable_disks.add(argument)
                 else:
                     disks[argument] = usage
