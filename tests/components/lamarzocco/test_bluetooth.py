@@ -955,15 +955,63 @@ async def test_disconnect_button_failure(
     mock_lamarzocco: MagicMock,
     mock_config_entry_bluetooth: MockConfigEntry,
 ) -> None:
-    """Test a failed disconnect is reported when pressing the button."""
-    mock_lamarzocco.disconnect_bluetooth_shot_counter.side_effect = ValueError
+    """Test a failed disconnect is reported and tried again when pressed again."""
+    mock_lamarzocco.bluetooth_shot_counter_active = True
+    mock_disconnect = mock_lamarzocco.disconnect_bluetooth_shot_counter
+    mock_disconnect.side_effect = ValueError
     await async_init_integration(hass, mock_config_entry_bluetooth)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await press_button(hass, mock_lamarzocco.serial_number, "disconnect_bluetooth")
+    for attempt in (1, 2):
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await press_button(
+                hass, mock_lamarzocco.serial_number, "disconnect_bluetooth"
+            )
+        assert exc_info.value.translation_key == "bluetooth_disconnect_failed"
+        assert mock_disconnect.await_count == attempt
 
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_disconnect_button_failure_while_connecting(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+) -> None:
+    """Test a disconnect failing right after a slow connect is reported."""
+    connecting = asyncio.Event()
+    finish_connect = asyncio.Event()
+
+    async def slow_connect(*_: Any) -> bool:
+        connecting.set()
+        await finish_connect.wait()
+        mock_lamarzocco.bluetooth_shot_counter_active = True
+        return True
+
+    mock_lamarzocco.connect_bluetooth_shot_counter.side_effect = slow_connect
+    mock_lamarzocco.disconnect_bluetooth_shot_counter.side_effect = ValueError
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    await connecting.wait()
+
+    press = hass.async_create_background_task(
+        hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {
+                TargetKey.ENTITY_ID: (
+                    f"button.{mock_lamarzocco.serial_number}_disconnect_bluetooth"
+                )
+            },
+            blocking=True,
+        ),
+        "press_button",
+    )
+    await asyncio.sleep(0)
+    finish_connect.set()
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await press
     assert exc_info.value.translation_key == "bluetooth_disconnect_failed"
+    mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
