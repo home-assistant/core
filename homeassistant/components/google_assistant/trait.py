@@ -145,9 +145,11 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.entity_component import DATA_INSTANCES
-from homeassistant.helpers.network import get_url
+from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.util import color as color_util, dt as dt_util
 from homeassistant.util.dt import utcnow
 from homeassistant.util.percentage import (
@@ -156,6 +158,7 @@ from homeassistant.util.percentage import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from . import webrtc as google_webrtc
 from .const import (
     CHALLENGE_FAILED_PIN_NEEDED,
     CHALLENGE_PIN_NEEDED,
@@ -163,9 +166,11 @@ from .const import (
     ERR_ALREADY_DISARMED,
     ERR_ALREADY_STOPPED,
     ERR_CHALLENGE_NOT_SETUP,
+    ERR_DEVICE_OFFLINE,
     ERR_FUNCTION_NOT_SUPPORTED,
     ERR_NO_AVAILABLE_CHANNEL,
     ERR_NOT_SUPPORTED,
+    ERR_UNKNOWN_ERROR,
     ERR_UNSUPPORTED_INPUT,
     ERR_VALUE_OUT_OF_RANGE,
     FAN_SPEEDS,
@@ -473,12 +478,11 @@ class CameraStreamTrait(_Trait):
 
     depends_on_entity = True
 
-    @override
-    def supported_by_entity(self) -> bool:
-        """Return if the camera can play an HLS stream.
+    def _stream_protocols(self) -> list[str]:
+        """Return the protocols the camera can stream, in order of preference.
 
-        A camera that only streams over WebRTC has no HLS stream. The camera
-        is looked up whether or not it's on, as discovery doesn't depend on it.
+        The camera is looked up whether or not it's on, as discovery doesn't
+        depend on it.
         """
         if (
             component := self.hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)
@@ -486,17 +490,27 @@ class CameraStreamTrait(_Trait):
             camera_entity := component.get_entity(self.state.entity_id),
             camera.Camera,
         ):
-            return False
-        return (
-            camera.StreamType.HLS
-            in camera_entity.camera_capabilities.frontend_stream_types
-        )
+            return []
+        stream_types = camera_entity.camera_capabilities.frontend_stream_types
+        return [
+            protocol
+            for stream_type, protocol in (
+                (camera.StreamType.HLS, "hls"),
+                (camera.StreamType.WEB_RTC, "webrtc"),
+            )
+            if stream_type in stream_types
+        ]
+
+    @override
+    def supported_by_entity(self) -> bool:
+        """Return if the camera can stream over HLS or WebRTC."""
+        return bool(self._stream_protocols())
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
         """Return stream attributes for a sync request."""
         return {
-            "cameraStreamSupportedProtocols": ["hls"],
+            "cameraStreamSupportedProtocols": self._stream_protocols(),
             "cameraStreamNeedAuthToken": False,
             "cameraStreamNeedDrmEncryption": False,
         }
@@ -509,11 +523,62 @@ class CameraStreamTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute a get camera stream command."""
-        url = await camera.async_request_stream(self.hass, self.state.entity_id, "hls")
+        requested = params.get("SupportedStreamProtocols")
+        protocol = next(
+            (
+                protocol
+                for protocol in self._stream_protocols()
+                if requested is None or protocol in requested
+            ),
+            None,
+        )
+        if protocol == "webrtc":
+            self._execute_webrtc()
+        elif protocol == "hls":
+            url = await camera.async_request_stream(
+                self.hass, self.state.entity_id, "hls"
+            )
+            self.stream_info = {
+                "cameraStreamProtocol": "hls",
+                "cameraStreamAccessUrl": f"{get_url(self.hass)}{url}",
+                "cameraStreamReceiverAppId": CAST_APP_ID_HOMEASSISTANT_MEDIA,
+            }
+        else:
+            raise SmartHomeError(
+                ERR_NOT_SUPPORTED, "Camera doesn't support the requested protocols"
+            )
+
+    def _execute_webrtc(self) -> None:
+        """Set up a WebRTC signaling session and its stream info."""
+        try:
+            camera_entity = camera.get_camera_from_entity_id(
+                self.hass, self.state.entity_id
+            )
+        except HomeAssistantError as err:
+            raise SmartHomeError(ERR_DEVICE_OFFLINE, str(err)) from err
+        webrtc_config = camera_entity.async_get_webrtc_client_configuration()
+        ice_servers = webrtc_config.configuration.ice_servers
+        # Cast receivers are https pages, so prefer an https URL.
+        try:
+            base_url = get_url(self.hass, require_ssl=True, prefer_external=True)
+        except NoURLAvailableError:
+            try:
+                base_url = get_url(self.hass)
+            except NoURLAvailableError as err:
+                raise SmartHomeError(
+                    ERR_UNKNOWN_ERROR, "No URL available to reach Home Assistant"
+                ) from err
+        path = google_webrtc.async_create_signaling_path(
+            self.hass, self.state.entity_id
+        )
         self.stream_info = {
-            "cameraStreamAccessUrl": f"{get_url(self.hass)}{url}",
-            "cameraStreamReceiverAppId": CAST_APP_ID_HOMEASSISTANT_MEDIA,
+            "cameraStreamProtocol": "webrtc",
+            "cameraStreamSignalingUrl": f"{base_url}{path}",
         }
+        if ice_servers:
+            self.stream_info["cameraStreamIceServers"] = json_dumps(
+                [server.to_dict() for server in ice_servers]
+            )
 
 
 @register_trait

@@ -10,7 +10,6 @@
     "step": {
       "user": {
         "data": {
-          "dhcp_software": "DHCP software",
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
           "ssl": "[%key:common::config_flow::data::ssl%]",
@@ -18,11 +17,21 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "dhcp_software": "The DHCP server running on the router, used to resolve device hostnames.",
           "ssl": "Whether to connect to the router using SSL.",
           "verify_ssl": "Whether to verify the router's SSL certificate."
         }
       }
+    }
+  },
+  "exceptions": {
+    "no_access_points": {
+      "message": "The router at {host} has no enabled Wi-Fi access point."
+    },
+    "wifi_acl_denied": {
+      "message": "The account used for the router at {host} is not allowed to read its Wi-Fi clients."
+    },
+    "wifi_error": {
+      "message": "The router at {host} returned an error while reading its Wi-Fi clients."
     }
   },
   "issues": {
@@ -33,15 +42,6 @@
     "yaml_import_invalid_auth": {
       "description": "The YAML configuration for OpenWrt (ubus) at `{host}` could not be imported because the credentials were rejected.\n\nPlease check the username and password in your `configuration.yaml`, then restart Home Assistant.",
       "title": "YAML import failed: invalid authentication"
-    }
-  },
-  "selector": {
-    "dhcp_software": {
-      "options": {
-        "dnsmasq": "dnsmasq",
-        "none": "None",
-        "odhcpd": "odhcpd"
-      }
     }
   }
 }

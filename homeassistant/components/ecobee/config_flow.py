@@ -145,7 +145,7 @@ class EcobeeFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="authorize",
             errors=errors,
             description_placeholders={
-                "pin": self._ecobee.pin,
+                "pin": self._ecobee.pin or "",
                 "auth_url": "https://www.ecobee.com/consumerportal/index.html",
             },
         )

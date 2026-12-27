@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, call, patch
 import aiohttp
 from aiohttp import web
 from hass_nabucasa.client import RemoteActivationNotAllowed
+from hass_nabucasa.const import RepairSeverity
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
@@ -537,10 +538,40 @@ async def test_async_create_repair_issue_known(
             "custom_domains": "example.com",
             "title": "Update Home Assistant",
         },
-        severity="warning",
+        severity=RepairSeverity.WARNING,
     )
     issue = issue_registry.async_get_issue(domain=DOMAIN, issue_id=identifier)
     assert issue is not None
+
+
+@pytest.mark.parametrize(
+    ("severity", "expected_severity"),
+    [
+        (RepairSeverity.CRITICAL, ir.IssueSeverity.CRITICAL),
+        (RepairSeverity.ERROR, ir.IssueSeverity.ERROR),
+        (RepairSeverity.WARNING, ir.IssueSeverity.WARNING),
+    ],
+)
+async def test_async_create_repair_issue_severity(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    issue_registry: ir.IssueRegistry,
+    severity: RepairSeverity,
+    expected_severity: ir.IssueSeverity,
+) -> None:
+    """Test the repair issue gets the severity from the cloud."""
+    await cloud.client.async_create_repair_issue(
+        identifier="insecure_version",
+        translation_key="cloud_message",
+        placeholders={
+            "title": "Update Home Assistant",
+            "body": "This version is insecure.",
+        },
+        severity=severity,
+    )
+    issue = issue_registry.async_get_issue(domain=DOMAIN, issue_id="insecure_version")
+    assert issue is not None
+    assert issue.severity is expected_severity
 
 
 async def test_async_create_repair_issue_unknown(
@@ -555,7 +586,7 @@ async def test_async_create_repair_issue_unknown(
         identifier=identifier,
         translation_key="unknown_translation_key",
         placeholders={"custom_domains": "example.com"},
-        severity="error",
+        severity=RepairSeverity.ERROR,
     )
     assert (
         "Invalid translation key unknown_translation_key for repair issue abc123"

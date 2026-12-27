@@ -71,6 +71,30 @@
         "name": "Clear traffic statistics"
       }
     },
+    "event": {
+      "sms_received": {
+        "name": "SMS received",
+        "state_attributes": {
+          "content": {
+            "name": "Message"
+          },
+          "date": {
+            "name": "Date"
+          },
+          "event_type": {
+            "state": {
+              "received": "Received"
+            }
+          },
+          "phone": {
+            "name": "Phone number"
+          },
+          "sms_id": {
+            "name": "Message ID"
+          }
+        }
+      }
+    },
     "select": {
       "preferred_network_mode": {
         "name": "Preferred network mode",
@@ -377,6 +401,9 @@
     }
   },
   "exceptions": {
+    "router_suspended": {
+      "message": "The integration is suspended for this router. Resume it first"
+    },
     "send_message_failed": {
       "message": "Failed to send SMS to {targets}: {error}"
     },
@@ -385,6 +412,15 @@
     },
     "serial_number_not_found_unauthenticated": {
       "message": "Could not resolve serial number to use as unique ID for router at {url}. Try setting up credentials for the router for one startup, unauthenticated mode can be enabled after that in integration settings"
+    },
+    "sms_delete_failed": {
+      "message": "Failed to delete SMS with ID {sms_id}"
+    },
+    "sms_list_failed": {
+      "message": "Failed to get the SMS list"
+    },
+    "sms_mark_read_failed": {
+      "message": "Failed to mark SMS with ID {sms_id} as read"
     }
   },
   "options": {
@@ -406,6 +442,52 @@
     }
   },
   "services": {
+    "delete_sms": {
+      "description": "Permanently deletes SMS messages from the router.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The router to act on.",
+          "name": "Router"
+        },
+        "sms_id": {
+          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action. Get it shortly before deleting, as routers may reuse the IDs of deleted messages.",
+          "name": "Message ID"
+        }
+      },
+      "name": "Delete SMS"
+    },
+    "get_sms_list": {
+      "description": "Gets SMS messages from the router inbox, newest first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The router to act on.",
+          "name": "Router"
+        },
+        "count": {
+          "description": "Number of messages per page.",
+          "name": "Count"
+        },
+        "page": {
+          "description": "Page of the inbox to get.",
+          "name": "Page"
+        }
+      },
+      "name": "Get SMS list"
+    },
+    "mark_sms_read": {
+      "description": "Marks SMS messages as read.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The router to act on.",
+          "name": "Router"
+        },
+        "sms_id": {
+          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action.",
+          "name": "Message ID"
+        }
+      },
+      "name": "Mark SMS as read"
+    },
     "resume_integration": {
       "description": "Resumes suspended integration.",
       "fields": {

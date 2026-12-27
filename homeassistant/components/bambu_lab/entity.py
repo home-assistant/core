@@ -9,6 +9,7 @@ from aiobambulab import (
     AmsTray,
     BambuLabClient,
     BambuLabError,
+    ExternalSpool,
     ExtruderPosition,
     Filament,
     PrinterFeature,
@@ -168,6 +169,44 @@ class BambuLabLoadedFilamentEntity(BambuLabEntity):
     def _filament(self) -> Filament | None:
         """Return the filament in the extruder, or None if the printer tells none."""
         return self._client.state.loaded_filament(self._position)
+
+
+class BambuLabExternalSpoolEntity(BambuLabEntity):
+    """Base class for the entities of an external spool of a Bambu Lab printer."""
+
+    def __init__(
+        self,
+        client: BambuLabClient,
+        printer_device_id: str,
+        position: ExtruderPosition,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(client)
+        self._position = position
+        key = (
+            f"{position}_external_spool"
+            if len(client.state.extruders) > 1
+            else "external_spool"
+        )
+        self._spool_key = f"{client.serial}_{key}"
+        self._attr_device_info = ChildDeviceInfo(
+            identifiers={(DOMAIN, self._spool_key)},
+            parent_device_id=printer_device_id,
+            translation_key=key,
+        )
+
+    @property
+    def _spool(self) -> ExternalSpool:
+        """Return the state of the spool."""
+        return self._client.state.external_spools[self._position]
+
+    @override
+    @property
+    def available(self) -> bool:
+        """Return whether the printer is available and reports the spool."""
+        return (
+            super().available and self._position in self._client.state.external_spools
+        )
 
 
 class BambuLabRackEntity(BambuLabEntity):
