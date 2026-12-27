@@ -1,5 +1,6 @@
 """Test the GPSD sensor platform."""
 
+import asyncio
 from datetime import timedelta
 import json
 
@@ -284,6 +285,15 @@ async def test_sky_only_updates_satellite_sensors(
     assert _state(hass, entity_registry, entry_id, "total_satellites").state == "1"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("connection lost"),
+        TimeoutError("read timed out"),
+        asyncio.IncompleteReadError(b"", 10),
+    ],
+    ids=["connection_error", "timeout", "incomplete_read"],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_connection_lost(
     hass: HomeAssistant,
@@ -291,6 +301,7 @@ async def test_connection_lost(
     setup_entry: MockConfigEntry,
     mock_gpsd_client: FakeGPSDClient,
     freezer: FrozenDateTimeFactory,
+    error: Exception,
 ) -> None:
     """Test sensors become unavailable on disconnect and recover."""
     entry_id = setup_entry.entry_id
@@ -311,7 +322,7 @@ async def test_connection_lost(
     assert _state(hass, entity_registry, entry_id, "mode").state == "3d_fix"
     assert _state(hass, entity_registry, entry_id, "total_satellites").state == "3"
 
-    await _send_error(hass, mock_gpsd_client, ConnectionError("connection lost"))
+    await _send_error(hass, mock_gpsd_client, error)
 
     assert _state(hass, entity_registry, entry_id, "mode").state == STATE_UNAVAILABLE
     assert (

@@ -33,6 +33,10 @@ ALIVE_OPTS = {
     "TCP_KEEPCNT": 3,
 }
 
+# Errors the client raises when the connection or the read timeout fails.
+# Unexpected exceptions are allowed to surface with a traceback instead.
+CONNECTION_ERRORS = (OSError, TimeoutError, asyncio.IncompleteReadError)
+
 
 @dataclass
 class GPSDData:
@@ -94,7 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GPSDConfigEntry) -> None
                             )
             except asyncio.CancelledError:
                 raise
-            except Exception as err:  # noqa: BLE001
+            except CONNECTION_ERRORS as err:
                 if data.available:
                     data.available = False
                     data.satellites_received = False
