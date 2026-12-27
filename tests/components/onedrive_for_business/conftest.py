@@ -160,7 +160,7 @@ def mock_backup_file() -> File:
 def mock_metadata_file() -> File:
     """Return a mocked metadata file."""
     return File(
-        id="metadata_id",
+        id="id",
         name="23e64aec.metadata.json",
         size=34519040,
         parent_reference=ItemParentReference(
