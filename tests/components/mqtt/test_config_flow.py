@@ -7061,7 +7061,6 @@ async def test_reauth_probe_transport_during_socket_fallback(
     assert config_entry.data[CONF_PASSWORD] == "new-pass"
 
 
-@pytest.mark.usefixtures("mock_reload_after_entry_update")
 async def test_reconfigure_unix_socket_errors(
     hass: HomeAssistant, mock_try_connection: MagicMock
 ) -> None:
