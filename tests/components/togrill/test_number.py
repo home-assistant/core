@@ -99,6 +99,16 @@ async def test_setup(
             [
                 PacketA8Notify(
                     probe=0,
+                    alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+                    temperature_1=250.0,
+                ),
+            ],
+            id="ambient_with_target",
+        ),
+        pytest.param(
+            [
+                PacketA8Notify(
+                    probe=0,
                     alarm_type=None,
                     temperature_1=5.0,
                     temperature_2=300.0,
@@ -188,6 +198,32 @@ async def test_setup_with_ambient(
             0.0,
             PacketA300Write(probe=0, minimum=5.0, maximum=None),
             id="ambient_maximum_clear",
+        ),
+        pytest.param(
+            [
+                PacketA8Notify(
+                    probe=0,
+                    alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+                    temperature_1=250.0,
+                ),
+            ],
+            "number.pro_05_ambient_target_temperature",
+            300.0,
+            PacketA301Write(probe=0, target=300.0),
+            id="ambient_target",
+        ),
+        pytest.param(
+            [
+                PacketA8Notify(
+                    probe=0,
+                    alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+                    temperature_1=250.0,
+                ),
+            ],
+            "number.pro_05_ambient_target_temperature",
+            0.0,
+            PacketA301Write(probe=0, target=None),
+            id="ambient_target_clear",
         ),
     ],
 )

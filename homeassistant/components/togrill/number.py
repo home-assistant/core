@@ -174,6 +174,23 @@ ENTITY_DESCRIPTIONS = (
         for probe_number in range(1, MAX_PROBE_COUNT + 1)
     ],
     ToGrillNumberEntityDescription(
+        key="ambient_temperature_target",
+        translation_key="ambient_temperature_target",
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=0,
+        native_max_value=400,
+        mode=NumberMode.BOX,
+        icon="mdi:thermometer-check",
+        set_packet=lambda coordinator, value: PacketA301Write(
+            probe=0, target=None if value == 0.0 else value
+        ),
+        get_value=lambda x: _get_ambient_temperatures(x, AlarmType.TEMPERATURE_TARGET)[
+            0
+        ],
+        entity_supported=lambda x: x.get(CONF_HAS_AMBIENT, False),
+    ),
+    ToGrillNumberEntityDescription(
         key="ambient_temperature_minimum",
         translation_key="ambient_temperature_minimum",
         device_class=NumberDeviceClass.TEMPERATURE,
