@@ -186,6 +186,11 @@ class LoggerSettings:
         self._store.async_delay_save(self._async_data_to_save, delay)
 
     @callback
+    def async_get_settings(self) -> dict[str, LoggerSetting]:
+        """Get the stored settings by integration domain or module name."""
+        return dict(self._stored_config[STORAGE_LOG_KEY])
+
+    @callback
     def async_get_integration_domains(self) -> set[str]:
         """Get domains that have integration-level log settings."""
         stored_log_config = self._stored_config[STORAGE_LOG_KEY]
