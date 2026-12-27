@@ -32,6 +32,7 @@ from .error import (
     DuplicateWakeUpDetectedError,
     InvalidPipelineStagesError,
     PipelineError,
+    SpeechToTextError,
 )
 from .models import (
     PIPELINE_STAGE_ORDER,
@@ -254,6 +255,10 @@ class PipelineRun:
         """Execute a previously validated processor request."""
         if validation_error is not None:
             raise validation_error
+        if request.intent_input is not None and not request.intent_input.strip():
+            raise SpeechToTextError(
+                code="stt-no-text-recognized", message="No text recognized"
+            )
         await self._processor.async_execute(request)
 
     @callback

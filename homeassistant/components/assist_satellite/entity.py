@@ -15,13 +15,12 @@ from hassil.intents import WildcardSlotList
 
 from homeassistant.components import conversation, media_source, stt, tts
 from homeassistant.components.assist_pipeline import (
-    OPTION_PREFERRED,
     AudioSettings,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
     async_get_pipeline,
-    async_get_pipelines,
+    async_get_selected_pipeline_id,
     async_pipeline_from_audio_stream,
     vad,
 )
@@ -32,7 +31,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import chat_session, entity
 from homeassistant.helpers.entity import EntityDescription
 
-from .const import DOMAIN, PREANNOUNCE_URL, AssistSatelliteEntityFeature
+from .const import DOMAIN, PREANNOUNCE_URL, SPEECH_GAIN_DB, AssistSatelliteEntityFeature
 from .errors import AssistSatelliteError, SatelliteBusyError
 
 _LOGGER = logging.getLogger(__name__)
@@ -562,7 +561,7 @@ class AssistSatelliteEntity(entity.Entity):
                         conversation_id=session.conversation_id,
                         device_id=device_id,
                         satellite_id=self.entity_id,
-                        tts_audio_output=self.tts_options,
+                        tts_audio_output=self._resolve_tts_options(),
                         wake_word_phrase=wake_word_phrase,
                         wake_word_audio_ms=wake_word_audio_ms,
                         audio_settings=replace(
@@ -659,17 +658,7 @@ class AssistSatelliteEntity(entity.Entity):
         if not (pipeline_entity_id := self.pipeline_entity_id):
             return None
 
-        if (pipeline_entity_state := self.hass.states.get(pipeline_entity_id)) is None:
-            # A disabled select entity has no state
-            return None
-
-        if pipeline_entity_state.state != OPTION_PREFERRED:
-            # Resolve pipeline by name
-            for pipeline in async_get_pipelines(self.hass):
-                if pipeline.name == pipeline_entity_state.state:
-                    return pipeline.id
-
-        return None
+        return async_get_selected_pipeline_id(self.hass, pipeline_entity_id)
 
     @callback
     def _resolve_vad_sensitivity(self) -> float:
@@ -683,6 +672,14 @@ class AssistSatelliteEntity(entity.Entity):
             vad_sensitivity = vad.VadSensitivity(vad_sensitivity_state.state)
 
         return vad.VadSensitivity.to_seconds(vad_sensitivity)
+
+    @callback
+    def _resolve_tts_options(self) -> dict[str, Any]:
+        """Resolve text-to-speech options, with the speech gain as default."""
+        return {
+            TextToSpeechCommonOption.PREFERRED_GAIN: SPEECH_GAIN_DB,
+            **(self.tts_options or {}),
+        }
 
     async def _resolve_announcement_media_id(
         self,
@@ -714,8 +711,7 @@ class AssistSatelliteEntity(entity.Entity):
             if pipeline.tts_voice is not None:
                 tts_options[TextToSpeechCommonOption.VOICE] = pipeline.tts_voice
 
-            if self.tts_options is not None:
-                tts_options.update(self.tts_options)
+            tts_options.update(self._resolve_tts_options())
 
             stream = tts.async_create_stream(
                 self.hass,

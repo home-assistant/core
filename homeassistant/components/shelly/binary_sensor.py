@@ -17,7 +17,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.entity_registry import RegistryEntry
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import CONF_SLEEP_PERIOD, MODEL_FRANKEVER_WATER_VALVE, ROLE_GENERIC
+from .const import (
+    CONF_SLEEP_PERIOD,
+    MODEL_FRANKEVER_WATER_VALVE,
+    MODEL_LINKEDGO_ST1820_THERMOSTAT,
+    ROLE_GENERIC,
+)
 from .coordinator import ShellyConfigEntry, ShellyRpcCoordinator
 from .entity import (
     BlockEntityDescription,
@@ -346,6 +351,16 @@ RPC_SENSORS: Final = (
         entity_category=EntityCategory.DIAGNOSTIC,
         role="has_power",
         models={MODEL_FRANKEVER_WATER_VALVE},
+    ),
+    RpcBinarySensorDescription(
+        key="boolean_c1c2_relay_status",
+        components=("boolean",),
+        sub_key="value",
+        translation_key="relay_status",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        role="c1c2_relay_status",
+        models={MODEL_LINKEDGO_ST1820_THERMOSTAT},
     ),
     RpcBinarySensorDescription(
         key="calibration",

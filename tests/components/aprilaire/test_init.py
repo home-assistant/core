@@ -1,7 +1,9 @@
 """Tests for the Aprilaire integration setup."""
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from pyaprilaire.client import ConnectionLostError
 from pyaprilaire.const import Attribute
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -128,6 +130,53 @@ async def test_unexpected_device(hass: HomeAssistant) -> None:
         "Unexpected device found at localhost; expected 12:34:56:78:90:ab,"
         " found 12:34:56:78:90:cd"
     )
+    client.stop_listen.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("read_method", "data"),
+    [
+        pytest.param("read_mac_address_and_wait", {}, id="mac_address"),
+        pytest.param(
+            "read_thermostat_iaq_available_and_wait",
+            {Attribute.MAC_ADDRESS: "12:34:56:78:90:ab"},
+            id="thermostat_iaq_available",
+        ),
+        pytest.param(
+            "read_sensors_and_wait",
+            {
+                Attribute.MAC_ADDRESS: "12:34:56:78:90:ab",
+                Attribute.THERMOSTAT_MODES: 0,
+            },
+            id="sensors",
+        ),
+    ],
+)
+async def test_setup_retry_connection_lost(
+    hass: HomeAssistant, read_method: str, data: dict[str, Any]
+) -> None:
+    """Test setup is retried when the connection drops during a setup read."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="12:34:56:78:90:ab",
+        data={CONF_HOST: "localhost", CONF_PORT: 7000},
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.stop_listen = MagicMock()
+    client.data = data
+    getattr(client, read_method).side_effect = ConnectionLostError()
+
+    with patch(
+        "homeassistant.components.aprilaire.coordinator.pyaprilaire.client.AprilaireClient",
+        return_value=client,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    getattr(client, read_method).assert_awaited_once()
     client.stop_listen.assert_called_once()
 
 

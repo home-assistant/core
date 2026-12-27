@@ -12,11 +12,7 @@ from pytest_homeassistant.common import (
     snapshot_platform,
 )
 
-from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
-    ButtonEventType,
-    EventEntityStateAttribute,
-)
+from homeassistant.components.event import ButtonEventType, EventEntityStateAttribute
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -142,7 +138,10 @@ async def test_panel_button_events(
     assert state is not None
     assert state.state != STATE_UNKNOWN
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
-    assert state.attributes.get(ATTR_PRESS_COUNT) == expected_press_count
+    assert (
+        state.attributes.get(EventEntityStateAttribute.PRESS_COUNT)
+        == expected_press_count
+    )
 
     sibling_state = hass.states.get(TEST_BUTTON_1_ENTITY_ID)
     assert sibling_state is not None
@@ -209,7 +208,7 @@ async def test_rapid_consecutive_events_preserved_in_order(
         button_2_events.append(
             (
                 new_state.attributes[EventEntityStateAttribute.EVENT_TYPE],
-                new_state.attributes.get(ATTR_PRESS_COUNT),
+                new_state.attributes.get(EventEntityStateAttribute.PRESS_COUNT),
             )
         )
 

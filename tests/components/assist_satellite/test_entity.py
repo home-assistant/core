@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from dataclasses import asdict
+from typing import Any
 from unittest.mock import Mock, patch
 
 import probatio
@@ -13,7 +14,6 @@ from homeassistant.components import stt
 from homeassistant.components.assist_pipeline import (
     OPTION_PREFERRED,
     AudioSettings,
-    Pipeline,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
@@ -29,6 +29,7 @@ from homeassistant.components.assist_satellite import (
 from homeassistant.components.assist_satellite.const import DOMAIN, PREANNOUNCE_URL
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState
 from homeassistant.components.media_source import PlayMedia
+from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import (
@@ -95,7 +96,10 @@ async def test_entity_state(
     assert kwargs["stt_stream"] is audio_stream
     assert kwargs["pipeline_id"] is None
     assert kwargs["device_id"] is entity.device_entry.id
-    assert kwargs["tts_audio_output"] == {"test-option": "test-value"}
+    assert kwargs["tts_audio_output"] == {
+        "test-option": "test-value",
+        TextToSpeechCommonOption.PREFERRED_GAIN: 6,
+    }
     assert kwargs["wake_word_phrase"] is None
     assert kwargs["audio_settings"] == AudioSettings(
         silence_seconds=vad.VadSensitivity.to_seconds(vad.VadSensitivity.DEFAULT)
@@ -137,6 +141,36 @@ async def test_entity_state(
     entity.tts_response_finished()
     state = hass.states.get(ENTITY_ID)
     assert state.state == AssistSatelliteState.IDLE
+
+
+@pytest.mark.parametrize(
+    ("tts_options", "tts_audio_output"),
+    [
+        pytest.param(
+            None, {TextToSpeechCommonOption.PREFERRED_GAIN: 6}, id="no_options"
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_GAIN: 3},
+            {TextToSpeechCommonOption.PREFERRED_GAIN: 3},
+            id="own_gain",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_speech_gain(
+    entity: MockAssistSatellite,
+    tts_options: dict[str, Any] | None,
+    tts_audio_output: dict[str, Any],
+) -> None:
+    """Test the speech gain is the default and a satellite can set its own."""
+    entity._attr_tts_options = tts_options
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    ) as mock_start_pipeline:
+        await entity.async_accept_pipeline_from_satellite(object())
+
+    assert mock_start_pipeline.call_args[1]["tts_audio_output"] == tts_audio_output
 
 
 async def test_streamed_response_finished_before_tts(
@@ -373,7 +407,11 @@ async def test_announce(
         cache: bool | None = None,
     ):
         # Check that TTS options are passed here
-        assert options == {"test-option": "test-value", "voice": "test-voice"}
+        assert options == {
+            "test-option": "test-value",
+            "voice": "test-voice",
+            TextToSpeechCommonOption.PREFERRED_GAIN: 6,
+        }
         return "media-source://bla"
 
     with (
@@ -531,19 +569,7 @@ async def test_pipeline_entity(
 ) -> None:
     """Test getting pipeline from an entity."""
     audio_stream = object()
-    pipeline = Pipeline(
-        conversation_engine="test",
-        conversation_language="en",
-        language="en",
-        name="test-pipeline",
-        stt_engine=None,
-        stt_language=None,
-        tts_engine=None,
-        tts_language=None,
-        tts_voice=None,
-        wake_word_entity=None,
-        wake_word_id=None,
-    )
+    pipeline = async_get_pipeline(hass)
 
     pipeline_entity_id = "select.pipeline"
     hass.states.async_set(pipeline_entity_id, pipeline.name)
@@ -555,15 +581,9 @@ async def test_pipeline_entity(
         assert pipeline_id == pipeline.id
         done.set()
 
-    with (
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
-            new=async_pipeline_from_audio_stream,
-        ),
-        patch(
-            "homeassistant.components.assist_satellite.entity.async_get_pipelines",
-            return_value=[pipeline],
-        ),
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=async_pipeline_from_audio_stream,
     ):
         async with asyncio.timeout(1):
             await entity.async_accept_pipeline_from_satellite(audio_stream)

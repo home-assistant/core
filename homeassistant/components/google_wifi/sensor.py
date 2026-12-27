@@ -15,7 +15,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
@@ -29,7 +28,6 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import GoogleWifiConfigEntry
 from .const import (
@@ -43,7 +41,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from .coordinator import GoogleWifiCoordinator
+from .entity import GoogleWifiEntity
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
 
@@ -53,16 +51,19 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
+    name: str
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
+        name="Current version",
         icon="mdi:checkbox-marked-circle-outline",
         value_fn=lambda status: status.software.software_version,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_NEW_VERSION,
+        name="New version",
         icon="mdi:update",
         value_fn=lambda status: (
             "Latest"
@@ -73,17 +74,20 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
     GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
+        name="Uptime",
         native_unit_of_measurement=UnitOfTime.DAYS,
         icon="mdi:timelapse",
         value_fn=lambda status: round(status.system.uptime / (3600 * 24), 2),
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LAST_RESTART,
+        name="Last restart",
         icon="mdi:restart",
         value_fn=lambda status: status.system.last_restart,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LOCAL_IP,
+        name="Local IP",
         icon="mdi:access-point-network",
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
@@ -91,6 +95,7 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
+        name="Status",
         icon="mdi:google",
         value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
@@ -163,36 +168,11 @@ async def async_setup_platform(
     )
 
 
-class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
+class GoogleWifiSensor(GoogleWifiEntity, SensorEntity):
     """Representation of a Google Wifi sensor."""
 
     # pyrefly: ignore[bad-override-mutable-attribute]
     entity_description: GoogleWifiSensorEntityDescription
-
-    def __init__(
-        self,
-        coordinator: GoogleWifiCoordinator,
-        description: GoogleWifiSensorEntityDescription,
-    ) -> None:
-        """Initialize a Google Wifi sensor."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_name = (
-            f"{coordinator.config_entry.title} "
-            f"{description.key.replace('_', ' ').title()}"
-        )
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-
-    @property
-    @override
-    def suggested_object_id(self) -> str | None:
-        """Return the entity id, including a legacy YAML namespace."""
-        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            return (
-                f"{namespace} {self.coordinator.config_entry.title}_"
-                f"{self.entity_description.key}"
-            )
-        return super().suggested_object_id
 
     @property
     @override

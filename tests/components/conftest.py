@@ -71,7 +71,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import components, loader
-from homeassistant.components import device_automation, repairs
+from homeassistant.components import device_automation, repairs, system_health
 from homeassistant.components.device_automation import (
     DeviceAutomationType,
     helpers as device_automation_helpers,
@@ -1139,7 +1139,9 @@ async def _check_step_or_section_translations(
                 integration,
                 f"{translation_prefix}.{header}.{data_key}",
                 description_placeholders,
-                translation_required=(iqs_config_flow == "done"),
+                translation_required=iqs_config_flow == "done"
+                # Several subentry flows don't describe all their fields yet
+                and (category, header) != ("config_subentries", "data_description"),
             )
 
 
@@ -1178,26 +1180,13 @@ async def _check_config_flow_result_translations(
             **(description_placeholders or {}),
         }
     elif isinstance(manager, ConfigSubentryFlowManager):
-        # Subentry flows are only checked for duplicated shared abort translations
-        if (
-            result["type"] is FlowResultType.ABORT
-            and (abort_domain := result.get("translation_domain")) is not None
-            and (entry := flow.hass.config_entries.async_get_entry(flow.handler[0]))
-            and abort_domain != entry.domain
-        ):
-            # The frontend resolves a shared subentry abort from the config section
-            await _validate_abort_translation_not_duplicated(
-                flow.hass,
-                translation_errors,
-                ignore_translations_for_mock_domains,
-                "config_subentries",
-                entry.domain,
-                abort_domain,
-                f"{flow.handler[1]}.abort.{result['reason']}",
-                shared_category="config",
-                shared_key=f"abort.{result['reason']}",
-            )
-        return
+        entry_id, subentry_type = flow.handler
+        if (entry := flow.hass.config_entries.async_get_entry(entry_id)) is None:
+            # Entry was removed mid-flow, skip check
+            return
+        category = "config_subentries"
+        integration = entry.domain
+        key_prefix = f"{subentry_type}."
     else:
         return
 
@@ -1233,6 +1222,10 @@ async def _check_config_flow_result_translations(
 
     if result["type"] is FlowResultType.ABORT:
         abort_domain = result.get("translation_domain")
+        shared_category, shared_prefix = category, key_prefix
+        if category == "config_subentries":
+            # The frontend resolves a shared subentry abort from the config section
+            shared_category, shared_prefix = "config", ""
         if abort_domain is not None and abort_domain != integration:
             await _validate_abort_translation_not_duplicated(
                 flow.hass,
@@ -1242,6 +1235,8 @@ async def _check_config_flow_result_translations(
                 integration,
                 abort_domain,
                 f"{key_prefix}abort.{result['reason']}",
+                shared_category=shared_category,
+                shared_key=f"{shared_prefix}abort.{result['reason']}",
             )
         # We don't need translations for a discovery flow which immediately
         # aborts, since such flows won't be seen by users
@@ -1249,6 +1244,7 @@ async def _check_config_flow_result_translations(
             return
         if abort_domain is not None:
             integration = abort_domain
+            category, key_prefix = shared_category, shared_prefix
         await _validate_translation(
             flow.hass,
             translation_errors,
@@ -1384,6 +1380,31 @@ async def _check_service_registration_translation(
             )
 
 
+async def _check_system_health_info_translations(
+    hass: HomeAssistant,
+    domain: str,
+    keys: tuple[str, ...],
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+) -> None:
+    for key in keys:
+        # A trailing dot would turn the lookup into a prefix match
+        if key.endswith("."):
+            translation_errors[f"component.{domain}.system_health.info.{key}"] = (
+                f"Invalid system health info key for {domain}: `{key}`"
+            )
+            continue
+        await _validate_translation(
+            hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            "system_health",
+            domain,
+            f"info.{key}",
+            None,
+        )
+
+
 @pytest.fixture(autouse=True)
 async def check_translations(
     ignore_missing_translations: str | list[str],
@@ -1393,11 +1414,11 @@ async def check_translations(
     """Check that translation requirements are met.
 
     Current checks:
-    - data entry flow results (ConfigFlow/OptionsFlow/RepairFlow)
+    - data entry flow results (ConfigFlow/OptionsFlow/ConfigSubentryFlow/RepairFlow)
     - data entry flow aborts translated by another domain are not duplicated locally
-      (also for ConfigSubentryFlow)
     - issue registry entries
     - action (service) exceptions
+    - system health info keys
     """
     if not isinstance(ignore_missing_translations, list):
         ignore_missing_translations = [ignore_missing_translations]
@@ -1418,6 +1439,9 @@ async def check_translations(
     _original_service_registry_async_call = ServiceRegistry.async_call
     _original_service_registry_async_register = ServiceRegistry.async_register
     _original_service_registry_register = ServiceRegistry.register
+    _original_system_health_process_platform = (
+        system_health._process_system_health_platform
+    )
 
     # Prepare override functions
     async def _flow_manager_async_handle_step(
@@ -1559,6 +1583,34 @@ async def check_translations(
             self, domain, service, service_func, schema, supports_response
         )
 
+    @callback
+    def _system_health_process_platform(
+        hass: HomeAssistant, integration_domain: str, platform: Any
+    ) -> system_health.SystemHealthRegistration:
+        registration = _original_system_health_process_platform(
+            hass, integration_domain, platform
+        )
+        if (info_callback := registration.info_callback) is None:
+            return registration
+
+        # The frontend translates the keys with the integration domain, which
+        # the platform can not override
+        async def _info_callback(hass: HomeAssistant) -> dict:
+            info = await info_callback(hass)
+            translation_coros.add(
+                _check_system_health_info_translations(
+                    hass,
+                    integration_domain,
+                    tuple(info),
+                    translation_errors,
+                    ignored_domains,
+                )
+            )
+            return info
+
+        registration.info_callback = _info_callback
+        return registration
+
     # Use override functions
     with (
         patch(
@@ -1580,6 +1632,11 @@ async def check_translations(
         patch(
             "homeassistant.core.ServiceRegistry.register",
             _service_registry_register,
+        ),
+        patch.object(
+            system_health,
+            "_process_system_health_platform",
+            _system_health_process_platform,
         ),
     ):
         yield

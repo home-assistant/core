@@ -23,8 +23,8 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from .api import VolvoAuth
-from .const import CONF_VIN, DOMAIN, PLATFORMS
+from .api import VolvoAuth, VolvoOAuth2RefreshWrapper
+from .const import CONF_VIN, DATA_REFRESH_FORBIDDEN, DOMAIN, PLATFORMS
 from .coordinator import (
     VolvoConfigEntry,
     VolvoContext,
@@ -86,13 +86,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> No
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> None:
+    """Remove a config entry."""
+    hass.data.get(DATA_REFRESH_FORBIDDEN, {}).pop(entry.entry_id, None)
+
+
 async def _async_auth_and_create_api(
     hass: HomeAssistant, entry: VolvoConfigEntry
 ) -> VolvoCarsApi:
     implementation = await async_get_config_entry_implementation(hass, entry)
     _async_check_volvoid_migration(hass, entry, implementation)
 
-    oauth_session = OAuth2Session(hass, entry, implementation)
+    oauth_session = OAuth2Session(
+        hass, entry, VolvoOAuth2RefreshWrapper(hass, entry.entry_id, implementation)
+    )
     web_session = async_get_clientsession(hass)
     auth = VolvoAuth(web_session, oauth_session)
     api = VolvoCarsApi(

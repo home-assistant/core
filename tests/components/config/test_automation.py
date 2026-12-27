@@ -592,6 +592,17 @@ def input_paths_blueprint() -> Iterator[None]:
             },
             id="blueprint_singular_instance_key_error",
         ),
+        pytest.param(
+            {
+                "trigger": [],
+                "triggers": [],
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT,
+                },
+            },
+            id="blueprint_singular_and_plural_trigger_keys",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")

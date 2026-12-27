@@ -4,16 +4,25 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
 
+from aiohttp import ClientError
 from aiohttp.web_exceptions import HTTPException
 from apyhiveapi import Auth, Hive
 from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
+    HiveFailedToRefreshTokens,
     HiveInvalidDeviceAuthentication,
     HiveReauthRequired,
+    HiveRefreshTokenExpired,
+    NoApiToken,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import (
     aiohttp_client,
     config_validation as cv,
@@ -102,7 +111,23 @@ def refresh_system[_HiveEntityT: HiveEntity, **_P](
 
     @wraps(func)
     async def wrapper(self: _HiveEntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
-        await func(self, *args, **kwargs)
+        try:
+            await func(self, *args, **kwargs)
+        except (
+            ClientError,
+            HiveApiError,
+            HiveFailedToRefreshTokens,
+            HiveInvalidDeviceAuthentication,
+            HiveReauthRequired,
+            HiveRefreshTokenExpired,
+            HTTPException,
+            NoApiToken,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+            ) from err
         async_dispatcher_send(self.hass, DOMAIN)
 
     return wrapper

@@ -40,6 +40,7 @@ class SamsungTVDmrDevice:
         self._on_event_callback = on_event_callback
         self._dmr_device: DmrDevice | None = None
         self._upnp_server: AiohttpNotifyServer | None = None
+        self._resubscribe_failed = False
 
     @property
     def volume_level(self) -> float | None:
@@ -65,7 +66,22 @@ class SamsungTVDmrDevice:
         try:
             await dmr_device.async_subscribe_services(auto_resubscribe=True)
         except UpnpCommunicationError as err:
-            LOGGER.debug("Device rejected re-subscription: %r", err, exc_info=True)
+            # Re-subscription is retried on every update, so only warn about the
+            # first failure, and log the recovery at info level.
+            if self._resubscribe_failed:
+                LOGGER.debug("Device rejected re-subscription: %r", err, exc_info=True)
+                return
+            self._resubscribe_failed = True
+            LOGGER.warning(
+                "Device rejected re-subscription to DMR events on %s, "
+                "will keep retrying: %r",
+                self._host,
+                err,
+            )
+            return
+        if self._resubscribe_failed:
+            self._resubscribe_failed = False
+            LOGGER.info("Device re-subscribed to DMR events on %s", self._host)
 
     async def _async_startup(self) -> None:
         """Create the UPnP device, start the notify server and subscribe to events."""
@@ -109,6 +125,8 @@ class SamsungTVDmrDevice:
 
     async def async_unsubscribe(self) -> None:
         """Unsubscribe from DMR events, keeping the device for a later re-subscribe."""
+        # The TV is off; log the next re-subscription failure again.
+        self._resubscribe_failed = False
         if self._dmr_device is not None and self._dmr_device.is_subscribed:
             await self._dmr_device.async_unsubscribe_services()
 

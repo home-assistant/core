@@ -92,6 +92,9 @@
       "build_cache_prune": {
         "name": "Prune build cache"
       },
+      "check_image_updates": {
+        "name": "Check for image updates"
+      },
       "images_prune": {
         "name": "Prune unused images"
       },
@@ -308,6 +311,9 @@
     },
     "invalid_target": {
       "message": "Invalid device targeted."
+    },
+    "recreate_portainer_container": {
+      "message": "Portainer can't recreate its own container or its agent, as that cuts it off from the environment. Update this container outside of Portainer."
     },
     "timeout_connect": {
       "message": "A timeout occurred while trying to connect to the Portainer instance."

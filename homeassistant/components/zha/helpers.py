@@ -106,13 +106,7 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
 )
 from homeassistant.components.system_log import LogEntry
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
-    Platform,
-)
+from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, ATTR_NAME, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -230,6 +224,7 @@ NEXT_HOP = "next_hop"
 
 USER_GIVEN_NAME = "user_given_name"
 DEVICE_REG_ID = "device_reg_id"
+AREA_ID = "area_id"
 
 type EntityRef = EUI64 | str
 
@@ -595,7 +590,7 @@ class ZHADeviceProxy(EventBase):
         if reg_device is not None:
             device_info[USER_GIVEN_NAME] = reg_device.name_by_user
             device_info[DEVICE_REG_ID] = reg_device.id
-            device_info[ATTR_AREA_ID] = dr.async_get_effective_area_id(
+            device_info[AREA_ID] = dr.async_get_effective_area_id(
                 self.gateway_proxy.hass, reg_device
             )
         return device_info

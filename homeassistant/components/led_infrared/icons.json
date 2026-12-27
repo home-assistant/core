@@ -46,6 +46,9 @@
       "timer": {
         "default": "mdi:timer"
       },
+      "timer_10h": {
+        "default": "mdi:timer"
+      },
       "timer_2h": {
         "default": "mdi:timer"
       },
