@@ -98,6 +98,9 @@ class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
                                 CONF_API_KEY: user_input[CONF_API_KEY],
                                 CONF_WEBHOOK_ID: async_generate_id(),
                             },
+                            options={
+                                CONF_MANAGE_WEBHOOK: user_input[CONF_MANAGE_WEBHOOK]
+                            },
                         )
                     reconfigure_entry = self._get_reconfigure_entry()
                     return self.async_update_reload_and_abort(
@@ -110,14 +113,19 @@ class OverseerrConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_API_KEY: user_input[CONF_API_KEY],
                         },
                     )
+        schema: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_URL): str,
+            probatio.Required(probatio.Secret(CONF_API_KEY)): str,
+        }
+        if self.source == SOURCE_USER:
+            # Keep the choice when the form is shown again after an error
+            manage_webhook = (user_input or {}).get(CONF_MANAGE_WEBHOOK, True)
+            schema[probatio.Required(CONF_MANAGE_WEBHOOK, default=manage_webhook)] = (
+                bool
+            )
         return self.async_show_form(
             step_id="user",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_URL): str,
-                    probatio.Required(probatio.Secret(CONF_API_KEY)): str,
-                }
-            ),
+            data_schema=probatio.Schema(schema),
             errors=errors,
         )
 

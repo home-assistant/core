@@ -62,6 +62,46 @@ async def test_full_flow(hass: HomeAssistant, mock_overseerr_client: AsyncMock) 
         CONF_API_KEY: "test-key",
         CONF_WEBHOOK_ID: "test-webhook-id",
     }
+    assert result["options"] == {CONF_MANAGE_WEBHOOK: True}
+
+
+async def test_full_flow_webhook_not_managed(
+    hass: HomeAssistant, mock_overseerr_client_needs_change: AsyncMock
+) -> None:
+    """Test the webhook in Seerr is left alone when turned off during setup."""
+    client = mock_overseerr_client_needs_change
+    client.get_request_count.side_effect = OverseerrAuthenticationError
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_URL: "http://overseerr.test",
+            CONF_API_KEY: "wrong-key",
+            CONF_MANAGE_WEBHOOK: False,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    client.get_request_count.side_effect = None
+
+    # The choice is kept as the default when the form is shown again
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://overseerr.test", CONF_API_KEY: "test-key"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {CONF_MANAGE_WEBHOOK: False}
+    assert result["result"].state is ConfigEntryState.LOADED
+    client.get_webhook_notification_config.assert_not_called()
+    client.test_webhook_notification_config.assert_not_called()
+    client.set_webhook_notification_config.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -239,6 +279,7 @@ async def test_reconfigure_flow(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
+    assert CONF_MANAGE_WEBHOOK not in result["data_schema"].schema
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
