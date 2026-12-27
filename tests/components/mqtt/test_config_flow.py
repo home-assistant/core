@@ -2945,6 +2945,8 @@ async def test_reconfigure_network_entry_to_unix_socket(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     expected_data = entry_data | {
         CONF_SOCKET: SOCKET_USER_INPUT_PATH,
@@ -7102,4 +7104,6 @@ async def test_reconfigure_unix_socket_errors(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
