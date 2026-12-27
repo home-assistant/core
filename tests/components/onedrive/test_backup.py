@@ -8,14 +8,14 @@ from json import dumps
 from typing import Any
 from unittest.mock import Mock, patch
 
-from onedrive_personal_sdk.exceptions import (
+from aioonedrive.exceptions import (
     AuthenticationError,
     HashMismatchError,
     OneDriveException,
     UploadSessionExpired,
 )
-from onedrive_personal_sdk.models.items import File
-from onedrive_personal_sdk.models.upload import FileInfo
+from aioonedrive.models.items import File
+from aioonedrive.models.upload import FileInfo
 import pytest
 from pytest_homeassistant.common import AsyncMock, MockConfigEntry
 from pytest_homeassistant.typing import (

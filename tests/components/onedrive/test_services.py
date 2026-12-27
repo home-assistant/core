@@ -10,7 +10,7 @@ import re
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock, patch
 
-from onedrive_personal_sdk.exceptions import OneDriveException
+from aioonedrive.exceptions import OneDriveException
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry

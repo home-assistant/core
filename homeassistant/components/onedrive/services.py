@@ -7,7 +7,7 @@ import glob
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from onedrive_personal_sdk.exceptions import OneDriveException
+from aioonedrive.exceptions import OneDriveException
 import probatio
 
 from homeassistant.const import CommonServiceArgument

@@ -7,14 +7,14 @@ from time import time
 from typing import Any, Concatenate, override
 
 from aiohttp import ClientTimeout
-from onedrive_personal_sdk.clients.large_file_upload import LargeFileUploadClient
-from onedrive_personal_sdk.exceptions import (
+from aioonedrive.clients.large_file_upload import LargeFileUploadClient
+from aioonedrive.exceptions import (
     AuthenticationError,
     HashMismatchError,
     OneDriveException,
     UploadSessionExpired,
 )
-from onedrive_personal_sdk.models.upload import FileInfo
+from aioonedrive.models.upload import FileInfo
 
 from homeassistant.components.backup import (
     DOMAIN as BACKUP_DOMAIN,
@@ -148,10 +148,9 @@ class OneDriveBackupAgent(BackupAgent):
         backup = await self._find_backup_by_id(backup_id)
         backup_filename, _ = suggested_filenames(backup)
 
-        stream = await self._client.download_drive_item(
+        return await self._client.download_drive_item(
             f"{self._folder_id}:/{backup_filename}:", timeout=TIMEOUT
         )
-        return stream.iter_chunked(1024)
 
     @handle_backup_errors
     @override
