@@ -2183,6 +2183,8 @@ async def test_reconfigure_user_connection_fails(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
 
 async def test_options_bad_birth_message_fails(
@@ -2945,6 +2947,8 @@ async def test_reconfigure_network_entry_to_unix_socket(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     expected_data = entry_data | {
         CONF_SOCKET: SOCKET_USER_INPUT_PATH,
@@ -3220,6 +3224,8 @@ async def test_reconfigure_with_certificate_files(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
 
     # The uploaded certificates are replaced by the file paths
     assert config_entry.data == {
@@ -7055,7 +7061,6 @@ async def test_reauth_probe_transport_during_socket_fallback(
     assert config_entry.data[CONF_PASSWORD] == "new-pass"
 
 
-@pytest.mark.usefixtures("mock_reload_after_entry_update")
 async def test_reconfigure_unix_socket_errors(
     hass: HomeAssistant, mock_try_connection: MagicMock
 ) -> None:
@@ -7102,4 +7107,6 @@ async def test_reconfigure_unix_socket_errors(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    # Wait for the scheduled reload while the connection is still mocked
+    await hass.async_block_till_done()
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
