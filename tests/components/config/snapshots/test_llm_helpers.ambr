@@ -1,4 +1,32 @@
 # serializer version: 1
+# name: test_annotations
+  dict({
+    'config__create_helper': dict({
+      'destructive': False,
+      'idempotent': False,
+      'open_world': False,
+      'read_only': False,
+    }),
+    'config__delete_helper': dict({
+      'destructive': True,
+      'idempotent': True,
+      'open_world': False,
+      'read_only': False,
+    }),
+    'config__get_helper': dict({
+      'destructive': False,
+      'idempotent': True,
+      'open_world': False,
+      'read_only': True,
+    }),
+    'config__update_helper': dict({
+      'destructive': True,
+      'idempotent': True,
+      'open_world': False,
+      'read_only': False,
+    }),
+  })
+# ---
 # name: test_get_helper_fields
   dict({
     'domain': 'counter',
@@ -22,9 +50,11 @@
           'type': 'integer',
         }),
         'name': dict({
+          'type': 'string',
         }),
         'restore': dict({
           'default': True,
+          'type': 'boolean',
         }),
         'step': dict({
           'default': 1,
@@ -81,20 +111,6 @@
     }),
     'config__get_helper': dict({
       'additionalProperties': False,
-      'allOf': list([
-        dict({
-          'not': dict({
-            'anyOf': list([
-              dict({
-                'required': list([
-                  'entity_id',
-                  'domain',
-                ]),
-              }),
-            ]),
-          }),
-        }),
-      ]),
       'properties': dict({
         'domain': dict({
           'description': 'A helper domain: input_boolean, counter, schedule.',

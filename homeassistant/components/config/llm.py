@@ -53,6 +53,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
     format_short_ids,
+    selector_serializer,
     substitute_translation_placeholders,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -2455,15 +2456,11 @@ class GetHelperTool(Tool):
         self._helpers = helpers
         self.parameters = probatio.Schema(
             {
-                probatio.Exclusive(
-                    "entity_id",
-                    "helper",
-                    description="The entity_id of the helper.",
+                probatio.Optional(
+                    "entity_id", description="The entity_id of the helper."
                 ): _NON_EMPTY_STRING,
-                probatio.Exclusive(
-                    "domain",
-                    "helper",
-                    description=f"A helper domain: {', '.join(helpers)}.",
+                probatio.Optional(
+                    "domain", description=f"A helper domain: {', '.join(helpers)}."
                 ): probatio.In(list(helpers)),
             }
         )
@@ -2474,6 +2471,8 @@ class GetHelperTool(Tool):
     ) -> ToolResult:
         """Return the config or the fields."""
         args = self.parameters(tool_input.tool_args)
+        if "entity_id" in args and "domain" in args:
+            raise HomeAssistantError("Give an entity_id or a domain, not both.")
         if "entity_id" in args:
             domain, helper, item_id = _get_helper(
                 hass, self._helpers, args["entity_id"]
@@ -2491,7 +2490,8 @@ class GetHelperTool(Tool):
         else:
             raise HomeAssistantError("Give an entity_id or a domain.")
         result["fields"] = probatio.to_openapi(
-            probatio.Schema(self._helpers[domain].fields)
+            probatio.Schema(self._helpers[domain].fields),
+            custom_serializer=selector_serializer,
         )
         return ToolResult(data={"result": result})
 
@@ -2564,7 +2564,7 @@ class UpdateHelperTool(Tool):
         "fields change; set a field to null to remove it. Returns the new config."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=True, idempotent=True, open_world=False
     )
     integration = DOMAIN
 
@@ -2588,6 +2588,11 @@ class UpdateHelperTool(Tool):
         """Change the helper and return its new config."""
         args = self.parameters(tool_input.tool_args)
         _, helper, item_id = _get_helper(hass, self._helpers, args["entity_id"])
+        if unknown := set(args["changes"]) - {str(key) for key in helper.fields}:
+            raise HomeAssistantError(
+                f"Unknown fields: {', '.join(sorted(unknown))}. Get the fields "
+                "with config__get_helper."
+            )
         # The collection replaces the whole item, so merge the changes into it
         config = {
             key: value

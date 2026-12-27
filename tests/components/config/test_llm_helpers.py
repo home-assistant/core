@@ -73,6 +73,11 @@ def test_parameters_openapi(
     } == snapshot
 
 
+def test_annotations(tools: dict[str, llm.Tool], snapshot: SnapshotAssertion) -> None:
+    """Test the annotations of the helper tools."""
+    assert {name: tool.annotations for name, tool in tools.items()} == snapshot
+
+
 async def test_get_helper_fields(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
@@ -194,6 +199,12 @@ async def test_create_helper_normalizes_config(
             "Give an entity_id or a domain",
             id="get_without_arguments",
         ),
+        pytest.param(
+            "config__get_helper",
+            {"entity_id": "input_boolean.yaml_toggle", "domain": "counter"},
+            "Give an entity_id or a domain, not both",
+            id="get_with_both_arguments",
+        ),
     ],
 )
 async def test_helper_tool_errors(
@@ -235,6 +246,34 @@ async def test_update_helper_invalid(
         {"entity_id": "counter.visitors"},
     )
     assert result["config"]["step"] == 1
+
+
+async def test_update_helper_unknown_field(
+    hass: HomeAssistant, llm_context: llm.LLMContext, tools: dict[str, llm.Tool]
+) -> None:
+    """Test an update with a misspelled field changes nothing."""
+    await _call(
+        hass,
+        llm_context,
+        tools["config__create_helper"],
+        {"domain": "counter", "config": {"name": "Visitors", "icon": "mdi:account"}},
+    )
+
+    with pytest.raises(HomeAssistantError, match="Unknown fields: icn"):
+        await _call(
+            hass,
+            llm_context,
+            tools["config__update_helper"],
+            {"entity_id": "counter.visitors", "changes": {"icn": None}},
+        )
+
+    result = await _call(
+        hass,
+        llm_context,
+        tools["config__get_helper"],
+        {"entity_id": "counter.visitors"},
+    )
+    assert result["config"]["icon"] == "mdi:account"
 
 
 @pytest.mark.parametrize(
