@@ -1,6 +1,5 @@
 """Support for Zigbee Home Automation devices."""
 
-import contextlib
 import logging
 from zoneinfo import ZoneInfo
 
@@ -286,6 +285,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     # Ensure the gateway is torn down if setup fails after this point
     config_entry.async_on_unload(ha_zha_data.gateway_proxy.shutdown)
+    # Drop the entity data of this gateway, else the next setup adds these stale
+    # entities in place of its own. This can't be done in `async_unload_entry`, as
+    # that isn't called after a failed setup.
+    config_entry.async_on_unload(ha_zha_data.platforms.clear)
 
     manufacturer = zha_gateway.state.node_info.manufacturer
     model = zha_gateway.state.node_info.model
@@ -345,14 +348,6 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     ha_zha_data.config_entry = None
     ha_zha_data.gateway_proxy = None
     ha_zha_data.update_coordinator = None
-
-    # clean up any remaining entity metadata
-    # (entities that have been discovered but not yet added to HA)
-    # suppress KeyError because we don't know what state we may
-    # be in when we get here in failure cases
-    with contextlib.suppress(KeyError):
-        for platform in PLATFORMS:
-            del ha_zha_data.platforms[platform]
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:

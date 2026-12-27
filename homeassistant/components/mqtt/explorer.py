@@ -25,7 +25,6 @@ from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
     ATTR_DISCOVERY_TOPIC,
-    CONF_BROKER,
     CONF_CHILD_DEVICE,
     CONF_CHILD_DEVICES,
     CONF_COMPONENTS,
@@ -40,6 +39,7 @@ from .const import (
     DOMAIN,
 )
 from .models import DATA_MQTT, ReceiveMessage
+from .util import get_broker_address
 
 SOURCE_DISCOVERY = "discovery"
 SOURCE_SUBENTRY = "subentry"
@@ -425,7 +425,7 @@ def websocket_explorer_structure(
         {
             "broker": {
                 "connected": hass.data[DATA_MQTT].client.connected,
-                "host": conf[CONF_BROKER],
+                "host": get_broker_address(conf),
                 "port": conf.get(CONF_PORT, DEFAULT_PORT),
             },
             "sources": sorted(sources.sources.values(), key=lambda item: item["id"]),

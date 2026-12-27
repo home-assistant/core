@@ -1909,7 +1909,11 @@ class Entity(
     async def async_request_call[_T](self, coro: Coroutine[Any, Any, _T]) -> _T:
         """Process request batched."""
         if self.parallel_updates:
-            await self.parallel_updates.acquire()
+            try:
+                await self.parallel_updates.acquire()
+            except asyncio.CancelledError:
+                coro.close()
+                raise
 
         try:
             return await coro

@@ -2440,7 +2440,7 @@ def test_trigger_schema_coerces_string_values() -> None:
 @pytest.mark.parametrize(
     "identifier",
     [
-        # A device kept after a node replace only has the hardware identifier.
+        # A device that only has a hardware identifier.
         "{node_device_id}-0:0:0",
         # A SmartStart placeholder.
         "provision_12345-67890",

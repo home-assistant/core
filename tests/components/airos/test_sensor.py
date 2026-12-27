@@ -27,6 +27,8 @@ from . import AirOSData, setup_integration
         "airos_loco5ac_ap-ptp.json",  # v8 ptp
         "airos_GigaBeam_ap-ptp_v1.4.5.json",  # GigaBeam AP
         "airos_GigaBeam_sta-ptp_v1.5.1.json",  # GigaBeam station
+        "airos_wave_nano_ap-ptp.json",  # Wave AP
+        "airos_wave_nano_sta-ptp.json",  # Wave station
     ],
     indirect=True,
 )
