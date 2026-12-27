@@ -68,6 +68,9 @@ from .models import MatterDiscoverySchema
 # (Matter 1.5.1, 2.12.6.4).
 PERIODIC_ENERGY_OVERLAP_TOLERANCE = 60
 
+# A tariff can address several numbered switches, only this one is exposed
+AUXILIARY_LOAD_SWITCH_NUMBER = 1
+
 AIR_QUALITY_MAP = {
     clusters.AirQuality.Enums.AirQualityEnum.kExtremelyPoor: "extremely_poor",
     clusters.AirQuality.Enums.AirQualityEnum.kVeryPoor: "very_poor",
@@ -77,6 +80,13 @@ AIR_QUALITY_MAP = {
     clusters.AirQuality.Enums.AirQualityEnum.kModerate: "moderate",
     clusters.AirQuality.Enums.AirQualityEnum.kUnknown: None,
     clusters.AirQuality.Enums.AirQualityEnum.kUnknownEnumValue: None,
+}
+
+AUXILIARY_LOAD_SETTING_MAP = {
+    clusters.CommodityTariff.Enums.AuxiliaryLoadSettingEnum.kOff: "off",
+    clusters.CommodityTariff.Enums.AuxiliaryLoadSettingEnum.kOn: "on",
+    clusters.CommodityTariff.Enums.AuxiliaryLoadSettingEnum.kNone: "not_required",
+    clusters.CommodityTariff.Enums.AuxiliaryLoadSettingEnum.kUnknownEnumValue: None,
 }
 
 # Currency codes (ISO 4217 numeric -> alphabetic), covering all active currencies.
@@ -811,6 +821,32 @@ class MatterCommodityPriceSensor(MatterSensor):
             return
 
         self._attr_native_value = current_price.price / (10**currency.decimalPoints)
+
+
+class MatterAuxiliaryLoadSensor(MatterSensor):
+    """Representation of the state a tariff requires for an auxiliary load switch."""
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update required auxiliary load state from device."""
+        self._attr_native_value = None
+        components = self.get_matter_attribute_value(
+            clusters.CommodityTariff.Attributes.CurrentTariffComponents
+        )
+        if components in (None, NullValue):
+            return
+        required_states = {
+            component.auxiliaryLoad.requiredState
+            for component in components
+            if component.auxiliaryLoad is not None
+            and component.auxiliaryLoad.number == AUXILIARY_LOAD_SWITCH_NUMBER
+        }
+        # Components that apply at different consumption thresholds can disagree
+        if len(required_states) == 1:
+            self._attr_native_value = AUXILIARY_LOAD_SETTING_MAP.get(
+                required_states.pop()
+            )
 
 
 class MatterConcentrationSensor(MatterSensor):
@@ -2621,6 +2657,22 @@ DISCOVERY_SCHEMAS = [
             clusters.CommodityPrice.Attributes.Currency,
             clusters.CommodityPrice.Attributes.TariffUnit,
         ),
+        allow_none_value=True,
+    ),
+    # CommodityTariff cluster sensors
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="CommodityTariffAuxiliaryLoad",
+            translation_key="auxiliary_load_required_state",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in AUXILIARY_LOAD_SETTING_MAP.values() if x is not None],
+        ),
+        entity_class=MatterAuxiliaryLoadSensor,
+        required_attributes=(
+            clusters.CommodityTariff.Attributes.CurrentTariffComponents,
+        ),
+        featuremap_contains=clusters.CommodityTariff.Bitmaps.Feature.kAuxiliaryLoad,
         allow_none_value=True,
     ),
     # Aqara ambient sensing / radar sensors
