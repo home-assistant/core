@@ -218,6 +218,12 @@ class SetLogLevelTool(Tool):
         elif "module" in args:
             name = logger = args["module"]
             setting_type = LogSettingsType.MODULE
+            # logging resolves this name to the root logger
+            if name == "root":
+                return ToolResult(
+                    data={"error": "The root logger can't be changed with this tool"},
+                    error=True,
+                )
         else:
             return ToolResult(
                 data={"error": "Give an integration or a module"}, error=True

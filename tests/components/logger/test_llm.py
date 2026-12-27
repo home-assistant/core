@@ -311,6 +311,11 @@ async def test_get_log_level_alias(
             "Give an integration or a module, not both",
             id="integration_and_module",
         ),
+        pytest.param(
+            {"module": "root", "level": "debug"},
+            "The root logger can't be changed with this tool",
+            id="root_module",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_logger")
