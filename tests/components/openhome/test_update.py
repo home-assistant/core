@@ -4,26 +4,19 @@ from unittest.mock import MagicMock
 
 from openhomedevice.exceptions import OpenhomeConnectionError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_SUMMARY,
-    ATTR_RELEASE_URL,
     DOMAIN as UPDATE_DOMAIN,
     UpdateDeviceClass,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 
@@ -70,22 +63,18 @@ def platforms() -> list[Platform]:
 
 
 async def test_not_supported(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_device: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Ensure update entity works if service not supported."""
     mock_device.software_status.return_value = None
 
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(ENTITY_ID)
-
-    assert state
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
-    assert state.attributes[ATTR_RELEASE_SUMMARY] is None
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
     mock_device.update_firmware.assert_not_called()
 
 
@@ -102,16 +91,23 @@ async def test_on_latest_firmware(
 
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "4.100.502"
-    assert state.attributes[ATTR_LATEST_VERSION] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
-    assert state.attributes[ATTR_RELEASE_SUMMARY] is None
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "4.100.502"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY] is None
     mock_device.update_firmware.assert_not_called()
 
 
 async def test_update_available(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_device: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test device has firmware update available."""
 
@@ -119,21 +115,7 @@ async def test_update_available(
 
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(ENTITY_ID)
-
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "4.99.491"
-    assert state.attributes[ATTR_LATEST_VERSION] == "4.100.502"
-    assert (
-        state.attributes[ATTR_RELEASE_URL]
-        == "http://docs.linn.co.uk/wiki/index.php/ReleaseNotes"
-    )
-    assert (
-        state.attributes[ATTR_RELEASE_SUMMARY]
-        == "Release build version 4.100.502 (07 Jun 2023 12:29:48)"
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
     await hass.services.async_call(
         UPDATE_DOMAIN,

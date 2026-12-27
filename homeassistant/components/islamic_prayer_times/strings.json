@@ -18,6 +18,23 @@
       "asr": {
         "name": "Asr prayer"
       },
+      "current_prayer": {
+        "name": "Current prayer",
+        "state": {
+          "asr": "Asr",
+          "between_prayers": "Between prayers",
+          "dhuhr": "Dhuhr",
+          "fajr": "Fajr",
+          "isha": "Isha",
+          "maghrib": "Maghrib"
+        }
+      },
+      "current_prayer_ends": {
+        "name": "Current prayer ends"
+      },
+      "current_prayer_started": {
+        "name": "Current prayer started"
+      },
       "dhuhr": {
         "name": "Dhuhr prayer"
       },
@@ -33,19 +50,88 @@
       "midnight": {
         "name": "Midnight time"
       },
+      "next_prayer": {
+        "name": "Next prayer",
+        "state": {
+          "asr": "[%key:component::islamic_prayer_times::entity::sensor::current_prayer::state::asr%]",
+          "dhuhr": "[%key:component::islamic_prayer_times::entity::sensor::current_prayer::state::dhuhr%]",
+          "fajr": "[%key:component::islamic_prayer_times::entity::sensor::current_prayer::state::fajr%]",
+          "isha": "[%key:component::islamic_prayer_times::entity::sensor::current_prayer::state::isha%]",
+          "maghrib": "[%key:component::islamic_prayer_times::entity::sensor::current_prayer::state::maghrib%]"
+        }
+      },
+      "next_prayer_starts": {
+        "name": "Next prayer starts"
+      },
       "sunrise": {
         "name": "Sunrise time"
       }
     }
   },
+  "exceptions": {
+    "calculation_failed": {
+      "message": "Prayer times could not be calculated."
+    }
+  },
   "options": {
+    "error": {
+      "invalid_prayer_times": "The configured calculation settings or time adjustments produce invalid or overlapping prayer times."
+    },
     "step": {
+      "custom": {
+        "data": {
+          "fajr_angle": "Fajr angle",
+          "isha_angle": "Isha angle",
+          "maghrib_angle": "Maghrib angle"
+        },
+        "data_description": {
+          "fajr_angle": "Sun depression angle below the horizon for Fajr (e.g., 18.0°).",
+          "isha_angle": "Sun depression angle below the horizon for Isha (e.g., 16.0° or 17.0°).",
+          "maghrib_angle": "Optional sun depression angle below the horizon for Maghrib. Leave empty to use sunset."
+        },
+        "description": "Configure custom solar depression angles for prayer time calculations.",
+        "sections": {
+          "offsets": {
+            "data": {
+              "asr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::asr_offset%]",
+              "dhuhr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::dhuhr_offset%]",
+              "fajr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::fajr_offset%]",
+              "isha_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::isha_offset%]",
+              "maghrib_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::maghrib_offset%]",
+              "midnight_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::midnight_offset%]",
+              "sunrise_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::sunrise_offset%]"
+            },
+            "description": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::description%]",
+            "name": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::name%]"
+          }
+        },
+        "title": "Custom calculation angles"
+      },
       "init": {
         "data": {
           "calculation_method": "Prayer calculation method",
+          "isha_calendar_end": "Isha calendar end",
           "latitude_adjustment_method": "Latitude adjustment method",
           "midnight_mode": "Midnight mode",
           "school": "School"
+        },
+        "data_description": {
+          "isha_calendar_end": "Choose the calculated end of Isha for the calendar and current-prayer sensors. First third and half-night follow the selected Midnight mode. If the end is not after Isha, next Fajr is used, then a ten-minute display marker. Individual prayer-time sensors and rollover are unchanged."
+        },
+        "sections": {
+          "offsets": {
+            "data": {
+              "asr_offset": "Asr",
+              "dhuhr_offset": "Dhuhr",
+              "fajr_offset": "Fajr",
+              "isha_offset": "Isha",
+              "maghrib_offset": "Maghrib",
+              "midnight_offset": "Midnight",
+              "sunrise_offset": "Sunrise"
+            },
+            "description": "Optional minute offsets applied to calculated prayer times (positive for later, negative for earlier).",
+            "name": "Time adjustments"
+          }
         }
       }
     }
@@ -77,6 +163,13 @@
         "tehran": "Institute of Geophysics, University of Tehran",
         "tunisia": "Tunisia",
         "turkey": "Diyanet İşleri Başkanlığı, Turkey"
+      }
+    },
+    "isha_calendar_end": {
+      "options": {
+        "first_third": "First third of the night",
+        "half_night": "Half of the night (Islamic Midnight)",
+        "next_fajr": "Next Fajr"
       }
     },
     "latitude_adjustment_method": {

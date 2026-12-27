@@ -31,7 +31,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     AIR_PURIFIER_JP_SERVICE_INFO,
@@ -47,6 +46,7 @@ from . import (
 )
 
 BOT_BUTTON_ENTITY_ID = "button.test_name"
+BOT_REVERSE_DIRECTIONS_ENTITY_ID = "switch.test_name_reverse_on_off_directions"
 BOT_SWITCH_ENTITY_ID = "switch.test_name"
 
 
@@ -113,7 +113,6 @@ async def test_meter_pro_sync_datetime_button(
     device_class: str,
 ) -> None:
     """Test pressing the sync datetime button on Meter Pro and Meter Pro CO2."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, service_info)
 
     entry = mock_entry_factory(sensor_type)
@@ -176,7 +175,6 @@ async def test_meter_pro_co2_sync_datetime_button_with_timezone(
     expected_utc_offset_minutes: int,
 ) -> None:
     """Test sync datetime button with non-UTC timezone."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -509,7 +507,7 @@ async def test_bot_press_button_option_toggle(
     entity_registry: er.EntityRegistry,
     mock_entry_factory: Callable[[str], MockConfigEntry],
 ) -> None:
-    """Test toggling the option swaps the Bot entity and removes the stale one."""
+    """Test toggling the option swaps the Bot entities and removes stale ones."""
     inject_bluetooth_service_info(hass, WOHAND_SERVICE_INFO)
 
     entry = mock_entry_factory("bot")
@@ -523,20 +521,25 @@ async def test_bot_press_button_option_toggle(
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is not None
+        assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is not None
         assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is None
 
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_BOT_PRESS_BUTTON: True}
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_BOT_PRESS_BUTTON: True}
         )
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is None
+        assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is None
         assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is not None
 
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_BOT_PRESS_BUTTON: False}
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_BOT_PRESS_BUTTON: False}
         )
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entity_registry.async_get(BOT_SWITCH_ENTITY_ID) is not None
+    assert entity_registry.async_get(BOT_REVERSE_DIRECTIONS_ENTITY_ID) is not None
     assert entity_registry.async_get(BOT_BUTTON_ENTITY_ID) is None

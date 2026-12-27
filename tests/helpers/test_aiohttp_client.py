@@ -17,6 +17,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
+from yarl import URL
 
 from homeassistant.components.mjpeg import (
     CONF_MJPEG_URL,
@@ -660,6 +661,10 @@ async def test_redirect_to_custom_scheme_not_blocked(
         # Benign hostnames resolving to blocked IPs — blocked after DNS (ws/wss)
         ("ws://evil.example.com:{port}/steal", "127.0.0.1"),
         ("wss://evil.example.com:{port}/steal", "127.0.0.1"),
+        # Scheme-relative locations take the scheme of the request
+        ("//localhost/evil", None),
+        ("//127.0.0.1/evil", None),
+        ("//evil.example.com:{port}/steal", "127.0.0.1"),
         # Upper-case schemes — yarl normalizes to lowercase per RFC 3986
         ("HTTP://localhost/evil", None),
         ("HTTPS://localhost/evil", None),
@@ -702,6 +707,29 @@ async def test_redirect_to_blocked_address(
         pytest.raises(client.SSRFRedirectError),
     ):
         await session.get(redirect_url)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_redirect_malformed_location_not_followed(
+    hass: HomeAssistant, redirect_server: TestServer
+) -> None:
+    """Test that a Location that isn't a URL is returned to the caller."""
+    session = client.async_create_clientsession(hass)
+    server_port = redirect_server.port
+    redirect_url = URL(
+        f"http://external.example.com:{server_port}/redirect"
+    ).with_query(to="http://[invalid")
+
+    async def mock_async_resolve_host(host: str) -> list[dict[str, object]]:
+        """Return a public IP for the origin."""
+        return _resolve_result(host, "93.184.216.34")
+
+    with patch.object(session.connector, "async_resolve_host", mock_async_resolve_host):
+        resp = await session.get(redirect_url, allow_redirects=False)
+
+    assert resp.status == 307
+    assert resp.headers["Location"] == "http://[invalid"
+    resp.close()
 
 
 @pytest.mark.usefixtures("socket_enabled")

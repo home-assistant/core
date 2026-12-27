@@ -8,7 +8,7 @@ from bond_async import Action, Bond, BondType
 
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
-from .const import BRIDGE_MAKE
+from .const import BRIDGE_MAKE, SET_HSV
 
 MAX_REQUESTS = 6
 
@@ -133,6 +133,10 @@ class BondDevice:
     def supports_set_color_temp(self) -> bool:
         """Return True if this device supports setting a light color temperature."""
         return self._has_any_action({Action.SET_COLOR_TEMP})
+
+    def supports_set_hsv(self) -> bool:
+        """Return True if this device supports setting a light color as HSV."""
+        return self.has_action(SET_HSV)
 
 
 class BondHub:

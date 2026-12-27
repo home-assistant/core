@@ -6,7 +6,7 @@ import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.startca.sensor import StartcaData
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, PERCENTAGE, UnitOfInformation
+from homeassistant.const import PERCENTAGE, EntityStateAttribute, UnitOfInformation
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
@@ -62,51 +62,84 @@ async def test_capped_setup(
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.start_ca_usage_ratio")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
     assert state.state == "76.24"
 
     state = hass.states.get("sensor.start_ca_usage")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_data_limit")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "400"
 
     state = hass.states.get("sensor.start_ca_used_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_used_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "6.48"
 
     state = hass.states.get("sensor.start_ca_used_total")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "311.43"
 
     state = hass.states.get("sensor.start_ca_grace_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_grace_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "6.48"
 
     state = hass.states.get("sensor.start_ca_grace_total")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "311.43"
 
     state = hass.states.get("sensor.start_ca_total_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_total_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "6.48"
 
     state = hass.states.get("sensor.start_ca_remaining")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "95.05"
 
 
@@ -165,39 +198,66 @@ async def test_unlimited_setup(
     assert hass.states.get("sensor.start_ca_remaining") is None
 
     state = hass.states.get("sensor.start_ca_usage")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "0.0"
 
     state = hass.states.get("sensor.start_ca_used_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "0.0"
 
     state = hass.states.get("sensor.start_ca_used_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "0.0"
 
     state = hass.states.get("sensor.start_ca_used_total")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "0.0"
 
     state = hass.states.get("sensor.start_ca_grace_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_grace_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "6.48"
 
     state = hass.states.get("sensor.start_ca_grace_total")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "311.43"
 
     state = hass.states.get("sensor.start_ca_total_download")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "304.95"
 
     state = hass.states.get("sensor.start_ca_total_upload")
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfInformation.GIGABYTES
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfInformation.GIGABYTES
+    )
     assert state.state == "6.48"
 
 

@@ -2,19 +2,14 @@
 
 from unittest.mock import patch
 
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from requests.models import HTTPError
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.recorder import Recorder
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfEnergy,
-)
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 async def test_loading_sensors(
@@ -29,23 +24,14 @@ async def test_loading_sensors(
 
 
 async def test_srp_entity(
-    recorder_mock: Recorder, hass: HomeAssistant, init_integration
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Test the SrpEntity."""
-    usage_state = hass.states.get("sensor.srp_energy_mock_title_energy_usage")
-    assert usage_state.state == "67.4"
-
-    # Validate attributions
-    assert (
-        usage_state.attributes.get("state_class") is SensorStateClass.TOTAL_INCREASING
-    )
-    assert usage_state.attributes.get(ATTR_ATTRIBUTION) == "Powered by SRP Energy"
-    assert (
-        usage_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    assert usage_state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 async def test_srp_entity_update_failed(

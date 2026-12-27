@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Generator
+import datetime as dt
 import json
 import re
 import ssl
@@ -24,9 +25,10 @@ from mcp.types import (
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import respx
 
-from homeassistant.components.mcp.const import CONF_SLUG, DOMAIN
+from homeassistant.components.mcp.const import CONF_SERVER_NAME, CONF_SLUG, DOMAIN
 from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
     create_mcp_httpx_client,
@@ -47,8 +49,17 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.httpx_client import SERVER_SOFTWARE
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.util import dt as dt_util
 
-from .conftest import API_TOKEN, MCP_SERVER_URL, TEST_API_NAME
+from .conftest import (
+    API_TOKEN,
+    CLIENT_ID,
+    CLIENT_SECRET,
+    MCP_SERVER_URL,
+    OAUTH_TOKEN_URL,
+    TEST_API_NAME,
+    TEST_SERVER_NAME,
+)
 
 SEARCH_MEMORY_TOOL = Tool(
     name="search_memory",
@@ -170,7 +181,9 @@ class FakeMcpServer:
             result = InitializeResult(
                 protocolVersion="2025-03-26",
                 capabilities=ServerCapabilities(tools=ToolsCapability()),
-                serverInfo=Implementation(name=TEST_API_NAME, version="1.0.0"),
+                serverInfo=Implementation(
+                    name=TEST_SERVER_NAME, title=TEST_API_NAME, version="1.0.0"
+                ),
             )
             return self._jsonrpc_result(request_id, result)
 
@@ -536,6 +549,82 @@ async def test_list_tools_failure(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_llm_api_tool_prefix_for_servers_with_same_name(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+) -> None:
+    """Test servers that share a name get distinct tool prefixes."""
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_URL: MCP_SERVER_URL}, title=TEST_API_NAME
+    )
+    other_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert other_entry.state is ConfigEntryState.LOADED
+
+    prefixes = set()
+    for api in llm.async_get_apis(hass):
+        if api.name != TEST_API_NAME:
+            continue
+        api_instance = await api.async_get_api_instance(create_llm_context())
+        prefixes.add(api_instance.tools[0].name.partition("__")[0])
+
+    assert len(prefixes) == 2
+    assert all(prefix.startswith(f"{TEST_SERVER_NAME}-") for prefix in prefixes)
+
+    # The prefix does not change when the other server is unloaded
+    await hass.config_entries.async_unload(other_entry.entry_id)
+    api = next(
+        api
+        for api in llm.async_get_apis(hass)
+        if api.id.endswith(config_entry.entry_id)
+    )
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    assert api_instance.tools[0].name.partition("__")[0] in prefixes
+
+
+async def test_server_name_is_stored(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+) -> None:
+    """Test the name the server reports is stored on the entry."""
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.data[CONF_SERVER_NAME] == TEST_SERVER_NAME
+
+
+async def test_llm_api_long_tool_names(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_mcp_server: FakeMcpServer,
+) -> None:
+    """Test long tool names are cut, stay unique, and call the original tool."""
+    long_name = "a" * 60
+    fake_mcp_server.tools = [
+        Tool(name=f"{long_name}_one", inputSchema={"type": "object"}),
+        Tool(name=f"{long_name}_two", inputSchema={"type": "object"}),
+        SEARCH_MEMORY_TOOL,
+    ]
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    api = next(
+        api
+        for api in llm.async_get_apis(hass)
+        if api.id.endswith(config_entry.entry_id)
+    )
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    names = [tool.name for tool in api_instance.tools]
+
+    assert len(set(names)) == 3
+    assert all(len(name) <= 64 for name in names)
+    assert names[2] == f"{TEST_SERVER_NAME}__search_memory"
+    assert all(name.startswith(f"{TEST_SERVER_NAME}__aaa") for name in names[:2])
+    assert api_instance.tools[0].tool.name == f"{long_name}_one"
+
+
 async def test_llm_get_api_tools(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -554,7 +643,7 @@ async def test_llm_get_api_tools(
     api_instance = await api.async_get_api_instance(create_llm_context())
     assert len(api_instance.tools) == 2
     tool = api_instance.tools[0]
-    assert tool.name == "search_memory"
+    assert tool.name == f"{TEST_SERVER_NAME}__search_memory"
     assert tool.description == "Search memory for relevant context based on a query."
     with pytest.raises(
         probatio.Invalid, match=re.escape("required key not provided at 'query'")
@@ -563,7 +652,7 @@ async def test_llm_get_api_tools(
     assert tool.parameters({"query": "frogs"}) == {"query": "frogs"}
 
     tool = api_instance.tools[1]
-    assert tool.name == "save_memory"
+    assert tool.name == f"{TEST_SERVER_NAME}__save_memory"
     assert tool.description == "Save a memory context."
     with pytest.raises(
         probatio.Invalid, match=re.escape("required key not provided at 'context'")
@@ -671,7 +760,7 @@ async def test_call_tool(
     api_instance = await api.async_get_api_instance(create_llm_context())
     assert len(api_instance.tools) == 1
     tool = api_instance.tools[0]
-    assert tool.name == "search_memory"
+    assert tool.name == f"{TEST_SERVER_NAME}__search_memory"
 
     fake_mcp_server.call_tool_result = call_tool_result
     result = await tool.async_call(
@@ -771,7 +860,7 @@ async def test_call_tool_fails(
     api_instance = await api.async_get_api_instance(create_llm_context())
     assert len(api_instance.tools) == 1
     tool = api_instance.tools[0]
-    assert tool.name == "search_memory"
+    assert tool.name == f"{TEST_SERVER_NAME}__search_memory"
 
     fake_mcp_server.call_tool_error = error
     with pytest.raises(HomeAssistantError, match=expected_message):
@@ -1157,3 +1246,37 @@ async def test_llm_api_id(hass: HomeAssistant) -> None:
     apis = llm.async_get_apis(hass)
     api = next(iter([api for api in apis if api.name == TEST_API_NAME]))
     assert api.id == "mcp-a0d7b954_mcp"
+
+
+@pytest.mark.parametrize(
+    "config_entry_token_expiration",
+    [dt_util.utcnow() - dt.timedelta(days=1)],
+)
+@pytest.mark.usefixtures("credential", "fake_mcp_server")
+async def test_oauth_token_refresh_includes_resource(
+    hass: HomeAssistant,
+    config_entry_with_auth: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test refreshing an expired OAuth token includes the resource indicator."""
+    aioclient_mock.post(
+        OAUTH_TOKEN_URL,
+        json={
+            "access_token": "new-access-token",
+            "refresh_token": "new-refresh-token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+        },
+    )
+
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    assert config_entry_with_auth.state is ConfigEntryState.LOADED
+
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2] == {
+        "grant_type": "refresh_token",
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+        "refresh_token": "test-refresh-token",
+        "resource": MCP_SERVER_URL,
+    }

@@ -9,6 +9,7 @@ from homeassistant.components import notify
 from homeassistant.components.google_assistant_sdk import DOMAIN
 from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUAGE_CODES
 from homeassistant.components.google_assistant_sdk.notify import broadcast_commands
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -46,7 +47,7 @@ async def test_broadcast_no_targets(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message},
+            {NotifyServiceArgument.MESSAGE: message},
             blocking=True,
         )
     mock_text_assistant.assert_called_once_with(
@@ -73,7 +74,7 @@ async def test_broadcast_grpc_error(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: "Dinner is served"},
+            {NotifyServiceArgument.MESSAGE: "Dinner is served"},
             blocking=True,
         )
 
@@ -128,7 +129,10 @@ async def test_broadcast_one_target(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message, notify.ATTR_TARGET: [target]},
+            {
+                NotifyServiceArgument.MESSAGE: message,
+                NotifyServiceArgument.TARGET: [target],
+            },
             blocking=True,
         )
     mock_assist_call.assert_called_once_with(expected_command)
@@ -152,7 +156,10 @@ async def test_broadcast_two_targets(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: message, notify.ATTR_TARGET: [target1, target2]},
+            {
+                NotifyServiceArgument.MESSAGE: message,
+                NotifyServiceArgument.TARGET: [target1, target2],
+            },
             blocking=True,
         )
     mock_assist_call.assert_has_calls(
@@ -173,7 +180,7 @@ async def test_broadcast_empty_message(
         await hass.services.async_call(
             notify.DOMAIN,
             DOMAIN,
-            {notify.ATTR_MESSAGE: ""},
+            {NotifyServiceArgument.MESSAGE: ""},
             blocking=True,
         )
     mock_assist_call.assert_not_called()

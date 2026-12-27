@@ -16,8 +16,8 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -503,7 +503,7 @@ async def test_pushed_relays_status_change(
     state = hass.states.get(COVER_RELAYS_BS4)
     assert state is not None
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     # push status "set position" via MODULE
     inp = ModStatusMotorPositionModule(address, 2, 75)
@@ -513,7 +513,7 @@ async def test_pushed_relays_status_change(
     state = hass.states.get(COVER_RELAYS_MODULE)
     assert state is not None
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 75
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 75
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,16 @@ DOMAIN = "meteoalarm"
 PLATFORMS = [Platform.BINARY_SENSOR]
 
 CONF_PROVINCE = "province"
+# Set once the region name has matched a whole area name or a code
+CONF_PROVINCE_CONFIRMED = "province_confirmed"
+# Partial names replaced through the repair, so the YAML import skips them
+CONF_PREVIOUS_PROVINCES = "previous_provinces"
+
+ISSUE_PARTIAL_PROVINCE = "partial_province"
+# From this version, a region name only matches a whole area name or a code
+PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION = "2027.7.0"
+# Joins the areas in the issue data; feeds split area names on it
+AREA_SEPARATOR = "|"
 
 DEFAULT_LANGUAGE = "en"
 DEFAULT_NAME = "meteoalarm"

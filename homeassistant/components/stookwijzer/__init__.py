@@ -18,7 +18,7 @@ from .const import DOMAIN, LOGGER
 from .coordinator import StookwijzerConfigEntry, StookwijzerCoordinator
 from .services import async_setup_services
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.IMAGE, Platform.SENSOR]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -68,9 +68,6 @@ async def async_migrate_entry(
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key="location_migration_failed",
-                translation_placeholders={
-                    "entry_title": entry.title,
-                },
             )
             raise ConfigEntryError(
                 translation_domain=DOMAIN,

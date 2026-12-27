@@ -15,6 +15,7 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         title="Moon",
         domain=DOMAIN,
+        entry_id="01JMOON0000000000000000000",
     )
 
 

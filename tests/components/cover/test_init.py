@@ -1,16 +1,28 @@
 """The tests for Cover."""
 
+from enum import StrEnum
+from types import ModuleType
+from typing import Any
+
 import pytest
-from pytest_homeassistant.common import setup_test_component_platform
+from pytest_homeassistant.common import (
+    async_capture_events,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
 from homeassistant.components import cover
 from homeassistant.components.cover import (
+    CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
 from homeassistant.const import CONF_PLATFORM, TargetKey
 from homeassistant.core import HomeAssistant, ServiceResponse
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 
@@ -146,6 +158,396 @@ async def test_toggle_after_opened_outside_home_assistant(
     # Toggle should close it, not send open to an open cover
     await call_service(hass, CoverService.TOGGLE, ent6)
     assert is_closing(hass, ent6)
+
+
+TILT_FEATURES = (
+    CoverEntityFeature.OPEN_TILT
+    | CoverEntityFeature.CLOSE_TILT
+    | CoverEntityFeature.SET_TILT_POSITION
+)
+
+
+def _tilt_cover(**values: Any) -> MockCover:
+    """Return a cover that can set its tilt position."""
+    return MockCover(
+        name="Cover", unique_id="cover", supported_features=TILT_FEATURES, **values
+    )
+
+
+def _tilt_attributes(hass: HomeAssistant, ent: Entity) -> dict[str, Any]:
+    """Return the tilt capability attributes of the state of a cover."""
+    attributes = hass.states.get(ent.entity_id).attributes
+    return {
+        key: attributes[key]
+        for key in (
+            "open_tilt_position",
+            "closed_tilt_positions",
+            "tilt_start_angle",
+            "tilt_end_angle",
+        )
+        if key in attributes
+    }
+
+
+async def _setup_cover(hass: HomeAssistant, ent: Entity) -> None:
+    """Set up a cover entity."""
+    setup_test_component_platform(hass, cover.DOMAIN, [ent])
+    assert await async_setup_component(
+        hass, cover.DOMAIN, {cover.DOMAIN: {CONF_PLATFORM: "test"}}
+    )
+    await hass.async_block_till_done()
+
+
+def _angles(start: int, end: int) -> dict[str, int]:
+    """Return the tilt angles of a cover."""
+    return {"tilt_start_angle": start, "tilt_end_angle": end}
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param(
+            {},
+            {"open_tilt_position": 100, "closed_tilt_positions": [0]},
+            id="default",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50},
+            {"open_tilt_position": 50, "closed_tilt_positions": [0]},
+            id="open_position_set",
+        ),
+        pytest.param(
+            {"open_tilt_position": 0},
+            {"open_tilt_position": 0, "closed_tilt_positions": [100]},
+            id="open_at_0",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": [100, 0]},
+            {"open_tilt_position": 50, "closed_tilt_positions": [0, 100]},
+            id="closed_positions_set",
+        ),
+        pytest.param(
+            _angles(-90, 90),
+            {"open_tilt_position": 50, "closed_tilt_positions": [0, 100]}
+            | _angles(-90, 90),
+            id="180_degrees",
+        ),
+        pytest.param(
+            _angles(-90, 0),
+            {"open_tilt_position": 100, "closed_tilt_positions": [0]} | _angles(-90, 0),
+            id="90_degrees",
+        ),
+        pytest.param(
+            _angles(-90, 60),
+            {"open_tilt_position": 60, "closed_tilt_positions": [0]} | _angles(-90, 60),
+            id="pergola",
+        ),
+        pytest.param(
+            _angles(-90, 45),
+            {"open_tilt_position": 67, "closed_tilt_positions": [0]} | _angles(-90, 45),
+            id="rounded_open_position",
+        ),
+        pytest.param(
+            _angles(-90, 54),
+            {"open_tilt_position": 62, "closed_tilt_positions": [0]} | _angles(-90, 54),
+            id="rounded_open_position_tie_to_even",
+        ),
+        pytest.param(
+            _angles(-60, 60),
+            {"open_tilt_position": 50, "closed_tilt_positions": [0, 100]}
+            | _angles(-60, 60),
+            id="slats_never_flat",
+        ),
+        pytest.param(
+            _angles(-45, 90),
+            {"open_tilt_position": 33, "closed_tilt_positions": [100]}
+            | _angles(-45, 90),
+            id="range_not_symmetric",
+        ),
+        pytest.param(
+            _angles(30, 90),
+            {"open_tilt_position": 0, "closed_tilt_positions": [100]} | _angles(30, 90),
+            id="never_perpendicular_open_at_0",
+        ),
+        pytest.param(
+            _angles(-90, -30),
+            {"open_tilt_position": 100, "closed_tilt_positions": [0]}
+            | _angles(-90, -30),
+            id="never_perpendicular_open_at_100",
+        ),
+        pytest.param(
+            _angles(0, 60),
+            {"open_tilt_position": 0, "closed_tilt_positions": [100]} | _angles(0, 60),
+            id="open_at_0_never_flat",
+        ),
+        pytest.param(
+            _angles(0, -80),
+            {"open_tilt_position": 0, "closed_tilt_positions": [100]} | _angles(0, -80),
+            id="angle_goes_down",
+        ),
+        pytest.param(
+            _angles(-90, 45) | {"open_tilt_position": 100},
+            {"open_tilt_position": 100, "closed_tilt_positions": [0]}
+            | _angles(-90, 45),
+            id="open_position_overrides_angles",
+        ),
+        pytest.param(
+            _angles(-90, 90) | {"closed_tilt_positions": [0]},
+            {"open_tilt_position": 50, "closed_tilt_positions": [0]} | _angles(-90, 90),
+            id="closed_positions_override_angles",
+        ),
+    ],
+)
+async def test_tilt_capability_attributes(
+    hass: HomeAssistant, values: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Test the tilt capability attributes."""
+    ent = _tilt_cover(**values)
+    await _setup_cover(hass, ent)
+
+    assert _tilt_attributes(hass, ent) == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        pytest.param(
+            {"open_tilt_position": 150},
+            "invalid open tilt position",
+            id="open_position_out_of_range",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50.5},
+            "invalid open tilt position",
+            id="open_position_not_an_integer",
+        ),
+        pytest.param(
+            {"open_tilt_position": True},
+            "invalid open tilt position",
+            id="open_position_is_a_bool",
+        ),
+        pytest.param(_angles(-120, 90), "invalid tilt angles", id="angle_out_of_range"),
+        pytest.param(
+            {"tilt_start_angle": False, "tilt_end_angle": 90},
+            "invalid tilt angles",
+            id="angle_is_a_bool",
+        ),
+        pytest.param(
+            {"tilt_start_angle": -89.5, "tilt_end_angle": 90},
+            "invalid tilt angles",
+            id="angle_not_an_integer",
+        ),
+        pytest.param({"tilt_start_angle": -90}, "invalid tilt angles", id="one_angle"),
+        pytest.param(_angles(90, 90), "invalid tilt angles", id="equal_angles"),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": []},
+            "invalid closed tilt positions",
+            id="closed_positions_empty",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": [10, 100]},
+            "invalid closed tilt positions",
+            id="closed_position_inside_the_scale",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": [0, 0]},
+            "invalid closed tilt positions",
+            id="closed_position_twice",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": [False]},
+            "invalid closed tilt positions",
+            id="closed_position_is_a_bool",
+        ),
+        pytest.param(
+            {"open_tilt_position": 50, "closed_tilt_positions": [0.0]},
+            "invalid closed tilt positions",
+            id="closed_position_not_an_integer",
+        ),
+        pytest.param(
+            {"open_tilt_position": 100, "closed_tilt_positions": [0, 100]},
+            "in its closed tilt positions",
+            id="open_position_in_the_closed_positions",
+        ),
+        pytest.param(
+            {"closed_tilt_positions": [100]},
+            "in its closed tilt positions",
+            id="closed_at_the_default_open_position",
+        ),
+        pytest.param(
+            _angles(-90, 90) | {"open_tilt_position": 100},
+            "in its closed tilt positions",
+            id="open_position_closed_by_the_angles",
+        ),
+    ],
+)
+def test_invalid_tilt_values(values: dict[str, Any], match: str) -> None:
+    """Test invalid tilt values raise instead of being corrected."""
+    ent = _tilt_cover(**values)
+
+    with pytest.raises(ValueError, match=match):
+        _ = ent.capability_attributes
+
+
+async def test_tilt_capability_attributes_from_attr(hass: HomeAssistant) -> None:
+    """Test the tilt capability attributes set with the _attr_ shorthands."""
+
+    class AttrCover(cover.CoverEntity):
+        _attr_name = "Cover"
+        _attr_unique_id = "cover"
+        _attr_supported_features = TILT_FEATURES
+        _attr_current_cover_tilt_position = 50
+        _attr_is_closed = False
+        _attr_open_tilt_position = 40
+        _attr_closed_tilt_positions = [100, 0]
+        _attr_tilt_start_angle = -90
+        _attr_tilt_end_angle = 90
+
+    ent = AttrCover()
+    await _setup_cover(hass, ent)
+
+    assert _tilt_attributes(hass, ent) == {
+        "open_tilt_position": 40,
+        "closed_tilt_positions": [0, 100],
+    } | _angles(-90, 90)
+
+
+@pytest.mark.parametrize(
+    "supported_features",
+    [
+        pytest.param(CoverEntityFeature.OPEN, id="no_tilt"),
+        pytest.param(
+            CoverEntityFeature.OPEN_TILT | CoverEntityFeature.CLOSE_TILT,
+            id="open_and_close_tilt_only",
+        ),
+    ],
+)
+async def test_no_tilt_capability_attributes_without_tilt_position(
+    hass: HomeAssistant, supported_features: CoverEntityFeature
+) -> None:
+    """Test a cover that cannot set its tilt position has no tilt attributes."""
+    ent = MockCover(
+        name="Cover",
+        unique_id="cover",
+        supported_features=supported_features,
+        open_tilt_position=50,
+        **_angles(-90, 90),
+    )
+    await _setup_cover(hass, ent)
+
+    assert _tilt_attributes(hass, ent) == {}
+
+
+async def test_tilt_capability_attributes_change(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the state and the registry follow the tilt values of the cover."""
+    ent = _tilt_cover()
+    await _setup_cover(hass, ent)
+    default = {"open_tilt_position": 100, "closed_tilt_positions": [0]}
+    assert _tilt_attributes(hass, ent) == default
+    assert entity_registry.async_get(ent.entity_id).capabilities == default
+
+    ent._values.update(_angles(-90, 90))
+    ent.async_write_ha_state()
+    await hass.async_block_till_done()
+
+    changed = {"open_tilt_position": 50, "closed_tilt_positions": [0, 100]} | _angles(
+        -90, 90
+    )
+    assert _tilt_attributes(hass, ent) == changed
+    assert entity_registry.async_get(ent.entity_id).capabilities == changed
+
+
+async def test_tilt_capability_attributes_unchanged(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test writing the same tilt values again does not update the registry."""
+    ent = _tilt_cover(closed_tilt_positions=(100, 0), open_tilt_position=50)
+    await _setup_cover(hass, ent)
+    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    ent.async_write_ha_state()
+    await hass.async_block_till_done()
+
+    assert not updates
+
+
+@pytest.mark.parametrize(
+    ("values", "expected_service"),
+    [
+        pytest.param({"current_cover_tilt_position": 0}, "open", id="closed_at_0"),
+        pytest.param({"current_cover_tilt_position": 100}, "close", id="open_at_100"),
+        pytest.param({"current_cover_tilt_position": 30}, "close", id="partly_open"),
+        pytest.param({"current_cover_tilt_position": None}, "close", id="unknown"),
+        pytest.param(
+            {"current_cover_tilt_position": 100, "open_tilt_position": 50},
+            "close",
+            id="100_not_declared_closed",
+        ),
+        pytest.param(
+            {
+                "current_cover_tilt_position": 100,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+            },
+            "open",
+            id="closed_at_100",
+        ),
+        pytest.param(
+            {
+                "current_cover_tilt_position": 99,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+            },
+            "close",
+            id="almost_closed",
+        ),
+        pytest.param(
+            {"current_cover_tilt_position": 50, "open_tilt_position": 50},
+            "close",
+            id="open_at_50",
+        ),
+        pytest.param(
+            {"current_cover_tilt_position": 100} | _angles(-90, 90),
+            "open",
+            id="closed_at_100_from_angles",
+        ),
+        pytest.param(
+            {"current_cover_tilt_position": 0} | _angles(-75, 75),
+            "open",
+            id="closed_at_0_with_slats_never_flat",
+        ),
+        pytest.param(
+            {"current_cover_tilt_position": 100} | _angles(-90, 60),
+            "close",
+            id="pergola_past_open",
+        ),
+    ],
+)
+async def test_toggle_tilt(
+    hass: HomeAssistant, values: dict[str, Any], expected_service: str
+) -> None:
+    """Test toggle tilt opens the slats only at a closed position."""
+    ent = _tilt_cover(**values)
+    await _setup_cover(hass, ent)
+
+    await call_service(hass, CoverService.TOGGLE_TILT, ent)
+    assert ent.last_tilt_service == expected_service
+
+
+async def test_toggle_tilt_without_tilt_position(hass: HomeAssistant) -> None:
+    """Test toggle tilt opens at 0 for a cover that cannot set its tilt position."""
+    ent = MockCover(
+        name="Cover",
+        unique_id="cover",
+        supported_features=CoverEntityFeature.OPEN_TILT | CoverEntityFeature.CLOSE_TILT,
+        current_cover_tilt_position=0,
+    )
+    await _setup_cover(hass, ent)
+
+    await call_service(hass, CoverService.TOGGLE_TILT, ent)
+    assert ent.last_tilt_service == "open"
 
 
 def call_service(hass: HomeAssistant, service: str, ent: Entity) -> ServiceResponse:
@@ -378,3 +780,113 @@ async def test_deprecated_is_closed(
         "The deprecated function is_closed was called. It will be removed in HA Core "
         "2027.10. Use hass.states.is_state(entity_id, 'closed') instead"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(
+            CoverEntityStateAttribute.CURRENT_POSITION, id="ATTR_CURRENT_POSITION"
+        ),
+        pytest.param(
+            CoverEntityStateAttribute.CURRENT_TILT_POSITION,
+            id="ATTR_CURRENT_TILT_POSITION",
+        ),
+        pytest.param(CoverEntityStateAttribute.IS_CLOSED, id="ATTR_IS_CLOSED"),
+        pytest.param(CoverServiceArgument.POSITION, id="ATTR_POSITION"),
+        pytest.param(CoverServiceArgument.SPEED, id="ATTR_SPEED"),
+        pytest.param(CoverServiceArgument.TILT_POSITION, id="ATTR_TILT_POSITION"),
+    ],
+)
+@pytest.mark.parametrize("module", [cover, cover.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "SERVICE_CLOSE_COVER",
+            "CoverService.CLOSE",
+            CoverService.CLOSE,
+            id="SERVICE_CLOSE_COVER",
+        ),
+        pytest.param(
+            "SERVICE_CLOSE_COVER_TILT",
+            "CoverService.CLOSE_TILT",
+            CoverService.CLOSE_TILT,
+            id="SERVICE_CLOSE_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_OPEN_COVER",
+            "CoverService.OPEN",
+            CoverService.OPEN,
+            id="SERVICE_OPEN_COVER",
+        ),
+        pytest.param(
+            "SERVICE_OPEN_COVER_TILT",
+            "CoverService.OPEN_TILT",
+            CoverService.OPEN_TILT,
+            id="SERVICE_OPEN_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_SET_COVER_POSITION",
+            "CoverService.SET_POSITION",
+            CoverService.SET_POSITION,
+            id="SERVICE_SET_COVER_POSITION",
+        ),
+        pytest.param(
+            "SERVICE_SET_COVER_TILT_POSITION",
+            "CoverService.SET_TILT_POSITION",
+            CoverService.SET_TILT_POSITION,
+            id="SERVICE_SET_COVER_TILT_POSITION",
+        ),
+        pytest.param(
+            "SERVICE_STOP_COVER",
+            "CoverService.STOP",
+            CoverService.STOP,
+            id="SERVICE_STOP_COVER",
+        ),
+        pytest.param(
+            "SERVICE_STOP_COVER_TILT",
+            "CoverService.STOP_TILT",
+            CoverService.STOP_TILT,
+            id="SERVICE_STOP_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_TOGGLE",
+            "CoverService.TOGGLE",
+            CoverService.TOGGLE,
+            id="SERVICE_TOGGLE",
+        ),
+        pytest.param(
+            "SERVICE_TOGGLE_COVER_TILT",
+            "CoverService.TOGGLE_TILT",
+            CoverService.TOGGLE_TILT,
+            id="SERVICE_TOGGLE_COVER_TILT",
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CoverService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        cover,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

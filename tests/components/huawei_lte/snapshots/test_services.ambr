@@ -1,0 +1,41 @@
+# serializer version: 1
+# name: test_get_sms_list[defaults]
+  dict({
+    'messages': list([
+      dict({
+        'content': 'Unread message',
+        'date': '2026-01-02 10:00:00',
+        'phone': '+1234567890',
+        'read': False,
+        'sms_id': 40001,
+      }),
+      dict({
+        'content': 'Read message',
+        'date': '2026-01-01 10:00:00',
+        'phone': '+0987654321',
+        'read': True,
+        'sms_id': 40000,
+      }),
+    ]),
+  })
+# ---
+# name: test_get_sms_list[paged]
+  dict({
+    'messages': list([
+      dict({
+        'content': 'Unread message',
+        'date': '2026-01-02 10:00:00',
+        'phone': '+1234567890',
+        'read': False,
+        'sms_id': 40001,
+      }),
+      dict({
+        'content': 'Read message',
+        'date': '2026-01-01 10:00:00',
+        'phone': '+0987654321',
+        'read': True,
+        'sms_id': 40000,
+      }),
+    ]),
+  })
+# ---

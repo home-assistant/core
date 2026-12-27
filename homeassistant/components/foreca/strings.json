@@ -90,6 +90,9 @@
       "observation_station": {
         "name": "Observation station"
       },
+      "observation_station_distance": {
+        "name": "Distance to observation station"
+      },
       "observation_time": {
         "name": "Observation time"
       },
@@ -116,6 +119,18 @@
       },
       "observed_precipitation": {
         "name": "Observed hourly precipitation"
+      },
+      "observed_precipitation_12h": {
+        "name": "Observed 12-hour precipitation"
+      },
+      "observed_precipitation_24h": {
+        "name": "Observed 24-hour precipitation"
+      },
+      "observed_precipitation_3h": {
+        "name": "Observed 3-hour precipitation"
+      },
+      "observed_precipitation_6h": {
+        "name": "Observed 6-hour precipitation"
       },
       "observed_precipitation_type": {
         "name": "Observed precipitation type",
@@ -150,6 +165,9 @@
       },
       "precipitation_probability": {
         "name": "Precipitation probability"
+      },
+      "symbol": {
+        "name": "Weather symbol"
       },
       "thunderstorm_probability": {
         "name": "Thunderstorm probability"

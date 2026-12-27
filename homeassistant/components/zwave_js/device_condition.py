@@ -105,16 +105,13 @@ async def async_validate_condition_config(
         ) from err
 
     if bypass_dynamic_config_validation:
-        return config
+        return config  # type: ignore[no-any-return]
 
     if config[CONF_TYPE] == VALUE_TYPE:
-        try:
-            node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
-            get_zwave_value_from_config(node, config)
-        except probatio.Invalid as err:
-            raise InvalidDeviceAutomationConfig(err.msg) from err
+        node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
+        get_zwave_value_from_config(node, config)
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_get_conditions(
@@ -132,7 +129,12 @@ async def async_get_conditions(
         CONF_DEVICE_ID: device_id,
         CONF_DOMAIN: DOMAIN,
     }
-    node = async_get_node_from_device_id(hass, device_id)
+    try:
+        node = async_get_node_from_device_id(hass, device_id)
+    except ValueError:
+        # A device without a node, like a SmartStart placeholder or a device that
+        # only has a hardware identifier, has no conditions.
+        return conditions
 
     if node.client.driver and node.client.driver.controller.own_node == node:
         return conditions

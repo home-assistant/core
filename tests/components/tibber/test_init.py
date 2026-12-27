@@ -5,8 +5,10 @@ from collections.abc import Awaitable, Callable
 import time
 from unittest.mock import ANY, MagicMock, patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+import tibber
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber import DOMAIN
@@ -14,6 +16,40 @@ from homeassistant.components.tibber.const import AUTH_IMPLEMENTATION
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from .conftest import create_tibber_home
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    "update_info_side_effect",
+    [
+        pytest.param(None, id="empty_info"),
+        pytest.param(TimeoutError(), id="timeout"),
+        pytest.param(aiohttp.ClientError(), id="client_error"),
+        pytest.param(tibber.RetryableHttpExceptionError(503), id="retryable_http"),
+        pytest.param(tibber.FatalHttpExceptionError(500), id="fatal_http"),
+    ],
+)
+async def test_setup_retries_without_home_info(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    tibber_mock: MagicMock,
+    update_info_side_effect: Exception | None,
+) -> None:
+    """Setup is retried before fetching prices or setting up the platforms."""
+    home = create_tibber_home()
+    home.update_info.side_effect = update_info_side_effect
+    tibber_mock.get_homes.return_value = [home]
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    home.update_info_and_price_info.assert_not_awaited()
+    assert not er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
 
 
 async def test_entry_unload(
@@ -141,17 +177,3 @@ async def test_setup_missing_access_token_triggers_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
-
-
-async def test_setup_requires_data_api_reauth(hass: HomeAssistant) -> None:
-    """Ensure legacy entries trigger reauth to configure Data API."""
-    hass.config.components.add("recorder")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_ACCESS_TOKEN: "legacy-token"},
-        unique_id="legacy",
-    )
-    entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_ERROR

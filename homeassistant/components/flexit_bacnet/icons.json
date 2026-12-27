@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "dehumidification_by_slope": {
+        "default": "mdi:shower-head"
+      },
+      "free_cooling_active": {
+        "default": "mdi:snowflake-thermometer"
+      }
+    },
     "climate": {
       "flexit_bacnet": {
         "state_attributes": {
@@ -45,6 +53,20 @@
       },
       "home_supply_fan_setpoint": {
         "default": "mdi:fan-plus"
+      }
+    },
+    "sensor": {
+      "dehumidification_fan_control": {
+        "default": "mdi:fan-plus"
+      },
+      "dehumidification_slope": {
+        "default": "mdi:chart-line"
+      },
+      "plant_operating_mode": {
+        "default": "mdi:cog"
+      },
+      "plant_state": {
+        "default": "mdi:hvac"
       }
     },
     "switch": {

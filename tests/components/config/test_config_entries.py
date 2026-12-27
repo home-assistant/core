@@ -863,7 +863,7 @@ async def test_get_progress_index(
         hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
     )
 
-    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234")
+    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234", version=5)
     entry.add_to_hass(hass)
 
     class TestFlow(core_ce.ConfigFlow):
@@ -1016,7 +1016,7 @@ async def test_get_progress_subscribe(
         hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
     )
 
-    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234")
+    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234", version=5)
     entry.add_to_hass(hass)
 
     class TestFlow(core_ce.ConfigFlow):
@@ -1161,7 +1161,7 @@ async def test_get_progress_subscribe_in_progress(
         hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
     )
 
-    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234")
+    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234", version=5)
     entry.add_to_hass(hass)
 
     class TestFlow(core_ce.ConfigFlow):
@@ -1284,7 +1284,7 @@ async def test_get_progress_subscribe_in_progress_bad_flow(
         hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
     )
 
-    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234")
+    entry = MockConfigEntry(domain="test", title="Test", entry_id="1234", version=5)
     entry.add_to_hass(hass)
 
     class TestFlow(core_ce.ConfigFlow):

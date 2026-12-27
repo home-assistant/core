@@ -16,16 +16,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_DIFFUSE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -33,7 +27,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.lyric.const import DOMAIN
 from homeassistant.components.lyric.services import LyricService
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -92,9 +86,9 @@ async def test_hvac_action_idle(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(LCC_ENTITY_ID).attributes[ATTR_HVAC_ACTION] == (
-        HVACAction.IDLE
-    )
+    assert hass.states.get(LCC_ENTITY_ID).attributes[
+        ClimateEntityStateAttribute.HVAC_ACTION
+    ] == (HVACAction.IDLE)
 
 
 async def test_emergency_heat_mode(
@@ -108,7 +102,83 @@ async def test_emergency_heat_mode(
 
     state = hass.states.get(LCC_ENTITY_ID)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+
+
+@pytest.mark.parametrize(
+    ("mode", "min_temp", "max_temp"),
+    [
+        pytest.param("Heat", 4.5, 32, id="heat"),
+        pytest.param("EmergencyHeat", 4.5, 32, id="emergency_heat"),
+        pytest.param("Cool", 10, 37, id="cool"),
+        pytest.param("Auto", 4.5, 37, id="heat_cool"),
+        pytest.param("Off", 4.5, 37, id="off"),
+    ],
+)
+async def test_min_max_temp_follow_mode(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+    min_temp: float,
+    max_temp: float,
+) -> None:
+    """Test the setpoint range uses the limits of the current mode."""
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode=mode)
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == min_temp
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == max_temp
+
+
+@pytest.mark.parametrize("mode", ["Heat", "Cool"])
+async def test_min_max_temp_auto_changeover(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+) -> None:
+    """Test the range spans heat and cool while auto changeover is active."""
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode=mode, autoChangeoverActive=True)
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 4.5
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 37
+
+
+@pytest.mark.parametrize(
+    ("allowed_modes", "min_temp", "max_temp"),
+    [
+        pytest.param(["Heat", "Off"], 4.5, 32, id="heat_only"),
+        pytest.param(["Cool", "Off"], 10, 37, id="cool_only"),
+        pytest.param(["Off"], 4.5, 32, id="no_heat_or_cool"),
+    ],
+)
+async def test_min_max_temp_allowed_modes(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    allowed_modes: list[str],
+    min_temp: float,
+    max_temp: float,
+) -> None:
+    """Test the range only uses the limits of the modes the device allows."""
+    lyric_device = mock_lyric.locations[0].devices_dict[LCC_MAC_ID]
+    lyric_device.attributes["allowedModes"] = allowed_modes
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode="Off")
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    attributes = hass.states.get(LCC_ENTITY_ID).attributes
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == min_temp
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == max_temp
 
 
 @pytest.mark.parametrize(
@@ -376,29 +446,29 @@ async def test_set_hold_time(hass: HomeAssistant, mock_lyric: MagicMock) -> None
     [
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 21},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 21},
             "failed_to_set_temperature",
             id="temperature",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             "failed_to_set_hvac_mode",
             id="hvac_mode",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "PermanentHold"},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "PermanentHold"},
             "failed_to_set_preset_mode",
             id="preset_mode",
         ),
         pytest.param(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: FAN_DIFFUSE},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_DIFFUSE},
             "failed_to_set_fan_mode",
             id="fan_mode",
         ),
@@ -428,7 +498,7 @@ async def test_action_error(
         await hass.services.async_call(
             domain,
             service,
-            {ATTR_ENTITY_ID: LCC_ENTITY_ID, **data},
+            {TargetKey.ENTITY_ID: LCC_ENTITY_ID, **data},
             blocking=True,
         )
 

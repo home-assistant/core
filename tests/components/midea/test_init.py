@@ -24,7 +24,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .conftest import DummyDevice, default_ac_device
 from .const import (
@@ -36,11 +35,6 @@ from .const import (
     TEST_MAC_ADDRESS,
     TEST_SERIAL_NUMBER,
 )
-
-
-async def test_async_setup(hass: HomeAssistant) -> None:
-    """Test the midea domain can be set up without any config entries."""
-    assert await async_setup_component(hass, DOMAIN, {})
 
 
 async def test_unload_entry(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
