@@ -209,8 +209,9 @@ class LoggerSettings:
     ) -> None:
         """Update settings."""
         stored_log_config = self._stored_config[STORAGE_LOG_KEY]
+        removed: LoggerSetting | None = None
         if settings.level == LOGSEVERITY_NOTSET:
-            stored_log_config.pop(domain, None)
+            removed = stored_log_config.pop(domain, None)
         else:
             stored_log_config[domain] = settings
 
@@ -221,11 +222,16 @@ class LoggerSettings:
         else:
             loggers = {domain}
 
-        if settings.level == LOGSEVERITY_NOTSET:
+        action_levels = hass.data[DATA_LOGGER].action_levels
+        if settings.level == LOGSEVERITY_NOTSET and removed is None:
+            # Nothing was stored, so turn off the level from the action or YAML
+            for logger in loggers:
+                action_levels.pop(logger, None)
+            combined_logs = dict.fromkeys(loggers, logging.NOTSET)
+        elif settings.level == LOGSEVERITY_NOTSET:
             # Go back to the levels from the action, YAML and the other
             # stored settings
             levels = await self.async_get_levels(hass)
-            action_levels = hass.data[DATA_LOGGER].action_levels
             combined_logs = {
                 logger: action_levels.get(logger, levels.get(logger, logging.NOTSET))
                 for logger in loggers
