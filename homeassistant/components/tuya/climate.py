@@ -7,12 +7,13 @@ from tuya_device_handlers.definition.climate import (
     ClimateDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.homeassistant import (
     TuyaClimateHVACMode,
     TuyaClimateSwingMode,
     TuyaUnitOfTemperature,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.climate import (
     SWING_BOTH,
@@ -149,7 +150,7 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaClimateEntityDescription,
         definition: ClimateDefinition,

@@ -43,6 +43,7 @@ async def test_diagnostics_new_account(
         await async_load_fixture(hass, "new_account.json", DOMAIN)
     ).player.stats
     mock_nyt_games_client.get_connections.return_value = None
+    mock_nyt_games_client.get_strands.return_value = None
     await setup_integration(hass, mock_config_entry)
 
     assert (

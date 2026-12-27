@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.button import (
     ButtonDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -126,7 +127,7 @@ class TuyaButtonEntity(TuyaEntity, ButtonEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaButtonEntityDescription,
         definition: ButtonDefinition,

@@ -1,21 +1,33 @@
 """Tests for the nmap_tracker device tracker."""
 
+import asyncio
+from collections.abc import Callable
 from datetime import timedelta
+from threading import Event as ThreadingEvent
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
+from nmap import PortScannerError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.nmap_tracker.const import DOMAIN, TRACKER_SCAN_INTERVAL
+from homeassistant.components.nmap_tracker.const import (
+    CONF_HOME_INTERVAL,
+    CONF_MAC_EXCLUDE,
+    DOMAIN,
+    TRACKER_SCAN_INTERVAL,
+)
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     STATE_HOME,
     STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
     EntityStateAttribute,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 
 from . import CLIENT_MAC, scan_result
 
@@ -249,3 +261,162 @@ async def test_reload_with_missing_client(
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_NOT_HOME
     assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "phone"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_port_scanner")
+async def test_reload_with_excluded_client(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a newly excluded client stays unavailable after reload."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_MAC_EXCLUDE: [CLIENT_MAC]},
+    )
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_reload_with_failed_first_scan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_port_scanner: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed first scan defers reconciliation until a successful scan."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    mock_port_scanner.scan.side_effect = PortScannerError("nmap failed")
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_port_scanner.scan.side_effect = None
+    mock_port_scanner.scan.return_value = {"scan": {}}
+    freezer.tick(timedelta(seconds=TRACKER_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_other_entry_discovers_client_after_first_scan_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_port_scanner: MagicMock,
+    overlapping_entry: MockConfigEntry,
+) -> None:
+    """Test a failed scan leaves a device available to a healthy scanner."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    mock_port_scanner.scan.side_effect = PortScannerError("nmap failed")
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_port_scanner.scan.side_effect = None
+    overlapping_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(overlapping_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_port_scanner")
+async def test_reload_after_setup_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test reloading an entry after correcting invalid options."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_HOME_INTERVAL: -1},
+    )
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_HOME_INTERVAL: 0},
+    )
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert "has already been setup" not in caplog.text
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unload_during_first_scan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_port_scanner: MagicMock,
+    blocked_scan: tuple[asyncio.Event, ThreadingEvent, Callable[..., object]],
+) -> None:
+    """Test an unloaded scanner cannot reclaim devices when its scan finishes."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    scan_started, release_scan, scan_without_client = blocked_scan
+    mock_port_scanner.scan.side_effect = scan_without_client
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    async with asyncio.timeout(5):
+        await scan_started.wait()
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    release_scan.set()
+    await hass.async_block_till_done()
+
+    mock_port_scanner.scan.side_effect = None
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_other_entry_discovers_client_during_first_scan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_port_scanner: MagicMock,
+    blocked_scan: tuple[asyncio.Event, ThreadingEvent, Callable[..., object]],
+    overlapping_entry: MockConfigEntry,
+) -> None:
+    """Test a pending first scan does not block another entry's discovery."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    scan_started, release_scan, scan_without_client = blocked_scan
+    mock_port_scanner.scan.side_effect = scan_without_client
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    async with asyncio.timeout(5):
+        await scan_started.wait()
+
+    mock_port_scanner.scan.side_effect = None
+    state_changed = asyncio.Event()
+
+    async def async_state_changed(event: Event[EventStateChangedData]) -> None:
+        state_changed.set()
+
+    unsubscribe = async_track_state_change_event(hass, ENTITY_ID, async_state_changed)
+    try:
+        overlapping_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(overlapping_entry.entry_id)
+        async with asyncio.timeout(5):
+            await state_changed.wait()
+    finally:
+        unsubscribe()
+    release_scan.set()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME

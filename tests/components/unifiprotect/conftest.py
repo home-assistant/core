@@ -34,7 +34,7 @@ from uiprotect.data import (
     WSSubscriptionMessage,
 )
 from uiprotect.data.public_devices import PublicDoorbellSettings, PublicNVR
-from uiprotect.exceptions import BadRequest, PublicOnlyModeError
+from uiprotect.exceptions import BadRequest, NvrError, PublicOnlyModeError
 from uiprotect.websocket import WebsocketState
 
 from homeassistant.components.unifiprotect.const import (
@@ -563,6 +563,7 @@ def mock_ufp_reauth_entry():
             CONF_PORT: DEFAULT_PORT,
             CONF_VERIFY_SSL: DEFAULT_VERIFY_SSL,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -581,6 +582,7 @@ def mock_ufp_reauth_entry_alt():
             CONF_PORT: 8443,
             CONF_VERIFY_SSL: True,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -601,6 +603,15 @@ def mock_ufp_public_only_entry():
         version=2,
         unique_id=UNIFI_MAC,
     )
+
+
+@pytest.fixture(name="offline_client")
+def mock_offline_client() -> Mock:
+    """Mock a full-access ProtectApiClient whose console cannot be reached."""
+    client = Mock(is_public_only=False, update=AsyncMock(side_effect=NvrError))
+    # The library raises until the first update succeeds.
+    type(client).bootstrap = PropertyMock(side_effect=BadRequest)
+    return client
 
 
 @pytest.fixture(name="ufp_public_only_client")
