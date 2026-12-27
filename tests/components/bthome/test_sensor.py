@@ -1434,17 +1434,16 @@ async def test_firmware_version_updates_device_registry(
         assert device is not None
         return device.sw_version
 
-    # Temperature + firmware version 0.1.0: the entities create the device only
-    # after this packet has been processed
+    # Temperature + firmware version 0.1.0: written with the first packet
     inject_bluetooth_service_info(
         hass,
         make_bthome_v2_adv("A4:C1:38:8D:18:B2", b"\x40\x02\xca\x09\xf2\x00\x01\x00"),
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.test_device_18b2_temperature").state == "25.06"
-    assert get_sw_version() is None
+    assert get_sw_version() == "0.1.0"
 
-    # Temperature only: the parser keeps the firmware version, which is now written
+    # Temperature only: the last reported firmware version is kept
     inject_bluetooth_service_info(
         hass,
         make_bthome_v2_adv("A4:C1:38:8D:18:B2", b"\x40\x02\xcb\x09"),
