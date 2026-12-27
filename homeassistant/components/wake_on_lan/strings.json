@@ -34,7 +34,8 @@
           "could_not_import_host": "Failed to import the configuration into a Ping sensor",
           "could_not_import_template": "Failed to import the configuration into a Template switch",
           "could_not_import_wol": "Failed to import the configuration into a Wake on LAN button",
-          "could_not_read_configuration": "Failed to read the YAML configuration"
+          "could_not_read_configuration": "Failed to read the YAML configuration",
+          "switch_not_in_configuration": "The Wake on LAN switch for `{mac}` is no longer in your YAML configuration. Restart Home Assistant to load your current configuration."
         },
         "create_entry": {
           "existing_template": "Your Wake on LAN switch has been migrated.\n\nA Template switch with the same configuration already exists as `{entity_id}`, so no new switch was created and `{old_entity_id}` was not replaced.\n\nUpdate automations, scripts and dashboards that use `{old_entity_id}` to use `{entity_id}` before you remove the old Wake on LAN switch from your YAML configuration and restart Home Assistant.",

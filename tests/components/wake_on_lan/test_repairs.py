@@ -452,11 +452,6 @@ async def test_turn_off_action_not_json_serializable_when_validated(
             NO_HOST_CONFIG["turn_off"],
             id="named_switch_key",
         ),
-        pytest.param(
-            {SWITCH_DOMAIN: [{**NO_HOST_CONFIG, "mac": "aa:bb:cc:dd:ee:ff"}]},
-            None,
-            id="removed_from_yaml",
-        ),
     ],
 )
 async def test_turn_off_action_lookup(
@@ -486,19 +481,39 @@ async def test_turn_off_action_lookup(
     assert template_config_entries[0].options.get("turn_off") == expected_turn_off
 
 
+@pytest.mark.parametrize(
+    ("mock_attribute", "mock_value", "reason"),
+    [
+        pytest.param(
+            "side_effect",
+            HomeAssistantError,
+            "could_not_read_configuration",
+            id="read_fails",
+        ),
+        pytest.param(
+            "return_value",
+            {SWITCH_DOMAIN: [{**NO_HOST_CONFIG, "mac": "aa:bb:cc:dd:ee:ff"}]},
+            "switch_not_in_configuration",
+            id="removed_from_yaml",
+        ),
+    ],
+)
 async def test_read_configuration_fails(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_yaml_config: MagicMock,
+    mock_attribute: str,
+    mock_value: Any,
+    reason: str,
 ) -> None:
-    """Test the repair aborts when the YAML configuration can't be read."""
+    """Test the repair aborts without the switch in the YAML configuration."""
     assert await async_setup_component(hass, "repairs", {})
     assert await async_setup_component(
         hass,
         SWITCH_DOMAIN,
         {SWITCH_DOMAIN: NO_HOST_CONFIG},
     )
-    mock_yaml_config.side_effect = HomeAssistantError
+    setattr(mock_yaml_config, mock_attribute, mock_value)
     await hass.async_block_till_done()
 
     client = await hass_client()
@@ -506,7 +521,7 @@ async def test_read_configuration_fails(
     data = await process_repair_fix_flow(client, data["flow_id"], json={})
 
     assert data["type"] == FlowResultType.ABORT
-    assert data["reason"] == "could_not_read_configuration"
+    assert data["reason"] == reason
     assert not hass.config_entries.async_entries("template")
 
 

@@ -66,9 +66,16 @@ class MigrateSwitchFlow(RepairsFlow):
 
         # The validated off action holds objects that can't be stored as JSON
         try:
-            turn_off_action = await self._async_get_raw_turn_off_action(mac)
+            switch_config = await self._async_get_raw_switch_config(mac)
         except HomeAssistantError:
             return self.async_abort(reason="could_not_read_configuration")
+        # The running switch can still have an off action that would be lost
+        if switch_config is None:
+            return self.async_abort(
+                reason="switch_not_in_configuration",
+                description_placeholders={"mac": mac},
+            )
+        turn_off_action = switch_config.get(CONF_OFF_ACTION)
 
         entity_reg = er.async_get(self.hass)
 
@@ -275,8 +282,8 @@ class MigrateSwitchFlow(RepairsFlow):
         )
         await self.hass.config_entries.async_setup(template_entry_id)
 
-    async def _async_get_raw_turn_off_action(self, mac: str) -> Any | None:
-        """Return the unvalidated off action of the YAML switch for this MAC."""
+    async def _async_get_raw_switch_config(self, mac: str) -> dict[str, Any] | None:
+        """Return the unvalidated configuration of the YAML switch for this MAC."""
         config = await conf_util.async_hass_config_yaml(self.hass)
         for platform, platform_config in conf_util.config_per_platform(
             config, SWITCH_DOMAIN
@@ -284,7 +291,7 @@ class MigrateSwitchFlow(RepairsFlow):
             if platform == DOMAIN and dr.format_mac(
                 str(platform_config.get(CONF_MAC))
             ) == dr.format_mac(mac):
-                return platform_config.get(CONF_OFF_ACTION)
+                return platform_config
         return None
 
 
