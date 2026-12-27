@@ -12,7 +12,7 @@ from homeassistant.components.goodwe.const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -122,6 +122,7 @@ async def test_reconfigure(hass: HomeAssistant, mock_inverter: MagicMock) -> Non
         unique_id=TEST_SERIAL,
     )
     entry.add_to_hass(hass)
+    assert not entry.update_listeners
 
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -142,6 +143,40 @@ async def test_reconfigure(hass: HomeAssistant, mock_inverter: MagicMock) -> Non
         CONF_MODEL_FAMILY: "MagicMock",
     }
     assert entry.unique_id == TEST_SERIAL
+
+
+async def test_reconfigure_loaded_entry(
+    hass: HomeAssistant, mock_inverter: MagicMock
+) -> None:
+    """Test reconfiguring an entry that is loaded and has an update listener."""
+    entry = MockConfigEntry(
+        version=2,
+        domain=DOMAIN,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_MODEL_FAMILY: "MagicMock",
+        },
+        unique_id=TEST_SERIAL,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.update_listeners
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: TEST_HOST_2}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == TEST_HOST_2
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_reconfigure_wrong_device(
@@ -174,8 +209,14 @@ async def test_reconfigure_wrong_device(
     assert entry.data[CONF_HOST] == TEST_HOST
 
 
+@pytest.mark.parametrize(
+    "error",
+    [InverterError, OSError(101, "Network unreachable")],
+)
 @pytest.mark.usefixtures("mock_inverter")
-async def test_reconfigure_device_offline(hass: HomeAssistant) -> None:
+async def test_reconfigure_device_offline(
+    hass: HomeAssistant, error: Exception | type[Exception]
+) -> None:
     """Test reconfiguring while the inverter is unreachable, then recovering."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -194,7 +235,7 @@ async def test_reconfigure_device_offline(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.goodwe.config_flow.connect",
-        side_effect=InverterError,
+        side_effect=error,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: TEST_HOST_2}

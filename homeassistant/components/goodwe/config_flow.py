@@ -76,18 +76,23 @@ class GoodweFlowHandler(ConfigFlow, domain=DOMAIN):
             host = user_input[CONF_HOST]
             try:
                 inverter, port = await self.async_detect_inverter_port(host=host)
-            except InverterError:
+            except InverterError, OSError:
                 errors[CONF_HOST] = "connection_error"
             else:
                 await self.async_set_unique_id(inverter.serial_number)
                 self._abort_if_unique_id_mismatch()
+                data_updates = {
+                    CONF_HOST: host,
+                    CONF_PORT: port,
+                    CONF_MODEL_FAMILY: type(inverter).__name__,
+                }
+                if reconfigure_entry.update_listeners:
+                    # A loaded entry reloads itself through its update listener.
+                    return self.async_update_and_abort(
+                        reconfigure_entry, data_updates=data_updates
+                    )
                 return self.async_update_reload_and_abort(
-                    reconfigure_entry,
-                    data_updates={
-                        CONF_HOST: host,
-                        CONF_PORT: port,
-                        CONF_MODEL_FAMILY: type(inverter).__name__,
-                    },
+                    reconfigure_entry, data_updates=data_updates
                 )
         return self.async_show_form(
             step_id="reconfigure",
