@@ -1,6 +1,7 @@
 """The tests for the Google Wifi sensor platform."""
 
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -114,6 +116,11 @@ async def test_invalid_host_on_update(
 
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_domain == const.DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "invalid_host"
+    assert mock_config_entry.error_reason_translation_placeholders == {
+        "host": "192.168.86.1"
+    }
 
 
 async def test_config_entries_keep_separate_unique_ids(
@@ -350,6 +357,169 @@ async def test_sensor_updates_after_failure_and_recovery(
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
     assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+
+
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected_level", "expected_log", "unexpected_log"),
+    [
+        pytest.param(
+            {"exc": aiohttp.ClientConnectionError("connection refused")},
+            logging.INFO,
+            "google_wifi is unavailable",
+            "Error fetching google_wifi data",
+            id="connection_error",
+        ),
+        pytest.param(
+            {"exc": TimeoutError()},
+            logging.INFO,
+            "google_wifi is unavailable",
+            "Error fetching google_wifi data",
+            id="timeout",
+        ),
+        pytest.param(
+            {"status": 503},
+            logging.ERROR,
+            "Error fetching google_wifi data",
+            "google_wifi is unavailable",
+            id="http_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_outage_and_recovery_logged_once(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    mock_kwargs: dict[str, Any],
+    expected_level: int,
+    expected_log: str,
+    unexpected_log: str,
+) -> None:
+    """Test outages and recovery are each logged once at the expected level."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, **mock_kwargs)
+    caplog.clear()
+
+    await fire_polling_update(hass, 31)
+    await fire_polling_update(hass, 62)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    failure_records = [
+        record for record in caplog.records if expected_log in record.getMessage()
+    ]
+    assert [record.levelno for record in failure_records] == [expected_level]
+    assert unexpected_log not in caplog.text
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    await fire_polling_update(hass, 93)
+
+    assert hass.states.get("sensor.google_wifi_status").state == "Online"
+    recovery_records = [
+        record
+        for record in caplog.records
+        if "Fetching google_wifi data recovered" in record.getMessage()
+    ]
+    assert [record.levelno for record in recovery_records] == [logging.INFO]
+
+
+@pytest.mark.parametrize(
+    ("mock_kwargs", "expected_key", "expected_placeholders", "expected_log"),
+    [
+        pytest.param(
+            {"exc": TimeoutError()},
+            "timeout",
+            {"host": const.DEFAULT_HOST},
+            "did not respond in time",
+            id="timeout",
+        ),
+        pytest.param(
+            {"exc": aiohttp.ClientConnectionError("connection refused")},
+            "unreachable",
+            {"host": const.DEFAULT_HOST},
+            "Could not connect to the Google Wifi router",
+            id="unreachable",
+        ),
+        pytest.param(
+            {"status": 503},
+            "http_error",
+            {"host": const.DEFAULT_HOST, "status": "503"},
+            "HTTP 503",
+            id="http_error",
+        ),
+        pytest.param(
+            {"text": "not-json"},
+            "invalid_response",
+            {"host": const.DEFAULT_HOST},
+            "could not be read",
+            id="invalid_response",
+        ),
+        pytest.param(
+            {"json": {"setupState": "bad"}},
+            "invalid_response",
+            {"host": const.DEFAULT_HOST},
+            "could not be read",
+            id="validation",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_poll_failure_translates_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    mock_kwargs: dict[str, Any],
+    expected_key: str,
+    expected_placeholders: dict[str, str],
+    expected_log: str,
+) -> None:
+    """Test each coordinator poll failure raises a translated UpdateFailed."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, **mock_kwargs)
+    caplog.clear()
+
+    await fire_polling_update(hass, 31)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    last_exception = entry.runtime_data.last_exception
+    assert isinstance(last_exception, UpdateFailed)
+    assert last_exception.translation_domain == const.DOMAIN
+    assert last_exception.translation_key == expected_key
+    assert last_exception.translation_placeholders == expected_placeholders
+    assert expected_log in caplog.text
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_poll_unexpected_error_translates_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unexpected library error raises a translated UpdateFailed."""
+    await setup_sensor_platform(hass)
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    caplog.clear()
+
+    with patch.object(
+        entry.runtime_data.api,
+        "async_update",
+        side_effect=GoogleWifiException("boom"),
+    ):
+        await fire_polling_update(hass, 31)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    last_exception = entry.runtime_data.last_exception
+    assert isinstance(last_exception, UpdateFailed)
+    assert last_exception.translation_domain == const.DOMAIN
+    assert last_exception.translation_key == "unknown"
+    assert last_exception.translation_placeholders == {"host": const.DEFAULT_HOST}
+    assert "Something went wrong" in caplog.text
 
 
 @pytest.mark.usefixtures("mock_default_status_response")

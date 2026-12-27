@@ -28,24 +28,29 @@ async def test_ip_addresses_missing_during_initial_setup(
     mock_psutil: Mock,
     mock_os: Mock,
     mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Missing initial IP address data must not abort sensor setup."""
     interfaces = mock_psutil.net_if_addrs.return_value
-    mock_psutil.net_if_addrs.side_effect = [None, interfaces]
+    mock_psutil.net_if_addrs.side_effect = [{}, interfaces]
 
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_psutil.net_if_addrs.call_count == 2
-
-    ipv4_sensor = hass.states.get("sensor.system_monitor_ipv4_address_eth0")
-    assert ipv4_sensor is not None
-    assert ipv4_sensor.state == STATE_UNKNOWN
-
+    assert hass.states.get("sensor.system_monitor_ipv4_address_eth0") is None
     memory_sensor = hass.states.get("sensor.system_monitor_memory_free")
     assert memory_sensor is not None
     assert memory_sensor.state == "40.0"
+
+    # The network interfaces are added when they are read
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    ipv4_sensor = hass.states.get("sensor.system_monitor_ipv4_address_eth0")
+    assert ipv4_sensor is not None
+    assert ipv4_sensor.state == "192.168.1.1"
 
 
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
@@ -413,9 +418,9 @@ async def test_sensor_network_sensors(
     assert network_out_sensor is not None
     assert packets_out_sensor is not None
     assert throughput_network_out_sensor is not None
-    assert network_out_sensor.state == STATE_UNKNOWN
-    assert packets_out_sensor.state == STATE_UNKNOWN
-    assert throughput_network_out_sensor.state == STATE_UNKNOWN
+    assert network_out_sensor.state == STATE_UNAVAILABLE
+    assert packets_out_sensor.state == STATE_UNAVAILABLE
+    assert throughput_network_out_sensor.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -938,12 +943,10 @@ async def test_dynamic_network_interface_recovery(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    coordinator = entry.runtime_data.coordinator
-    assert coordinator.has_pending_network is True
     assert hass.states.get(ppp0_in.entity_id) is None
     assert hass.states.get(ppp0_ip.entity_id) is None
 
-    # ppp0 connects alongside an unrelated ephemeral tun0 interface
+    # ppp0 connects alongside a new tun0 interface
     mock_psutil.net_io_counters.return_value["ppp0"] = snetio(
         50 * 1024**2, 100 * 1024**2, 25, 50, 0, 0, 0, 0
     )
@@ -956,6 +959,13 @@ async def test_dynamic_network_interface_recovery(
     mock_psutil.net_if_addrs.return_value["tun0"] = [
         snicaddr(socket.AF_INET, "198.51.100.2", "255.255.255.0", None, None)
     ]
+    # Docker creates a bridge with a new name for each network
+    mock_psutil.net_if_addrs.return_value["br-0123456789ab"] = [
+        snicaddr(socket.AF_INET, "172.18.0.1", "255.255.0.0", None, None)
+    ]
+    mock_psutil.net_if_addrs.return_value["br-lan"] = [
+        snicaddr(socket.AF_INET, "192.168.1.1", "255.255.255.0", None, None)
+    ]
 
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
@@ -963,11 +973,203 @@ async def test_dynamic_network_interface_recovery(
 
     assert hass.states.get(ppp0_in.entity_id).state == "100.0"
     assert hass.states.get(ppp0_ip.entity_id).state == "192.0.2.10"
+    # A new interface gets entities, disabled by default
+    tun0_in = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "network_in_tun0"
+    )
+    assert tun0_in is not None
+    assert entity_registry.async_get(tun0_in).disabled
     assert (
-        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "network_in_tun0")
+        entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, DOMAIN, "ipv4_address_br_0123456789ab"
+        )
         is None
     )
-    assert coordinator.has_pending_network is False
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "ipv4_address_br_lan"
+    )
+
+
+async def test_network_interface_removed(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test disabled entities are removed and enabled kept when an interface is gone."""
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    eth1_in = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN, DOMAIN, "network_in_eth1", config_entry=entry
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(eth1_in.entity_id).state == "200.0"
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "network_out_eth1"
+    )
+
+    counters = mock_psutil.net_io_counters.return_value
+    addresses = mock_psutil.net_if_addrs.return_value
+    mock_psutil.net_io_counters.return_value = {
+        name: value for name, value in counters.items() if name != "eth1"
+    }
+    mock_psutil.net_if_addrs.return_value = {
+        name: value for name, value in addresses.items() if name != "eth1"
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(eth1_in.entity_id).state == STATE_UNAVAILABLE
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "network_out_eth1")
+        is None
+    )
+
+    mock_psutil.net_io_counters.return_value = counters
+    mock_psutil.net_if_addrs.return_value = addresses
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(eth1_in.entity_id).state == "200.0"
+    eth1_out = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "network_out_eth1"
+    )
+    assert eth1_out is not None
+    assert entity_registry.async_get(eth1_out).disabled
+
+
+async def test_disk_added_and_removed(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test disk entities are added and removed when a disk is mounted and unmounted."""
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    share_free = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN, DOMAIN, "disk_free_media_share", config_entry=entry
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(share_free.entity_id).state == "200.0"
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb")
+        is None
+    )
+
+    partitions = mock_psutil.disk_partitions.return_value
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("usb", "/media/usb", "ext4", ""),
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    usb_use = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb"
+    )
+    assert usb_use is not None
+    assert entity_registry.async_get(usb_use).disabled
+
+    mock_psutil.disk_partitions.return_value = [
+        partition for partition in partitions if partition.mountpoint != "/media/share"
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb")
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, DOMAIN, "disk_use_media_share"
+        )
+        is None
+    )
+    assert hass.states.get(share_free.entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_disk_mounted_again_with_other_type(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a disk is added when a skipped mount is replaced at the same path."""
+    partitions = mock_psutil.disk_partitions.return_value
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("tmpfs", "/media/usb", "tmpfs", ""),
+    ]
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb")
+        is None
+    )
+
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("usb", "/media/usb", "ext4", ""),
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb"
+    )
+
+
+async def test_disk_removed_keeps_shared_unique_id(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a removed disk keeps the entity another disk with the same unique ID uses."""
+    partitions = mock_psutil.disk_partitions.return_value
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("test4", "/media/frigate", "ext4", ""),
+        sdiskpart("test4", "/media/FRIGATE", "ext4", ""),
+    ]
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_frigate"
+    )
+
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("test4", "/media/frigate", "ext4", ""),
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_frigate"
+    )
 
 
 @pytest.mark.usefixtures("mock_psutil", "mock_os")

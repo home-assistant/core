@@ -236,6 +236,13 @@ def get_device_id(driver: Driver, node: ZwaveNode) -> tuple[str, str]:
     return (DOMAIN, f"{driver.controller.home_id}-{node.node_id}")
 
 
+def _get_endpoint_device_suffix(endpoint_device: Endpoint | EndpointGroup) -> str:
+    """Return the identifier suffix of an endpoint child device."""
+    if isinstance(endpoint_device, EndpointGroup):
+        return f"g{endpoint_device.id}"
+    return str(endpoint_device.index)
+
+
 def get_endpoint_device_id(
     driver: Driver, node: ZwaveNode, endpoint_device: Endpoint | EndpointGroup
 ) -> tuple[str, str]:
@@ -245,9 +252,21 @@ def get_endpoint_device_id(
     device config groups several endpoints together, by ``g`` plus the group id.
     """
     domain, dev_id = get_device_id(driver, node)
-    if isinstance(endpoint_device, EndpointGroup):
-        return (domain, f"{dev_id}-g{endpoint_device.id}")
-    return (domain, f"{dev_id}-{endpoint_device.index}")
+    return (domain, f"{dev_id}-{_get_endpoint_device_suffix(endpoint_device)}")
+
+
+def get_endpoint_device_id_ext(
+    driver: Driver, node: ZwaveNode, endpoint_device: Endpoint | EndpointGroup
+) -> tuple[str, str] | None:
+    """Get the hardware based device registry identifier for an endpoint child device.
+
+    It is the node's hardware identifier followed by the endpoint index or the group,
+    so a removed child device is only restored when the same hardware returns.
+    """
+    if (device_id_ext := get_device_id_ext(driver, node)) is None:
+        return None
+    domain, dev_id_ext = device_id_ext
+    return (domain, f"{dev_id_ext}-{_get_endpoint_device_suffix(endpoint_device)}")
 
 
 def endpoint_devices(
@@ -366,9 +385,9 @@ def get_home_and_node_id_from_device_entry(
         # A third segment identifies either a child device (an endpoint index, or
         # ``g`` plus a group id) or the node's hardware
         # (``{manufacturer_id}:{product_type}:{product_id}``). A child device
-        # resolves to its node. A hardware identifier is skipped: a device kept after
-        # a node replace only has that one, and its node ID now belongs to the new
-        # node.
+        # resolves to its node. A hardware identifier, also the one of a child
+        # device, is skipped: a device that only has that one is a leftover, and
+        # its node ID may belong to a different node.
         if len(id_) > 2 and ":" in id_[2]:
             continue
         return (id_[0], int(id_[1]))
@@ -381,7 +400,9 @@ def get_endpoint_indices_from_child_device(
     """Return the endpoint indices an endpoint child device covers.
 
     A child device identifier is ``{home_id}-{node_id}-{endpoint}`` for a single
-    endpoint or ``{home_id}-{node_id}-g{group_id}`` for an endpoint group.
+    endpoint or ``{home_id}-{node_id}-g{group_id}`` for an endpoint group. The
+    hardware based identifier has the node's hardware between the node ID and the
+    endpoint part. Both end with the endpoint part.
     """
     device_id = next(
         (
@@ -562,8 +583,8 @@ def async_get_nodes_from_area_id(
             raise
         except ValueError as err:
             # A device that doesn't resolve to a node, like a SmartStart
-            # placeholder, a device kept after a node replace or a device of a
-            # config entry that isn't loaded, is skipped.
+            # placeholder, a device that only has a hardware identifier or a
+            # device of a config entry that isn't loaded, is skipped.
             logger.debug(err.args[0])
 
     return nodes
@@ -786,8 +807,13 @@ def get_device_info(
         # A value is only placed on a per-endpoint child device when the endpoint has a
         # label (see endpoint_devices), so endpoint_label is always set here.
         name = endpoint_device.endpoint_label
+    identifiers = {get_endpoint_device_id(driver, node, endpoint_device)}
+    if endpoint_device_id_ext := get_endpoint_device_id_ext(
+        driver, node, endpoint_device
+    ):
+        identifiers.add(endpoint_device_id_ext)
     return ChildDeviceInfo(
-        identifiers={get_endpoint_device_id(driver, node, endpoint_device)},
+        identifiers=identifiers,
         name=name,
         parent_device_id=parent_device_id,
     )

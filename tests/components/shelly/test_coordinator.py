@@ -499,6 +499,7 @@ def _inject_config_changed(
     ("component", "changed", "reload_count"),
     [
         pytest.param("plugs_ui", {"leds"}, 0, id="plugs_ui"),
+        pytest.param("plugpm_ui", {"leds"}, 0, id="plugpm_ui"),
         pytest.param("powerstrip_ui", {"leds"}, 0, id="powerstrip_ui"),
         pytest.param("ui", {"brightness"}, 0, id="wall_display_ui"),
         pytest.param("switch:0", {"in_locked"}, 0, id="switch_state_key"),

@@ -4,14 +4,15 @@ import asyncio
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import EntityCategory, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory, Platform, TargetKey
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -181,3 +182,102 @@ async def test_setpoint_limits_concurrent(hass: HomeAssistant) -> None:
     )
 
     assert (status["svl"], status["svh"]) == (10, 30)
+
+
+NUMBER_ENTITY_ID = "number.garage_custom_rf_learning_frequency"
+
+
+async def test_rf_learn_custom_frequency_number(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the custom RF learning frequency of an RM4 pro."""
+    mock_setup = await get_device("Garage").setup_entry(hass)
+    numbers = [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_setup.entry.entry_id
+        )
+        if entry.domain == Platform.NUMBER
+    ]
+    assert [number.entity_id for number in numbers] == [NUMBER_ENTITY_ID]
+    assert numbers[0].entity_category is EntityCategory.CONFIG
+    assert numbers[0].translation_key == "rf_learn_custom_frequency"
+
+    state = hass.states.get(NUMBER_ENTITY_ID)
+    assert float(state.state) == 433.92
+    assert state.attributes["unit_of_measurement"] == "MHz"
+    assert state.attributes["min"] == 305.0
+    assert state.attributes["max"] == 438.0
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: NUMBER_ENTITY_ID, NumberServiceArgument.VALUE: 310.0},
+        blocking=True,
+    )
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 310.0
+    # Setting the frequency talks to nothing; it applies to the next learn.
+    assert mock_setup.api.find_rf_packet.call_count == 0
+
+
+@pytest.mark.parametrize("value", [335.001, 400.0, 433.419])
+async def test_rf_learn_custom_frequency_refuses_the_gap(
+    hass: HomeAssistant, value: float
+) -> None:
+    """Test a frequency between the two bands is refused when it is set."""
+    await get_device("Garage").setup_entry(hass)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: NUMBER_ENTITY_ID,
+                NumberServiceArgument.VALUE: value,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "rf_learn_frequency_not_supported"
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 433.92
+
+
+@pytest.mark.parametrize("name", ["Office", "Entrance"])
+async def test_rf_learn_custom_frequency_not_on_other_remotes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    name: str,
+) -> None:
+    """Test remotes other than the RM4 pro have no number entities."""
+    mock_setup = await get_device(name).setup_entry(hass)
+    assert not [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_setup.entry.entry_id
+        )
+        if entry.domain == Platform.NUMBER
+    ]
+
+
+async def test_rf_learn_custom_frequency_restored(hass: HomeAssistant) -> None:
+    """Test the custom frequency survives a restart."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(NUMBER_ENTITY_ID, "315.5"),
+                {
+                    "native_max_value": 438.0,
+                    "native_min_value": 305.0,
+                    "native_step": 0.001,
+                    "native_unit_of_measurement": "MHz",
+                    "native_value": 315.5,
+                },
+            )
+        ],
+    )
+
+    await get_device("Garage").setup_entry(hass)
+
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 315.5

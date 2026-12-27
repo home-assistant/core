@@ -304,6 +304,8 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
         cur_cool_temp = self._zone.get_cooling_setpoint()
         cur_heat_temp = self._zone.get_heating_setpoint()
         (min_temp, max_temp) = self._thermostat.get_setpoint_limits()
+        # Compare what was asked for, before the limits below adjust it
+        same_target = new_heat_temp is not None and new_heat_temp == new_cool_temp
 
         # Check that we're not going to hit any minimum or maximum values
         if new_heat_temp and new_heat_temp + deadband > max_temp:
@@ -312,19 +314,33 @@ class NexiaZone(NexiaThermostatZoneEntity, ClimateEntity):
             new_cool_temp = min_temp + deadband
 
         # Check that we're within the deadband range, fix it if we're not
+        hvac_mode = self.hvac_mode
         if (
-            new_heat_temp
-            and new_heat_temp != cur_heat_temp
-            and new_cool_temp - new_heat_temp < deadband
+            same_target
+            and hvac_mode in (HVACMode.HEAT, HVACMode.COOL)
+            and new_heat_temp is not None
+            and new_cool_temp is not None
         ):
-            new_cool_temp = new_heat_temp + deadband
+            # Both set to one target in heat or cool: keep the setpoint that
+            # mode uses, so sending the same target again gives the same result
+            if hvac_mode == HVACMode.COOL:
+                new_heat_temp = new_cool_temp - deadband
+            else:
+                new_cool_temp = new_heat_temp + deadband
+        else:
+            if (
+                new_heat_temp
+                and new_heat_temp != cur_heat_temp
+                and new_cool_temp - new_heat_temp < deadband
+            ):
+                new_cool_temp = new_heat_temp + deadband
 
-        if (
-            new_cool_temp
-            and new_cool_temp != cur_cool_temp
-            and new_cool_temp - new_heat_temp < deadband
-        ):
-            new_heat_temp = new_cool_temp - deadband
+            if (
+                new_cool_temp
+                and new_cool_temp != cur_cool_temp
+                and new_cool_temp - new_heat_temp < deadband
+            ):
+                new_heat_temp = new_cool_temp - deadband
 
         await self._zone.set_heat_cool_temp(
             heat_temperature=new_heat_temp,
