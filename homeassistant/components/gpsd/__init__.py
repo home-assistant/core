@@ -97,6 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GPSDConfigEntry) -> None
             except Exception as err:  # noqa: BLE001
                 if data.available:
                     data.available = False
+                    data.satellites_received = False
                     _LOGGER.warning("Connection to GPSD failed: %s", err)
                     async_dispatcher_send(
                         hass, f"{SIGNAL_CONNECTION_STATE}-{entry.entry_id}"

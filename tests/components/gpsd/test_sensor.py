@@ -296,7 +296,20 @@ async def test_connection_lost(
     entry_id = setup_entry.entry_id
 
     await _send_message(hass, mock_gpsd_client, TPV_FIX)
+    await _send_message(
+        hass,
+        mock_gpsd_client,
+        {
+            "class": "SKY",
+            "satellites": [
+                {"PRN": 1, "used": True},
+                {"PRN": 2, "used": False},
+                {"PRN": 3, "used": True},
+            ],
+        },
+    )
     assert _state(hass, entity_registry, entry_id, "mode").state == "3d_fix"
+    assert _state(hass, entity_registry, entry_id, "total_satellites").state == "3"
 
     await _send_error(hass, mock_gpsd_client, ConnectionError("connection lost"))
 
@@ -317,3 +330,15 @@ async def test_connection_lost(
 
     assert _state(hass, entity_registry, entry_id, "mode").state == "3d_fix"
     assert float(_state(hass, entity_registry, entry_id, "latitude").state) == 53.44
+    # Satellite counts stay unknown until a new SKY report arrives.
+    assert (
+        _state(hass, entity_registry, entry_id, "total_satellites").state
+        == STATE_UNKNOWN
+    )
+
+    await _send_message(
+        hass,
+        mock_gpsd_client,
+        {"class": "SKY", "satellites": [{"PRN": 1, "used": True}]},
+    )
+    assert _state(hass, entity_registry, entry_id, "total_satellites").state == "1"
