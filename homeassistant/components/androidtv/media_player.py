@@ -39,6 +39,9 @@ from .services import ATTR_ADB_RESPONSE, ATTR_HDMI_INPUT
 
 _LOGGER = logging.getLogger(__name__)
 
+# The PNG signature that a valid screen capture starts with.
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
 # Translate from `AndroidTV` / `FireTV` reported state to HA state.
 ANDROIDTV_STATES = {
     "off": MediaPlayerState.OFF,
@@ -144,7 +147,11 @@ class ADBDevice(AndroidTVEntity, MediaPlayerEntity):
     @adb_decorator()
     async def _adb_screencap(self) -> bytes | None:
         """Take a screen capture from the device."""
-        return await self.aftv.adb_screencap()  # type: ignore[no-any-return]
+        data: bytes | None = await self.aftv.adb_screencap()
+        if data and (start := data.find(PNG_SIGNATURE)) > 0:
+            # Some devices (e.g. Fire OS) print a console line before the PNG data.
+            return data[start:]
+        return data
 
     async def _async_get_screencap(self, prev_app_id: str | None = None) -> None:
         """Take a screen capture from the device when enabled."""

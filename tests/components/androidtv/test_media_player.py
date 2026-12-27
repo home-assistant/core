@@ -916,6 +916,44 @@ async def test_get_image_http(
         patch_screen_cap.assert_called()
 
 
+async def test_get_image_screencap_preamble(
+    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
+) -> None:
+    """Test console output printed before the PNG data is stripped."""
+    patch_key, entity_id, config_entry = _setup(CONFIG_ANDROID_DEFAULT)
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SCREENCAP_INTERVAL: 2}
+    )
+
+    with (
+        patchers.patch_connect(True)[patch_key],
+        patchers.patch_shell(SHELL_RESPONSE_OFF)[patch_key],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    png_data = b"\x89PNG\r\n\x1a\nimage"
+    with (
+        patchers.patch_shell("11")[patch_key],
+        patch(
+            "androidtv.basetv.basetv_async.BaseTVAsync.adb_screencap",
+            return_value=b"Init wrapper sys mutex successful. Pid:1234\n" + png_data,
+        ),
+    ):
+        await async_update_entity(hass, entity_id)
+
+    media_player_name = "media_player." + slugify(
+        CONFIG_ANDROID_DEFAULT[TEST_ENTITY_NAME]
+    )
+    state = hass.states.get(media_player_name)
+    assert "entity_picture" in state.attributes
+
+    client = await hass_client_no_auth()
+    resp = await client.get(state.attributes["entity_picture"])
+    assert await resp.read() == png_data
+
+
 async def test_get_image_http_fail(hass: HomeAssistant) -> None:
     """Test taking a screen capture fail."""
 
