@@ -12,6 +12,7 @@ from aioonedrive.exceptions import (
     AuthenticationError,
     HashMismatchError,
     OneDriveException,
+    TimeoutException,
     UploadSessionExpired,
 )
 from aioonedrive.models.items import File
@@ -528,6 +529,7 @@ async def test_error_on_agents_download(
             "agent_operation_failed",
         ),
         (TimeoutError(), "Backup operation timed out", "agent_operation_timed_out"),
+        (TimeoutException(), "Backup operation timed out", "agent_operation_timed_out"),
     ],
 )
 async def test_delete_error(

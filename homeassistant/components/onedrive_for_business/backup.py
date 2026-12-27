@@ -89,6 +89,15 @@ def handle_backup_errors[_R, **P](
                 translation_domain=BACKUP_DOMAIN,
                 translation_key="agent_authentication_failed",
             ) from err
+        except TimeoutError as err:
+            _LOGGER.error(
+                "Error during backup in %s: Timeout",
+                func.__name__,
+            )
+            raise BackupAgentError(
+                translation_domain=BACKUP_DOMAIN,
+                translation_key="agent_operation_timed_out",
+            ) from err
         except OneDriveException as err:
             _LOGGER.error(
                 "Error during backup in %s: %s: %s",
@@ -100,15 +109,6 @@ def handle_backup_errors[_R, **P](
             raise BackupAgentError(
                 translation_domain=BACKUP_DOMAIN,
                 translation_key="agent_operation_failed",
-            ) from err
-        except TimeoutError as err:
-            _LOGGER.error(
-                "Error during backup in %s: Timeout",
-                func.__name__,
-            )
-            raise BackupAgentError(
-                translation_domain=BACKUP_DOMAIN,
-                translation_key="agent_operation_timed_out",
             ) from err
 
     return wrapper
