@@ -354,9 +354,6 @@ async def test_bluetooth_invalid(
 async def test_bluetooth_manufacturer_data_timeout(hass: HomeAssistant) -> None:
     """Test bluetooth discovery aborts if manufacturer data can't be read."""
 
-    inject_bluetooth_service_info(hass, AUTOMOWER_SERVICE_INFO_SERIAL)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
     with patch(
         "homeassistant.components.husqvarna_automower_ble.config_flow.async_get_manufacturer_data",
         side_effect=TimeoutError,
