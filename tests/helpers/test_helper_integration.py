@@ -1108,6 +1108,14 @@ class MockHelperEntity(HelperEntity, MockPlatformEntity):
             },
             id="source_entities",
         ),
+        pytest.param(
+            ["sensor.source_1", "8e4e2a1bd9d44c3f9e5fbdc1c6f0d4a7", ""],
+            {
+                "platform_capability": "value",
+                EntityCapabilityAttribute.SOURCE_ENTITIES: ["sensor.source_1"],
+            },
+            id="not_entity_ids",
+        ),
         pytest.param([], {"platform_capability": "value"}, id="no_source_entities"),
     ],
 )

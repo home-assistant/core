@@ -159,10 +159,7 @@ class MoldIndicator(HelperEntity, SensorEntity):
             CONF_OUTDOOR_TEMP: outdoor_temp_sensor,
             CONF_INDOOR_HUMIDITY: indoor_humidity_sensor,
         }
-        # The config flow preview can leave a source entity empty
-        self._attr_source_entity_ids = [
-            entity_id for entity_id in self._entities.values() if entity_id
-        ]
+        self._attr_source_entity_ids = list(self._entities.values())
         self._calib_factor = calib_factor
         self._is_metric = is_metric
         self._attr_available = False

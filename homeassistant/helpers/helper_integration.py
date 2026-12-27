@@ -26,9 +26,14 @@ class HelperEntity(Entity):
     @property
     def source_entity_ids(self) -> list[str]:
         """Return the entity IDs of the source entities."""
-        if hasattr(self, "_attr_source_entity_ids"):
-            return self._attr_source_entity_ids
-        return []
+        if not hasattr(self, "_attr_source_entity_ids"):
+            return []
+        # Leave out values such as entity registry UUIDs
+        return [
+            entity_id
+            for entity_id in self._attr_source_entity_ids
+            if isinstance(entity_id, str) and valid_entity_id(entity_id)
+        ]
 
     @property
     @override
