@@ -49,6 +49,7 @@ SECRET_DATA = {
     "duplicate": '{"token": "abc", "token": null}',
     "nested": "[" * 100000 + "]" * 100000,
     "request": {"Authorization": "Token abc", "Proxy-Authorization": "Basic x"},
+    "log": "Login with password='hunter2' to https://x.invalid/api?api_key=abc&a=1",
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -496,6 +497,10 @@ async def test_secrets_are_masked(
             "duplicate": '{"token": null}',
             "nested": REDACTED,
             "request": {"Authorization": REDACTED, "Proxy-Authorization": REDACTED},
+            "log": (
+                f"Login with password='{REDACTED}' to "
+                f"https://x.invalid/api?api_key={REDACTED}&a=1"
+            ),
         }
     }
 

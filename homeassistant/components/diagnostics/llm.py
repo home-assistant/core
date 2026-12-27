@@ -21,6 +21,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    mask_secrets_in_text,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
@@ -35,7 +36,6 @@ _SECRET_KEY = re.compile(
     r"|^(?:lat|lon|lng|location|coordinates)$",
     re.IGNORECASE,
 )
-_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 
 
 def _size(value: JsonValueType) -> int:
@@ -74,7 +74,7 @@ def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
             else:
                 # The original text can hold duplicate keys that decoding dropped
                 return json.dumps(masked)
-        return _AUTHORIZATION.sub(rf"\1{REDACTED}", value)
+        return mask_secrets_in_text(value, REDACTED)
     return value
 
 
