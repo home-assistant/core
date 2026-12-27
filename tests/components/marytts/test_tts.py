@@ -12,10 +12,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -51,7 +52,7 @@ async def test_service_say(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {tts.DOMAIN: {"platform": "marytts"}}
 
@@ -68,14 +69,16 @@ async def test_service_say(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
 
         assert (
             await retrieve_media(
-                hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+                hass,
+                hass_client,
+                calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
             )
             == HTTPStatus.OK
         )
@@ -91,7 +94,7 @@ async def test_service_say_with_effect(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test service call say with effects."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {tts.DOMAIN: {"platform": "marytts", "effect": {"Volume": "amount:2.0;"}}}
 
@@ -108,14 +111,16 @@ async def test_service_say_with_effect(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
 
         assert (
             await retrieve_media(
-                hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+                hass,
+                hass_client,
+                calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
             )
             == HTTPStatus.OK
         )
@@ -131,7 +136,7 @@ async def test_service_say_http_error(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {tts.DOMAIN: {"platform": "marytts"}}
 
@@ -148,14 +153,16 @@ async def test_service_say_http_error(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
         )
         await hass.async_block_till_done()
 
         assert (
             await retrieve_media(
-                hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+                hass,
+                hass_client,
+                calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
             )
             == HTTPStatus.INTERNAL_SERVER_ERROR
         )

@@ -2,7 +2,7 @@
   "domain": "vegehub",
   "name": "Vegetronix VegeHub",
   "categories": ["garden_plants"],
-  "codeowners": ["@thulrus"],
+  "codeowners": ["@Thulrus"],
   "config_flow": true,
   "connectivity": ["network"],
   "dependencies": ["http", "webhook"],

@@ -22,7 +22,8 @@
       "tls_certificate": "The printer's certificate could not be verified. If the printer uses a self-signed certificate, uncheck the option to verify the SSL certificate.",
       "tls_error": "[%key:component::ipp::config::abort::tls_error%]",
       "tls_not_offered": "The printer did not answer with TLS on this port. Uncheck the SSL/TLS option, or check the port.",
-      "tls_unsupported": "[%key:component::ipp::config::abort::tls_unsupported%]"
+      "tls_unsupported": "[%key:component::ipp::config::abort::tls_unsupported%]",
+      "tls_unsupported_verify_ssl": "The printer rejected the secure connection. If it only supports older TLS cipher suites, uncheck the option to verify the SSL certificate to set it up."
     },
     "flow_title": "{name}",
     "step": {

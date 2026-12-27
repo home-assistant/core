@@ -1,17 +1,14 @@
 """Tests for the sensors provided by the Roku integration."""
 
-from unittest.mock import MagicMock
+from collections.abc import Generator
+from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.roku.const import DOMAIN
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    STATE_UNKNOWN,
-    EntityCategory,
-)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -22,33 +19,25 @@ from homeassistant.helpers import (
 from . import UPNP_SERIAL
 
 
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Only set up the sensor platform."""
+    with patch("homeassistant.components.roku.PLATFORMS", [Platform.SENSOR]):
+        yield
+
+
 async def test_roku_sensors(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Roku sensors."""
-    state = hass.states.get("sensor.my_roku_3_active_app")
-    entry = entity_registry.async_get("sensor.my_roku_3_active_app")
-    assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_active_app"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == "Roku"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Active app"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    state = hass.states.get("sensor.my_roku_3_active_app_id")
     entry = entity_registry.async_get("sensor.my_roku_3_active_app_id")
     assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_active_app_id"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Active app ID"
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry
@@ -74,28 +63,13 @@ async def test_rokutv_sensors(
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
     mock_roku: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Roku TV sensors."""
-    state = hass.states.get("sensor.living_room_58_onn_roku_tv_active_app")
-    entry = entity_registry.async_get("sensor.living_room_58_onn_roku_tv_active_app")
-    assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_active_app"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == "Antenna TV"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == '58" Onn Roku TV Active app'
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    state = hass.states.get("sensor.living_room_58_onn_roku_tv_active_app_id")
     entry = entity_registry.async_get("sensor.living_room_58_onn_roku_tv_active_app_id")
     assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_active_app_id"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == "tvinput.dtv"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == '58" Onn Roku TV Active app ID'
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry

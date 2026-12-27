@@ -286,7 +286,9 @@ async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> N
 
 
 async def test_forge_download_stays_on_the_forge(
-    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A redirect on the forge is followed; one to another host is not."""
     base = "https://codeberg.org"
@@ -325,6 +327,8 @@ async def test_forge_download_stays_on_the_forge(
         )
         is None
     )
+    assert "a forge file is only downloaded from that forge" in caplog.text
+    assert "Got status code" not in caplog.text
 
 
 async def test_forge_download_rate_limit_is_retried(

@@ -20,11 +20,11 @@ from homeassistant.components import fan
 from homeassistant.components.snooz.const import DOMAIN
 from homeassistant.components.snooz.services import SnoozService, SnoozServiceArgument
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -46,7 +46,7 @@ async def test_turn_on(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_ON
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -99,7 +99,7 @@ async def test_transition(
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == expected_state
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 @pytest.mark.parametrize("percentage", [1, 22, 50, 99, 100])
@@ -120,7 +120,7 @@ async def test_turn_on_with_percentage(
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_ON
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == percentage
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 @pytest.mark.parametrize("percentage", [1, 22, 50, 99, 100])
@@ -140,7 +140,7 @@ async def test_set_percentage(
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == percentage
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 async def test_set_0_percentage_turns_off(
@@ -171,7 +171,7 @@ async def test_set_0_percentage_turns_off(
     assert state.state == STATE_OFF
     # doesn't overwrite percentage when turning off
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 66
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 async def test_turn_off(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
@@ -185,7 +185,7 @@ async def test_turn_off(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_OFF
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
 
 
 async def test_push_events(
@@ -195,21 +195,21 @@ async def test_push_events(
     mock_connected_snooz.device.trigger_state(SnoozDeviceState(False, 64))
 
     state = hass.states.get(snooz_fan_entity_id)
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
     assert state.state == STATE_OFF
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 64
 
     mock_connected_snooz.device.trigger_state(SnoozDeviceState(True, 12))
 
     state = hass.states.get(snooz_fan_entity_id)
-    assert ATTR_ASSUMED_STATE not in state.attributes
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
     assert state.state == STATE_ON
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 12
 
     mock_connected_snooz.device.trigger_disconnect()
 
     state = hass.states.get(snooz_fan_entity_id)
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
     # Don't attempt to reconnect
     await mock_connected_snooz.device.async_disconnect()
@@ -246,7 +246,7 @@ async def test_restore_state(
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 33
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 async def test_restore_unknown_state(

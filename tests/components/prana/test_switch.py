@@ -11,7 +11,7 @@ from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import async_init_integration
+from . import NEO_FIXTURES, async_init_integration
 
 
 async def test_switches(
@@ -72,3 +72,31 @@ async def test_switches_actions(
     )
 
     assert mock_prana_api.set_switch.call_count >= 2
+
+
+@NEO_FIXTURES
+async def test_switches_neo(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    mock_prana_api: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test Prana Neo names Auto/Auto+ "Auto turbo"/"Auto comfort", same unique IDs."""
+    with patch("homeassistant.components.prana.PLATFORMS", [Platform.SWITCH]):
+        await async_init_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+    assert hass.states.get("switch.prana_neo_auto_comfort") is not None
+    assert hass.states.get("switch.prana_neo_auto_plus") is None
+    assert hass.states.get("switch.prana_neo_heater") is None
+    assert hass.states.get("switch.prana_neo_auto_turbo") is not None
+    assert hass.states.get("switch.prana_neo_auto") is None
+    assert (
+        entity_registry.async_get("switch.prana_neo_auto_turbo").unique_id
+        == f"{mock_config_entry.unique_id}_auto"
+    )
+    assert (
+        entity_registry.async_get("switch.prana_neo_auto_comfort").unique_id
+        == f"{mock_config_entry.unique_id}_auto_plus"
+    )

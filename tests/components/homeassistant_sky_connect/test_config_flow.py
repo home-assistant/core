@@ -409,15 +409,8 @@ async def test_options_flow_multipan_uninstall(
         ),
     ):
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
-        assert result["type"] is FlowResultType.MENU
-        assert result["step_id"] == "addon_menu"
-        assert "uninstall_addon" in result["menu_options"]
-
-        # Pick the uninstall option
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"next_step_id": "uninstall_addon"},
-        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "uninstall_addon"
 
         # Check the box
         result = await hass.config_entries.options.async_configure(
@@ -564,6 +557,8 @@ async def test_firmware_callback_updates_existing_entry(
     # Create existing config entry with old device path
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=1,
+        minor_version=5,
         data={
             "firmware": ApplicationType.EZSP.value,
             "firmware_version": "7.4.4.0",

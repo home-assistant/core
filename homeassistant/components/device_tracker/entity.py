@@ -10,7 +10,6 @@ from propcache.api import cached_property
 from homeassistant.components import zone
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     STATE_HOME,
     STATE_NOT_HOME,
     EntityCategory,
@@ -52,8 +51,8 @@ _LOGGER = logging.getLogger(__name__)
 class ConnectedDeviceData:
     """Data of a connected device registered by a device tracker entity."""
 
-    ip: str | None
-    mac: str | None
+    ip: str
+    mac: str
     host_name: str | None
 
 
@@ -64,7 +63,7 @@ CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
 
 @callback
 def _async_connected_device_registered(
-    hass: HomeAssistant, mac: str, ip_address: str | None, hostname: str | None
+    hass: HomeAssistant, mac: str, ip_address: str, hostname: str | None
 ) -> None:
     """Register a newly seen connected device.
 
@@ -139,7 +138,7 @@ class BaseTrackerEntity(Entity):
         }
 
         if self.battery_level is not None:
-            attr[ATTR_BATTERY_LEVEL] = self.battery_level
+            attr["battery_level"] = self.battery_level
 
         return attr
 

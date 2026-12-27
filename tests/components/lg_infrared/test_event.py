@@ -45,6 +45,7 @@ async def test_entities(
         (LGTVCode.POWER_OFF, "power_off"),
         (LGTVCode.VOLUME_UP, "volume_up"),
         (LGTVCode.MUTE, "mute"),
+        (LGTVCode.TV_PC, "tv_pc"),
         (0xFE, "unknown"),
     ],
 )

@@ -12,14 +12,9 @@ from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 from tuya_sharing.exceptions import ApiRequestException, TuyaSDKException
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.tuya.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -62,7 +57,7 @@ async def test_platform_setup_and_discovery(
 )
 @pytest.mark.parametrize(
     ("service", "value"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(SwitchService.TURN_ON, True), (SwitchService.TURN_OFF, False)],
 )
 async def test_kg_switch_commands(
     hass: HomeAssistant,
@@ -84,7 +79,7 @@ async def test_kg_switch_commands(
     assert entity_id is not None
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
 
     mock_manager.send_commands.assert_called_once_with(
@@ -181,11 +176,11 @@ async def test_selective_state_update(
     ("service", "expected_commands"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             [{"code": "switch", "value": True}],
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             [{"code": "switch", "value": False}],
         ),
     ],
@@ -208,7 +203,7 @@ async def test_action(
         SWITCH_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )

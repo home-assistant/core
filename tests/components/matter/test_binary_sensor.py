@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
+    EVSE_V2X_ATTRIBUTES,
     set_node_attribute,
     set_node_attribute_and_notify,
     snapshot_matter_entities,
@@ -81,7 +82,7 @@ async def test_occupancy_sensor(
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
     [
-        ("eve_contact_sensor", "binary_sensor.eve_door_door"),
+        ("eve_contact_sensor", "binary_sensor.eve_door"),
         ("mock_leak_sensor", "binary_sensor.water_leak_detector_water_leak"),
     ],
 )
@@ -268,6 +269,52 @@ async def test_evse_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "off"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+async def test_evse_v2x_binary_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test EVSE binary sensors with the V2X feature."""
+    assert hass.states.get("binary_sensor.evse_discharging_status").state == "on"
+    assert hass.states.get("binary_sensor.evse_charging_status").state == "off"
+    assert hass.states.get("binary_sensor.evse_plug").state == "on"
+    assert hass.states.get("binary_sensor.evse_charger_supply_state").state == "off"
+
+    # charging and discharging both enabled, EV charging
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=1,
+        value=5,
+    )
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=0,
+        value=3,
+    )
+    assert hass.states.get("binary_sensor.evse_discharging_status").state == "off"
+    assert hass.states.get("binary_sensor.evse_charging_status").state == "on"
+    assert hass.states.get("binary_sensor.evse_charger_supply_state").state == "on"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_discharging_status_not_discovered_without_v2x(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+) -> None:
+    """Test the discharging status is not created without the V2X feature."""
+    assert hass.states.get("binary_sensor.evse_discharging_status") is None
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_water_heater"])

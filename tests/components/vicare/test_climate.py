@@ -1,24 +1,36 @@
 """Test ViCare climate entity."""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
-from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
+from PyViCare.PyViCareUtils import (
+    PyViCareCommandError,
+    PyViCareNotSupportedFeatureError,
+    PyViCareRateLimitError,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
     DOMAIN as CLIMATE_DOMAIN,
+    PRESET_SLEEP,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.vicare.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_component, entity_registry as er
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_component,
+    entity_registry as er,
+)
 
 from . import MODULE, setup_integration
 from .conftest import Fixture, MockPyViCare
@@ -110,11 +122,13 @@ async def test_hvac_action_compressor_phase(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
+        )
 
 
 async def test_hvac_action_multi_compressor_cooling_takes_precedence(
@@ -161,11 +175,14 @@ async def test_hvac_action_multi_compressor_cooling_takes_precedence(
     climate_states = [
         state
         for state in hass.states.async_all("climate")
-        if state.attributes.get(ATTR_HVAC_ACTION) is not None
+        if state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is not None
     ]
     assert climate_states, "no climate entity exposed hvac_action"
     for state in climate_states:
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.COOLING
+        )
 
 
 async def test_hvac_mode_cooling(
@@ -189,10 +206,12 @@ async def test_hvac_mode_cooling(
         for entity in component.entities:
             await entity.async_update_ha_state(force_refresh=True)
 
-    state = hass.states.get("climate.model0_heating")
+    state = hass.states.get("climate.model0_heating_circuit_0_heating")
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert HVACMode.COOL in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.COOL in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 async def test_set_hvac_mode_off_uses_standby(
@@ -211,13 +230,15 @@ async def test_set_hvac_mode_off_uses_standby(
         patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
     ):
         await setup_integration(hass, mock_config_entry)
-    await entity_component.async_update_entity(hass, "climate.model0_heating")
+    await entity_component.async_update_entity(
+        hass, "climate.model0_heating_circuit_0_heating"
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_HVAC_MODE,
         {
-            TargetKey.ENTITY_ID: "climate.model0_heating",
+            TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
             ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
         },
         blocking=True,
@@ -229,3 +250,415 @@ async def test_set_hvac_mode_off_uses_standby(
         "setMode",
         {"mode": "standby"},
     )
+
+
+@pytest.mark.parametrize(
+    ("stepping", "expected_step"),
+    [
+        (0.5, 0.5),
+        (1, 1),
+        (None, 1),
+    ],
+)
+async def test_target_temperature_step_from_active_program(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    stepping: float | None,
+    expected_step: float,
+) -> None:
+    """target_temp_step follows the active program's API stepping constraint."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+    features = mock_vicare.services["gateway0"]._features["deviceId0"]
+    active = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.active"
+    )
+    active["properties"]["value"]["value"] = "normal"
+    program = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.normal"
+    )
+    constraints = program["commands"]["setTemperature"]["params"]["targetTemperature"][
+        "constraints"
+    ]
+    if stepping is None:
+        constraints.pop("stepping", None)
+    else:
+        constraints["stepping"] = stepping
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(
+        hass, "climate.model0_heating_circuit_0_heating"
+    )
+
+    state = hass.states.get("climate.model0_heating_circuit_0_heating")
+    assert state is not None
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP]
+        == expected_step
+    )
+
+
+async def test_target_temperature_step_resets_when_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """target_temp_step resets to 1 when switching to a program without stepping."""
+    fixtures: list[Fixture] = [Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]
+    mock_vicare = MockPyViCare(fixtures)
+    features = mock_vicare.services["gateway0"]._features["deviceId0"]
+    active = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.active"
+    )
+    active["properties"]["value"]["value"] = "normal"
+    program = next(
+        feature
+        for feature in features
+        if feature["feature"] == "heating.circuits.0.operating.programs.normal"
+    )
+    program["commands"]["setTemperature"]["params"]["targetTemperature"]["constraints"][
+        "stepping"
+    ] = 0.5
+
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    await entity_component.async_update_entity(
+        hass, "climate.model0_heating_circuit_0_heating"
+    )
+
+    state = hass.states.get("climate.model0_heating_circuit_0_heating")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 0.5
+
+    active["properties"]["value"]["value"] = "standby"
+    await entity_component.async_update_entity(
+        hass, "climate.model0_heating_circuit_0_heating"
+    )
+
+    state = hass.states.get("climate.model0_heating_circuit_0_heating")
+    assert state is not None
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1
+
+
+async def _setup_climate(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fixture: Fixture
+) -> MockPyViCare:
+    mock_vicare = MockPyViCare([fixture])
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=mock_vicare),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+    return mock_vicare
+
+
+HEAT_PUMP = Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")
+
+
+@pytest.mark.parametrize(
+    ("data", "feature"),
+    [
+        ({}, "heating.operating.programs.holiday"),
+        ({"program": "holiday_at_home"}, "heating.operating.programs.holidayAtHome"),
+    ],
+)
+async def test_schedule_holiday(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    data: dict[str, Any],
+    feature: str,
+) -> None:
+    """Test scheduling a holiday program."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "schedule_holiday",
+        {
+            TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
+            "start_date": "2026-12-20",
+            "end_date": "2027-01-06",
+            **data,
+        },
+        blocking=True,
+    )
+
+    device = mock_vicare.devices[0]
+    device.service.setProperty.assert_called_once_with(
+        device.accessor,
+        feature,
+        "schedule",
+        {"start": "2026-12-20", "end": "2027-01-06"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "feature"),
+    [
+        ({}, "heating.operating.programs.holiday"),
+        ({"program": "holiday_at_home"}, "heating.operating.programs.holidayAtHome"),
+    ],
+)
+async def test_cancel_holiday(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    data: dict[str, Any],
+    feature: str,
+) -> None:
+    """Test cancelling a holiday program."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "cancel_holiday",
+        {TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating", **data},
+        blocking=True,
+    )
+
+    device = mock_vicare.devices[0]
+    device.service.setProperty.assert_called_once_with(
+        device.accessor, feature, "unschedule", {}
+    )
+
+
+async def test_schedule_holiday_end_before_start(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a holiday that ends before it starts is rejected."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "schedule_holiday",
+            {
+                TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
+                "start_date": "2027-01-06",
+                "end_date": "2026-12-20",
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "holiday_end_before_start"
+    mock_vicare.devices[0].service.setProperty.assert_not_called()
+
+
+async def test_holiday_program_not_supported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a holiday program the device does not have is rejected."""
+    mock_vicare = await _setup_climate(
+        hass, mock_config_entry, Fixture({"type:boiler"}, "vicare/Vitodens300W.json")
+    )
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "cancel_holiday",
+            {
+                TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
+                "program": "holiday_at_home",
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "holiday_not_supported"
+    mock_vicare.devices[0].service.setProperty.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "message"),
+    [
+        (
+            "schedule_holiday",
+            {"start_date": "2026-12-20", "end_date": "2027-01-06"},
+            'Unable to schedule the holiday program: Command failed with message "rejected"',
+        ),
+        (
+            "cancel_holiday",
+            {},
+            'Unable to cancel the holiday program: Command failed with message "rejected"',
+        ),
+    ],
+)
+async def test_holiday_command_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    data: dict[str, Any],
+    message: str,
+) -> None:
+    """Test a holiday command the API rejects is reported to the user."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+    mock_vicare.devices[0].service.setProperty.side_effect = PyViCareCommandError(
+        "rejected"
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating", **data},
+            blocking=True,
+        )
+    assert str(exc_info.value) == message
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        ("schedule_holiday", {"start_date": "2026-12-20", "end_date": "2027-01-06"}),
+        ("cancel_holiday", {}),
+    ],
+)
+async def test_holiday_api_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """Test an API failure during a holiday command is reported to the user."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+    mock_vicare.devices[0].service.setProperty.side_effect = PyViCareRateLimitError(
+        {
+            "extendedPayload": {
+                "name": "rate limit",
+                "requestCountLimit": 1450,
+                "limitReset": 1584462010106,
+            }
+        }
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating", **data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "api_error"
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        ("schedule_holiday", {"start_date": "2026-12-20", "end_date": "2027-01-06"}),
+        ("cancel_holiday", {}),
+    ],
+)
+async def test_holiday_support_check_api_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """Test an API failure while checking for the holiday program."""
+    mock_vicare = await _setup_climate(hass, mock_config_entry, HEAT_PUMP)
+    device_service = mock_vicare.devices[0].service
+
+    with (
+        patch.object(
+            device_service,
+            "getProperty",
+            side_effect=PyViCareRateLimitError(
+                {
+                    "extendedPayload": {
+                        "name": "rate limit",
+                        "requestCountLimit": 1450,
+                        "limitReset": 1584462010106,
+                    }
+                }
+            ),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating", **data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "api_error"
+    device_service.setProperty.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("fixture", "circuits"),
+    [
+        (
+            "vicare/Vitocal222G_Vitovent300W.json",
+            ["Heizkreis Heizung", "Heizkreis Lüftung"],
+        ),
+        ("vicare/Vitocal250A.json", ["Heating circuit 0"]),
+    ],
+)
+async def test_heating_circuit_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    fixture: str,
+    circuits: list[str],
+) -> None:
+    """Test that each heating circuit is a child device, named as in the app."""
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(
+            f"{MODULE}.PyViCare",
+            return_value=MockPyViCare([Fixture({"type:heatpump"}, fixture)]),
+        ),
+        patch(f"{MODULE}.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    children = dr.async_entries_for_parent_device(device_registry, device.id)
+    assert sorted(child.name for child in children) == circuits
+
+
+async def test_set_preset_mode_schedule_program(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A preset for a schedule program raises instead of doing nothing."""
+    mock_vicare = await _setup_climate(
+        hass, mock_config_entry, Fixture({"type:boiler"}, "vicare/Vitodens300W.json")
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
+                ClimateServiceArgument.PRESET_MODE: PRESET_SLEEP,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "program_not_selectable"
+    mock_vicare.devices[0].service.setProperty.assert_not_called()

@@ -10,14 +10,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -60,17 +57,20 @@ async def setup_mock_light(
     ("data", "calls"),
     [
         ({}, [call(1, 1, 1)]),
-        ({ATTR_BRIGHTNESS: 255}, [call(1, 2, 100)]),
+        ({LightServiceArgument.BRIGHTNESS: 255}, [call(1, 2, 100)]),
         (
             {
-                ATTR_BRIGHTNESS: 255,
-                ATTR_COLOR_TEMP_KELVIN: 4300,
+                LightServiceArgument.BRIGHTNESS: 255,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 4300,
             },
             [call(1, 2, 100), call(1, 4, 4300)],
         ),
-        ({ATTR_HS_COLOR: (100, 100)}, [call(1, 1, 1), call(1, 3, 5635840)]),
         (
-            {ATTR_XY_COLOR: (0.3, 0.6)},
+            {LightServiceArgument.HS_COLOR: (100, 100)},
+            [call(1, 1, 1), call(1, 3, 5635840)],
+        ),
+        (
+            {LightServiceArgument.XY_COLOR: (0.3, 0.6)},
             [call(1, 1, 1), call(1, 3, 10223427)],
         ),
     ],
@@ -181,8 +181,11 @@ async def test_light_color_mode_attribute(
 
     state = hass.states.get("light.test_light_light_1")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == expected_color_mode
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == expected_color_temp
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == expected_color_mode
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN]
+        == expected_color_temp
+    )
 
 
 async def test_light_unsupported_color_mode_falls_back(
@@ -212,7 +215,7 @@ async def test_light_unsupported_color_mode_falls_back(
 
     state = hass.states.get("light.test_light_light_1")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
 
 
 async def test_light_snapshot(

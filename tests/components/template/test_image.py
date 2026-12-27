@@ -31,19 +31,19 @@ from typing_extensions import Sentinel as sentinel
 from homeassistant import setup
 from homeassistant.components import image
 from homeassistant.components.input_text import (
-    ATTR_VALUE as INPUT_TEXT_ATTR_VALUE,
     DOMAIN as INPUT_TEXT_DOMAIN,
-    SERVICE_SET_VALUE as INPUT_TEXT_SERVICE_SET_VALUE,
+    InputTextService,
+    InputTextServiceArgument,
 )
 from homeassistant.components.template import DOMAIN, image as template_image
 from homeassistant.components.template.const import TemplateService
 from homeassistant.components.template.image import DEFAULT_NAME, ImageExtraStoredData
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    CONF_ENTITY_ID,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.core_config import Config
@@ -180,7 +180,9 @@ async def _assert_state(
             f"/api/image_proxy/{entity_id}?token={attributes['access_token']}"
         )
 
-    assert attributes.get(ATTR_ENTITY_PICTURE) == expected_entity_picture
+    assert (
+        attributes.get(EntityStateAttribute.ENTITY_PICTURE) == expected_entity_picture
+    )
 
     client = await hass_client()
 
@@ -518,8 +520,11 @@ async def test_templates_with_entities(
 
     await hass.services.async_call(
         INPUT_TEXT_DOMAIN,
-        INPUT_TEXT_SERVICE_SET_VALUE,
-        {CONF_ENTITY_ID: _URL_INPUT_TEXT, INPUT_TEXT_ATTR_VALUE: "http://example2.com"},
+        InputTextService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: _URL_INPUT_TEXT,
+            InputTextServiceArgument.VALUE: "http://example2.com",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -2023,12 +2028,15 @@ async def test_restore_unviewed_image(
     )
     mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
+    # Restored before the templates render on start, as on a restart
+    hass.set_state(CoreState.not_running)
     await setup_entity(
         hass,
         TEST_IMAGE,
         style,
         1,
         config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+        start_hass=False,
     )
 
     await _assert_state(
@@ -2059,12 +2067,15 @@ async def test_unchanged_cache_not_rewritten(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
     mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
+    # Restored before the templates render on start, as on a restart
+    hass.set_state(CoreState.not_running)
     await setup_entity(
         hass,
         TEST_IMAGE,
         style,
         1,
         config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+        start_hass=False,
     )
 
     with (
@@ -2083,6 +2094,9 @@ async def test_unchanged_cache_not_rewritten(
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
         assert write_cache_file.call_count == 0
+
+        await hass.async_start()
+        await hass.async_block_till_done()
 
         await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
         await _assert_state(

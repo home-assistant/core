@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from python_picnic_api2.models import Cart, DeliverySummary, Eta, User
 
 from homeassistant.components.picnic import CONF_COUNTRY_CODE, DOMAIN
+from homeassistant.components.picnic.const import CONF_PICNIC_DEVICE_ID
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -30,8 +31,10 @@ def mock_config_entry() -> MockConfigEntry:
         data={
             CONF_ACCESS_TOKEN: "x-original-picnic-auth-token",
             CONF_COUNTRY_CODE: "NL",
+            CONF_PICNIC_DEVICE_ID: "0123456789ABCDEF",
         },
         unique_id="295-6y3-1nf4",
+        minor_version=2,
     )
 
 

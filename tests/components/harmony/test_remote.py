@@ -12,9 +12,6 @@ from homeassistant.components.harmony.services import (
     HarmonyServiceArgument,
 )
 from homeassistant.components.remote import (
-    ATTR_COMMAND,
-    ATTR_DEVICE,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     DEFAULT_HOLD_SECS,
     DOMAIN as REMOTE_DOMAIN,
@@ -22,7 +19,6 @@ from homeassistant.components.remote import (
     RemoteServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_NAME,
     STATE_OFF,
@@ -171,7 +167,11 @@ async def test_async_send_command(
 
     # No device provided
     await _send_commands_and_wait(
-        hass, {ATTR_ENTITY_ID: ENTITY_REMOTE, ATTR_COMMAND: PLAY_COMMAND}
+        hass,
+        {
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+        },
     )
     send_commands_mock.assert_not_awaited()
 
@@ -179,9 +179,9 @@ async def test_async_send_command(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: PLAY_COMMAND,
-            ATTR_DEVICE: TV_DEVICE_ID,
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+            RemoteServiceArgument.DEVICE: TV_DEVICE_ID,
         },
     )
 
@@ -201,9 +201,9 @@ async def test_async_send_command(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: PLAY_COMMAND,
-            ATTR_DEVICE: TV_DEVICE_NAME,
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+            RemoteServiceArgument.DEVICE: TV_DEVICE_NAME,
         },
     )
 
@@ -223,9 +223,9 @@ async def test_async_send_command(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: [PLAY_COMMAND, STOP_COMMAND],
-            ATTR_DEVICE: TV_DEVICE_NAME,
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: [PLAY_COMMAND, STOP_COMMAND],
+            RemoteServiceArgument.DEVICE: TV_DEVICE_NAME,
         },
     )
 
@@ -251,10 +251,10 @@ async def test_async_send_command(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: PLAY_COMMAND,
-            ATTR_DEVICE: TV_DEVICE_NAME,
-            ATTR_NUM_REPEATS: 2,
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+            RemoteServiceArgument.DEVICE: TV_DEVICE_NAME,
+            RemoteServiceArgument.NUM_REPEATS: 2,
         },
     )
 
@@ -280,9 +280,9 @@ async def test_async_send_command(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: PLAY_COMMAND,
-            ATTR_DEVICE: "no-such-device",
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+            RemoteServiceArgument.DEVICE: "no-such-device",
         },
     )
     send_commands_mock.assert_not_awaited()
@@ -317,9 +317,9 @@ async def test_async_send_command_custom_delay(
     await _send_commands_and_wait(
         hass,
         {
-            ATTR_ENTITY_ID: ENTITY_REMOTE,
-            ATTR_COMMAND: PLAY_COMMAND,
-            ATTR_DEVICE: TV_DEVICE_ID,
+            TargetKey.ENTITY_ID: ENTITY_REMOTE,
+            RemoteServiceArgument.COMMAND: PLAY_COMMAND,
+            RemoteServiceArgument.DEVICE: TV_DEVICE_ID,
         },
     )
 

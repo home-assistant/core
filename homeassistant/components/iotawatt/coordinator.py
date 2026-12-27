@@ -1,6 +1,6 @@
 """IoTaWatt DataUpdateCoordinator."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -46,16 +46,6 @@ class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
             ),
         )
 
-        self._last_run: datetime | None = None
-
-    def update_last_run(self, last_run: datetime) -> None:
-        """Notify coordinator of a sensor last update time."""
-        # We want to fetch the data from the iotawatt since HA was last shutdown.
-        # We retrieve from the sensor last updated.
-        # This method is called from each sensor upon their state being restored.
-        if self._last_run is None or last_run > self._last_run:
-            self._last_run = last_run
-
     @override
     async def _async_update_data(self) -> dict[str, dict[str, Sensor]]:
         """Fetch sensors from IoTaWatt device."""
@@ -80,8 +70,7 @@ class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
             self.api = api
 
         try:
-            await self.api.update(lastUpdate=self._last_run)
+            await self.api.update()
         except CONNECTION_ERRORS as err:
             raise UpdateFailed("Connection failed") from err
-        self._last_run = None
         return self.api.getSensors()

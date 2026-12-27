@@ -49,7 +49,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
-    DOMAIN as HOMEASSISTANT_DOMAIN,
     Context,
     Event,
     EventStateChangedData,
@@ -63,7 +62,6 @@ from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
-    issue_registry as ir,
     label_registry as lr,
     trigger,
 )
@@ -238,6 +236,16 @@ async def test_bad_trigger_platform(hass: HomeAssistant) -> None:
             [1, "entity_id"],
             id="platform_schema_path",
         ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "device", "domain": "light", "device_id": "abc"},
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [1],
+            id="device_automation",
+        ),
     ],
 )
 async def test_validate_trigger_config_error_path(
@@ -256,24 +264,6 @@ async def test_validate_trigger_config_error_path(
     assert type(exc_info.value) is expected_exception
     assert exc_info.value.error_message == expected_error
     assert exc_info.value.path == expected_path
-
-
-async def test_validate_trigger_config_homeassistant_error(
-    hass: HomeAssistant,
-) -> None:
-    """Test a HomeAssistantError keeps its type and message."""
-    config = cv.TRIGGER_SCHEMA(
-        [
-            {"platform": "event", "event_type": "test_event"},
-            {"platform": "device", "domain": "light", "device_id": "abc"},
-        ]
-    )
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await async_validate_trigger_config(hass, config)
-
-    assert type(exc_info.value) is InvalidDeviceAutomationConfig
-    assert str(exc_info.value) == "Unknown device 'abc'"
 
 
 async def test_trigger_subtype(hass: HomeAssistant) -> None:
@@ -1188,6 +1178,226 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
     assert result == config_old_style
 
 
+def _fire_state_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire a state trigger."""
+    hass.states.async_set("light.test", "on")
+
+
+def _fire_event_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire an event trigger."""
+    hass.bus.async_fire("test_event")
+
+
+def _fire_time_pattern_trigger(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Fire a time pattern trigger."""
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "fire_trigger"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}},
+            _fire_state_trigger,
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "event", "options": {"event_type": "test_event"}},
+            _fire_event_trigger,
+            id="event",
+        ),
+        pytest.param(
+            {"trigger": "time_pattern", "options": {"minutes": "*"}},
+            _fire_time_pattern_trigger,
+            id="time_pattern",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("base_keys", "expected_data"),
+    [
+        pytest.param({}, [{"name": "not set"}], id="no_base_keys"),
+        pytest.param(
+            {"variables": {"name": "from_trigger"}},
+            [{"name": "from_trigger"}],
+            id="variables",
+        ),
+        pytest.param({"enabled": True}, [{"name": "not set"}], id="enabled"),
+        pytest.param({"enabled": False}, [], id="disabled"),
+        pytest.param(
+            {"enabled": "{{ 3 == 3 }}"}, [{"name": "not set"}], id="enabled_template"
+        ),
+        pytest.param({"enabled": "{{ 3 == 4 }}"}, [], id="disabled_template"),
+        pytest.param(
+            {
+                "alias": "Test trigger",
+                "id": "test_id",
+                "variables": {"name": "{{ trigger.id }}"},
+                "enabled": "{{ 3 == 3 }}",
+            },
+            [{"name": "test_id"}],
+            id="all_base_keys",
+        ),
+    ],
+)
+async def test_legacy_trigger_new_style_config_base_keys(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_calls: list[ServiceCall],
+    trigger: ConfigType,
+    fire_trigger: Callable[[HomeAssistant, FrozenDateTimeFactory], None],
+    base_keys: ConfigType,
+    expected_data: list[dict[str, Any]],
+) -> None:
+    """Test the base keys of old-style triggers with new-style configs."""
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "test",
+                "triggers": {**trigger, **base_keys},
+                "actions": {
+                    "action": "test.automation",
+                    "data": {"name": "{{ name | default('not set') }}"},
+                },
+            }
+        },
+    )
+    assert hass.states.get("automation.test").state == STATE_ON
+
+    fire_trigger(hass, freezer)
+    await hass.async_block_till_done()
+
+    assert [service_call.data for service_call in service_calls] == expected_data
+
+    # Detach the trigger, the time pattern trigger would leave a timer behind
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "automation.test"}, blocking=True
+    )
+
+
+@pytest.mark.parametrize(
+    "trigger_config",
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}}, id="state"
+        ),
+        pytest.param({"trigger": "time", "options": {"at": "10:00:00"}}, id="time"),
+        pytest.param({"trigger": "sun", "options": {"event": "sunset"}}, id="sun"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("top_level", "options", "expected_paths"),
+    [
+        pytest.param({}, {"alias": "inner"}, [[0, "options", "alias"]], id="alias"),
+        pytest.param({}, {"enabled": False}, [[0, "options", "enabled"]], id="enabled"),
+        pytest.param({}, {"id": "inner"}, [[0, "options", "id"]], id="id"),
+        pytest.param(
+            {},
+            {"variables": {"name": "inner"}},
+            [[0, "options", "variables"]],
+            id="variables",
+        ),
+        pytest.param({}, {"note": "inner"}, [[0, "options", "note"]], id="note"),
+        pytest.param({}, {"alias": 5}, [[0, "options", "alias"]], id="invalid_alias"),
+        pytest.param(
+            {"alias": "outer", "id": "outer", "enabled": True},
+            {"alias": "inner", "id": "inner", "enabled": False},
+            [[0, "options", "alias"], [0, "options", "id"], [0, "options", "enabled"]],
+            id="also_at_top_level",
+        ),
+    ],
+)
+async def test_base_key_not_valid_in_options(
+    hass: HomeAssistant,
+    trigger_config: ConfigType,
+    top_level: ConfigType,
+    options: ConfigType,
+    expected_paths: list[list[str | int]],
+) -> None:
+    """Test old-style and new-style triggers reject the base keys in options."""
+    config = {
+        **trigger_config,
+        **top_level,
+        "options": {**trigger_config["options"], **options},
+    }
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == [
+        (probatio.ExtraKeysInvalid, path, "not a valid option")
+        for path in expected_paths
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"platform": "time", "at": "10:00:00"}},
+            [
+                (probatio.ExtraKeysInvalid, [0, "options", "at"], "not a valid option"),
+                (
+                    probatio.RequiredFieldInvalid,
+                    [0, "options", "entity_id"],
+                    "required key not provided",
+                ),
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                ),
+            ],
+            id="state_with_fields_of_time",
+        ),
+        pytest.param(
+            {
+                "trigger": "state",
+                "options": {"platform": "time", "entity_id": "light.test"},
+            },
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "sun", "options": {"platform": "time", "event": "sunset"}},
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="sun",
+        ),
+    ],
+)
+async def test_platform_not_valid_in_options(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[type[probatio.Invalid], list[str | int], str]],
+) -> None:
+    """Test platform in options does not change the trigger which is validated."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == expected_errors
+
+
 class _MockLegacySchemaTriggerPlatform:
     """Mock legacy trigger platform with a schema."""
 
@@ -1294,13 +1504,18 @@ async def test_legacy_platform_new_style_config_error_paths(
         ),
         pytest.param(
             {"platform": "test", "option_2": 2},
+            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
             [
                 (
                     [0, "options", "option_1"],
                     "required key not provided at '[0].options.option_1'",
                 )
             ],
-            id="missing_field",
+            id="missing_field_in_options",
         ),
         pytest.param(
             {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
@@ -1438,6 +1653,9 @@ _MODERN_SUN_TRIGGERS = (
                     - sunrise
                     - sunset
             offset:
+              visible:
+                field: event
+                value: sunset
               selector:
                 time: null
         """,
@@ -1453,6 +1671,9 @@ _MODERN_SUN_TRIGGERS = (
                 select:
                   options: *anchor
             offset:
+              visible:
+                field: event
+                value: sunset
               selector:
                 time: null
         """,
@@ -1526,7 +1747,10 @@ async def test_async_get_all_descriptions(
                         }
                     },
                 },
-                "offset": {"selector": {"time": {}}},
+                "offset": {
+                    "selector": {"time": {}},
+                    "visible": {"field": "event", "value": "sunset"},
+                },
             }
         },
         # The modern sun triggers have no entry in the mocked triggers.yaml.
@@ -1646,21 +1870,49 @@ async def test_async_get_all_descriptions_with_yaml_error(
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
 
 
+@pytest.mark.parametrize(
+    ("sun_trigger_descriptions", "expected_error"),
+    [
+        pytest.param(
+            """
+            _:
+              fields: not_a_dict
+            """,
+            "expected a mapping at '_.fields'",
+            id="fields_not_a_dict",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            "value must be one of",
+            id="invalid_visible",
+        ),
+    ],
+)
 async def test_async_get_all_descriptions_with_bad_description(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    sun_trigger_descriptions: str,
+    expected_error: str,
 ) -> None:
     """Test async_get_all_descriptions."""
-    sun_service_descriptions = """
-        _:
-          fields: not_a_dict
-    """
-
     assert await async_setup_component(hass, SUN_DOMAIN, {})
     await hass.async_block_till_done()
 
     def _load_yaml(fname, secrets=None):
-        with io.StringIO(sun_service_descriptions) as file:
+        with io.StringIO(sun_trigger_descriptions) as file:
             return parse_yaml(file)
 
     with (
@@ -1675,8 +1927,7 @@ async def test_async_get_all_descriptions_with_bad_description(
     assert descriptions == {SUN_DOMAIN: None, **dict.fromkeys(_MODERN_SUN_TRIGGERS)}
 
     assert (
-        "Unable to parse triggers.yaml for the sun integration: "
-        "expected a mapping at '_.fields'"
+        f"Unable to parse triggers.yaml for the sun integration: {expected_error}"
     ) in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
@@ -6797,74 +7048,15 @@ async def test_async_extract_devices(
     assert trigger.async_extract_devices(trigger_conf) == expected
 
 
-@pytest.mark.parametrize(
-    ("behavior", "expected"),
-    [
-        # Legacy values are converted to their new equivalents
-        ("any", BEHAVIOR_EACH),
-        ("last", BEHAVIOR_ALL),
-        # New values pass through unchanged
-        (BEHAVIOR_FIRST, BEHAVIOR_FIRST),
-        (BEHAVIOR_ALL, BEHAVIOR_ALL),
-        (BEHAVIOR_EACH, BEHAVIOR_EACH),
-    ],
-)
-def test_entity_state_trigger_schema_behavior_backwards_compatible(
-    behavior: str, expected: str
-) -> None:
-    """Test legacy behavior values are converted to their new equivalents."""
+@pytest.mark.parametrize("behavior", [BEHAVIOR_FIRST, BEHAVIOR_ALL, BEHAVIOR_EACH])
+def test_entity_state_trigger_schema_behavior(behavior: str) -> None:
+    """Test valid behavior values pass through unchanged."""
     config = {
         CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
-    assert validated[CONF_OPTIONS][ATTR_BEHAVIOR] == expected
-
-
-@pytest.mark.parametrize(
-    ("behavior", "expected"),
-    [
-        ("any", BEHAVIOR_EACH),
-        ("last", BEHAVIOR_ALL),
-    ],
-)
-async def test_entity_state_trigger_legacy_behavior_creates_repair_issue(
-    issue_registry: ir.IssueRegistry,
-    behavior: str,
-    expected: str,
-) -> None:
-    """Test a repair issue is raised when a legacy behavior value is used."""
-    config = {
-        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
-        CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
-    }
-    validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
-    assert validated[CONF_OPTIONS][ATTR_BEHAVIOR] == expected
-
-    issue = issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_trigger_behavior_{behavior}"
-    )
-    assert issue is not None
-    assert issue.translation_key == "deprecated_trigger_behavior"
-    assert issue.translation_placeholders == {
-        "deprecated_behavior": behavior,
-        "new_behavior": expected,
-    }
-
-
-@pytest.mark.parametrize("behavior", [BEHAVIOR_EACH, BEHAVIOR_FIRST, BEHAVIOR_ALL])
-async def test_entity_state_trigger_new_behavior_no_repair_issue(
-    issue_registry: ir.IssueRegistry,
-    behavior: str,
-) -> None:
-    """Test no repair issue is raised when a current behavior value is used."""
-    config = {
-        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
-        CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
-    }
-    ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
-
-    assert not issue_registry.issues
+    assert validated[CONF_OPTIONS][ATTR_BEHAVIOR] == behavior
 
 
 def test_entity_state_trigger_schema_behavior_default() -> None:
@@ -6877,7 +7069,7 @@ def test_entity_state_trigger_schema_behavior_default() -> None:
     assert validated[CONF_OPTIONS][ATTR_BEHAVIOR] == BEHAVIOR_EACH
 
 
-@pytest.mark.parametrize("behavior", ["invalid", "anything", ""])
+@pytest.mark.parametrize("behavior", ["invalid", "anything", "", "any", "last"])
 def test_entity_state_trigger_schema_behavior_invalid(behavior: str) -> None:
     """Test invalid behavior values are rejected."""
     config = {

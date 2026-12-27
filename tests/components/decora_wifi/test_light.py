@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -17,8 +17,8 @@ ENTITY_ID = "light.living_room"
 @pytest.mark.parametrize(
     ("service", "translation_key"),
     [
-        pytest.param(SERVICE_TURN_ON, "turn_on_failed", id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, "turn_off_failed", id="turn_off"),
+        pytest.param(LightService.TURN_ON, "turn_on_failed", id="turn_on"),
+        pytest.param(LightService.TURN_OFF, "turn_off_failed", id="turn_off"),
     ],
 )
 async def test_action_failure(
@@ -39,7 +39,7 @@ async def test_action_failure(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

@@ -22,14 +22,14 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.adguard.const import DOMAIN
-from homeassistant.components.switch import SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.switch import SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -63,62 +63,62 @@ async def test_switch(
     [
         (
             "protection",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.enable_protection.assert_called_once(),
         ),
         (
             "protection",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.disable_protection.assert_called_once(),
         ),
         (
             "parental_control",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.parental.enable.assert_called_once(),
         ),
         (
             "parental_control",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.parental.disable.assert_called_once(),
         ),
         (
             "safe_search",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.safesearch.enable.assert_called_once(),
         ),
         (
             "safe_search",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.safesearch.disable.assert_called_once(),
         ),
         (
             "safe_browsing",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.safebrowsing.enable.assert_called_once(),
         ),
         (
             "safe_browsing",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.safebrowsing.disable.assert_called_once(),
         ),
         (
             "filtering",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.filtering.enable.assert_called_once(),
         ),
         (
             "filtering",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.filtering.disable.assert_called_once(),
         ),
         (
             "query_log",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.querylog.enable.assert_called_once(),
         ),
         (
             "query_log",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.querylog.disable.assert_called_once(),
         ),
     ],
@@ -136,7 +136,7 @@ async def test_switch_actions(
     await hass.services.async_call(
         "switch",
         service,
-        {ATTR_ENTITY_ID: f"switch.adguard_home_{switch_name}"},
+        {TargetKey.ENTITY_ID: f"switch.adguard_home_{switch_name}"},
         blocking=True,
     )
 
@@ -151,11 +151,11 @@ async def test_switch_actions(
     ("service", "expected_message"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "An error occurred while turning on AdGuard Home switch",
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "An error occurred while turning off AdGuard Home switch",
         ),
     ],
@@ -174,7 +174,7 @@ async def test_switch_action_failed(
         await hass.services.async_call(
             "switch",
             service,
-            {ATTR_ENTITY_ID: "switch.adguard_home_protection"},
+            {TargetKey.ENTITY_ID: "switch.adguard_home_protection"},
             blocking=True,
         )
 
@@ -247,7 +247,7 @@ async def test_dhcp_control(
     mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=enabled)
 
     await hass.services.async_call(
-        "switch", service, {ATTR_ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
+        "switch", service, {TargetKey.ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
     )
 
     getattr(mock_adguard.dhcp, method).assert_awaited_once()
@@ -278,7 +278,7 @@ async def test_dhcp_control_error(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            "switch", service, {ATTR_ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
+            "switch", service, {TargetKey.ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
         )
     state = hass.states.get(DHCP_ENTITY_ID)
     assert state is not None

@@ -27,9 +27,9 @@ from homeassistant.components.modern_forms.services import (
     ModernFormsServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -258,7 +258,8 @@ async def test_breeze_preset_mode_unsupported(
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & FanEntityFeature.PRESET_MODE
     )
     assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) is None
 
@@ -286,7 +287,10 @@ async def test_breeze_preset_mode_state(
 
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & FanEntityFeature.PRESET_MODE
+    )
     assert (
         state.attributes.get(FanEntityStateAttribute.PRESET_MODE)
         == expected_preset_mode

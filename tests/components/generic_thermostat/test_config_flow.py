@@ -28,10 +28,9 @@ from homeassistant.components.generic_thermostat.const import (
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     STATE_OFF,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -110,8 +109,8 @@ async def test_options(hass: HomeAssistant, snapshot: SnapshotAssertion) -> None
         "sensor.temperature",
         "15",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     hass.states.async_set("switch.run", STATE_OFF)

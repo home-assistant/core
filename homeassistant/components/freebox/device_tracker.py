@@ -93,6 +93,12 @@ class FreeboxDevice(ScannerEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
+
+    @property
+    @override
     def mac_address(self) -> str:
         """Return a unique ID."""
         return self._mac

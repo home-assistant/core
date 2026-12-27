@@ -5,12 +5,11 @@ from pytest_homeassistant.common import async_mock_service
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from homeassistant.components import automation
-from homeassistant.components.automation import ATTR_LAST_TRIGGERED
+from homeassistant.components.automation import AutomationEntityStateAttribute
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.history import get_significant_states
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, ATTR_MODE, CONF_ID
+from homeassistant.const import ATTR_ENTITY_ID, CONF_ID, EntityStateAttribute
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.script import ATTR_CUR, ATTR_MAX
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -49,9 +48,9 @@ async def test_exclude_attributes(
     assert len(states) == 1
     for entity_states in states.values():
         for state in entity_states:
-            assert ATTR_LAST_TRIGGERED not in state.attributes
-            assert ATTR_MODE not in state.attributes
-            assert ATTR_CUR not in state.attributes
+            assert AutomationEntityStateAttribute.LAST_TRIGGERED not in state.attributes
+            assert AutomationEntityStateAttribute.MODE not in state.attributes
+            assert AutomationEntityStateAttribute.CUR not in state.attributes
             assert CONF_ID not in state.attributes
-            assert ATTR_MAX not in state.attributes
-            assert ATTR_FRIENDLY_NAME in state.attributes
+            assert AutomationEntityStateAttribute.MAX not in state.attributes
+            assert EntityStateAttribute.FRIENDLY_NAME in state.attributes

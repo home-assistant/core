@@ -118,4 +118,25 @@ BINARY_SENSORS = [
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         value_fn=lambda data: data.status["state"] == "CONNECTED",
     ),
+    StarlinkBinarySensorEntityDescription(
+        key="lower_signal_than_predicted",
+        translation_key="lower_signal_than_predicted",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.alert.get("alert_lower_signal_than_predicted"),
+    ),
+    StarlinkBinarySensorEntityDescription(
+        key="thermal_shutdown",
+        translation_key="thermal_shutdown",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.alert.get("alert_thermal_shutdown"),
+    ),
+    StarlinkBinarySensorEntityDescription(
+        key="power_supply_thermal_throttle",
+        translation_key="power_supply_thermal_throttle",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.alert.get("alert_power_supply_thermal_throttle"),
+    ),
 ]
