@@ -216,15 +216,12 @@ async def test_services_busy_after_reconnect(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test Busy waits for new services data after reconnecting."""
-    mock_websocket_client.get_data.return_value = replace(
-        mock_websocket_client.get_data.return_value,
-        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
-        services=IDLE_SERVICES,
-    )
     mock_websocket_client.listen.side_effect = None
     await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, IDLE_SERVICES)
+    await hass.async_block_till_done()
 
-    # Setup's own fetch survives the first connection
     assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
     assert state.state == STATE_OFF
 
@@ -252,21 +249,12 @@ async def test_services_busy_after_reconnect(
     assert state.state == STATE_ON
 
 
-@pytest.mark.parametrize(
-    ("services", "kept"),
-    [
-        pytest.param(None, True, id="no_services_data"),
-        pytest.param(Services(), False, id="no_providers"),
-    ],
-)
 @pytest.mark.usefixtures("mock_version")
 async def test_services_busy_registry_after_restart(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_websocket_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    services: Services | None,
-    kept: bool,
 ) -> None:
     """Test Busy is only removed once services data shows there are no providers."""
     mock_config_entry.add_to_hass(hass)
@@ -278,14 +266,35 @@ async def test_services_busy_registry_after_restart(
         translation_key="services_busy",
         suggested_object_id="hostname_busy",
     )
-    mock_websocket_client.get_data.return_value = replace(
-        mock_websocket_client.get_data.return_value,
-        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
-        services=services,
-    )
     mock_websocket_client.listen.side_effect = None
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    assert entity_registry.async_get(entry.entity_id)
 
-    assert bool(entity_registry.async_get(entry.entity_id)) is kept
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, Services())
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get(entry.entity_id)
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_services_busy_waits_for_system_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test Busy is added once there is system data to name it after."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+
+    await callback(Module.SYSTEM, None)
+    await callback(Module.SERVICES, IDLE_SERVICES)
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICES_BUSY_ENTITY_ID)
+
+    await callback(Module.SYSTEM, FIXTURE_SYSTEM)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
+    assert state.state == STATE_OFF

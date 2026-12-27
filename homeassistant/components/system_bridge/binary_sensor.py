@@ -149,6 +149,9 @@ async def async_setup_entry(
             return
         if has_providers == bool(services.providers):
             return
+        # Entities are named after the system, so a new one waits for its data
+        if services.providers and coordinator.data.system is None:
+            return
         has_providers = bool(services.providers)
         if has_providers:
             async_add_entities(
