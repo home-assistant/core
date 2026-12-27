@@ -67,6 +67,7 @@ class SysMonitorBinarySensorEntityDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[SystemMonitorSensor], bool | None]
     add_to_update: Callable[[SystemMonitorSensor], tuple[str, str]]
+    none_is_unavailable: bool = False
 
 
 PROCESS_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
@@ -93,6 +94,7 @@ BINARY_SENSOR_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         add_to_update=lambda entity: ("battery", ""),
         entity_registry_enabled_default=False,
+        none_is_unavailable=True,
     ),
 )
 
@@ -198,4 +200,6 @@ class SystemMonitorSensor(
     @override
     def available(self) -> bool:
         """Return if the binary sensor is available."""
-        return super().available and self.is_on is not None
+        if self.entity_description.none_is_unavailable:
+            return super().available and self.is_on is not None
+        return super().available
