@@ -139,6 +139,8 @@ async def test_config_flow_does_not_log_secret(
                 CONF_PROVISIONING_SECRET: TEST_PROVISIONING_SECRET,
             },
         )
+        # The claim polling task must finish while the client is mocked
+        await hass.async_block_till_done()
 
     assert result["step_id"] == step_id
     assert TEST_PROVISIONING_SECRET not in caplog.text
