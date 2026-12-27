@@ -4933,7 +4933,7 @@
     'state': 'on',
   })
 # ---
-# name: test_binary_sensors[silabs_evse_charging][binary_sensor.evse_plug-entry]
+# name: test_binary_sensors[silabs_evse_charging][binary_sensor.evse_plug_state-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4947,7 +4947,7 @@
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.evse_plug',
+    'entity_id': 'binary_sensor.evse_plug_state',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4955,29 +4955,29 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Plug',
+    'object_id_base': 'Plug state',
     'options': dict({
     }),
     'original_device_class': <BinarySensorDeviceClass.PLUG: 'plug'>,
     'original_icon': None,
-    'original_name': 'Plug',
+    'original_name': 'Plug state',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'evse_plug_state',
+    'translation_key': 'evse_plug',
     'unique_id': '00000000000004D2-0000000000000017-MatterNodeDevice-1-EnergyEvsePlugStateSensor-153-0',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_binary_sensors[silabs_evse_charging][binary_sensor.evse_plug-state]
+# name: test_binary_sensors[silabs_evse_charging][binary_sensor.evse_plug_state-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'plug',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'evse Plug',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'evse Plug state',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.evse_plug',
+    'entity_id': 'binary_sensor.evse_plug_state',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

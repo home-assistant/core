@@ -26,12 +26,13 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import MATTER_MAX_MIREDS, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
+from .const import DOMAIN, MATTER_MAX_MIREDS, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 
 # Thermostat ClusterRevision (Matter spec 7.13.1) at which the
@@ -229,6 +230,26 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
     """
 
     entity_description: MatterThermostatSetpointNumberEntityDescription
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the current value."""
+        result = await self.write_attribute(
+            value=self.entity_description.ha_to_device(value)
+        )
+        if status := write_error_status(result):
+            # some thermostats accept a narrower range than their reported limits
+            out_of_range = status == clusters.Globals.Enums.status.kConstraintError
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=(
+                    "setpoint_out_of_range" if out_of_range else "setpoint_write_failed"
+                ),
+                translation_placeholders={
+                    "name": str(self.name),
+                    "status": str(status),
+                },
+            )
 
     @callback
     @override
