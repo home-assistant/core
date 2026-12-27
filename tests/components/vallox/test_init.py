@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 from vallox_websocket_api import MetricData, ValloxApiException
 
@@ -288,7 +292,7 @@ async def test_setup_different_unit(
 
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert config_entry.error_reason_translation_key == "different_unit"
     assert config_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
     assert config_entry.unique_id == TEST_UUID
@@ -296,14 +300,27 @@ async def test_setup_different_unit(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
-async def test_unit_offline_after_setup(
+@pytest.mark.parametrize(
+    "fetch_result",
+    [
+        pytest.param(ValloxApiException("Unit offline"), id="offline"),
+        pytest.param(
+            MetricData(
+                load_json_object_fixture("metrics.json", DOMAIN) | METRICS_OTHER_UNIT
+            ),
+            id="different_unit",
+        ),
+    ],
+)
+async def test_unit_unavailable_after_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    fetch_result: MetricData | ValloxApiException,
 ) -> None:
-    """Test that the entities become unavailable while the unit is offline."""
+    """Test that entities are unavailable if the unit is offline or a different one."""
     entity_ids = [
         entry.entity_id
         for entry in er.async_entries_for_config_entry(
@@ -311,9 +328,7 @@ async def test_unit_offline_after_setup(
         )
     ]
 
-    mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
-        "Unit offline"
-    )
+    mock_vallox_client.fetch_metric_data.side_effect = [fetch_result]
     freezer.tick(STATE_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()

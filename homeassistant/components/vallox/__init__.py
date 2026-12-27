@@ -77,6 +77,24 @@ def _async_try_set_unique_id_from_device(
 
 
 @callback
+def _async_set_unique_id_from_unit(
+    hass: HomeAssistant, entry: ValloxConfigEntry, uuid: str
+) -> None:
+    """Set the unique ID of a legacy entry to the UUID of the unit that answers."""
+    # Corner case: another entry already has the same unit.
+    if other_entry := hass.config_entries.async_entry_for_domain_unique_id(
+        DOMAIN, uuid
+    ):
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="duplicate_entry",
+            translation_placeholders={"host": other_entry.data[CONF_HOST]},
+        )
+
+    hass.config_entries.async_update_entry(entry, unique_id=uuid)
+
+
+@callback
 def _async_remove_stale_devices(
     hass: HomeAssistant, entry: ValloxConfigEntry, uuid: str
 ) -> None:
@@ -111,25 +129,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> No
 
     await coordinator.async_config_entry_first_refresh()
 
-    # Make sure that the unit that answers is the one this entry belongs to.
     uuid = str(coordinator.data.uuid)
     if entry.unique_id is None:
-        # Corner case for legacy entries: another entry already has the same unit.
-        if other_entry := hass.config_entries.async_entry_for_domain_unique_id(
-            DOMAIN, uuid
-        ):
-            raise ConfigEntryError(
-                translation_domain=DOMAIN,
-                translation_key="duplicate_entry",
-                translation_placeholders={"host": other_entry.data[CONF_HOST]},
-            )
-        hass.config_entries.async_update_entry(entry, unique_id=uuid)
-    elif entry.unique_id != uuid:
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="different_unit",
-            translation_placeholders={"host": host},
-        )
+        _async_set_unique_id_from_unit(hass, entry, uuid)
 
     _async_remove_stale_devices(hass, entry, uuid)
 
