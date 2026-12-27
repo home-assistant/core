@@ -109,7 +109,9 @@ class DownloadOptions:
     encoded dot segment in the path are still rejected.
 
     Redirects to hosts that aren't allowlisted are followed, also into the LAN,
-    as before the integration used the helper. Only loopback targets are blocked.
+    as before the integration used the helper. The session only blocks redirects
+    to loopback and unspecified addresses, and only from an origin that isn't
+    loopback or unspecified itself.
     The first URL isn't checked either: a caller that already rejects a first
     URL that isn't allowlisted must keep that check during the period.
 
