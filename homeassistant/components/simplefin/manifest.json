@@ -2,7 +2,7 @@
   "domain": "simplefin",
   "name": "SimpleFin",
   "categories": ["finance"],
-  "codeowners": ["@scottg489", "@jeeftor"],
+  "codeowners": ["@ScottG489", "@jeeftor"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/simplefin",

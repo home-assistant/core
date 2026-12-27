@@ -57,6 +57,8 @@ class HoneywellConfigFlow(ConfigFlow, domain=DOMAIN):
                     password=user_input[CONF_PASSWORD],
                 )
 
+            except aiosomecomfort.NullCookieError:
+                errors["base"] = "login_rejected"
             except aiosomecomfort.AuthError:
                 errors["base"] = "invalid_auth"
             except (
@@ -87,6 +89,8 @@ class HoneywellConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 await self.is_valid(**user_input)
+            except aiosomecomfort.NullCookieError:
+                errors["base"] = "login_rejected"
             except aiosomecomfort.AuthError:
                 errors["base"] = "invalid_auth"
             except (

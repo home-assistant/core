@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Objects import ClusterCommand
 from matter_server.common.errors import MatterError
 from matter_server.common.models import EventType, MatterNodeEvent
 
@@ -12,13 +13,14 @@ from homeassistant.components.lock import (
     LockEntity,
     LockEntityDescription,
     LockEntityFeature,
+    LockServiceArgument,
 )
-from homeassistant.const import ATTR_CODE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import LOCK_TIMED_REQUEST_TIMEOUT_MS, LOGGER, MatterServiceArgument
+from .const import DOMAIN, LOCK_TIMED_REQUEST_TIMEOUT_MS, LOGGER, MatterServiceArgument
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .lock_helpers import (
@@ -26,14 +28,26 @@ from .lock_helpers import (
     GetLockCredentialStatusResult,
     GetLockInfoResult,
     GetLockUsersResult,
+    HolidayScheduleData,
     SetLockCredentialResult,
+    WeekDayScheduleData,
+    YearDayScheduleData,
+    clear_holiday_schedule,
     clear_lock_credential,
     clear_lock_user,
+    clear_week_day_schedule,
+    clear_year_day_schedule,
+    get_holiday_schedule,
     get_lock_credential_status,
     get_lock_info,
     get_lock_users,
+    get_week_day_schedule,
+    get_year_day_schedule,
+    set_holiday_schedule,
     set_lock_credential,
     set_lock_user,
+    set_week_day_schedule,
+    set_year_day_schedule,
 )
 from .models import MatterDiscoverySchema
 
@@ -154,12 +168,28 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        await self.send_device_command(
-            command=clusters.DoorLock.Commands.LockDoor(code_bytes),
-            timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+        try:
+            await self.send_device_command(
+                command=clusters.DoorLock.Commands.LockDoor(code_bytes),
+                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+            )
+        except HomeAssistantError as err:
+            self._reset_optimistic_state()
+            if self._is_door_open():
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="lock_failed_door_open",
+                ) from err
+            raise
+
+    def _is_door_open(self) -> bool:
+        """Return True if the door position sensor reports the door as open."""
+        door_state: int | None = self.get_matter_attribute_value(
+            clusters.DoorLock.Attributes.DoorState
         )
+        return bool(door_state == clusters.DoorLock.Enums.DoorStateEnum.kDoorOpen)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
@@ -173,21 +203,24 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        if self._attr_supported_features & LockEntityFeature.OPEN:
-            # if the lock reports it has separate unbolt support,
-            # the unlock command should unbolt only on the unlock command
-            # and unlatch on the HA 'open' command.
+        # if the lock reports it has separate unbolt support,
+        # the unlock command should unbolt only on the unlock command
+        # and unlatch on the HA 'open' command.
+        command: ClusterCommand = (
+            clusters.DoorLock.Commands.UnboltDoor(code_bytes)
+            if self._attr_supported_features & LockEntityFeature.OPEN
+            else clusters.DoorLock.Commands.UnlockDoor(code_bytes)
+        )
+        try:
             await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnboltDoor(code_bytes),
+                command=command,
                 timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
             )
-        else:
-            await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @override
     async def async_open(self, **kwargs: Any) -> None:
@@ -200,12 +233,16 @@ class MatterLock(MatterEntity, LockEntity):
         self._optimistic_timer = self.hass.loop.call_later(
             30 if self._attr_is_locked else 5, self._reset_optimistic_state
         )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        await self.send_device_command(
-            command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-            timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-        )
+        try:
+            await self.send_device_command(
+                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
+                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @callback
     @override
@@ -372,6 +409,137 @@ class MatterLock(MatterEntity, LockEntity):
         except MatterError as err:
             raise HomeAssistantError(
                 f"Failed to get credential status for {self.entity_id}: {err}"
+            ) from err
+
+    async def async_set_week_day_schedule(self, **kwargs: Any) -> None:
+        """Set a week day schedule for a lock user."""
+        try:
+            await set_week_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+                days=kwargs[MatterServiceArgument.DAYS],
+                start_time=kwargs[MatterServiceArgument.START_TIME],
+                end_time=kwargs[MatterServiceArgument.END_TIME],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to set week day schedule on {self.entity_id}: {err}"
+            ) from err
+
+    async def async_get_week_day_schedule(self, **kwargs: Any) -> WeekDayScheduleData:
+        """Get a week day schedule for a lock user."""
+        try:
+            return await get_week_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to get week day schedule for {self.entity_id}: {err}"
+            ) from err
+
+    async def async_clear_week_day_schedule(self, **kwargs: Any) -> None:
+        """Clear a week day schedule for a lock user."""
+        try:
+            await clear_week_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                week_day_index=kwargs[MatterServiceArgument.WEEK_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to clear week day schedule on {self.entity_id}: {err}"
+            ) from err
+
+    async def async_set_year_day_schedule(self, **kwargs: Any) -> None:
+        """Set a year day schedule for a lock user."""
+        try:
+            await set_year_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+                start_date_time=kwargs[MatterServiceArgument.START_DATE_TIME],
+                end_date_time=kwargs[MatterServiceArgument.END_DATE_TIME],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to set year day schedule on {self.entity_id}: {err}"
+            ) from err
+
+    async def async_get_year_day_schedule(self, **kwargs: Any) -> YearDayScheduleData:
+        """Get a year day schedule for a lock user."""
+        try:
+            return await get_year_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to get year day schedule for {self.entity_id}: {err}"
+            ) from err
+
+    async def async_clear_year_day_schedule(self, **kwargs: Any) -> None:
+        """Clear a year day schedule for a lock user."""
+        try:
+            await clear_year_day_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                year_day_index=kwargs[MatterServiceArgument.YEAR_DAY_INDEX],
+                user_index=kwargs[MatterServiceArgument.USER_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to clear year day schedule on {self.entity_id}: {err}"
+            ) from err
+
+    async def async_set_holiday_schedule(self, **kwargs: Any) -> None:
+        """Set a lock-wide holiday schedule."""
+        try:
+            await set_holiday_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
+                start_date_time=kwargs[MatterServiceArgument.START_DATE_TIME],
+                end_date_time=kwargs[MatterServiceArgument.END_DATE_TIME],
+                operating_mode=kwargs[MatterServiceArgument.OPERATING_MODE],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to set holiday schedule on {self.entity_id}: {err}"
+            ) from err
+
+    async def async_get_holiday_schedule(self, **kwargs: Any) -> HolidayScheduleData:
+        """Get a lock-wide holiday schedule."""
+        try:
+            return await get_holiday_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to get holiday schedule for {self.entity_id}: {err}"
+            ) from err
+
+    async def async_clear_holiday_schedule(self, **kwargs: Any) -> None:
+        """Clear a lock-wide holiday schedule."""
+        try:
+            await clear_holiday_schedule(
+                self.matter_client,
+                self._endpoint.node,
+                holiday_index=kwargs[MatterServiceArgument.HOLIDAY_INDEX],
+            )
+        except MatterError as err:
+            raise HomeAssistantError(
+                f"Failed to clear holiday schedule on {self.entity_id}: {err}"
             ) from err
 
 

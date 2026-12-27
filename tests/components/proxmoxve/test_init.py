@@ -536,6 +536,8 @@ async def test_guest_follows_migration(
     qemu = MagicMock()
     qemu.status.start = AsyncMock()
     mock_proxmox_client._qemu_mocks[300] = qemu
+    # The old node also served the guest agent pings before the migration
+    mock_pve2_node.qemu.reset_mock()
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,

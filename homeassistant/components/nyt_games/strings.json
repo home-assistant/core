@@ -54,6 +54,21 @@
       "spelling_bees_played": {
         "name": "[%key:component::nyt_games::entity::sensor::wordles_played::name%]"
       },
+      "strands_completed": {
+        "name": "Completed"
+      },
+      "strands_found_theme_words": {
+        "name": "Found theme words"
+      },
+      "strands_no_hints": {
+        "name": "No hints used"
+      },
+      "strands_played": {
+        "name": "[%key:component::nyt_games::entity::sensor::wordles_played::name%]"
+      },
+      "strands_spangram_first": {
+        "name": "Spangram first"
+      },
       "streak": {
         "name": "Current streak"
       },

@@ -60,6 +60,11 @@
         "name": "Ventilator minimum time home"
       }
     },
+    "sensor": {
+      "volatile_organic_compounds": {
+        "name": "[%key:component::sensor::entity_component::volatile_organic_compounds::name%]"
+      }
+    },
     "switch": {
       "aux_heat_only": {
         "name": "Auxiliary heat only"
@@ -87,6 +92,9 @@
     },
     "sensor_lookup_failed": {
       "message": "There was an error getting the sensor IDs from sensor names. Try reloading the ecobee integration."
+    },
+    "update_failed": {
+      "message": "Failed to communicate with the ecobee API"
     }
   },
   "issues": {

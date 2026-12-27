@@ -589,6 +589,7 @@ async def test_migrate_hid_device_key(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     # Registered by version 1, on a path that has since changed
     legacy_key = _key(mock_config_entry, "IO2105F28204577       ", "HID: /dev/hidraw14")
@@ -640,6 +641,7 @@ async def test_migrate_i2c_device_key(
 ) -> None:
     """Test that a version 1 I2C key has its bus replaced and its address kept."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     legacy_key = _key(mock_config_entry, "SERIAL123", "I2C: i2c-1, address 0x70")
     legacy_entity = entity_registry.async_get_or_create(
@@ -689,6 +691,7 @@ async def test_migrate_leaves_other_keys_alone(
 ) -> None:
     """Test that a key is only rewritten when it has both a serial and an unstable part."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     legacy_key = _key(mock_config_entry, legacy_serial, legacy_location)
     legacy_entity = entity_registry.async_get_or_create(
@@ -722,6 +725,7 @@ async def test_migrate_keeps_existing_duplicate(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     stable_key = _key(mock_config_entry, "IO2105F28204577", "hid_0")
     legacy_key = _key(mock_config_entry, "IO2105F28204577       ", "HID: /dev/hidraw14")
@@ -766,6 +770,7 @@ async def test_migrate_ignores_non_device_keys(
     location, so they are not in the six part device shape.
     """
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     profile_key = UID_SEPARATOR.join([mock_config_entry.entry_id, "profile"])
     profile_entity = entity_registry.async_get_or_create(
@@ -820,6 +825,7 @@ async def test_migrate_device_with_two_openrgb_identifiers(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     first = _key(mock_config_entry, "IO2105F28204577", "HID: /dev/hidraw14")
     second = _key(mock_config_entry, "382042V02105657", "USB: 1-8.2.2.1.1")

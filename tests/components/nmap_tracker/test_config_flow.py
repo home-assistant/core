@@ -8,14 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.device_tracker import (
-    CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
-)
+from homeassistant.components.device_tracker import CONF_CONSIDER_HOME
 from homeassistant.components.nmap_tracker.const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DEFAULT_OPTIONS,
@@ -56,7 +54,7 @@ async def test_form(hass: HomeAssistant, hosts: str) -> None:
     assert result["errors"] == {}
 
     schema_defaults = result["data_schema"]({})
-    assert CONF_SCAN_INTERVAL not in schema_defaults
+    assert CONF_INTERVAL_SECONDS not in schema_defaults
 
     with patch(
         "homeassistant.components.nmap_tracker.async_setup_entry",
@@ -305,7 +303,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
         CONF_HOME_INTERVAL: 3,
         CONF_HOSTS_LIST: ["192.168.1.0/24"],
         CONF_CONSIDER_HOME: 180,
-        CONF_SCAN_INTERVAL: 120,
+        CONF_INTERVAL_SECONDS: 120,
         CONF_OPTIONS: "-n -sn -PR -T4 --min-rate 10 --host-timeout 5s",
         CONF_MAC_EXCLUDE: [],
     }
@@ -322,7 +320,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
                 CONF_CONSIDER_HOME: 500,
                 CONF_OPTIONS: "-sn",
                 CONF_HOSTS_EXCLUDE: ["4.4.4.4", "5.5.5.5"],
-                CONF_SCAN_INTERVAL: 10,
+                CONF_INTERVAL_SECONDS: 10,
                 CONF_MAC_EXCLUDE: ["00:00:00:00:00:00", "11:22:33:44:55:66"],
             },
         )
@@ -335,7 +333,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
         CONF_CONSIDER_HOME: 500,
         CONF_OPTIONS: "-sn",
         CONF_HOSTS_EXCLUDE: ["4.4.4.4", "5.5.5.5"],
-        CONF_SCAN_INTERVAL: 10,
+        CONF_INTERVAL_SECONDS: 10,
         CONF_MAC_EXCLUDE: ["00:00:00:00:00:00", "11:22:33:44:55:66"],
     }
     assert len(mock_setup_entry.mock_calls) == 1
