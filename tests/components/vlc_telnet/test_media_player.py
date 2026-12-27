@@ -5,6 +5,7 @@ import logging
 from unittest.mock import MagicMock
 
 from aiovlc.exceptions import CommandError, ConnectError
+from aiovlc.model.command import VolumeOutput
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
@@ -50,6 +51,18 @@ MEDIA_ATTRIBUTES = (
             {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             "set_volume",
             id="volume_set",
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_UP,
+            {},
+            "volup",
+            id="volume_up",
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            "voldown",
+            id="volume_down",
         ),
         pytest.param(
             MediaPlayerService.MEDIA_PLAY,
@@ -132,6 +145,100 @@ async def test_action_handler_raises_homeassistant_error(
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize(
+    ("service", "vlc_method", "audio_volume", "volume_level"),
+    [
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", 151, 0.302, id="up"),
+        pytest.param(MediaPlayerService.VOLUME_DOWN, "voldown", 49, 0.098, id="down"),
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", 512, 1, id="up_above_max"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_volume_step(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    service: str,
+    vlc_method: str,
+    audio_volume: int,
+    volume_level: float,
+) -> None:
+    """Test volume up and down with VLC volume steps."""
+    getattr(vlc_mock, vlc_method).return_value = VolumeOutput(audio_volume=audio_volume)
+    # Fail the poll after the action, so the state comes from the action.
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    getattr(vlc_mock, vlc_method).assert_awaited_once_with(4)
+    vlc_mock.set_volume.assert_not_awaited()
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        == volume_level
+    )
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_volume_up_clears_mute(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test that volume up while muted clears the mute state."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
+        blocking=True,
+    )
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+
+    vlc_mock.volup.return_value = VolumeOutput(audio_volume=51)
+    # Fail the poll after the action, so the state comes from the action.
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    vlc_mock.volup.assert_awaited_once_with(4)
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.102
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_volume_above_max(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a VLC volume above the maximum gives volume level 1."""
+    vlc_mock.status.return_value.audio_volume = 512
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1
 
 
 @pytest.mark.parametrize(
