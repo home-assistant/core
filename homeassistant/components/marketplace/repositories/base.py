@@ -224,7 +224,9 @@ def _check_archive_size(archive: zipfile.ZipFile) -> None:
 
 # A forge answers a large tree a page at a time
 FORGE_TREE_PAGE_SIZE = 1000
-FORGE_TREE_MAX_PAGES = 50
+# Gitea cuts a tree off at 7 MB, and Forgejo calls even the last page truncated, so
+# the two look the same. This few files stay below that, with paths of 300 characters
+FORGE_TREE_MAX_PAGES = 20
 
 
 class FileInformation:

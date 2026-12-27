@@ -423,6 +423,37 @@ async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> N
     assert [c.kwargs["params"]["page"] for c in get_tree.await_args_list] == ["1", "2"]
 
 
+async def test_forge_tree_ends_at_an_empty_page(mock_repository: Repository) -> None:
+    """Forgejo calls every page of a large tree truncated, the last one as well.
+
+    Codeberg, 27 Dec 2026: page 11 of 11 answers "truncated", page 12 is empty.
+    """
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    pages = [
+        MagicMock(data=MagicMock(tree=["a", "b"], truncated=True)),
+        MagicMock(data=MagicMock(tree=["c"], truncated=True)),
+        MagicMock(data=MagicMock(tree=[], truncated=False)),
+    ]
+    with patch.object(
+        mock_repository.api.repos.git, "get_tree", AsyncMock(side_effect=pages)
+    ):
+        assert await mock_repository.get_tree("main") == ["a", "b", "c"]
+
+
+async def test_forge_tree_too_large(mock_repository: Repository) -> None:
+    """A tree that could have been cut off is refused, not installed in part."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    page = MagicMock(data=MagicMock(tree=["a"], truncated=True))
+    get_tree = AsyncMock(return_value=page)
+    with (
+        patch.object(mock_repository.api.repos.git, "get_tree", get_tree),
+        pytest.raises(MarketplaceError) as raised,
+    ):
+        await mock_repository.get_tree("main")
+    assert raised.value.translation_key == "forge_tree_too_large"
+    assert get_tree.await_count == 20
+
+
 async def test_forge_download_stays_on_the_forge(
     marketplace: MarketplaceManager,
     response_mocker: MarketplaceResponses,
