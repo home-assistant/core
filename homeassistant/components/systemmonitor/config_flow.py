@@ -14,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
+    SchemaFlowError,
     SchemaFlowFormStep,
     SchemaOptionsFlowHandler,
 )
@@ -46,10 +47,7 @@ def remove_legacy_resources(
     else:
         handler.options.pop(CONF_RESOURCES, None)
 
-    # The mounted disks are only known while the entry is loaded
-    if entry.state is not ConfigEntryState.LOADED or not (
-        removed_disks := [r for r in removed if r.startswith("disk_")]
-    ):
+    if not (removed_disks := [r for r in removed if r.startswith("disk_")]):
         return
     # Paths can hold underscores, so compare unique IDs instead of parsing
     kept_ids = {
@@ -74,6 +72,18 @@ async def validate_sensor_setup(
     handler: SchemaCommonFlowHandler, user_input: dict[str, Any]
 ) -> dict[str, Any]:
     """Validate sensor input."""
+    if SECTION_LEGACY in user_input:
+        entry: SystemMonitorConfigEntry = cast(
+            SchemaOptionsFlowHandler, handler.parent_handler
+        ).config_entry
+        kept = set(user_input[SECTION_LEGACY].get(CONF_RESOURCES, []))
+        removed = set(handler.options.get(CONF_RESOURCES, [])) - kept
+        # The mounted disks are only known while the entry is loaded
+        if entry.state is not ConfigEntryState.LOADED and any(
+            resource.startswith("disk_") for resource in removed
+        ):
+            raise SchemaFlowError("disk_removal_not_loaded")
+
     # Standard behavior is to merge the result with the options.
     # In this case, we want to add a sub-item so we update the options directly.
     sensors: dict[str, list] = handler.options.setdefault(BINARY_SENSOR_DOMAIN, {})

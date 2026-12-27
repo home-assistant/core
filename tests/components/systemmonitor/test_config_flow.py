@@ -331,7 +331,8 @@ async def test_remove_legacy_resources_not_loaded(
     mock_added_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test removing resources of an entry that is not loaded keeps the entities."""
+    """Test disks can only be removed while the entry is loaded."""
+    resources = mock_added_config_entry.options["resources"]
     not_mounted = entity_registry.async_get_entity_id(
         "sensor", DOMAIN, "disk_use_percent_home_notexist"
     )
@@ -349,9 +350,27 @@ async def test_remove_legacy_resources_not_loaded(
             "legacy": {"resources": ["disk_use_percent_/", "network_out_eth0"]},
         },
     )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "disk_removal_not_loaded"}
+    assert mock_added_config_entry.options["resources"] == resources
+    # Without the coordinator it is not known if the disk is mounted
+    assert entity_registry.async_get(not_mounted)
+
+    # Resources that are not disks have no entity of their own to remove
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROCESS: ["python3", "pip"],
+            "legacy": {
+                "resources": ["disk_use_percent_/", "disk_use_percent_/home/notexist/"]
+            },
+        },
+    )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"]["resources"] == ["disk_use_percent_/", "network_out_eth0"]
-    # Without the coordinator it is not known if the disk is mounted
-    assert entity_registry.async_get(not_mounted)
+    assert result["data"]["resources"] == [
+        "disk_use_percent_/",
+        "disk_use_percent_/home/notexist/",
+    ]
