@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
+from dataclasses import dataclass, field
 import logging
 import os
 from pathlib import Path
@@ -84,6 +85,46 @@ def mock_write_config_file(mock_remove_config_file: Mock) -> Generator[Mock]:
         "homeassistant.components.go2rtc.server.write_utf8_file"
     ) as mock_write_config_file:
         yield mock_write_config_file
+
+
+@dataclass
+class BlockedConfigWrite:
+    """Config write that blocks until it is resumed, or times out."""
+
+    timeout: float = 5
+    writing: threading.Event = field(default_factory=threading.Event)
+    resume: threading.Event = field(default_factory=threading.Event)
+    written: threading.Event = field(default_factory=threading.Event)
+
+    def write(self, *args: Any, **kwargs: Any) -> None:
+        """Write the config file once resumed."""
+        self.writing.set()
+        self.resume.wait(self.timeout)
+        write_utf8_file(*args, **kwargs)
+        self.written.set()
+
+
+@pytest.fixture
+def blocked_config_write() -> Generator[BlockedConfigWrite]:
+    """Fixture to block writing the config file in the executor."""
+    blocked = BlockedConfigWrite()
+    with patch(
+        "homeassistant.components.go2rtc.server.write_utf8_file", new=blocked.write
+    ):
+        yield blocked
+
+
+@pytest.fixture
+def validating(rest_client: AsyncMock) -> asyncio.Event:
+    """Fixture to hang the version check, with an event set once it is called."""
+    event = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        event.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+    return event
 
 
 @pytest.fixture
@@ -209,12 +250,11 @@ async def test_server_run_success(
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
 
-@pytest.mark.usefixtures("mock_write_config_file", "rest_client")
+@pytest.mark.usefixtures(
+    "mock_create_subprocess", "mock_write_config_file", "rest_client"
+)
 async def test_server_config_file_already_removed(
-    mock_create_subprocess: MagicMock,
-    server: Server,
-    mock_remove_config_file: Mock,
-    config_file: str,
+    server: Server, mock_remove_config_file: Mock, config_file: str
 ) -> None:
     """Test stopping the server when the config file is already gone."""
     mock_remove_config_file.side_effect = FileNotFoundError
@@ -340,131 +380,92 @@ async def test_server_retries_failed_config_removal(
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_cancelled_while_writing_config(
-    hass: HomeAssistant, server: Server, config_file: str
+    hass: HomeAssistant,
+    server: Server,
+    config_file: str,
+    blocked_config_write: BlockedConfigWrite,
 ) -> None:
     """Test no config is left behind when start is cancelled while writing it."""
-    writing = threading.Event()
-    resume = threading.Event()
-    written = threading.Event()
+    start = asyncio.create_task(server.start())
+    assert await hass.async_add_executor_job(blocked_config_write.writing.wait, 5)
+    start.cancel()
+    blocked_config_write.resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await start
 
-    def write_config_file(*args: Any, **kwargs: Any) -> None:
-        writing.set()
-        resume.wait(5)
-        write_utf8_file(*args, **kwargs)
-        written.set()
-
-    # Not a mock, so it runs in the executor
-    with patch(
-        "homeassistant.components.go2rtc.server.write_utf8_file",
-        new=write_config_file,
-    ):
-        start = asyncio.create_task(server.start())
-        assert await hass.async_add_executor_job(writing.wait, 5)
-        start.cancel()
-        resume.set()
-        with pytest.raises(asyncio.CancelledError):
-            await start
-
-    assert await hass.async_add_executor_job(written.wait, 5)
+    assert await hass.async_add_executor_job(blocked_config_write.written.wait, 5)
     assert not os.path.exists(config_file)
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_cancelled_again_while_writing_config(
-    hass: HomeAssistant, server: Server, config_file: str
+    hass: HomeAssistant,
+    server: Server,
+    config_file: str,
+    blocked_config_write: BlockedConfigWrite,
 ) -> None:
     """Test start waits for the config to be written when it is cancelled again."""
-    writing = threading.Event()
-    resume = threading.Event()
-
-    def write_config_file(*args: Any, **kwargs: Any) -> None:
-        writing.set()
-        resume.wait(5)
-        write_utf8_file(*args, **kwargs)
-
-    # Not a mock, so it runs in the executor
-    with patch(
-        "homeassistant.components.go2rtc.server.write_utf8_file",
-        new=write_config_file,
-    ):
-        start = asyncio.create_task(server.start())
-        assert await hass.async_add_executor_job(writing.wait, 5)
-        start.cancel()
-        # Let the cleanup start waiting for the write, then cancel that as well
-        await asyncio.sleep(0)
-        start.cancel()
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        # The write is still blocked, so the start must still be waiting for it
-        assert not start.done()
-        resume.set()
-        with pytest.raises(asyncio.CancelledError):
-            await start
+    start = asyncio.create_task(server.start())
+    assert await hass.async_add_executor_job(blocked_config_write.writing.wait, 5)
+    start.cancel()
+    # Let the cleanup start waiting for the write, then cancel that as well
+    await asyncio.sleep(0)
+    start.cancel()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    # The write is still blocked, so the start must still be waiting for it
+    assert not start.done()
+    blocked_config_write.resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await start
 
     assert not os.path.exists(config_file)
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_waits_for_config_write_when_cleanup_cancelled(
-    hass: HomeAssistant, server: Server
+    hass: HomeAssistant, server: Server, blocked_config_write: BlockedConfigWrite
 ) -> None:
     """Test a start whose cleanup is cancelled still waits for the config write.
 
     A second SIGINT during shutdown cancels the start and its cleanup, and the
     working directory is removed once the start returns.
     """
-    writing = threading.Event()
-    resume = threading.Event()
-
-    def write_config_file(*args: Any, **kwargs: Any) -> None:
-        writing.set()
-        resume.wait(5)
-        write_utf8_file(*args, **kwargs)
-
-    # Not a mock, so it runs in the executor
-    with patch(
-        "homeassistant.components.go2rtc.server.write_utf8_file",
-        new=write_config_file,
-    ):
-        before = asyncio.all_tasks()
-        start = asyncio.create_task(server.start())
-        assert await hass.async_add_executor_job(writing.wait, 5)
-        start.cancel()
-        # Let the cleanup start waiting for the write
+    before = asyncio.all_tasks()
+    start = asyncio.create_task(server.start())
+    assert await hass.async_add_executor_job(blocked_config_write.writing.wait, 5)
+    start.cancel()
+    # Let the cleanup start waiting for the write
+    await asyncio.sleep(0)
+    tasks = asyncio.all_tasks() - before
+    assert len(tasks) == 2
+    for task in tasks:
+        task.cancel()
+    for _ in range(3):
         await asyncio.sleep(0)
-        tasks = asyncio.all_tasks() - before
-        assert len(tasks) == 2
-        for task in tasks:
-            task.cancel()
-        for _ in range(3):
-            await asyncio.sleep(0)
-        # The write is still blocked, so the start must still be waiting for
-        # it, also when cancelled again
-        assert not start.done()
-        start.cancel()
-        for _ in range(3):
-            await asyncio.sleep(0)
-        assert not start.done()
-        resume.set()
-        with pytest.raises(asyncio.CancelledError):
-            await start
+    # The write is still blocked, so the start must still be waiting for
+    # it, also when cancelled again
+    assert not start.done()
+    start.cancel()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert not start.done()
+    blocked_config_write.resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await start
 
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_cancelled_again_while_removing_config(
-    hass: HomeAssistant, server: Server, config_file: str
+    hass: HomeAssistant,
+    server: Server,
+    config_file: str,
+    blocked_config_write: BlockedConfigWrite,
 ) -> None:
     """Test the config is removed when the cleanup of a cancelled start is cancelled."""
-    writing = threading.Event()
-    resume_writing = threading.Event()
     removing = threading.Event()
     resume_removing = threading.Event()
     removed = threading.Event()
-
-    def write_config_file(*args: Any, **kwargs: Any) -> None:
-        writing.set()
-        resume_writing.wait(5)
-        write_utf8_file(*args, **kwargs)
 
     def remove_config_file(config_file: str) -> None:
         removing.set()
@@ -472,21 +473,15 @@ async def test_server_start_cancelled_again_while_removing_config(
         _remove_config_file(config_file)
         removed.set()
 
-    # Not mocks, so they run in the executor
-    with (
-        patch(
-            "homeassistant.components.go2rtc.server.write_utf8_file",
-            new=write_config_file,
-        ),
-        patch(
-            "homeassistant.components.go2rtc.server._remove_config_file",
-            new=remove_config_file,
-        ),
+    # Not a mock, so it runs in the executor
+    with patch(
+        "homeassistant.components.go2rtc.server._remove_config_file",
+        new=remove_config_file,
     ):
         start = asyncio.create_task(server.start())
-        assert await hass.async_add_executor_job(writing.wait, 5)
+        assert await hass.async_add_executor_job(blocked_config_write.writing.wait, 5)
         start.cancel()
-        resume_writing.set()
+        blocked_config_write.resume.set()
         assert await hass.async_add_executor_job(removing.wait, 5)
         assert os.path.exists(config_file)
         start.cancel()
@@ -500,26 +495,21 @@ async def test_server_start_cancelled_again_while_removing_config(
 
 @pytest.mark.usefixtures("rest_client", "mock_create_subprocess")
 async def test_server_start_cancelled_on_shutdown_while_writing_config(
-    hass: HomeAssistant, server: Server, config_file: str
+    hass: HomeAssistant,
+    server: Server,
+    config_file: str,
+    blocked_config_write: BlockedConfigWrite,
 ) -> None:
     """Test no config is left behind when shutdown cancels a start writing it."""
-    writing = threading.Event()
-    removed = threading.Event()
-    written = threading.Event()
     executor_jobs: list[asyncio.Future] = []
     async_add_executor_job = hass.async_add_executor_job
-
-    def write_config_file(*args: Any, **kwargs: Any) -> None:
-        writing.set()
-        # A cleanup that doesn't wait for the write removes the file first.
-        # Otherwise the removal waits for this, so it can't be waited for.
-        removed.wait(0.1)
-        write_utf8_file(*args, **kwargs)
-        written.set()
+    # A cleanup that doesn't wait for the write removes the file first.
+    # Otherwise the removal waits for the write, so the write must time out.
+    blocked_config_write.timeout = 0.1
 
     def remove_config_file(config_file: str) -> None:
         _remove_config_file(config_file)
-        removed.set()
+        blocked_config_write.resume.set()
 
     def add_executor_job(*args: Any) -> asyncio.Future:
         executor_jobs.append(job := async_add_executor_job(*args))
@@ -528,17 +518,13 @@ async def test_server_start_cancelled_on_shutdown_while_writing_config(
     # Not a mock, so it runs in the executor
     with (
         patch(
-            "homeassistant.components.go2rtc.server.write_utf8_file",
-            new=write_config_file,
-        ),
-        patch(
             "homeassistant.components.go2rtc.server._remove_config_file",
             new=remove_config_file,
         ),
         patch.object(hass, "async_add_executor_job", new=add_executor_job),
     ):
         start = asyncio.create_task(server.start())
-        assert await async_add_executor_job(writing.wait, 5)
+        assert await async_add_executor_job(blocked_config_write.writing.wait, 5)
         # Shutdown cancels the background executor jobs, then the server
         for job in executor_jobs:
             job.cancel()
@@ -546,7 +532,7 @@ async def test_server_start_cancelled_on_shutdown_while_writing_config(
         with pytest.raises(asyncio.CancelledError):
             await start
 
-    assert await async_add_executor_job(written.wait, 5)
+    assert await async_add_executor_job(blocked_config_write.written.wait, 5)
     assert not os.path.exists(config_file)
 
 
@@ -575,25 +561,19 @@ async def test_server_start_error_cleanup_on_shutdown_removes_config(
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cleanup_cancelled_while_stopping_server(
     mock_create_subprocess: MagicMock,
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     mock_remove_config_file: Mock,
     config_file: str,
 ) -> None:
     """Test the cleanup of a cancelled start completes when cancelled again."""
-    validating = asyncio.Event()
     stopping = asyncio.Event()
     exited = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
 
     async def wait() -> None:
         stopping.set()
         await exited.wait()
 
-    rest_client.validate_server_version.side_effect = validate_server_version
     process = mock_create_subprocess.return_value
     process.wait.side_effect = wait
 
@@ -614,7 +594,7 @@ async def test_server_start_cleanup_cancelled_while_stopping_server(
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cleanup_cancelled_kills_server(
     mock_create_subprocess: MagicMock,
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     ticks: int,
 ) -> None:
@@ -623,17 +603,11 @@ async def test_server_start_cleanup_cancelled_kills_server(
     A second SIGINT during shutdown cancels every task, also the cleanup, so
     the cleanup is cancelled at several points.
     """
-    validating = asyncio.Event()
     exited = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
 
     async def wait() -> None:
         await exited.wait()
 
-    rest_client.validate_server_version.side_effect = validate_server_version
     process = mock_create_subprocess.return_value
     process.wait.side_effect = wait
 
@@ -677,6 +651,26 @@ async def test_server_respawned_after_restart(
         await server.stop()
 
 
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
+@patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0)
+async def test_server_respawned_when_config_cannot_be_removed(
+    mock_create_subprocess: MagicMock, server: Server, mock_remove_config_file: Mock
+) -> None:
+    """Test the watchdog respawns the server when removing the config keeps failing."""
+    exited = asyncio.Event()
+    mock_create_subprocess.return_value.wait.side_effect = exited.wait
+    await server.start()
+    spawned = _watch_spawn(mock_create_subprocess)
+    mock_remove_config_file.side_effect = PermissionError
+
+    exited.set()
+    try:
+        await _wait_for_respawn(spawned)
+    finally:
+        mock_remove_config_file.side_effect = None
+        await server.stop()
+
+
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_error_cleanup_cancelled_raises_cancellation(
     mock_create_subprocess: MagicMock,
@@ -709,20 +703,12 @@ async def test_server_start_error_cleanup_cancelled_raises_cancellation(
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_stops_server(
     mock_create_subprocess: MagicMock,
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     mock_remove_config_file: Mock,
     config_file: str,
 ) -> None:
     """Test the server is stopped and its config removed when start is cancelled."""
-    validating = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
-
-    rest_client.validate_server_version.side_effect = validate_server_version
-
     start = asyncio.create_task(server.start())
     await validating.wait()
     start.cancel()
@@ -736,7 +722,7 @@ async def test_server_start_cancelled_stops_server(
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_kills_server(
     mock_create_subprocess: MagicMock,
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     mock_remove_config_file: Mock,
     config_file: str,
@@ -746,14 +732,7 @@ async def test_server_start_cancelled_kills_server(
     The final shutdown waits only briefly for the cancelled tasks, so a server
     that ignores the termination must not hold up removing the config.
     """
-    validating = asyncio.Event()
     exited = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
-
-    rest_client.validate_server_version.side_effect = validate_server_version
     process = mock_create_subprocess.return_value
     process.wait.side_effect = exited.wait
     process.kill.side_effect = exited.set
@@ -772,7 +751,7 @@ async def test_server_start_cancelled_kills_server(
 @pytest.mark.usefixtures("mock_write_config_file")
 async def test_server_start_cancelled_waits_briefly_for_server(
     mock_create_subprocess: MagicMock,
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     mock_remove_config_file: Mock,
     config_file: str,
@@ -783,13 +762,6 @@ async def test_server_start_cancelled_waits_briefly_for_server(
     output pipe, so a cancelled start waits only briefly and still removes the
     config within the final shutdown.
     """
-    validating = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
-
-    rest_client.validate_server_version.side_effect = validate_server_version
     process = mock_create_subprocess.return_value
     process.wait.side_effect = asyncio.Event().wait
 
@@ -837,19 +809,12 @@ async def test_server_start_error_waits_for_graceful_stop(
 
 @pytest.mark.usefixtures("mock_create_subprocess", "mock_write_config_file")
 async def test_server_start_cancelled_cleanup_error_keeps_cancellation(
-    rest_client: AsyncMock,
+    validating: asyncio.Event,
     server: Server,
     mock_remove_config_file: Mock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a failed cleanup of a cancelled start doesn't hide the cancellation."""
-    validating = asyncio.Event()
-
-    async def validate_server_version() -> None:
-        validating.set()
-        await asyncio.Event().wait()
-
-    rest_client.validate_server_version.side_effect = validate_server_version
     mock_remove_config_file.side_effect = PermissionError
 
     start = asyncio.create_task(server.start())
@@ -1058,11 +1023,11 @@ async def test_server_restart_process_exit(
 
 
 @pytest.mark.parametrize("ticks", range(5))
+@pytest.mark.usefixtures("rest_client")
 @patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0)
 async def test_server_not_restarted_when_stopped_as_process_exits(
     hass: HomeAssistant,
     mock_create_subprocess: AsyncMock,
-    rest_client: AsyncMock,
     server: Server,
     ticks: int,
 ) -> None:
@@ -1145,6 +1110,7 @@ async def test_server_restart_api_error(
 
     await _wait_for_respawn(spawned)
     mock_create_subprocess.assert_awaited_once()
+    mock_create_subprocess.return_value.terminate.assert_called_once()
 
     # Verify go2rtc binary stdout was logged with warning level
     assert_server_log_logged(

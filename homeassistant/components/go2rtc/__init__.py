@@ -184,8 +184,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         remove_temp_dir = partial(_remove_working_dir, temp_dir)
 
         async def clean_up_working_dir() -> None:
-            # The removal is always waited for, so a further cancellation
-            # doesn't leave the working directory behind
+            # Wait for the removal, also when cancelled again
             removal = hass.loop.run_in_executor(None, remove_temp_dir)
             try:
                 await session.close()
@@ -202,8 +201,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         try:
             await server.start()
         except asyncio.CancelledError:
-            # The server is stopped or killed, but the working directory is
-            # not removed yet
             await clean_up_working_dir()
             raise
         except Exception:
@@ -392,6 +389,17 @@ class WebRTCProvider(CameraWebRTCProvider):
             self.async_close_session(session_id)
             send_message(WebRTCError("go2rtc_webrtc_offer_failed", str(err)))
             return
+        except Go2RtcClientError:
+            self.async_close_session(session_id)
+            # Not logged, as the client error can contain the stream source
+            # with its credentials
+            send_message(
+                WebRTCError(
+                    "go2rtc_webrtc_offer_failed",
+                    "Unable to update the stream in go2rtc",
+                )
+            )
+            return
         except BaseException:
             self.async_close_session(session_id)
             raise
@@ -496,13 +504,17 @@ class WebRTCProvider(CameraWebRTCProvider):
                     stream_source += "#rotate=90"
 
         identifier = get_camera_identifier(camera)
+        # Client errors are not chained, as they can contain credentials
         try:
             streams = await self._rest_client.streams.list()
+        except Go2RtcClientError:
+            raise HomeAssistantError("Unable to update the stream in go2rtc") from None
 
-            if (stream := streams.get(identifier)) is None or not any(
-                self._is_added_stream_source(identifier, stream_source, producer.url)
-                for producer in stream.producers
-            ):
+        if (stream := streams.get(identifier)) is None or not any(
+            self._is_added_stream_source(identifier, stream_source, producer.url)
+            for producer in stream.producers
+        ):
+            try:
                 await self._rest_client.streams.add(
                     identifier,
                     [
@@ -514,11 +526,11 @@ class WebRTCProvider(CameraWebRTCProvider):
                         f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
                     ],
                 )
-                self._added_stream_sources[identifier] = stream_source
-        except Go2RtcClientError:
-            # Not chained, as the client error can contain the stream source
-            # with its credentials
-            raise HomeAssistantError("Unable to update the stream in go2rtc") from None
+            except Go2RtcClientError:
+                raise HomeAssistantError(
+                    "Unable to update the stream in go2rtc"
+                ) from None
+            self._added_stream_sources[identifier] = stream_source
 
     def _is_added_stream_source(
         self, identifier: str, stream_source: str, producer_url: str

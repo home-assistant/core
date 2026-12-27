@@ -223,8 +223,7 @@ class Server:
             self._enable_ui, self._username, self._password, self._working_dir
         )
 
-        # Not added as a job, which Home Assistant cancels on shutdown, as the
-        # cleanup needs to know when the file is written
+        # Not a Home Assistant job, as shutdown could cancel it
         write_config_file = self._hass.loop.run_in_executor(
             None, partial(write_utf8_file, self._config_file, config, private=True)
         )
@@ -260,14 +259,9 @@ class Server:
             await client.validate_server_version()
         except (Exception, asyncio.CancelledError) as err:
             if isinstance(err, asyncio.CancelledError):
-                # A cancelled start may be the final shutdown, which doesn't
-                # wait long enough for a graceful stop
+                # The final shutdown doesn't wait long enough for a graceful stop
                 self._kill()
-            # Don't leave the server running, or its config with the API
-            # credentials on disk, also when cancelled. A further cancellation
-            # of the start doesn't cancel the cleanup, as there may be no later
-            # stop to complete it. The cancellation is raised once the cleanup
-            # is done.
+            # Shielded from further cancellation, as there may be no later stop
             cleanup = asyncio.create_task(
                 self._clean_up_failed_start(
                     write_config_file,
@@ -283,9 +277,7 @@ class Server:
                 except asyncio.CancelledError:
                     cancelled = True
             if cleanup.cancelled():
-                # The cleanup task itself was cancelled. The working directory
-                # is removed once this returns, so a config write in progress
-                # must finish first
+                # The caller removes the working directory, so finish writing first
                 self._kill()
                 while not write_config_file.done():
                     try:
@@ -300,8 +292,7 @@ class Server:
         self, write_config_file: asyncio.Future[None], timeout: float
     ) -> None:
         """Stop the server and remove its config after a failed start."""
-        # The config is written even if the start is cancelled, so wait for
-        # it before removing it
+        # The write continues when the start is cancelled
         await asyncio.wait([write_config_file])
         try:
             await self._stop(timeout)
@@ -351,13 +342,13 @@ class Server:
                                 task.exception()
                             continue
                         task.cancel()
-                    # If a stop cancels the watchdog just as a monitor raises,
-                    # the cancellation is lost, so check before respawning
+                    # A cancellation is lost if a monitor raises at the same time
                     if self._stopping:
                         return
                     await asyncio.sleep(_RESPAWN_COOLDOWN)
                     try:
-                        await self._stop()
+                        # The config is kept, as the next start overwrites it
+                        await self._stop_process(_TERMINATE_TIMEOUT)
                         self._log_server_output(
                             logging.WARNING, "Go2rtc unexpectedly stopped, server log:"
                         )
@@ -411,8 +402,7 @@ class Server:
         try:
             await self._stop_watchdog()
         except asyncio.CancelledError:
-            # A cancelled stop may not be completed, as when every task is
-            # cancelled on a second SIGINT
+            # A cancelled stop may never be completed
             self._kill()
             raise
         await self._stop()
@@ -424,11 +414,15 @@ class Server:
                 process.kill()
 
     async def _stop(self, timeout: float | None = None) -> None:
-        """Stop the server."""
-        if timeout is None:
-            timeout = _TERMINATE_TIMEOUT
-        # The process is only forgotten once it is gone, so a stop that is
-        # cancelled halfway is completed by the next
+        """Stop the server and remove its config."""
+        await self._stop_process(_TERMINATE_TIMEOUT if timeout is None else timeout)
+        # Not a Home Assistant job, as shutdown could cancel it
+        await self._hass.loop.run_in_executor(
+            None, _remove_config_file, self._config_file
+        )
+
+    async def _stop_process(self, timeout: float) -> None:
+        """Stop the process, which is kept until it is gone."""
         if process := self._process:
             _LOGGER.debug("Stopping go2rtc server")
             with suppress(ProcessLookupError):
@@ -439,9 +433,7 @@ class Server:
                 _LOGGER.warning("Go2rtc server didn't terminate gracefully. Killing it")
                 with suppress(ProcessLookupError):
                     process.kill()
-                # Before Python 3.14.7, waiting also waits for the output pipe to be
-                # closed, which is not seen once the log output task is cancelled and
-                # its buffer is full
+                # Before Python 3.14.7, this can block on a full output pipe
                 try:
                     await asyncio.wait_for(process.wait(), timeout=timeout)
                 except TimeoutError:
@@ -453,8 +445,3 @@ class Server:
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
             self._process = None
-        # Not added as a job, which Home Assistant cancels on shutdown when it
-        # comes from the startup cleanup task
-        await self._hass.loop.run_in_executor(
-            None, _remove_config_file, self._config_file
-        )

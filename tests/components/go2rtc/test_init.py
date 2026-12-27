@@ -1205,6 +1205,50 @@ SNAPSHOT_ERRORS = pytest.mark.parametrize(
 )
 
 
+@pytest.mark.usefixtures("init_integration")
+async def test_stream_with_credentials_added_again_after_error(
+    init_test_integration: MockCamera, rest_client: AsyncMock
+) -> None:
+    """Test a changed stream source is added again when adding it failed."""
+    camera = init_test_integration
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)
+    # The masked URL is the same for the old and the new credentials
+    rest_client.streams.list.return_value = {
+        get_camera_identifier(camera): Stream(
+            [Producer("rtsp://***@camera:554/stream1")]
+        )
+    }
+    camera.set_stream_source("rtsp://user:new_pass@camera:554/stream1")
+
+    rest_client.streams.add.side_effect = Go2RtcClientError
+    with pytest.raises(HomeAssistantError, match=ERR_UPDATE_STREAM):
+        await camera.webrtc_provider.async_get_image(camera)
+
+    rest_client.streams.add.side_effect = None
+    await camera.webrtc_provider.async_get_image(camera)
+    assert rest_client.streams.add.call_count == 2
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_offer_error_when_closing_sessions_fails(
+    init_test_integration: MockCamera, ws_client: Mock
+) -> None:
+    """Test a client error from closing the camera's sessions is sent to the client."""
+    camera = init_test_integration
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)
+    camera.set_stream_source(None)
+    ws_client.close.side_effect = Go2RtcClientError
+    send_message = Mock()
+
+    await camera.webrtc_provider.async_handle_async_webrtc_offer(
+        camera, OFFER_SDP, "session_id", send_message
+    )
+
+    send_message.assert_called_once_with(
+        WebRTCError("go2rtc_webrtc_offer_failed", ERR_UPDATE_STREAM)
+    )
+
+
 @SNAPSHOT_ERRORS
 @pytest.mark.usefixtures("init_integration")
 async def test_async_get_image_go2rtc_error(
