@@ -33,6 +33,7 @@ from homeassistant.const import (
     CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -153,6 +154,35 @@ async def test_unreadable_prebrew_widget(
         state := hass.states.get(f"number.{serial_number}_coffee_target_temperature")
     )
     assert state.state != STATE_UNAVAILABLE
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_unreadable_machine_status_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entities available over Bluetooth handle an unknown machine status."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMMachineStatus":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_MACHINE_STATUS}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"switch.{serial_number}",
+        f"water_heater.{serial_number}_coffee_boiler",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNKNOWN
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 

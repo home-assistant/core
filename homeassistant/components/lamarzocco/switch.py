@@ -110,6 +110,8 @@ MAIN_SWITCH_ENTITY = LaMarzoccoSwitchEntityDescription(
                 MachineStatus, machine.dashboard.config[WidgetType.CM_MACHINE_STATUS]
             ).mode
             is MachineMode.BREWING_MODE
+            if WidgetType.CM_MACHINE_STATUS in machine.dashboard.config
+            else None
         )
     ),
     bt_offline_mode=True,
