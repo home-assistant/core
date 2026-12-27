@@ -2135,7 +2135,7 @@ class Repository:
             FileInformation(
                 url=github_listed_release_asset(
                     repository=self.data.full_name,
-                    version=release.data.get("tag_name", version),
+                    version=release.data.get("tag_name") or str(version),
                     filename=asset.get("name"),
                     url=asset.get("browser_download_url"),
                 ),
