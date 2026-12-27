@@ -5,7 +5,7 @@ import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Protocol, override
 
 from modbus_connection import (
     ModbusConnectionError,
@@ -45,13 +45,13 @@ class SofarDataUpdateCoordinator[DeviceT: SofarDevice](
 ):
     """Class to manage fetching Sofar data."""
 
-    config_entry: SofarConfigEntry
+    config_entry: SofarAnyConfigEntry
     device: DeviceT
 
     def __init__(
         self,
         hass: HomeAssistant,
-        entry: SofarConfigEntry,
+        entry: SofarAnyConfigEntry,
         name: str,
         device: DeviceT,
         poll: Callable[[], Awaitable[UpdateReport]],
@@ -184,4 +184,31 @@ class SofarRuntimeData:
         return self.settings
 
 
+@dataclass
+class SofarLegacyRuntimeData:
+    """Class to hold the runtime data of an older-generation inverter."""
+
+    readings: SofarDataUpdateCoordinator[SofarLegacyInverter]
+    inverter_device_id: str
+    served_components: frozenset[str]
+
+    def coordinator_for(
+        self, component: str
+    ) -> SofarDataUpdateCoordinator[SofarLegacyInverter]:
+        """Return the one coordinator, which owns every component."""
+        return self.readings
+
+
+class SofarRuntime[DeviceT: SofarDevice](Protocol):
+    """What an entity needs from either generation's runtime data."""
+
+    @property
+    def inverter_device_id(self) -> str:
+        """Return the device id of the inverter itself."""
+
+    def coordinator_for(self, component: str) -> SofarDataUpdateCoordinator[DeviceT]:
+        """Return the coordinator that owns a given component's data."""
+
+
 type SofarConfigEntry = ConfigEntry[SofarRuntimeData]
+type SofarAnyConfigEntry = ConfigEntry[SofarRuntimeData | SofarLegacyRuntimeData]

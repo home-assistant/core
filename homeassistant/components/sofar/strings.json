@@ -1011,6 +1011,16 @@
       "remaining_capacity": {
         "name": "Remaining capacity"
       },
+      "run_mode": {
+        "name": "Run mode",
+        "state": {
+          "checking": "Checking",
+          "fault": "Fault",
+          "normal": "Normal",
+          "permanent_fault": "Permanent fault",
+          "waiting": "Waiting"
+        }
+      },
       "solar_generation_today": {
         "name": "Solar generation today"
       },

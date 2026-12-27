@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import timedelta
 import logging
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import _patch, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import (
@@ -41,7 +41,10 @@ from homeassistant.components.sofar.const import (
     SERVED_COMPONENTS,
     SETTINGS_SCAN_INTERVAL,
 )
-from homeassistant.components.sofar.coordinator import SofarRuntimeData
+from homeassistant.components.sofar.coordinator import (
+    SofarLegacyRuntimeData,
+    SofarRuntimeData,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PORT, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
@@ -54,6 +57,8 @@ from . import (
     MOCK_HW_VERSION,
     MOCK_HYBRID_MODEL,
     MOCK_HYBRID_SERIAL,
+    MOCK_LEGACY_MODEL,
+    MOCK_LEGACY_SERIAL,
     MOCK_MODEL,
     MOCK_SERIAL,
     MOCK_SERIAL_ENTRY_DATA,
@@ -1669,3 +1674,146 @@ async def test_setup_remembers_the_fault_log(
         )
         is not None
     ) is has_event
+
+
+def _patch_legacy_unit(connection: MockModbusConnection) -> _patch:
+    """Hand out units on an older inverter's connection when the entry sets up."""
+    return patch(
+        "homeassistant.components.sofar.async_get_unit",
+        side_effect=lambda hass, entry, params, unit_id: connection.for_unit(unit_id),
+    )
+
+
+async def test_legacy_setup_and_unload(
+    hass: HomeAssistant,
+    init_legacy_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an older inverter sets up with its versions and only sensors."""
+    entry = init_legacy_integration
+    entry_id = entry.entry_id
+    assert entry.state is ConfigEntryState.LOADED
+    assert isinstance(entry.runtime_data, SofarLegacyRuntimeData)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_LEGACY_SERIAL), entry_id
+    )
+    assert device is not None
+    assert device.model == MOCK_LEGACY_MODEL
+    assert device.serial_number == MOCK_LEGACY_SERIAL
+    assert device.sw_version == "V300"
+    assert device.hw_version == "V100"
+    entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    assert entities
+    assert {entity.domain for entity in entities} == {SENSOR_DOMAIN}
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_legacy_setup_while_asleep_reads_the_versions_on_waking(
+    hass: HomeAssistant,
+    mock_legacy_connection: MockModbusConnection,
+    mock_legacy_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an older inverter asleep at setup gets its versions once it answers."""
+    unit = mock_legacy_connection.for_unit(1)
+    unit.fail_requests(ModbusTimeoutError("asleep"))
+    mock_legacy_config_entry.add_to_hass(hass)
+    with _patch_legacy_unit(mock_legacy_connection):
+        await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    entry_id = mock_legacy_config_entry.entry_id
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_LEGACY_SERIAL), entry_id
+    )
+    assert device is not None
+    assert device.sw_version is None
+
+    unit.fail_requests(None)
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device = device_registry.async_get(device.id)
+    assert device is not None
+    assert device.sw_version == "V300"
+    assert device.hw_version == "V100"
+
+
+async def test_legacy_setup_retries_unless_the_inverter_is_silent(
+    hass: HomeAssistant,
+    mock_legacy_connection: MockModbusConnection,
+    mock_legacy_config_entry: MockConfigEntry,
+) -> None:
+    """Test only a timeout is taken for a sleeping older inverter."""
+    mock_legacy_connection.for_unit(1).fail_requests(ModbusExceptionError(0x02))
+    mock_legacy_config_entry.add_to_hass(hass)
+    with _patch_legacy_unit(mock_legacy_connection):
+        await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_legacy_setup_survives_an_unreadable_identity(
+    hass: HomeAssistant,
+    mock_legacy_connection: MockModbusConnection,
+    mock_legacy_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a lost identity record leaves the versions out, not the entry."""
+    unit = mock_legacy_connection.for_unit(1)
+    unit.fail_read(0x2000, ModbusTimeoutError("lost"), register_type="input")
+    mock_legacy_config_entry.add_to_hass(hass)
+    with _patch_legacy_unit(mock_legacy_connection):
+        await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    attempts = [
+        event
+        for event in unit.read_events
+        if event.register_type == "input" and event.address == 0x2000
+    ]
+    assert len(attempts) == 3
+    entry_id = mock_legacy_config_entry.entry_id
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_LEGACY_SERIAL), entry_id
+    )
+    assert device is not None
+    assert device.sw_version is None
+
+
+@pytest.mark.parametrize(
+    ("identifier", "removable"),
+    [
+        pytest.param(MOCK_LEGACY_SERIAL, False, id="inverter"),
+        pytest.param(f"{MOCK_LEGACY_SERIAL}_pv_string_1", False, id="pv_string"),
+        pytest.param(f"{MOCK_LEGACY_SERIAL}_battery_1", True, id="other"),
+    ],
+)
+async def test_legacy_devices_removal(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    init_legacy_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    identifier: str,
+    removable: bool,
+) -> None:
+    """Test an older inverter keeps itself and its strings, not other devices."""
+    assert await async_setup_component(hass, "config", {})
+    device = device_registry.async_get_or_create(
+        config_entry_id=init_legacy_integration.entry_id,
+        identifiers={(DOMAIN, identifier)},
+    )
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+
+    assert response["success"] is removable

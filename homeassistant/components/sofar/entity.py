@@ -13,7 +13,13 @@ from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, SERVED_COMPONENTS
-from .coordinator import SofarConfigEntry, SofarDataUpdateCoordinator, SofarRuntimeData
+from .coordinator import (
+    SofarAnyConfigEntry,
+    SofarConfigEntry,
+    SofarDataUpdateCoordinator,
+    SofarDevice,
+    SofarRuntime,
+)
 
 
 class SofarPart(NamedTuple):
@@ -49,7 +55,7 @@ def battery_pack_identifier(serial: str, pack: BatteryPack) -> str:
 @callback
 def async_remove_unserved_entities(
     hass: HomeAssistant,
-    entry: SofarConfigEntry,
+    entry: SofarConfigEntry | SofarAnyConfigEntry,
     platform: Platform,
     descriptions: Iterable[SofarEntityDescription],
 ) -> None:
@@ -71,15 +77,17 @@ def async_remove_unserved_entities(
             registry.async_remove(entity_id)
 
 
-class SofarEntity(CoordinatorEntity[SofarDataUpdateCoordinator[SofarInverter]]):
-    """Defines a base Sofar entity."""
+class SofarBaseEntity[DeviceT: SofarDevice](
+    CoordinatorEntity[SofarDataUpdateCoordinator[DeviceT]]
+):
+    """Defines a base Sofar entity, on either inverter generation."""
 
     _attr_has_entity_name = True
     entity_description: SofarEntityDescription
 
     def __init__(
         self,
-        runtime_data: SofarRuntimeData,
+        runtime_data: SofarRuntime[DeviceT],
         entity_description: SofarEntityDescription,
     ) -> None:
         """Initialize the entity."""
@@ -112,3 +120,7 @@ class SofarEntity(CoordinatorEntity[SofarDataUpdateCoordinator[SofarInverter]]):
             in self.coordinator.device.expected_components
             and self.entity_description.component not in self.coordinator.data.failed
         )
+
+
+class SofarEntity(SofarBaseEntity[SofarInverter]):
+    """Defines a Sofar entity on a current-generation inverter."""
