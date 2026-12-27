@@ -20,7 +20,6 @@ from .coordinator import (
 )
 from .utils import (
     create_certificate_issue,
-    delete_certificate_issue,
     interface_identifier,
     legacy_interface_identifier,
     mikrotik_config_entry_errors,
@@ -199,7 +198,6 @@ async def async_setup_entry(
     )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
-    delete_certificate_issue(hass, config_entry)
 
 
 async def async_unload_entry(

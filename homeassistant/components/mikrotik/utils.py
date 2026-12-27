@@ -15,15 +15,12 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.update_coordinator import (
-    UpdateFailed,
-    UpdateFailedUnreachable,
-)
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
-from .errors import CannotConnect, InvalidCertificate, LoginError, RouterOSError
+from .errors import CannotConnect, InvalidCertificate, LoginError
 
 if TYPE_CHECKING:
     from .coordinator import MikrotikConfigEntry
@@ -44,6 +41,7 @@ def create_certificate_issue(
         _certificate_issue_id(config_entry.entry_id),
         config_entry_id=config_entry.entry_id,
         is_fixable=False,
+        is_persistent=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key="invalid_certificate",
         translation_placeholders={"host": str(config_entry.data[CONF_HOST])},
@@ -124,23 +122,13 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
-    except RouterOSError as err:
-        if during_setup:
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="routeros_api_error",
-            ) from err
-        raise UpdateFailed(
-            translation_domain=DOMAIN,
-            translation_key="routeros_api_error",
-        ) from err
     except InvalidCertificate as err:
         if during_setup:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="invalid_certificate",
             ) from err
-        raise UpdateFailedUnreachable(
+        raise UpdateFailed(
             translation_domain=DOMAIN,
             translation_key="invalid_certificate",
         ) from err
@@ -156,7 +144,7 @@ def mikrotik_config_entry_errors(
                 translation_key="cannot_connect",
                 translation_placeholders={"error": repr(err)},
             ) from err
-        raise UpdateFailedUnreachable(
+        raise UpdateFailed(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
             translation_placeholders={"error": repr(err)},
