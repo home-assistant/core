@@ -449,6 +449,16 @@ async def test_turn_off_action_not_json_serializable_when_validated(
             NO_HOST_CONFIG["turn_off"],
             id="named_switch_key",
         ),
+        pytest.param(
+            {
+                SWITCH_DOMAIN: {
+                    **NO_HOST_CONFIG,
+                    "turn_off": NO_HOST_CONFIG["turn_off"][0],
+                }
+            },
+            NO_HOST_CONFIG["turn_off"],
+            id="single_action",
+        ),
     ],
 )
 async def test_turn_off_action_lookup(

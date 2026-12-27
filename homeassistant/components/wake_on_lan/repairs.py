@@ -73,6 +73,9 @@ class MigrateSwitchFlow(RepairsFlow):
                 description_placeholders={"mac": mac},
             )
         turn_off_action = switch_config.get(CONF_OFF_ACTION)
+        # A single action is allowed in YAML, the Template switch stores a list
+        if isinstance(turn_off_action, dict):
+            turn_off_action = [turn_off_action]
         # Several switches can have the same MAC, the issue holds the last one set up
         try:
             validated_config = PLATFORM_SCHEMA(switch_config)
