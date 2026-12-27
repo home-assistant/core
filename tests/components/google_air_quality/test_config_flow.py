@@ -1,5 +1,6 @@
 """Test the Google Air Quality config flow."""
 
+from typing import Any
 from unittest.mock import AsyncMock
 
 from google_air_quality_api.exceptions import (
@@ -32,7 +33,7 @@ from homeassistant.const import (
     CONF_NAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 
 
 def _assert_create_entry_result(
@@ -850,3 +851,129 @@ async def test_subentry_flow_with_custom_laqi(
 
     entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
     assert len(entry.subentries) == 2
+
+
+async def test_subentry_flow_entry_becomes_not_recoverable_during_validation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+) -> None:
+    """Test that the subentry flow aborts if the entry becomes non-recoverable during validation."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert entry is not None
+    original_return_value = mock_api.async_get_current_conditions.return_value
+
+    def _make_entry_not_recoverable(**kwargs: Any) -> Any:
+        object.__setattr__(entry, "state", ConfigEntryState.SETUP_IN_PROGRESS)
+        return original_return_value
+
+    mock_api.async_get_current_conditions.side_effect = _make_entry_not_recoverable
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_ready"
+
+
+async def test_subentry_flow_entry_becomes_disabled_during_validation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+) -> None:
+    """Test that the subentry flow aborts if the entry becomes disabled during validation."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert entry is not None
+    original_return_value = mock_api.async_get_current_conditions.return_value
+
+    def _disable_entry(**kwargs: Any) -> Any:
+        entry.disabled_by = ConfigEntryDisabler.USER
+        return original_return_value
+
+    mock_api.async_get_current_conditions.side_effect = _disable_entry
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_disabled"
+
+
+async def test_subentry_flow_reload_not_scheduled_if_flow_removed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+) -> None:
+    """Test that the reload is not scheduled if the flow is removed before the subentry is committed."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    flow_id = result["flow_id"]
+    original_return_value = mock_api.async_get_current_conditions.return_value
+
+    def _remove_flow(**kwargs: Any) -> Any:
+        hass.config_entries.subentries._progress.pop(flow_id, None)
+        return original_return_value
+
+    mock_api.async_get_current_conditions.side_effect = _remove_flow
+
+    with pytest.raises(UnknownFlow):
+        await hass.config_entries.subentries.async_configure(
+            flow_id,
+            {
+                CONF_NAME: "Work",
+                CONF_LOCATION: {
+                    CONF_LATITUDE: 30.1,
+                    CONF_LONGITUDE: 40.1,
+                },
+            },
+        )
+    await hass.async_block_till_done()
+
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert entry is not None
+    assert len(entry.subentries) == 1
+    assert entry.state is ConfigEntryState.NOT_LOADED

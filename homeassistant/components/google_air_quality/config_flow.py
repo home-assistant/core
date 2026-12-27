@@ -179,6 +179,21 @@ def _is_location_name_already_configured(
     return False
 
 
+def _entry_has_location(
+    entry: GoogleAirQualityConfigEntry,
+    location: dict[str, float],
+    epsilon: float = 1e-4,
+) -> bool:
+    """Check if the entry has a subentry with the given location."""
+    for subentry in entry.subentries.values():
+        if (
+            abs(subentry.data[CONF_LATITUDE] - location[CONF_LATITUDE]) <= epsilon
+            and abs(subentry.data[CONF_LONGITUDE] - location[CONF_LONGITUDE]) <= epsilon
+        ):
+            return True
+    return False
+
+
 class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Google AirQuality."""
 
@@ -294,6 +309,12 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                     entry.data.get(CONF_REFERRER),
                 )
             if await _validate_input(user_input, api, errors, description_placeholders):
+                # A setup retry may have started or completed while validation
+                # was in flight, so re-check the entry state before mutating it.
+                if entry.disabled_by:
+                    return self.async_abort(reason="entry_disabled")
+                if not entry.state.recoverable:
+                    return self.async_abort(reason="entry_not_ready")
                 data = dict(user_input[CONF_LOCATION])
                 custom_options = user_input.get(CUSTOM_LOCAL_AQI_OPTIONS)
                 if custom_options and custom_options.get(CONF_ENABLE_CUSTOM_LAQI):
@@ -307,16 +328,18 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 # the flow manager commits the new subentry before the reload
                 # builds the coordinator map.
                 if not entry.update_listeners:
+                    new_location = user_input[CONF_LOCATION]
 
                     def _schedule_reload() -> None:
                         """Reload the entry once the subentry is committed."""
                         if (
                             self.hass.config_entries.async_get_entry(entry.entry_id)
-                            is not None
+                            is None
                         ):
-                            self.hass.config_entries.async_schedule_reload(
-                                entry.entry_id
-                            )
+                            return
+                        if not _entry_has_location(entry, new_location):
+                            return
+                        self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
                     self.hass.loop.call_soon(_schedule_reload)
                 return result
