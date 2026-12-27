@@ -4,7 +4,8 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.typing import ClientSessionGenerator
 from python_overseerr.exceptions import (
     OverseerrAuthenticationError,
     OverseerrConnectionError,
@@ -19,6 +20,7 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_URL,
     CONF_WEBHOOK_ID,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -302,22 +304,48 @@ async def test_options_flow(
     hass: HomeAssistant,
     mock_overseerr_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Test turning off webhook management reloads without touching the webhook."""
+    """Test turning webhook management off and on again."""
     await setup_integration(hass, mock_config_entry)
-    mock_overseerr_client.get_webhook_notification_config.assert_called_once()
-    mock_overseerr_client.get_webhook_notification_config.reset_mock()
-
-    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_MANAGE_WEBHOOK: False}
+    client = await hass_client_no_auth()
+    payload = await async_load_json_object_fixture(
+        hass, "webhook_request_automatically_approved.json", DOMAIN
     )
-    await hass.async_block_till_done()
+    assert (
+        hass.states.get("event.overseerr_last_media_event").state != STATE_UNAVAILABLE
+    )
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert mock_config_entry.options == {CONF_MANAGE_WEBHOOK: False}
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    mock_overseerr_client.get_webhook_notification_config.assert_not_called()
+    for manage_webhook in (False, True):
+        mock_overseerr_client.get_webhook_notification_config.reset_mock()
+
+        result = await hass.config_entries.options.async_init(
+            mock_config_entry.entry_id
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "init"
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_MANAGE_WEBHOOK: manage_webhook}
+        )
+        await hass.async_block_till_done()
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert mock_config_entry.options == {CONF_MANAGE_WEBHOOK: manage_webhook}
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+
+        # Seerr's webhook settings are only read when the webhook is managed
+        assert (
+            mock_overseerr_client.get_webhook_notification_config.called
+            is manage_webhook
+        )
+        assert (
+            hass.states.get("event.overseerr_last_media_event").state
+            != STATE_UNAVAILABLE
+        ) is manage_webhook
+
+        # A registered webhook refreshes the data, an unregistered one is ignored
+        mock_overseerr_client.get_request_count.reset_mock()
+        await client.post(f"/api/webhook/{WEBHOOK_ID}", json=payload)
+        await hass.async_block_till_done()
+        assert mock_overseerr_client.get_request_count.called is manage_webhook
