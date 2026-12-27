@@ -98,6 +98,15 @@ async def test_sensor_unavailable_on_error(
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "expected_reads"),
+    [
+        pytest.param(
+            ChecksumError("PAPP 02830 ", ["!", "(", "H"]), 2, id="corrupt_frames"
+        ),
+        pytest.param(RuntimeError("bad frame"), 1, id="unexpected_error"),
+    ],
+)
 async def test_sensor_unavailable_on_decode_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -105,8 +114,10 @@ async def test_sensor_unavailable_on_decode_error(
     mock_serial_port: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    side_effect: Exception,
+    expected_reads: int,
 ) -> None:
-    """Test sensors become unavailable on each failure mode at the next poll."""
+    """Test sensors become unavailable and only corrupt frames are read again."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -115,15 +126,27 @@ async def test_sensor_unavailable_on_decode_error(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "2830"
 
-    mock_teleinfo.decode.side_effect = RuntimeError("bad frame")
+    mock_serial_port.reset_mock()
+    mock_teleinfo.decode.side_effect = side_effect
 
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert mock_serial_port.call_count == expected_reads
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(ChecksumError("PAPP 02830 ", ["!", "(", "H"]), id="checksum"),
+        pytest.param(
+            UnicodeDecodeError("ascii", b"\xff", 0, 1, "ordinal not in range(128)"),
+            id="non_ascii",
+        ),
+    ],
+)
 async def test_sensor_stays_available_on_single_corrupt_frame(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -131,6 +154,7 @@ async def test_sensor_stays_available_on_single_corrupt_frame(
     mock_serial_port: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    side_effect: Exception,
 ) -> None:
     """Test the next frame is read when a single frame cannot be decoded."""
     mock_config_entry.add_to_hass(hass)
@@ -143,7 +167,7 @@ async def test_sensor_stays_available_on_single_corrupt_frame(
 
     mock_serial_port.reset_mock()
     mock_teleinfo.decode.side_effect = [
-        ChecksumError("PAPP 02830 ", ["!", "(", "H"]),
+        side_effect,
         {**MOCK_DECODED_DATA_TEMPO, "PAPP": "01500"},
     ]
 

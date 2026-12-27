@@ -5,7 +5,7 @@ import logging
 from typing import override
 
 import serial
-from teleinfo import decode, read_frame
+from teleinfo import TeleinfoDecodingError, decode, read_frame
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -41,9 +41,14 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
         frame = await self._async_read_frame()
         try:
             return decode(frame)
-        except Exception as err:  # noqa: BLE001
+        except (TeleinfoDecodingError, UnicodeDecodeError) as err:
             # The first frame read after a pause can be truncated, so read another one.
             _LOGGER.debug("Failed to decode frame, reading the next one: %s", err)
+        except Exception as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="decode_error",
+            ) from err
 
         frame = await self._async_read_frame()
         try:
