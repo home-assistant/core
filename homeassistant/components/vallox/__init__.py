@@ -43,13 +43,14 @@ PLATFORMS: list[str] = [
 
 
 @callback
-def _async_try_set_unique_id_from_device(
+def _async_resolve_legacy_entry_from_device(
     hass: HomeAssistant, entry: ValloxConfigEntry
 ) -> None:
-    """Try to set the unique ID of an entry that was created before entries had one.
+    """Try to set the unique ID of a legacy entry without connecting to the unit.
 
-    An entry is supposed to have only a single device, identified by the UUID of its
-    unit. If that is the case, use this UUID as the unique ID.
+    Legacy entries were created before entries had a unique ID. An entry is supposed to
+    have only a single device, identified by the UUID of its unit. If that is the case,
+    use this UUID as the unique ID.
     """
     device_registry = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
@@ -77,12 +78,18 @@ def _async_try_set_unique_id_from_device(
 
 
 @callback
-def _async_set_unique_id_from_unit(
+def _async_resolve_legacy_entry_from_unit(
     hass: HomeAssistant, entry: ValloxConfigEntry, uuid: str
 ) -> None:
-    """Set the unique ID of a legacy entry to the UUID of the unit that answers."""
+    """Set the unique ID of a legacy entry to the UUID of the unit that answers.
+
+    Legacy entries can have stale devices, for example after replacing a unit. Only the
+    device of the unit that answers is kept.
+    """
+    device_registry = dr.async_get(hass)
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+
     # An unknown unit must not replace the devices of the entry.
-    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     if devices and not any((DOMAIN, uuid) in device.identifiers for device in devices):
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
@@ -102,17 +109,8 @@ def _async_set_unique_id_from_unit(
 
     hass.config_entries.async_update_entry(entry, unique_id=uuid)
 
-
-@callback
-def _async_remove_stale_devices(
-    hass: HomeAssistant, entry: ValloxConfigEntry, uuid: str
-) -> None:
-    """Remove stale devices.
-
-    Legacy entries can have more than one device, for example after replacing a unit.
-    """
-    device_registry = dr.async_get(hass)
-    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+    # Clean up stale devices of other units.
+    for device in devices:
         if (DOMAIN, uuid) not in device.identifiers:
             device_registry.async_remove_device(device.id)
 
@@ -130,19 +128,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> No
     if entry.unique_id is None:
         # Do this before connecting. If the unit's address has changed, the entry needs
         # a unique ID to be reconfigured.
-        _async_try_set_unique_id_from_device(hass, entry)
+        _async_resolve_legacy_entry_from_device(hass, entry)
 
     client = Vallox(host)
-
     coordinator = ValloxDataUpdateCoordinator(hass, entry, client)
-
     await coordinator.async_config_entry_first_refresh()
 
-    uuid = str(coordinator.data.uuid)
     if entry.unique_id is None:
-        _async_set_unique_id_from_unit(hass, entry, uuid)
-
-    _async_remove_stale_devices(hass, entry, uuid)
+        _async_resolve_legacy_entry_from_unit(hass, entry, str(coordinator.data.uuid))
 
     entry.runtime_data = coordinator
 
