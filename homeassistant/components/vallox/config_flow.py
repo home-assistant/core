@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.util.network import is_ip_address
 
 from .const import DEFAULT_NAME, DOMAIN
@@ -119,15 +118,10 @@ class ValloxConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(unique_id)
 
             # Corner case: Old entries that the migration could not give a unique ID do
-            # not have one yet.
+            # not have one yet. Set it only if no other entry uses the same unique ID
+            # already.
             if reconfigure_entry.unique_id is None:
-                # Set it only if no other entry uses the same unique ID already, and if
-                # the unit is a known device of this entry.
                 self._abort_if_unique_id_configured()
-                if not dr.async_get(self.hass).async_get_device_by_identifier(
-                    (DOMAIN, unique_id), reconfigure_entry.entry_id
-                ):
-                    return self.async_abort(reason="unique_id_mismatch")
             else:
                 self._abort_if_unique_id_mismatch()
 

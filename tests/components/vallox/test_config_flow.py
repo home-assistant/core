@@ -13,9 +13,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 
-from . import OTHER_UUID, TEST_HOST, TEST_NAME, TEST_UUID
+from . import OTHER_HOST, TEST_HOST, TEST_NAME, TEST_UUID
 
-OTHER_HOST = "192.168.100.60"
 INVALID_HOST = "test.host.com"
 
 
@@ -160,9 +159,7 @@ async def test_reconfigure_host(
 
 
 @pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
-async def test_reconfigure_entry_without_unique_id(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
-) -> None:
+async def test_reconfigure_entry_without_unique_id(hass: HomeAssistant) -> None:
     """Test that reconfiguring adds a missing unique ID to a config entry.
 
     The migration cannot give every old entry a unique ID.
@@ -173,10 +170,6 @@ async def test_reconfigure_entry_without_unique_id(
         data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME},
     )
     entry.add_to_hass(hass)
-    for uuid in (OTHER_UUID, TEST_UUID):
-        device_registry.async_get_or_create(
-            config_entry_id=entry.entry_id, identifiers={(DOMAIN, uuid)}
-        )
 
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -190,48 +183,8 @@ async def test_reconfigure_entry_without_unique_id(
 
 
 @pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
-@pytest.mark.parametrize(
-    "device_uuids",
-    [
-        pytest.param(
-            [OTHER_UUID, "00640006-0007-0008-0009-000a000b000c"], id="other_devices"
-        ),
-        pytest.param([], id="no_device"),
-    ],
-)
-async def test_reconfigure_entry_without_unique_id_to_unknown_unit_fails(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    device_uuids: list[str],
-) -> None:
-    """Test that an entry without a unique ID only accepts a unit it already has."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        minor_version=2,
-        data={CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME},
-    )
-    entry.add_to_hass(hass)
-    for uuid in device_uuids:
-        device_registry.async_get_or_create(
-            config_entry_id=entry.entry_id, identifiers={(DOMAIN, uuid)}
-        )
-
-    result = await entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: OTHER_HOST}
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "unique_id_mismatch"
-    assert entry.data[CONF_HOST] == TEST_HOST
-    assert entry.unique_id is None
-
-
-@pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
 async def test_reconfigure_to_unit_of_another_entry_fails(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test that an entry without a unique ID cannot take over a configured unit."""
     mock_config_entry.add_to_hass(hass)
@@ -241,9 +194,6 @@ async def test_reconfigure_to_unit_of_another_entry_fails(
         data={CONF_HOST: "192.168.100.70", CONF_NAME: "Vallox 2"},
     )
     entry.add_to_hass(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, TEST_UUID)}
-    )
 
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(

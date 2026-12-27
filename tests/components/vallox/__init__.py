@@ -5,6 +5,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.core import HomeAssistant
 
 TEST_HOST = "192.168.100.50"
+OTHER_HOST = "192.168.100.60"
 TEST_NAME = "Vallox"
 # Built by the library from the A_CYC_UUID registers in metrics.json.
 TEST_UUID = "00050006-0007-0008-0009-000a000b000c"
