@@ -1,6 +1,7 @@
 """Coordinator for La Marzocco API."""
 
 from abc import abstractmethod
+import asyncio
 from asyncio import Task
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from pylamarzocco.models import BluetoothMachineTelemetry, MachineStatus
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.redact import async_redact_data
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -329,11 +330,30 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         self._shot_timer_released = False
         self._shot_timer_connect_now = True
         self._async_update_shot_timer()
+        err = await self._async_wait_for_shot_timer()
+        if err is not None or not self._shot_timer_started:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bluetooth_connection_failed",
+            ) from err
 
     async def async_release_shot_timer(self) -> None:
         """Disconnect the shot timer until the machine is turned on again."""
         self._shot_timer_released = True
         self._async_update_shot_timer()
+        if (err := await self._async_wait_for_shot_timer()) is not None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bluetooth_disconnect_failed",
+            ) from err
+
+    async def _async_wait_for_shot_timer(self) -> BaseException | None:
+        """Wait for the running task and its follow-ups, return the last error."""
+        err: BaseException | None = None
+        while (task := self._shot_timer_task) is not None and not task.done():
+            await asyncio.wait([task])
+            err = None if task.cancelled() else task.exception()
+        return err
 
     @callback
     def _async_update_shot_timer(self) -> None:

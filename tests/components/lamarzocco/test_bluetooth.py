@@ -18,8 +18,13 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info,
+    patch_all_discovered_devices,
+)
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.bluetooth.const import UNAVAILABLE_TRACK_SECONDS
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.lamarzocco.const import CONF_OFFLINE_MODE, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -34,7 +39,9 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import async_init_integration, get_bluetooth_service_info
 
@@ -862,32 +869,101 @@ async def test_bluetooth_buttons_unavailable_when_bluetooth_fails(
     assert state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.usefixtures("mock_ble_device_from_address")
-async def test_bluetooth_buttons_unavailable_out_of_range(
+@pytest.mark.parametrize(
+    ("bluetooth_connected", "expected_state"),
+    [
+        pytest.param(False, STATE_UNAVAILABLE, id="not_connected"),
+        # the machine may stop advertising while it is connected
+        pytest.param(True, STATE_UNKNOWN, id="connected"),
+    ],
+)
+async def test_bluetooth_buttons_follow_range(
     hass: HomeAssistant,
     mock_lamarzocco: MagicMock,
     mock_config_entry_bluetooth: MockConfigEntry,
-    mock_address_present: MagicMock,
-    freezer: FrozenDateTimeFactory,
+    bluetooth_connected: bool,
+    expected_state: str,
 ) -> None:
-    """Test the connection buttons are unavailable while the machine is out of range."""
+    """Test the connection buttons are updated right away when the range changes."""
+    mock_lamarzocco.bluetooth_connected = bluetooth_connected
+    service_info = get_bluetooth_service_info(
+        ModelName.GS3_AV, mock_lamarzocco.serial_number
+    )
+    service_info.address = mock_config_entry_bluetooth.data[CONF_MAC]
+    inject_bluetooth_service_info(hass, service_info)
     await async_init_integration(hass, mock_config_entry_bluetooth)
     entity_id = f"button.{mock_lamarzocco.serial_number}_connect_bluetooth"
     state = hass.states.get(entity_id)
     assert state
-    assert state.state != STATE_UNAVAILABLE
+    assert state.state == STATE_UNKNOWN
 
-    mock_address_present.return_value = False
-    freezer.tick(timedelta(seconds=61))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
+    # only the Bluetooth stack sees the time change, the coordinators don't poll
+    with (
+        patch_all_discovered_devices([]),
+        patch.object(
+            mock_config_entry_bluetooth.runtime_data.bluetooth_coordinator,
+            "async_update_listeners",
+        ),
+    ):
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=UNAVAILABLE_TRACK_SECONDS * 2)
+        )
+        await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == STATE_UNAVAILABLE
-    mock_address_present.assert_called_with(
-        hass, mock_config_entry_bluetooth.data[CONF_MAC], connectable=True
-    )
+    assert state.state == expected_state
+
+    inject_bluetooth_service_info(hass, service_info)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "connect_result",
+    [
+        pytest.param({"side_effect": BluetoothConnectionFailed("")}, id="failed"),
+        pytest.param({"side_effect": TimeoutError}, id="timeout"),
+        pytest.param({"side_effect": ValueError}, id="unexpected"),
+        pytest.param({"return_value": False}, id="not_started"),
+    ],
+)
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_connect_button_failure(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    connect_result: dict[str, Any],
+) -> None:
+    """Test a failed connection is reported when pressing the button."""
+    machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
+    machine_status.mode = MachineMode.STANDBY
+    mock_connect = mock_lamarzocco.connect_bluetooth_shot_counter
+    mock_connect.configure_mock(**connect_result)
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await press_button(hass, mock_lamarzocco.serial_number, "connect_bluetooth")
+
+    assert exc_info.value.translation_key == "bluetooth_connection_failed"
+    mock_connect.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_disconnect_button_failure(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+) -> None:
+    """Test a failed disconnect is reported when pressing the button."""
+    mock_lamarzocco.disconnect_bluetooth_shot_counter.side_effect = ValueError
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await press_button(hass, mock_lamarzocco.serial_number, "disconnect_bluetooth")
+
+    assert exc_info.value.translation_key == "bluetooth_disconnect_failed"
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
@@ -1029,19 +1105,26 @@ async def test_shot_timer_catches_up_on_disconnect_while_connecting(
     await async_init_integration(hass, mock_config_entry_bluetooth)
     await connecting.wait()
 
-    await hass.services.async_call(
-        BUTTON_DOMAIN,
-        ButtonService.PRESS,
-        {
-            TargetKey.ENTITY_ID: (
-                f"button.{mock_lamarzocco.serial_number}_disconnect_bluetooth"
-            )
-        },
-        blocking=True,
+    press = hass.async_create_background_task(
+        hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {
+                TargetKey.ENTITY_ID: (
+                    f"button.{mock_lamarzocco.serial_number}_disconnect_bluetooth"
+                )
+            },
+            blocking=True,
+        ),
+        "press_button",
     )
+    await asyncio.sleep(0)
+    # the button waits until the machine is disconnected
+    assert not press.done()
     mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_not_called()
 
     finish_connect.set()
+    await press
     await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_awaited_once()

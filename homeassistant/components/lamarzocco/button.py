@@ -7,10 +7,16 @@ from typing import Any, override
 
 from pylamarzocco.exceptions import LaMarzoccoError
 
-from homeassistant.components.bluetooth import async_address_present
+from homeassistant.components.bluetooth import (
+    BluetoothCallbackMatcher,
+    BluetoothScanningMode,
+    async_address_present,
+    async_register_callback,
+    async_track_unavailable,
+)
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import CONF_MAC
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -129,9 +135,37 @@ class LaMarzoccoBluetoothButtonEntity(
         return (
             super().available
             and self.coordinator.shot_timer_supported
-            and async_address_present(
-                self.hass,
-                self.coordinator.config_entry.data[CONF_MAC],
-                connectable=True,
+            # the machine may stop advertising while it is connected
+            and (
+                self.coordinator.device.bluetooth_connected
+                or async_address_present(
+                    self.hass,
+                    self.coordinator.config_entry.data[CONF_MAC],
+                    connectable=True,
+                )
             )
         )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Update the availability when the machine gets in or out of range."""
+        await super().async_added_to_hass()
+        address = self.coordinator.config_entry.data[CONF_MAC]
+        self.async_on_remove(
+            async_track_unavailable(
+                self.hass, self._async_reachability_changed, address, connectable=True
+            )
+        )
+        self.async_on_remove(
+            async_register_callback(
+                self.hass,
+                self._async_reachability_changed,
+                BluetoothCallbackMatcher(address=address, connectable=True),
+                BluetoothScanningMode.PASSIVE,
+            )
+        )
+
+    @callback
+    def _async_reachability_changed(self, *_: Any) -> None:
+        """Write the state when the machine is seen or no longer seen."""
+        self.async_write_ha_state()
