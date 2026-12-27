@@ -113,6 +113,7 @@ async def test_manual_setup_device_offline(hass: HomeAssistant) -> None:
 async def test_reconfigure(hass: HomeAssistant, mock_inverter: MagicMock) -> None:
     """Test reconfiguring the host of an existing entry."""
     entry = MockConfigEntry(
+        version=2,
         domain=DOMAIN,
         data={
             CONF_HOST: TEST_HOST,
@@ -184,6 +185,7 @@ async def test_reconfigure_wrong_device(
 ) -> None:
     """Test reconfiguring with an address holding a different inverter."""
     entry = MockConfigEntry(
+        version=2,
         domain=DOMAIN,
         data={
             CONF_HOST: TEST_HOST,
@@ -219,6 +221,7 @@ async def test_reconfigure_device_offline(
 ) -> None:
     """Test reconfiguring while the inverter is unreachable, then recovering."""
     entry = MockConfigEntry(
+        version=2,
         domain=DOMAIN,
         data={
             CONF_HOST: TEST_HOST,
