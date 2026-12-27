@@ -168,6 +168,14 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if is_unsupported(device):
             return self.async_abort(reason="unsupported_device")
         await self.async_set_unique_id(device[KEY_MAC])
+        # The unit reports its own MAC, which proves nothing: an entry with
+        # credentials keeps its host, they would be sent to the new address.
+        # This can be relaxed for BRP072C once pydaikin can pin its certificate.
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, device[KEY_MAC]
+        )
+        if entry and (entry.data.get(CONF_API_KEY) or entry.data.get(CONF_PASSWORD)):
+            return self.async_abort(reason="already_configured")
         self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.host})
         self.host = discovery_info.host
         return await self.async_step_user()
