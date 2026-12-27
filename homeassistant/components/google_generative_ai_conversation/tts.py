@@ -30,6 +30,7 @@ from .const import (
 )
 from .entity import (
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     supports_custom_sampling,
     supports_speech_metadata,
     supports_voice_library,
@@ -368,6 +369,10 @@ class GoogleGenerativeAITextToSpeechEntity(
                 contents=contents,
                 config=config,
             )
+            if response.usage_metadata is not None:
+                self._async_report_usage(
+                    TokenUsage.from_generate_content_usage(response.usage_metadata)
+                )
 
             data, mime_type = _extract_audio_parts(response)
         except (APIError, ClientError, ValueError, TypeError) as exc:

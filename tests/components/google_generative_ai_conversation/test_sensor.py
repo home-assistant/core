@@ -1,0 +1,559 @@
+"""Tests for the Google Generative AI token usage sensors."""
+
+from collections.abc import AsyncIterable
+from types import MappingProxyType
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from google.genai import interactions, types
+from google.genai.types import (
+    Candidate,
+    Content,
+    FinishReason,
+    GenerateContentResponse,
+    GenerateContentResponsePromptFeedback,
+    GenerateContentResponseUsageMetadata,
+    LiveServerMessage,
+    Part,
+    UsageMetadata,
+)
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components import ai_task, conversation, stt
+from homeassistant.components.google_generative_ai_conversation.const import (
+    CONF_CHAT_MODEL,
+    DEFAULT_LIVE_NAME,
+    DOMAIN,
+    RECOMMENDED_LIVE_OPTIONS,
+)
+from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import Platform
+from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+CONVERSATION_SENSORS = {
+    "sensor.google_ai_conversation_input_tokens": "1500",
+    "sensor.google_ai_conversation_cached_input_tokens": "1024",
+    "sensor.google_ai_conversation_output_tokens": "42",
+    "sensor.google_ai_conversation_thought_tokens": "18",
+}
+
+
+def _assert_state(hass: HomeAssistant, entity_id: str, expected: str) -> None:
+    """Assert an entity exists and has the expected state."""
+    state = hass.states.get(entity_id)
+    assert state is not None, f"Missing state for {entity_id}"
+    assert state.state == expected
+
+
+def _text_candidate(text: str, finish_reason: FinishReason | None = None) -> Candidate:
+    """Create a typed model text candidate."""
+    return Candidate(
+        content=Content(role="model", parts=[Part(text=text)]),
+        finish_reason=finish_reason,
+    )
+
+
+def create_usage(
+    *,
+    prompt: int = 1500,
+    cached: int = 1024,
+    candidates: int = 42,
+    thoughts: int = 18,
+) -> GenerateContentResponseUsageMetadata:
+    """Create a GenerateContentResponseUsageMetadata fixture."""
+    return GenerateContentResponseUsageMetadata(
+        prompt_token_count=prompt,
+        cached_content_token_count=cached,
+        candidates_token_count=candidates,
+        thoughts_token_count=thoughts,
+    )
+
+
+async def converse(
+    hass: HomeAssistant, agent_id: str = "conversation.google_ai_conversation"
+) -> conversation.ConversationResult:
+    """Send a message to a conversation agent."""
+    return await conversation.async_converse(
+        hass,
+        "hello",
+        None,
+        Context(),
+        agent_id=agent_id,
+    )
+
+
+async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Set up the integration."""
+    with patch("google.genai.models.AsyncModels.get", new_callable=AsyncMock):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def _async_audio_stream(data: bytes) -> AsyncIterable[bytes]:
+    """Yield audio bytes for STT testing."""
+    yield data
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the token usage sensors for all subentry types."""
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
+            subentry_type="live",
+            title=DEFAULT_LIVE_NAME,
+            subentry_id="ulid-live",
+            unique_id=None,
+        ),
+    )
+    # Unknown subentry type should be ignored cleanly
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data=MappingProxyType({}),
+            subentry_type="unknown_type",
+            title="Unknown Subentry",
+            subentry_id="ulid-unknown",
+            unique_id=None,
+        ),
+    )
+
+    with patch(
+        "homeassistant.components.google_generative_ai_conversation.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+    subentries = {
+        subentry.subentry_type: subentry
+        for subentry in mock_config_entry.subentries.values()
+    }
+    for subentry_type, entity_prefix in (
+        ("conversation", "sensor.google_ai_conversation"),
+        ("ai_task_data", "sensor.google_ai_task"),
+        ("live", "sensor.google_ai_live"),
+        ("stt", "sensor.google_ai_stt"),
+        ("tts", "sensor.google_ai_tts"),
+    ):
+        subentry = subentries[subentry_type]
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, subentry.subentry_id), mock_config_entry.entry_id
+        )
+        assert device is not None
+        entity_entry = entity_registry.async_get(f"{entity_prefix}_input_tokens")
+        assert entity_entry is not None
+        assert entity_entry.device_id == device.id
+        assert entity_entry.config_subentry_id == subentry.subentry_id
+
+    assert entity_registry.async_get("sensor.unknown_subentry_input_tokens") is None
+
+
+async def test_sensors_disabled_by_default(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that token usage sensors are diagnostic and disabled by default."""
+    await setup_integration(hass, mock_config_entry)
+
+    for entity_id in CONVERSATION_SENSORS:
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+async def test_conversation_usage(
+    hass: HomeAssistant,
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test multi-chunk streaming does not double-count and accumulates across turns."""
+    for entity_id in CONVERSATION_SENSORS:
+        _assert_state(hass, entity_id, "0")
+
+    # Multi-chunk stream where both chunks report cumulative usage_metadata:
+    # only the final chunk's usage must be added once.
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Hi ")],
+                usage_metadata=create_usage(
+                    prompt=1500, cached=1024, candidates=5, thoughts=10
+                ),
+            ),
+            GenerateContentResponse(
+                candidates=[_text_candidate("there!", FinishReason.STOP)],
+                usage_metadata=create_usage(),
+            ),
+        ]
+    ]
+    await converse(hass)
+
+    for entity_id, expected in CONVERSATION_SENSORS.items():
+        _assert_state(hass, entity_id, expected)
+
+    # A second turn adds to the running totals (and zero deltas leave cached/thought alone)
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Again!", FinishReason.STOP)],
+                usage_metadata=create_usage(
+                    prompt=500, cached=0, candidates=10, thoughts=0
+                ),
+            )
+        ]
+    ]
+    await converse(hass)
+
+    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2000")
+    _assert_state(hass, "sensor.google_ai_conversation_cached_input_tokens", "1024")
+    _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "52")
+    _assert_state(hass, "sensor.google_ai_conversation_thought_tokens", "18")
+
+    # A response without usage_metadata leaves totals unchanged
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Bye!", FinishReason.STOP)],
+            )
+        ]
+    ]
+    await converse(hass)
+
+    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2000")
+    # Other subentries stay at 0
+    _assert_state(hass, "sensor.google_ai_task_input_tokens", "0")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+@pytest.mark.parametrize(
+    "chunk",
+    [
+        pytest.param(
+            GenerateContentResponse(
+                candidates=[_text_candidate("Partial", FinishReason.MAX_TOKENS)],
+                usage_metadata=create_usage(),
+            ),
+            id="max_tokens",
+        ),
+        pytest.param(
+            GenerateContentResponse(
+                prompt_feedback=GenerateContentResponsePromptFeedback(
+                    block_reason_message="Safety violation"
+                ),
+                usage_metadata=create_usage(),
+            ),
+            id="blocked",
+        ),
+    ],
+)
+async def test_unsuccessful_stream_usage(
+    hass: HomeAssistant,
+    mock_send_message_stream: AsyncMock,
+    chunk: GenerateContentResponse,
+) -> None:
+    """Test that tokens from incomplete or blocked streams are still counted."""
+    mock_send_message_stream.return_value = [[chunk]]
+    await converse(hass)
+
+    for entity_id, expected in CONVERSATION_SENSORS.items():
+        _assert_state(hass, entity_id, expected)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+async def test_ai_task_usage(
+    hass: HomeAssistant,
+    mock_send_message_stream: AsyncMock,
+    mock_generate_content: AsyncMock,
+) -> None:
+    """Test both data generation and image generation update AI Task sensors."""
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Result", FinishReason.STOP)],
+                usage_metadata=create_usage(),
+            )
+        ]
+    ]
+    await ai_task.async_generate_data(
+        hass,
+        task_name="Test Task",
+        entity_id="ai_task.google_ai_task",
+        instructions="Generate test data",
+    )
+
+    _assert_state(hass, "sensor.google_ai_task_input_tokens", "1500")
+    _assert_state(hass, "sensor.google_ai_task_cached_input_tokens", "1024")
+    _assert_state(hass, "sensor.google_ai_task_output_tokens", "42")
+    _assert_state(hass, "sensor.google_ai_task_thought_tokens", "18")
+
+    # Image generation also reports usage on the AI Task subentry
+    mock_generate_content.return_value = GenerateContentResponse(
+        candidates=[
+            Candidate(
+                content=Content(
+                    parts=[
+                        Part(
+                            inline_data=types.Blob(
+                                data=b"fake-png-bytes", mime_type="image/png"
+                            )
+                        )
+                    ]
+                )
+            )
+        ],
+        usage_metadata=create_usage(prompt=200, cached=0, candidates=1290, thoughts=0),
+    )
+    await ai_task.async_generate_image(
+        hass,
+        task_name="Test Image",
+        entity_id="ai_task.google_ai_task",
+        instructions="Draw a cat",
+    )
+
+    _assert_state(hass, "sensor.google_ai_task_input_tokens", "1700")
+    _assert_state(hass, "sensor.google_ai_task_output_tokens", "1332")
+    # Conversation sensors remain untouched
+    for entity_id in CONVERSATION_SENSORS:
+        _assert_state(hass, entity_id, "0")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_live_usage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test token usage reported by the Live API conversation agent."""
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
+            subentry_type="live",
+            title=DEFAULT_LIVE_NAME,
+            subentry_id="ulid-live",
+            unique_id=None,
+        ),
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    async def fake_receive() -> AsyncIterable[LiveServerMessage]:
+        yield LiveServerMessage(
+            server_content=types.LiveServerContent(
+                output_transcription=types.Transcription(text="Hello from Live!"),
+                generation_complete=True,
+                turn_complete=True,
+            ),
+            usage_metadata=UsageMetadata(
+                prompt_token_count=300,
+                cached_content_token_count=100,
+                response_token_count=55,
+                thoughts_token_count=25,
+            ),
+        )
+
+    session = MagicMock()
+    session.send_client_content = AsyncMock()
+    session.receive = MagicMock(side_effect=fake_receive)
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=session)
+    cm.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("google.genai.live.AsyncLive.connect", return_value=cm):
+        await converse(hass, agent_id="conversation.google_ai_live")
+
+    _assert_state(hass, "sensor.google_ai_live_input_tokens", "300")
+    _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "100")
+    _assert_state(hass, "sensor.google_ai_live_output_tokens", "55")
+    _assert_state(hass, "sensor.google_ai_live_thought_tokens", "25")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+async def test_stt_generate_content_usage(
+    hass: HomeAssistant,
+    mock_generate_content: AsyncMock,
+) -> None:
+    """Test STT generate_content updates STT token usage sensors."""
+    mock_generate_content.return_value = GenerateContentResponse(
+        candidates=[_text_candidate("Turn on the lights")],
+        usage_metadata=create_usage(prompt=400, cached=50, candidates=12, thoughts=5),
+    )
+    entity: stt.SpeechToTextEntity = hass.data[stt.DOMAIN].get_entity(
+        "stt.google_ai_stt"
+    )
+    result = await entity.async_process_audio_stream(
+        stt.SpeechMetadata(
+            language="en-US",
+            format=stt.AudioFormats.OGG,
+            codec=stt.AudioCodecs.OPUS,
+            bit_rate=stt.AudioBitRates.BITRATE_16,
+            sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+            channel=stt.AudioChannels.CHANNEL_MONO,
+        ),
+        _async_audio_stream(b"fake-audio"),
+    )
+    assert result.result is stt.SpeechResultState.SUCCESS
+    _assert_state(hass, "sensor.google_ai_stt_input_tokens", "400")
+    _assert_state(hass, "sensor.google_ai_stt_cached_input_tokens", "50")
+    _assert_state(hass, "sensor.google_ai_stt_output_tokens", "12")
+    _assert_state(hass, "sensor.google_ai_stt_thought_tokens", "5")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_stt_interactions_usage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test STT Interactions API updates STT token usage sensors."""
+    stt_subentry = next(
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "stt"
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        stt_subentry,
+        data={CONF_CHAT_MODEL: "models/gemini-3.5-transcribe"},
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    interaction = interactions.Interaction(
+        status="completed",
+        steps=[
+            interactions.ModelOutputStep(
+                type="model_output",
+                content=[interactions.TextContent(type="text", text="Transcribed")],
+            )
+        ],
+        usage=interactions.Usage(
+            total_input_tokens=600,
+            total_cached_tokens=80,
+            total_output_tokens=15,
+            total_thought_tokens=7,
+        ),
+    )
+    entity: stt.SpeechToTextEntity = hass.data[stt.DOMAIN].get_entity(
+        "stt.google_ai_stt"
+    )
+    with patch.object(
+        mock_config_entry.runtime_data.aio.interactions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=interaction,
+    ):
+        result = await entity.async_process_audio_stream(
+            stt.SpeechMetadata(
+                language="en-US",
+                format=stt.AudioFormats.OGG,
+                codec=stt.AudioCodecs.OPUS,
+                bit_rate=stt.AudioBitRates.BITRATE_16,
+                sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=stt.AudioChannels.CHANNEL_MONO,
+            ),
+            _async_audio_stream(b"fake-audio"),
+        )
+
+    assert result.result is stt.SpeechResultState.SUCCESS
+    _assert_state(hass, "sensor.google_ai_stt_input_tokens", "600")
+    _assert_state(hass, "sensor.google_ai_stt_cached_input_tokens", "80")
+    _assert_state(hass, "sensor.google_ai_stt_output_tokens", "15")
+    _assert_state(hass, "sensor.google_ai_stt_thought_tokens", "7")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
+async def test_tts_usage(
+    hass: HomeAssistant,
+    mock_generate_content: AsyncMock,
+) -> None:
+    """Test TTS generation updates TTS token usage sensors."""
+    mock_generate_content.return_value = GenerateContentResponse(
+        candidates=[
+            Candidate(
+                content=Content(
+                    parts=[
+                        Part(
+                            inline_data=types.Blob(
+                                data=b"raw-audio-bytes",
+                                mime_type="audio/L16;rate=24000",
+                            )
+                        )
+                    ]
+                )
+            )
+        ],
+        usage_metadata=create_usage(prompt=35, cached=0, candidates=250, thoughts=0),
+    )
+    tts_entity = hass.data["tts"].get_entity("tts.google_ai_tts")
+    fmt, data = await tts_entity.async_get_tts_audio(
+        "Hello world", "en-US", {"voice": "zephyr"}
+    )
+    assert fmt == "wav"
+    assert data
+    _assert_state(hass, "sensor.google_ai_tts_input_tokens", "35")
+    _assert_state(hass, "sensor.google_ai_tts_output_tokens", "250")
+
+    # Even if extraction fails after API response, billed usage is still counted
+    mock_generate_content.return_value = GenerateContentResponse(
+        candidates=[],
+        usage_metadata=create_usage(prompt=15, cached=0, candidates=0, thoughts=0),
+    )
+    with pytest.raises(HomeAssistantError):
+        await tts_entity.async_get_tts_audio(
+            "Hello world", "en-US", {"voice": "zephyr"}
+        )
+    _assert_state(hass, "sensor.google_ai_tts_input_tokens", "50")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_restore_usage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test the counter restores its previous state and continues accumulating."""
+    entity_id = "sensor.google_ai_conversation_input_tokens"
+    mock_restore_cache_with_extra_data(
+        hass,
+        (
+            (
+                State(entity_id, ""),
+                {"native_value": 100000, "native_unit_of_measurement": "tokens"},
+            ),
+            (
+                State("sensor.google_ai_conversation_output_tokens", ""),
+                {"native_value": None, "native_unit_of_measurement": "tokens"},
+            ),
+        ),
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    _assert_state(hass, entity_id, "100000")
+    _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "0")
+
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Hi!", FinishReason.STOP)],
+                usage_metadata=create_usage(),
+            )
+        ]
+    ]
+    await converse(hass)
+
+    _assert_state(hass, entity_id, "101500")
+    _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "42")

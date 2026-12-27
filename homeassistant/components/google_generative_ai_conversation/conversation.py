@@ -1,7 +1,7 @@
 """Conversation support for the Google Generative AI Conversation integration."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AsyncExitStack, suppress
 from typing import TYPE_CHECKING, Literal, override
 
@@ -39,6 +39,7 @@ from .entity import (
     ERROR_GETTING_RESPONSE,
     MAX_TOOL_ITERATIONS,
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     _format_tool,
     _validate_tool_results,
 )
@@ -190,7 +191,13 @@ class GoogleGenerativeAILiveConversationEntity(
             return err.as_conversation_result()
 
         content_count = len(chat_log.content)
-        turn = _LiveTurn(self.hass, chat_log, self.entity_id, user_input)
+        turn = _LiveTurn(
+            self.hass,
+            chat_log,
+            self.entity_id,
+            user_input,
+            self._async_report_usage,
+        )
         async with AsyncExitStack() as stack:
             try:
                 async with asyncio.timeout(TIMEOUT_MILLIS / 1000):
@@ -295,12 +302,14 @@ class _LiveTurn:
         chat_log: conversation.ChatLog,
         agent_id: str,
         user_input: conversation.ConversationInput,
+        usage_callback: Callable[[TokenUsage], None] | None = None,
     ) -> None:
         """Initialize the turn."""
         self._hass = hass
         self._chat_log = chat_log
         self._agent_id = agent_id
         self._user_input = user_input
+        self._usage_callback = usage_callback
         self._response_audio: _ResponseAudio | None = None
         if user_input.audio_output is not None:
             self._response_audio = _ResponseAudio(user_input.audio_output)
@@ -459,6 +468,8 @@ class _LiveTurn:
                     }
                 }
             )
+            if self._usage_callback is not None:
+                self._usage_callback(TokenUsage.from_live_usage(usage))
 
         if (activity := message.voice_activity) is not None:
             if activity.voice_activity_type is VoiceActivityType.ACTIVITY_START:
