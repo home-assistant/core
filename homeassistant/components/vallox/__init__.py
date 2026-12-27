@@ -7,7 +7,7 @@ from vallox_websocket_api import Vallox
 
 from homeassistant.const import CONF_HOST, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
@@ -81,6 +81,15 @@ def _async_set_unique_id_from_unit(
     hass: HomeAssistant, entry: ValloxConfigEntry, uuid: str
 ) -> None:
     """Set the unique ID of a legacy entry to the UUID of the unit that answers."""
+    # An unknown unit must not replace the devices of the entry.
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    if devices and not any((DOMAIN, uuid) in device.identifiers for device in devices):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="different_unit",
+            translation_placeholders={"host": entry.data[CONF_HOST]},
+        )
+
     # Corner case: another entry already has the same unit.
     if other_entry := hass.config_entries.async_entry_for_domain_unique_id(
         DOMAIN, uuid

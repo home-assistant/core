@@ -139,7 +139,6 @@ async def test_old_entry_takes_unique_id_from_device(
         pytest.param([TEST_UUID], id="same_unit"),
         pytest.param([], id="no_device"),
         pytest.param([OTHER_UUID, TEST_UUID], id="replaced_unit"),
-        pytest.param([OTHER_UUID, "other"], id="only_other_units"),
     ],
 )
 async def test_old_entry_gets_unique_id(
@@ -277,26 +276,38 @@ async def test_old_entries_of_same_unit(
 @pytest.mark.usefixtures("mock_vallox_client")
 @pytest.mark.parametrize("metrics", [METRICS_OTHER_UNIT])
 @pytest.mark.parametrize(
-    "config_entry_fixture", ["mock_config_entry", "mock_old_config_entry"]
+    ("config_entry_fixture", "uuids", "unique_id"),
+    [
+        pytest.param("mock_config_entry", [TEST_UUID], TEST_UUID, id="entry"),
+        pytest.param("mock_old_config_entry", [TEST_UUID], TEST_UUID, id="old_entry"),
+        pytest.param(
+            "mock_old_config_entry",
+            ["replaced", TEST_UUID],
+            None,
+            id="old_entry_with_replaced_unit",
+        ),
+    ],
 )
 async def test_setup_different_unit(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     request: pytest.FixtureRequest,
     config_entry_fixture: str,
+    uuids: list[str],
+    unique_id: str | None,
 ) -> None:
-    """Test that an entry is not set up with a different unit."""
+    """Test that an entry is not set up with a different unit, and keeps its devices."""
     config_entry: MockConfigEntry = request.getfixturevalue(config_entry_fixture)
     config_entry.add_to_hass(hass)
-    add_devices(device_registry, config_entry, [TEST_UUID])
+    add_devices(device_registry, config_entry, uuids)
 
     await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert config_entry.error_reason_translation_key == "different_unit"
     assert config_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
-    assert config_entry.unique_id == TEST_UUID
-    assert get_device_uuids(device_registry, config_entry) == {TEST_UUID}
+    assert config_entry.unique_id == unique_id
+    assert get_device_uuids(device_registry, config_entry) == set(uuids)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
