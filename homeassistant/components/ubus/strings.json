@@ -16,7 +16,7 @@
     },
     "step": {
       "no_arp_scan": {
-        "description": "The account can't use `arp-scan` on the router at {host}. Without it, idle devices such as sleeping phones can be reported as away while they are home.\n\nYou can continue and set up `arp-scan` on the router later. It is then used automatically.",
+        "description": "The account can't use `arp-scan` on the router at {host}. Without it, only devices that recently exchanged data with the router or are connected to its own Wi-Fi are found. Many idle devices are reported as away while they are home.\n\nYou can continue and set up `arp-scan` on the router later. It is then used automatically.",
         "title": "Continue without arp-scan?"
       },
       "scope": {
