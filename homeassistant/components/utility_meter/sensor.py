@@ -29,6 +29,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -372,6 +373,7 @@ class UtilityMeterSensor(RestoreSensor):
         self._tariff = tariff
         self._tariff_entity = tariff_entity
         self._next_reset = None
+        self._cancel_next_reset: CALLBACK_TYPE | None = None
         self._current_tz = None
         self._config_scheduler()
 
@@ -543,17 +545,18 @@ class UtilityMeterSensor(RestoreSensor):
             self._next_reset = next(self.scheduler)
 
             _LOGGER.debug("Next reset of %s is %s", self.entity_id, self._next_reset)
-            self.async_on_remove(
-                async_track_point_in_time(
-                    self.hass,
-                    self._async_reset_meter,
-                    self._next_reset,
-                )
+            if self._cancel_next_reset:
+                self._cancel_next_reset()
+            self._cancel_next_reset = async_track_point_in_time(
+                self.hass,
+                self._async_reset_meter,
+                self._next_reset,
             )
             self.async_write_ha_state()
 
     async def _async_reset_meter(self, event):
         """Reset the utility meter status."""
+        self._cancel_next_reset = None
 
         await self.async_reset_meter(self._tariff_entity)
 
@@ -670,6 +673,9 @@ class UtilityMeterSensor(RestoreSensor):
         if self._collecting:
             self._collecting()
         self._collecting = None
+        if self._cancel_next_reset:
+            self._cancel_next_reset()
+        self._cancel_next_reset = None
 
     @property
     @override

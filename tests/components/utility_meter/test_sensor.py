@@ -2,8 +2,10 @@
 
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import Mock, patch
 
 from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -46,7 +48,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_time,
+    async_track_state_change_event,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2177,6 +2182,94 @@ async def test_tz_changes(hass: HomeAssistant) -> None:
         state.attributes.get(UtilityMeterEntityStateAttribute.NEXT_RESET)
         != "2024-10-28T00:00:00+01:00"
     )
+
+
+async def test_tz_change_cancels_pending_reset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that the meter does not reset at midnight of the previous timezone."""
+    await hass.config.async_update(time_zone="Europe/Prague")
+    freezer.move_to("2024-10-25T12:00:00+00:00")
+    assert await async_setup_component(hass, DOMAIN, gen_config("daily"))
+    await hass.async_block_till_done()
+
+    await hass.config.async_update(time_zone="America/New_York")
+    await hass.async_block_till_done()
+
+    # Midnight in Prague
+    freezer.move_to("2024-10-25T22:00:00+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.energy_bill")
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.LAST_RESET]
+        == "2024-10-25T12:00:00+00:00"
+    )
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.NEXT_RESET]
+        == "2024-10-26T00:00:00-04:00"
+    )
+
+    # Midnight in New York
+    freezer.move_to("2024-10-26T04:00:00+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.energy_bill")
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.LAST_RESET]
+        == "2024-10-26T04:00:00+00:00"
+    )
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.NEXT_RESET]
+        == "2024-10-27T00:00:00-04:00"
+    )
+
+
+async def test_reset_timers_do_not_accumulate(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that only the pending reset timer is kept for cleanup."""
+    freezer.move_to("2024-10-25T12:00:00+00:00")
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "cycle": "hourly",
+            "delta_values": False,
+            "name": "Energy bill",
+            "net_consumption": False,
+            "offset": 0,
+            "periodically_resetting": True,
+            "source": "sensor.energy",
+            "tariffs": [],
+        },
+        title="Energy bill",
+    )
+    config_entry.add_to_hass(hass)
+    unsubs: list[Mock] = []
+
+    def track_point_in_time(*args) -> Mock:
+        unsubs.append(Mock(side_effect=async_track_point_in_time(*args)))
+        return unsubs[-1]
+
+    with patch(
+        "homeassistant.components.utility_meter.sensor.async_track_point_in_time",
+        side_effect=track_point_in_time,
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        for _ in range(3):
+            freezer.tick(timedelta(hours=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    assert len(unsubs) == 4
+    for unsub in unsubs:
+        unsub.reset_mock()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert [unsub.call_count for unsub in unsubs] == [0, 0, 0, 1]
 
 
 async def test_next_reset_not_shifted_on_restore(hass: HomeAssistant) -> None:
