@@ -64,6 +64,9 @@ async def async_remove_config_entry_device(
     if config_entry.state is not ConfigEntryState.LOADED:
         return True
     router = config_entry.runtime_data
+    # After a failed poll it is unknown which clients are connected
+    if not router.available:
+        return False
     device_macs = {
         mac
         for connection_type, mac in device_entry.connections

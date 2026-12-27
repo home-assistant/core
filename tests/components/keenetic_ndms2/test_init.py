@@ -77,6 +77,41 @@ async def test_remove_config_entry_device(
         assert (device_registry.async_get(device.id) is None) is removable
 
 
+async def test_remove_config_entry_device_after_failed_poll(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test no client can be removed until the clients were polled successfully."""
+    assert await async_setup_component(hass, "config", {})
+    entry_id = mock_config_entry.entry_id
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry_id, connections={(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
+    )
+    mock_client.get_devices.side_effect = ConnectionException()
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert device_registry.async_get(device.id) is not None
+
+    mock_client.get_devices.side_effect = None
+    mock_client.get_devices.return_value = []
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device.id)
+    assert response["success"]
+    assert device_registry.async_get(device.id) is None
+
+
 async def test_removed_client_returns(
     hass: HomeAssistant,
     mock_client: MagicMock,
