@@ -1,6 +1,7 @@
 """Test initialization of lamarzocco."""
 
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -11,9 +12,13 @@ from pylamarzocco.exceptions import (
     PolicyAcceptanceRequired,
     RequestNotSuccessful,
 )
-from pylamarzocco.models import WebSocketDetails
+from pylamarzocco.models import ThingDashboardConfig, WebSocketDetails
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lamarzocco.const import (
@@ -58,6 +63,60 @@ async def test_load_unload_config_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+@pytest.mark.parametrize(
+    ("widget_code", "missing"),
+    [
+        pytest.param(
+            "CMCoffeeBoiler",
+            {"coffee_temp", "coffee_boiler", "coffee_boiler_ready_time"},
+            id="coffee_boiler",
+        ),
+        pytest.param(
+            "CMSteamBoilerTemperature",
+            {
+                "steam_temp",
+                "steam_boiler",
+                "steam_boiler_enable",
+                "steam_boiler_ready_time",
+            },
+            id="steam_boiler",
+        ),
+    ],
+)
+async def test_unreadable_boiler_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    widget_code: str,
+    missing: set[str],
+) -> None:
+    """Test a boiler the library can't read only affects its own entities."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == widget_code:
+            widget["output"]["status"] = "NewStatus"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {widget_code}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    assert mock_config_entry_bluetooth.state is ConfigEntryState.LOADED
+    keys = {
+        entry.unique_id.removeprefix(f"{mock_lamarzocco.serial_number}_")
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry_bluetooth.entry_id
+        )
+    }
+    assert not keys & missing
+    assert {"main", "smart_standby_time", "water_tank"} <= keys
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 async def test_config_entry_not_ready(

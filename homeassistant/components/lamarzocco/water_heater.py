@@ -95,6 +95,7 @@ async def async_setup_entry(
         LaMarzoccoWaterHeaterEntity(coordinator, description, bluetooth_coordinator)
         for description in ENTITIES
         if description.supported_fn(coordinator)
+        and description.widget_type in coordinator.device.dashboard.config
     )
 
 

@@ -67,6 +67,9 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
                 ).target_temperature
             )
         ),
+        supported_fn=lambda coordinator: (
+            WidgetType.CM_COFFEE_BOILER in coordinator.device.dashboard.config
+        ),
         bt_offline_mode=True,
     ),
     LaMarzoccoNumberEntityDescription(
@@ -90,6 +93,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 in (ModelName.GS3_AV, ModelName.GS3_MP)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
         bt_offline_mode=True,
