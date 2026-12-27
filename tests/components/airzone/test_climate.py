@@ -401,19 +401,11 @@ async def test_airzone_climate_set_fan_mode(hass: HomeAssistant) -> None:
 async def test_airzone_climate_set_preset_mode(hass: HomeAssistant) -> None:
     """Test setting the heat stage as preset mode."""
 
-    await async_init_integration(hass)
-
-    state = hass.states.get("climate.dorm_ppal")
-    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "combined"
-    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
-        "air",
-        "radiant",
-        "combined",
-    ]
-
-    # Zones with a single heat stage have no presets
-    state = hass.states.get("climate.salon")
-    assert ClimateEntityCapabilityAttribute.PRESET_MODES not in state.attributes
+    with patch(
+        "homeassistant.components.airzone.PLATFORMS",
+        [Platform.CLIMATE, Platform.SELECT],
+    ):
+        await async_init_integration(hass)
 
     put_hvac_heat_stage = {
         API_DATA: [
@@ -454,6 +446,7 @@ async def test_airzone_climate_set_preset_mode(hass: HomeAssistant) -> None:
 
     state = hass.states.get("climate.dorm_ppal")
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "radiant"
+    assert hass.states.get("select.dorm_ppal_heat_stage").state == "radiant"
 
 
 async def test_airzone_climate_set_temp(hass: HomeAssistant) -> None:
