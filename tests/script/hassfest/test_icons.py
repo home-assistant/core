@@ -346,7 +346,14 @@ ENTITY_STRINGS = {
 }
 
 SWITCH_COMPONENT_STRINGS = {"entity_component": {"_": {"state": {"on": "On"}}}}
-SENSOR_COMPONENT_STRINGS = {"entity_component": {"_": {"state": {"on": "On"}}}}
+SENSOR_COMPONENT_STRINGS = {
+    "entity_component": {
+        "_": {
+            "state": {"on": "On"},
+            "state_attributes": {"state_class": {"state": {"total": "Total"}}},
+        }
+    }
+}
 
 
 @pytest.mark.parametrize(
@@ -372,7 +379,14 @@ SENSOR_COMPONENT_STRINGS = {"entity_component": {"_": {"state": {"on": "On"}}}}
                         "no_strings": {"state": {"any": "mdi:any"}},
                     },
                     "switch": {"power": {"state": {"on": "mdi:power"}}},
-                    "sensor": {"count": {"state": {"0": "mdi:numeric-0"}}},
+                    "sensor": {
+                        "count": {
+                            "state": {"0": "mdi:numeric-0"},
+                            "state_attributes": {
+                                "state_class": {"state": {"total": "mdi:sigma"}}
+                            },
+                        }
+                    },
                 },
             },
             [],
@@ -406,6 +420,13 @@ SENSOR_COMPONENT_STRINGS = {"entity_component": {"_": {"state": {"on": "On"}}}}
                         }
                     },
                     "switch": {"power": {"state": {"true": "mdi:power"}}},
+                    "sensor": {
+                        "count": {
+                            "state_attributes": {
+                                "state_class": {"state": {"totl": "mdi:sigma"}}
+                            }
+                        }
+                    },
                 },
             },
             [
@@ -414,6 +435,8 @@ SENSOR_COMPONENT_STRINGS = {"entity_component": {"_": {"state": {"on": "On"}}}}
                 " of `entity.select.mode`",
                 "Icon for unknown state attribute `speed` of `entity.select.mode`",
                 "Icon for unknown state `true` of `entity.switch.power`",
+                "Icon for unknown state `totl` of attribute `state_class`"
+                " of `entity.sensor.count`",
             ],
             id="entity",
         ),

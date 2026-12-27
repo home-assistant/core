@@ -240,6 +240,13 @@ def check_unknown_service_icons(
 
 def validate_services(config: Config, integration: Integration) -> None:  # noqa: C901
     """Validate services."""
+    icons_file = integration.path / "icons.json"
+    icons = {}
+    if icons_file.is_file():
+        with contextlib.suppress(ValueError):
+            icons = json.loads(icons_file.read_text())
+    service_icons = icons.get("services", {})
+
     try:
         data = load_yaml_dict(str(integration.path / "services.yaml"))
     except FileNotFoundError:
@@ -254,6 +261,8 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
             integration.add_error(
                 "services", "Registers services but has no services.yaml"
             )
+        if integration.core:
+            check_unknown_service_icons(integration, {}, service_icons)
         return
     except HomeAssistantError:
         integration.add_error("services", "Invalid services.yaml")
@@ -273,12 +282,6 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
         )
         return
 
-    icons_file = integration.path / "icons.json"
-    icons = {}
-    if icons_file.is_file():
-        with contextlib.suppress(ValueError):
-            icons = json.loads(icons_file.read_text())
-    service_icons = icons.get("services", {})
     if integration.core:
         check_unknown_service_icons(integration, services, service_icons)
 

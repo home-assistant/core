@@ -354,11 +354,12 @@ def _validate_state_icons(
                 "icons", f"Icon for unknown state attribute `{attribute}` of `{name}`"
             )
             continue
-        if not attribute_strings.get(attribute, {}).get("state"):
-            continue
         states = _known_states(
-            attribute_strings[attribute], fallback_attribute_strings.get(attribute, {})
+            attribute_strings.get(attribute, {}),
+            fallback_attribute_strings.get(attribute, {}),
         )
+        if not states:
+            continue
         for state in sorted(
             set(attribute_icon.get("state", {})) - states - PSEUDO_STATES
         ):
@@ -399,13 +400,13 @@ def validate_entity_icons(
     """Validate the states of entity icons against the strings."""
     entity_strings = strings.get("entity", {})
     for platform, platform_icons in icons.get("entity", {}).items():
-        component_strings = (
-            {}
-            if platform in FREE_STATE_PLATFORMS
-            else _entity_component_strings(
-                integration.path.parent / platform / "strings.json"
-            )
+        component_strings = _entity_component_strings(
+            integration.path.parent / platform / "strings.json"
         )
+        if platform in FREE_STATE_PLATFORMS:
+            component_strings = {
+                key: value for key, value in component_strings.items() if key != "state"
+            }
         for key, icon in platform_icons.items():
             _validate_state_icons(
                 integration,

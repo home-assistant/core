@@ -313,3 +313,18 @@ def test_unknown_service_icons(
     services.check_unknown_service_icons(integration, services_yaml, service_icons)
 
     assert [error.error for error in integration.errors] == errors
+
+
+@pytest.mark.usefixtures("mock_core_integration")
+def test_service_icons_without_services(config: Config, tmp_path: Path) -> None:
+    """Test service icons are reported when services.yaml is gone."""
+    (tmp_path / "icons.json").write_text(
+        '{"services": {"reboot": {"service": "mdi:restart"}}}'
+    )
+    integration = Integration(tmp_path, _config=config)
+
+    services.validate_services(config, integration)
+
+    assert [error.error for error in integration.errors] == [
+        "Icon for unknown service reboot in icons.json"
+    ]
