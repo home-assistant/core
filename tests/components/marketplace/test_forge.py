@@ -11,6 +11,7 @@ from aiogithubapi import (
     GitHubRatelimitException,
 )
 import pytest
+from yarl import URL
 
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.enums import DisabledReason
@@ -22,6 +23,9 @@ from homeassistant.components.marketplace.exceptions import (
 )
 from homeassistant.components.marketplace.profiles import Endpoint
 from homeassistant.components.marketplace.repositories.base import Repository
+from homeassistant.components.marketplace.repositories.integration import (
+    IntegrationRepository,
+)
 from homeassistant.components.marketplace.utils.forge import (
     ForgeName,
     forge_api_base,
@@ -50,6 +54,11 @@ from .conftest import MarketplaceResponses
         ("https://codeberg.org/owner/repo.git", "codeberg.org/owner/repo"),
         ("https://codeberg.org/owner/repo/", "codeberg.org/owner/repo"),
         ("https://git.example.com:3000/owner/repo", "git.example.com:3000/owner/repo"),
+        # The same place, with the default port or without
+        ("https://codeberg.org:443/owner/repo", "codeberg.org/owner/repo"),
+        ("https://codeberg.org:0443/owner/repo", "codeberg.org/owner/repo"),
+        ("https://github.com:443/Owner/Repo", "owner/repo"),
+        ("https://git.example.com:99999/owner/repo", None),
         # GitHub keeps its plain owner/repo name
         ("https://github.com/Owner/Repo", "owner/repo"),
         ("https://www.github.com/owner/repo", "owner/repo"),
@@ -222,6 +231,78 @@ async def test_forge_error_page_is_a_failed_call(
             is None
         )
     assert "Unexpected error calling the API of codeberg.org" in caplog.text
+
+
+async def test_forge_api_stays_on_the_forge(
+    mock_repository: Repository, marketplace: MarketplaceManager
+) -> None:
+    """The API is followed to another path of the forge, never to another host."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    answer = MagicMock(
+        status=HTTPStatus.OK,
+        headers={"Content-Type": "application/json"},
+        json=AsyncMock(return_value=forge_repository()),
+    )
+
+    def moved(location: str) -> MagicMock:
+        return MagicMock(status=HTTPStatus.FOUND, headers={"Location": location})
+
+    with patch.object(
+        marketplace.session,
+        "request",
+        AsyncMock(side_effect=[moved("/api/v1/repos/new/repo"), answer]),
+    ) as request:
+        assert await mock_repository.async_get_repository_object()
+    assert [str(call.args[1]) for call in request.await_args_list] == [
+        "https://codeberg.org/api/v1/repos/owner/repo",
+        "https://codeberg.org/api/v1/repos/new/repo",
+    ]
+    assert not any(c.kwargs["allow_redirects"] for c in request.await_args_list)
+
+    for answers in (
+        [moved("https://evil.example.com/api/v1/repos/owner/repo"), answer],
+        [moved("/api/v1/around")] * 9,
+    ):
+        with (
+            patch.object(
+                marketplace.session, "request", AsyncMock(side_effect=answers)
+            ) as request,
+            pytest.raises(MarketplaceError) as raised,
+        ):
+            await mock_repository.async_get_repository_object()
+        assert raised.value.translation_key == "forge_failed"
+        assert all(
+            URL(c.args[1]).host == "codeberg.org" for c in request.await_args_list
+        )
+
+
+async def test_forge_update_stops_when_cancelled(
+    marketplace: MarketplaceManager,
+) -> None:
+    """An unload during a request ends the check, not only that request."""
+    repositories = [
+        IntegrationRepository(marketplace, f"codeberg.org/owner/{name}")
+        for name in ("one", "two")
+    ]
+    waiting = asyncio.Event()
+    asked: list[str] = []
+
+    async def never_answers(method: str, url: URL, **kwargs: object) -> None:
+        asked.append(str(url))
+        waiting.set()
+        await asyncio.Event().wait()
+
+    with patch.object(marketplace.session, "request", never_answers):
+        run = asyncio.create_task(
+            marketplace._async_update_forge_repositories(repositories)
+        )
+        async with asyncio.timeout(5):
+            await waiting.wait()
+        run.cancel()
+        done, _ = await asyncio.wait([run], timeout=5)
+    assert run in done
+    assert run.cancelled()
+    assert len(asked) == 1
 
 
 def test_forge_downloads_encode_names() -> None:

@@ -1645,7 +1645,7 @@ class Repository:
             )
 
         try:
-            return await method(*args, **kwargs)
+            return await self._async_call_forge(method, *args, **kwargs)
         except GitHubNotModifiedException:
             raise
         except GitHubRatelimitException as exception:
@@ -1664,6 +1664,21 @@ class Repository:
             if raise_exception:
                 raise self._forge_error(exception) from exception
             return None
+
+    async def _async_call_forge[T](
+        self, method: Callable[..., Awaitable[T]], *args: Any, **kwargs: Any
+    ) -> T:
+        """Call the API of a forge, and stay cancelled when that is asked for.
+
+        The API client turns the cancellation of a request into an error of its
+        own. Taken for a refusal, an unload would wait for all that follows.
+        """
+        try:
+            return await method(*args, **kwargs)
+        except Exception:
+            if (task := asyncio.current_task()) and task.cancelling():
+                raise asyncio.CancelledError from None
+            raise
 
     async def async_get_repository_object(
         self,
@@ -1712,7 +1727,9 @@ class Repository:
         """
         try:
             # the untyped answer: Forgejo and Gitea name some fields differently
-            response = await self.api.generic(f"/repos/{self.api_name}", etag=etag)
+            response = await self._async_call_forge(
+                self.api.generic, f"/repos/{self.api_name}", etag=etag
+            )
         except GitHubNotModifiedException as exception:
             raise NotModifiedError(
                 translation_domain=DOMAIN, translation_key="not_modified"

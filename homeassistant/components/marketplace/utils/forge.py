@@ -7,9 +7,17 @@ A repository on GitHub keeps its plain owner/repo name.
 """
 
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
+
+from aiohttp import ClientError, ClientResponse, ClientSession
+from yarl import URL
 
 FORGE_API_PATH = "/api/v1"
+
+# How often a forge may send a request on, within its own site
+FORGE_MAX_REDIRECTS = 3
+
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 
 # owner/repo as a forge answers it: two parts, neither "." nor "..";
 # matched whole (fullmatch), so a trailing newline is refused too
@@ -24,6 +32,38 @@ class ForgeName(NamedTuple):
 
     # The owner/repo part, how the API of its host names it
     name: str
+
+
+class ForgeSession:
+    """The session of the API client of a forge, which stays on that forge.
+
+    The API client follows redirects anywhere. What a forge answers becomes
+    files and names here, so like a download it only comes from that forge.
+    """
+
+    def __init__(self, session: ClientSession) -> None:
+        """Initialize the session."""
+        self._session = session
+
+    async def request(
+        self, *, method: str, url: str, params: Any = None, **kwargs: Any
+    ) -> ClientResponse:
+        """Request a URL, following redirects on its own site only."""
+        target = URL(url)
+        origin = target.origin()
+        for _ in range(FORGE_MAX_REDIRECTS + 1):
+            response = await self._session.request(
+                method, target, params=params, allow_redirects=False, **kwargs
+            )
+            if response.status not in REDIRECT_STATUSES:
+                return response
+            response.release()
+            target = target.join(URL(response.headers.get("Location", "")))
+            # The query is part of where it was sent on to
+            params = None
+            if target.origin() != origin:
+                raise ClientError(f"{origin} redirected to {target.origin()}")
+        raise ClientError(f"{origin} redirected too often")
 
 
 def split_full_name(full_name: str) -> ForgeName:

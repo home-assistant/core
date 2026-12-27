@@ -9,7 +9,7 @@ import math
 import os
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, Literal, Self, overload
+from typing import TYPE_CHECKING, Any, Literal, Self, cast, overload
 
 from aiogithubapi import (
     GitHubAPI,
@@ -95,7 +95,12 @@ from .repositories.base import (
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
-from .utils.forge import forge_api_base
+from .utils.forge import (
+    FORGE_MAX_REDIRECTS,
+    REDIRECT_STATUSES,
+    ForgeSession,
+    forge_api_base,
+)
 from .utils.identity import newest_id_per_name
 from .utils.logger import LOGGER
 from .utils.queue_manager import QueueManager
@@ -408,10 +413,6 @@ class Repositories:
         return removed
 
 
-# A forge may send a file on to its own attachments
-FORGE_MAX_REDIRECTS = 3
-
-
 class MarketplaceManager:
     """The Marketplace, its state and everything it manages."""
 
@@ -504,7 +505,7 @@ class MarketplaceManager:
         if (api := self.forge_apis.get(host)) is None:
             api = self.forge_apis[host] = GitHubAPI(
                 token="",
-                session=self.session,
+                session=cast(ClientSession, ForgeSession(self.session)),
                 client_name=CLIENT_NAME,
                 base_url=forge_api_base(host),
             )
@@ -1106,7 +1107,7 @@ class MarketplaceManager:
             ) as response:
                 if response.status == 200:
                     return await async_read_limited(response, url, limit), 200, None
-                if response.status not in (301, 302, 303, 307, 308):
+                if response.status not in REDIRECT_STATUSES:
                     return None, response.status, response.headers.get("retry-after")
                 target = URL(url).join(URL(response.headers.get("Location", "")))
                 if target.origin() != origin:
