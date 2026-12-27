@@ -46,6 +46,8 @@ from .util import read_cpu_temperature, split_legacy_disk_resource
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 CONF_ARG = "arg"
 
 
