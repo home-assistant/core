@@ -560,6 +560,10 @@ async def test_initiate_backup(
     temp_file_unlink_call_count: int,
 ) -> None:
     """Test generate backup."""
+    # These are never part of a backup, and stay here because unlink is patched.
+    tmp_backups = Path(hass.config.path("tmp_backups"))
+    (tmp_backups / "ha_backup_1.partial").touch()
+    (tmp_backups / "ha_backup_1.partial.marker").touch()
     await setup_backup_integration(hass, remote_agents=["test.remote"])
 
     ws_client = await hass_ws_client(hass)
@@ -3191,7 +3195,8 @@ async def test_restore_backup(
     """Test restore backup."""
     password = password_param.get("password")
     config_dir = Path(hass.config.path())
-    (config_dir / "tmp_backups/ha_backup_1.partial").touch()
+    (config_dir / "backups/ha_backup_1.partial").touch()
+    (config_dir / "tmp_backups/ha_backup_1.partial.marker").touch()
     await setup_backup_integration(
         hass,
         remote_agents=["test.remote"],
@@ -3278,7 +3283,7 @@ async def test_restore_backup(
     assert mocked_write_text.call_args[0][0] == expected_restore_file
     assert mocked_service_call.called
     # An incomplete archive which was left behind isn't kept by the restore.
-    assert not list(config_dir.glob("*backups/*.partial"))
+    assert not list(config_dir.glob("*backups/*.partial*"))
 
 
 @pytest.mark.parametrize("available_backups", [[TEST_BACKUP_PATH_ABC123]])

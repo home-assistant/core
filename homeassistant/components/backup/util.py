@@ -36,7 +36,15 @@ from homeassistant.util.async_iterator import (
 )
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
-from .const import BUF_SIZE, LOGGER, PARTIAL_ARCHIVE, SECURETAR_CREATE_VERSION
+from .const import (
+    BUF_SIZE,
+    LOCAL_BACKUP_DIR,
+    LOGGER,
+    PARTIAL_ARCHIVE,
+    PARTIAL_ARCHIVE_MARKER,
+    SECURETAR_CREATE_VERSION,
+    TEMP_BACKUP_DIR,
+)
 from .models import (
     AddonInfo,
     AgentBackup,
@@ -94,9 +102,13 @@ async def async_write_archive(
     Only a complete archive gets the name of a backup, whatever is killed.
     """
     config_dir = Path(hass.config.path())
+    temp_dir = config_dir / TEMP_BACKUP_DIR
     # Each archive has its own name, so a process which didn't stop can't change it.
-    name = PARTIAL_ARCHIVE.replace("*", uuid4().hex)
-    partial_path = tar_file_path.with_name(name)
+    archive_id = uuid4().hex
+    partial_path = tar_file_path.with_name(PARTIAL_ARCHIVE.replace("*", archive_id))
+    marker_path = None
+    if partial_path.parent != temp_dir:
+        marker_path = temp_dir / PARTIAL_ARCHIVE_MARKER.replace("*", archive_id)
     arguments = {
         "backup_json": backup_json,
         "bufsize": BUF_SIZE,
@@ -107,36 +119,58 @@ async def async_write_archive(
         "tar_file_path": str(partial_path),
     }
 
-    def prepare() -> None:
-        """Remove archives which were left behind, and note the name of this one."""
+    def create() -> None:
+        """Remove the archives which were left behind, and create this one."""
         remove_partial_archives(config_dir)
-        # Only a later clean-up needs this file, so the backup goes on without it.
-        with suppress(OSError):
-            make_backup_dir(config_dir / "tmp_backups")
-            (config_dir / "tmp_backups" / name).touch()
+        partial_path.touch()
+        if marker_path:
+            # Only a later clean-up needs the marker, so the backup goes on without it.
+            with suppress(OSError):
+                make_backup_dir(temp_dir)
+                marker_path.touch()
 
-    await hass.async_add_executor_job(prepare)
-    try:
-        await _async_run_write_archive(arguments)
-        await hass.async_add_executor_job(partial_path.replace, tar_file_path)
-    except BaseException:
+    def complete() -> None:
+        """Give the archive the name of its backup."""
+        partial_path.replace(tar_file_path)
+        if marker_path:
+            with suppress(OSError):
+                marker_path.unlink()
+
+    def remove() -> None:
+        """Remove this archive."""
         with suppress(OSError):
-            await hass.async_add_executor_job(partial_path.unlink)
+            partial_path.unlink()
+            if marker_path:
+                marker_path.unlink()
+
+    job = hass.async_add_executor_job(create)
+    try:
+        await asyncio.shield(job)
+        await _async_run_write_archive(arguments)
+        job = hass.async_add_executor_job(complete)
+        await asyncio.shield(job)
+    except BaseException:
+        # A clean-up which is still running could remove the archive of the next backup.
+        await asyncio.wait([job])
+        await hass.async_add_executor_job(remove)
         raise
-    finally:
-        await hass.async_add_executor_job(remove_partial_archives, config_dir)
 
 
 def remove_partial_archives(config_dir: Path) -> None:
     """Remove the incomplete archives of this installation.
 
-    Others can write to backups as well, so only a name which is in tmp_backups is
-    removed there. That file is empty, or the archive if it isn't stored in backups.
+    Others can write to backups as well, so an archive there is only removed if it has
+    a marker in tmp_backups.
     """
-    for path in (config_dir / "tmp_backups").glob(PARTIAL_ARCHIVE):
+    temp_dir = config_dir / TEMP_BACKUP_DIR
+    for path in temp_dir.glob(PARTIAL_ARCHIVE):
         with suppress(OSError):
-            (config_dir / "backups" / path.name).unlink(missing_ok=True)
             path.unlink()
+    for marker_path in temp_dir.glob(PARTIAL_ARCHIVE_MARKER):
+        # The marker stays if the archive isn't found, backups may not be mounted now.
+        with suppress(OSError):
+            (config_dir / LOCAL_BACKUP_DIR / marker_path.stem).unlink()
+            marker_path.unlink()
 
 
 async def _async_run_write_archive(arguments: dict[str, Any]) -> None:

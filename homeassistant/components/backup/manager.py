@@ -45,6 +45,7 @@ from .const import (
     EXCLUDE_DATABASE_FROM_BACKUP,
     EXCLUDE_FROM_BACKUP,
     LOGGER,
+    TEMP_BACKUP_DIR,
 )
 from .models import (
     AddonInfo,
@@ -1768,7 +1769,7 @@ class CoreBackupReaderWriter(BackupReaderWriter):
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the backup reader/writer."""
         self._hass = hass
-        self.temp_backup_dir = Path(hass.config.path("tmp_backups"))
+        self.temp_backup_dir = Path(hass.config.path(TEMP_BACKUP_DIR))
 
     @override
     async def async_create_backup(
@@ -2128,7 +2129,7 @@ class CoreBackupReaderWriter(BackupReaderWriter):
 
         def _write_restore_file() -> None:
             """Write the restore file."""
-            # The restore removes tmp_backups, which has the names of these archives.
+            # The restore removes tmp_backups, which has the markers of these archives.
             remove_partial_archives(Path(self._hass.config.path()))
             Path(self._hass.config.path(RESTORE_BACKUP_FILE)).write_text(
                 json.dumps(

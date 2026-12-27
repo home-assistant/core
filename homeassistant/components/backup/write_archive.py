@@ -35,13 +35,17 @@ def write_archive(
         # in the tar file, so we need to prefix that path to the filters.
         return any(path.full_match(f"data/{exclude}") for exclude in excludes)
 
-    with SecureTarArchive(
-        Path(tar_file_path),
-        "w",
-        bufsize=bufsize,
-        create_version=create_version,
-        password=password,
-    ) as outer_secure_tarfile:
+    with (
+        # Don't create the file again if a later backup has already removed it.
+        open(tar_file_path, "r+b") as tar_file,
+        SecureTarArchive(
+            mode="w",
+            bufsize=bufsize,
+            create_version=create_version,
+            fileobj=tar_file,
+            password=password,
+        ) as outer_secure_tarfile,
+    ):
         raw_bytes = backup_json.encode()
         fileobj = io.BytesIO(raw_bytes)
         tar_info = tarfile.TarInfo(name="./backup.json")

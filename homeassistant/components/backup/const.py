@@ -13,8 +13,12 @@ DOMAIN = "backup"
 DATA_MANAGER: HassKey[BackupManager] = HassKey(DOMAIN)
 LOGGER = getLogger(__package__)
 
+LOCAL_BACKUP_DIR = "backups"
+TEMP_BACKUP_DIR = "tmp_backups"
 # Names of incomplete archives, a complete one gets the name of its backup.
 PARTIAL_ARCHIVE = "ha_backup_*.partial"
+# An incomplete archive in backups has a marker in tmp_backups.
+PARTIAL_ARCHIVE_MARKER = f"{PARTIAL_ARCHIVE}.marker"
 
 EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
@@ -24,10 +28,11 @@ EXCLUDE_FROM_BACKUP = [
     "**/*.db-shm",
     "*.log.*",
     "*.log",
-    "backups/*.tar",
-    f"backups/{PARTIAL_ARCHIVE}",
-    "tmp_backups/*.tar",
-    f"tmp_backups/{PARTIAL_ARCHIVE}",
+    f"{LOCAL_BACKUP_DIR}/*.tar",
+    f"{LOCAL_BACKUP_DIR}/{PARTIAL_ARCHIVE}",
+    f"{TEMP_BACKUP_DIR}/*.tar",
+    f"{TEMP_BACKUP_DIR}/{PARTIAL_ARCHIVE}",
+    f"{TEMP_BACKUP_DIR}/{PARTIAL_ARCHIVE_MARKER}",
     "OZW_Log.txt",
     "tts/*",
     ".cache/*",

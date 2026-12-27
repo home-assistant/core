@@ -27,6 +27,8 @@ ARGUMENTS: dict[str, Any] = {
     "excludes": ["*.log", "big_file", "*backups"],
     "password": "hunter2",
 }
+# This isn't buffered, so the archive has a size as soon as it's written.
+LARGE_JSON = json.dumps("x" * 2**20)
 
 
 @pytest.fixture
@@ -62,21 +64,24 @@ def _assert_archive(path: Path) -> None:
 
 
 async def _async_wait_for_partial_archive(directory: Path) -> None:
-    """Wait until an incomplete archive is created."""
+    """Wait until an incomplete archive is written."""
     async with asyncio.timeout(5):
-        while not list(directory.glob("*.partial")):
+        while not any(path.stat().st_size for path in directory.glob("*.partial")):
             await asyncio.sleep(0.01)
 
 
 @pytest.fixture
 async def process(hass_config_dir: str) -> AsyncGenerator[asyncio.subprocess.Process]:
     """Start a process which writes an archive until it is stopped."""
+    partial_path = Path(hass_config_dir) / "backups/ha_backup_running.partial"
+    partial_path.touch()
     arguments = ARGUMENTS | {
+        "backup_json": LARGE_JSON,
         "bufsize": 4194304,
         "config_dir": hass_config_dir,
         "create_version": 3,
         "excludes": ["*backups"],
-        "tar_file_path": f"{hass_config_dir}/backups/ha_backup_running.partial",
+        "tar_file_path": str(partial_path),
     }
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-P", write_archive.__file__, stdin=asyncio.subprocess.PIPE
@@ -84,7 +89,7 @@ async def process(hass_config_dir: str) -> AsyncGenerator[asyncio.subprocess.Pro
     try:
         assert process.stdin is not None
         process.stdin.write(json.dumps(arguments).encode() + b"\n")
-        await _async_wait_for_partial_archive(Path(hass_config_dir) / "backups")
+        await _async_wait_for_partial_archive(partial_path.parent)
         yield process
     finally:
         if process.returncode is None:
@@ -101,6 +106,17 @@ async def test_async_write_archive(hass: HomeAssistant, tmp_path: Path) -> None:
     assert not list((tmp_path / "config/tmp_backups").iterdir())
 
 
+async def test_async_write_archive_without_marker(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test writing an archive which can't have a marker."""
+    (tmp_path / "config/tmp_backups").touch()
+
+    await async_write_archive(hass, tmp_path / "test.tar", **ARGUMENTS)
+
+    _assert_archive(tmp_path / "test.tar")
+
+
 def test_write_archive_in_this_process(tmp_path: Path) -> None:
     """Test running the file which writes the archive in this process.
 
@@ -112,6 +128,7 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
         "create_version": 3,
         "tar_file_path": str(tmp_path / "test.tar"),
     }
+    (tmp_path / "test.tar").touch()
     stdin_path = tmp_path / "stdin"
     stdin_path.write_text(json.dumps(arguments) + "\n")
     exited = threading.Event()
@@ -135,26 +152,40 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("config_dir_name", "tar_file_name"),
+    ("config_dir_name", "tar_file_name", "expected_error"),
     [
-        pytest.param("missing", "test.tar", id="archive_incomplete"),
-        pytest.param("config", "missing/test.tar", id="archive_not_created"),
+        pytest.param(
+            "missing",
+            "test.tar",
+            pytest.raises(
+                BackupReaderWriterError,
+                match=r"archive \(exit code 1\): .*No such file or directory.*Error\)$",
+            ),
+            id="archive_incomplete",
+        ),
+        pytest.param(
+            "config",
+            "missing/test.tar",
+            pytest.raises(FileNotFoundError),
+            id="archive_not_created",
+        ),
     ],
 )
 async def test_async_write_archive_error(
-    hass: HomeAssistant, tmp_path: Path, config_dir_name: str, tar_file_name: str
+    hass: HomeAssistant,
+    tmp_path: Path,
+    config_dir_name: str,
+    tar_file_name: str,
+    expected_error: AbstractContextManager[Any],
 ) -> None:
     """Test an incomplete archive is removed after an error."""
     hass.config.config_dir = str(tmp_path / config_dir_name)
 
-    with pytest.raises(
-        BackupReaderWriterError,
-        match=r"archive \(exit code 1\): .*No such file or directory.*Error\)$",
-    ):
+    with expected_error:
         await async_write_archive(hass, tmp_path / tar_file_name, **ARGUMENTS)
 
     assert not list(tmp_path.glob("test.tar"))
-    assert not list(tmp_path.glob("*.partial"))
+    assert not list(tmp_path.glob("**/*.partial*"))
 
 
 async def test_async_write_archive_rename_error(
@@ -162,7 +193,7 @@ async def test_async_write_archive_rename_error(
 ) -> None:
     """Test the archive is removed when it can't get the name of its backup."""
     (tmp_path / "test.tar").mkdir()
-    # The name of the archive can't be kept either.
+    # The archive can't have a marker either.
     (tmp_path / "config/tmp_backups").touch()
 
     with pytest.raises(IsADirectoryError):
@@ -206,12 +237,14 @@ async def test_async_write_archive_stopped(
     with patch("asyncio.create_subprocess_exec", side_effect=capture_process):
         task = hass.async_create_task(
             async_write_archive(
-                hass, tmp_path / "test.tar", **ARGUMENTS | {"excludes": []}
+                hass,
+                tmp_path / "test.tar",
+                **ARGUMENTS | {"backup_json": LARGE_JSON, "excludes": []},
             )
         )
         await _async_wait_for_partial_archive(tmp_path)
         # An earlier one is gone, and this one can be found if everything is killed.
-        names = [path.name for path in tmp_path.glob("*.partial")]
+        names = [f"{path.name}.marker" for path in tmp_path.glob("*.partial")]
         assert [path.name for path in tmp_backups.iterdir()] == names
         stop(task, processes[0])
         with expected_error:
@@ -219,6 +252,40 @@ async def test_async_write_archive_stopped(
 
     assert processes[0].returncode == -signal.SIGKILL
     assert {path.name for path in tmp_path.iterdir()} == {"config"}
+    assert not list(tmp_backups.iterdir())
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "homeassistant.components.backup.util.remove_partial_archives",
+        "pathlib.Path.replace",
+    ],
+)
+async def test_async_write_archive_cancelled_during_job(
+    hass: HomeAssistant, tmp_path: Path, target: str
+) -> None:
+    """Test a job in the executor doesn't go on after its backup is cancelled."""
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def job(_: Path) -> None:
+        hass.loop.call_soon_threadsafe(started.set)
+        finish.wait(5)
+
+    with patch(target, side_effect=job):
+        task = hass.async_create_task(
+            async_write_archive(hass, tmp_path / "test.tar", **ARGUMENTS)
+        )
+        await started.wait()
+        task.cancel()
+        assert not (await asyncio.wait([task], timeout=0.1))[0]
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert {path.name for path in tmp_path.iterdir()} == {"config"}
+    assert not list((tmp_path / "config/tmp_backups").iterdir())
 
 
 async def test_async_write_archive_left_behind(
@@ -226,29 +293,66 @@ async def test_async_write_archive_left_behind(
 ) -> None:
     """Test only incomplete archives of this installation are removed."""
     config_dir = Path(hass.config.path())
+    backups = config_dir / "backups"
     (config_dir / "tmp_backups").mkdir()
     for name in (
         "backups/ha_backup_1.partial",
-        "tmp_backups/ha_backup_1.partial",
-        # The archive itself is in tmp_backups if the backup is only stored elsewhere.
+        "tmp_backups/ha_backup_1.partial.marker",
+        # A backup which is only stored elsewhere doesn't need a marker.
         "tmp_backups/ha_backup_2.partial",
-        "tmp_backups/ha_backup_3.partial",
     ):
-        (config_dir / name).write_text("test")
-    # This can't be removed now, so it's tried again later.
-    (config_dir / "backups/ha_backup_3.partial").mkdir()
+        (config_dir / name).touch()
+    # This can't be removed.
+    (config_dir / "tmp_backups/ha_backup_3.partial").mkdir()
 
-    await async_write_archive(hass, config_dir / "backups/test.tar", **ARGUMENTS)
+    def files() -> set[str]:
+        return {str(path.relative_to(config_dir)) for path in config_dir.glob("*/*")}
 
-    # Another installation still writes to backups/ha_backup_running.partial.
+    # The archive isn't found while another directory is in the place of backups.
+    backups.rename(config_dir / "not_mounted")
+    backups.mkdir()
+    await async_write_archive(hass, backups / "test.tar", **ARGUMENTS)
+    assert files() == {
+        "backups/test.tar",
+        "not_mounted/ha_backup_1.partial",
+        "not_mounted/ha_backup_running.partial",
+        "tmp_backups/ha_backup_1.partial.marker",
+        "tmp_backups/ha_backup_3.partial",
+    }
+
+    (backups / "test.tar").unlink()
+    backups.rmdir()
+    (config_dir / "not_mounted").rename(backups)
+    await async_write_archive(hass, backups / "test.tar", **ARGUMENTS)
+    # Another installation still writes to ha_backup_running.partial.
     assert process.returncode is None
-    _assert_archive(config_dir / "backups/test.tar")
-    assert {str(path.relative_to(config_dir)) for path in config_dir.glob("*/*")} == {
-        "backups/ha_backup_3.partial",
+    assert files() == {
         "backups/ha_backup_running.partial",
         "backups/test.tar",
         "tmp_backups/ha_backup_3.partial",
     }
+    _assert_archive(backups / "test.tar")
+
+
+async def test_async_write_archive_backups_missing(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test the marker stays if the archive isn't found after it's written."""
+    backups = tmp_path / "config/backups"
+    not_mounted = tmp_path / "not_mounted"
+
+    with (
+        patch(
+            "homeassistant.components.backup.util._async_run_write_archive",
+            side_effect=lambda _: backups.rename(not_mounted),
+        ),
+        pytest.raises(FileNotFoundError),
+    ):
+        await async_write_archive(hass, backups / "test.tar", **ARGUMENTS)
+
+    [archive] = not_mounted.iterdir()
+    [marker] = (tmp_path / "config/tmp_backups").iterdir()
+    assert marker.name == f"{archive.name}.marker"
 
 
 async def test_write_archive_home_assistant_gone(
@@ -267,3 +371,16 @@ async def test_write_archive_home_assistant_gone(
     process.stdin.close()
     async with asyncio.timeout(5):
         assert await process.wait() == 1
+
+
+async def test_write_archive_removed(hass_config_dir: str) -> None:
+    """Test an archive which was removed by a later backup isn't created again."""
+    arguments = ARGUMENTS | {
+        "bufsize": 4194304,
+        "config_dir": hass_config_dir,
+        "create_version": 3,
+        "tar_file_path": f"{hass_config_dir}/backups/ha_backup_1.partial",
+    }
+    with pytest.raises(FileNotFoundError):
+        write_archive.write_archive(**arguments)
+    assert not list(Path(hass_config_dir, "backups").iterdir())
