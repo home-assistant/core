@@ -146,10 +146,18 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
             # Explicit disconnects don't trigger the connection-lost callback.
             if self._verify_identity or not self.client.connected:
                 await self._async_verify_identity()
-            return await self.client.async_get_data()
+            data = await self.client.async_get_data()
         except VUError as err:
             self._verify_identity = True
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="connection_failed",
             ) from err
+
+        # A reconnect between register reads can mix data from different units.
+        if self._verify_identity:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="connection_failed",
+            )
+        return data

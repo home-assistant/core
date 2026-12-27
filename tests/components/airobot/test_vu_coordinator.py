@@ -263,8 +263,15 @@ async def test_vu_identity_rechecked_after_link_drop(
     await _poll()
     assert mock_vu_client.async_get_identity.call_count == 1
 
-    # Another unit takes over the address and the link reconnects to it
-    connection.simulate_connection_lost()
+    def _drop_during_read() -> VUData:
+        connection.simulate_connection_lost()
+        return mock_vu_client.async_get_data.return_value
+
+    mock_vu_client.async_get_data.side_effect = _drop_during_read
+    await _poll()
+    assert hass.states.get(CO2_ENTITY).state == STATE_UNAVAILABLE
+
+    mock_vu_client.async_get_data.side_effect = None
     mock_vu_client.async_get_identity.return_value = OTHER_UNIT
     await _poll()
     assert mock_vu_client.async_get_identity.call_count == 2
