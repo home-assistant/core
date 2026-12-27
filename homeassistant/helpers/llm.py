@@ -674,7 +674,7 @@ _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNO
 # The whole value of an authorization header with another scheme, up to the
 # closing quote of a quoted value or to the end of the line
 _TEXT_AUTHORIZATION_HEADER = re.compile(
-    r"(\bauthorization[\"']?\s*+[:=]\s*+)"
+    r"(\bauthorization[\"']?[ \t]*+[:=][ \t]*+)"
     r"(?:([\"'])(?!(?:bearer|basic)\s)(?:(?!\2)[^\r\n])+"
     r"|(?![\"']|(?:bearer|basic)\s)[^\r\n]+)",
     re.IGNORECASE,
