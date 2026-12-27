@@ -7,10 +7,10 @@ import logging
 from time import time
 from typing import override
 
-from onedrive_personal_sdk import OneDriveClient
-from onedrive_personal_sdk.const import DriveState
-from onedrive_personal_sdk.exceptions import AuthenticationError, OneDriveException
-from onedrive_personal_sdk.models.items import Drive
+from aioonedrive import OneDriveClient
+from aioonedrive.const import DriveState
+from aioonedrive.exceptions import AuthenticationError, OneDriveException
+from aioonedrive.models.items import Drive
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant

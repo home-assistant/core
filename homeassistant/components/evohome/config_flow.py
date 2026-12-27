@@ -18,7 +18,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import DOMAIN
-from .storage import TokenManager
+from .storage import TokenManager, token_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,9 +52,7 @@ async def _async_log_in(
     The new tokens aren't cached until the flow accepts the account.
     """
 
-    token_manager = TokenManager(
-        hass, username, password, async_get_clientsession(hass), use_cache=False
-    )
+    token_manager = TokenManager(username, password, async_get_clientsession(hass))
     client = ec2.EvohomeClient(token_manager)
 
     await client.setup()
@@ -71,28 +69,33 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     _token_manager: TokenManager
+    _user_id: str
 
-    async def _async_validate(
-        self, username: str, password: str
-    ) -> tuple[str | None, str | None]:
-        """Check the credentials, and return the user id or the reason they failed."""
+    async def _async_validate(self, username: str, password: str) -> str | None:
+        """Check the credentials, and return the reason they failed (if they did)."""
 
         try:
-            user_id, self._token_manager = await _async_log_in(
+            self._user_id, self._token_manager = await _async_log_in(
                 self.hass, username, password
             )
         except ec2.BadUserCredentialsError:
-            return None, "invalid_auth"
+            return "invalid_auth"
         except ec2.ApiRateLimitExceededError:
-            return None, "rate_limited"
+            return "rate_limited"
         except ec2.ApiCallFailedError, ec2.BadApiResponseError:
-            return None, "cannot_connect"
+            return "cannot_connect"
         except _NoSystemsError:
-            return None, "no_systems"
+            return "no_systems"
         except Exception:
             _LOGGER.exception("Unexpected exception")
-            return None, "unknown"
-        return user_id, None
+            return "unknown"
+        return None
+
+    async def _async_save_tokens(self) -> None:
+        """Save the tokens of the flow's login, once it accepts the account."""
+        await self._token_manager.save_cache_to_store(
+            token_store(self.hass, self._user_id)
+        )
 
     @override
     async def async_step_user(
@@ -103,12 +106,12 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            user_id, error = await self._async_validate(
+            error = await self._async_validate(
                 user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
             if error is None:
-                await self.async_set_unique_id(user_id)
-                await self._token_manager.save_cache_to_store()
+                await self.async_set_unique_id(self._user_id)
+                await self._async_save_tokens()
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
                 )
@@ -125,7 +128,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import the configuration from configuration.yaml, once."""
 
-        user_id, error = await self._async_validate(
+        error = await self._async_validate(
             import_data[CONF_USERNAME], import_data[CONF_PASSWORD]
         )
         if error is not None:
@@ -133,8 +136,8 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
                 error = "cannot_connect"
             return self.async_abort(reason=error)
 
-        await self.async_set_unique_id(user_id)
-        await self._token_manager.save_cache_to_store()
+        await self.async_set_unique_id(self._user_id)
+        await self._async_save_tokens()
         return self.async_create_entry(
             title=import_data[CONF_USERNAME], data=import_data
         )
@@ -154,13 +157,13 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            user_id, error = await self._async_validate(
+            error = await self._async_validate(
                 entry.data[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
             if error is None:
-                await self.async_set_unique_id(user_id)
+                await self.async_set_unique_id(self._user_id)
                 self._abort_if_unique_id_mismatch()
-                await self._token_manager.save_cache_to_store()
+                await self._async_save_tokens()
                 return self.async_update_reload_and_abort(
                     entry, data_updates=user_input
                 )
@@ -182,13 +185,13 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            user_id, error = await self._async_validate(
+            error = await self._async_validate(
                 user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
             if error is None:
-                await self.async_set_unique_id(user_id)
+                await self.async_set_unique_id(self._user_id)
                 self._abort_if_unique_id_mismatch()
-                await self._token_manager.save_cache_to_store()
+                await self._async_save_tokens()
                 return self.async_update_reload_and_abort(
                     entry, title=user_input[CONF_USERNAME], data_updates=user_input
                 )
