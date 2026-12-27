@@ -1,12 +1,11 @@
 """LLM tools for the config integration."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from contextlib import suppress
 import heapq
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
-from probatio.humanize import humanize_error
 
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.components.llm import LLMTools, flow as llm_flow
@@ -25,7 +24,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_RESTORED,
-    CONF_ID,
+    CONF_ENTITY_ID,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
 )
@@ -42,7 +41,7 @@ from homeassistant.helpers import (
     label_registry as lr,
     translation,
 )
-from homeassistant.helpers.collection import DATA_HELPER_COLLECTIONS, HelperCollection
+from homeassistant.helpers.collection import DATA_HELPER_COLLECTIONS
 from homeassistant.helpers.entity import entity_sources, get_unit_of_measurement
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -53,7 +52,6 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
     format_short_ids,
-    selector_serializer,
     substitute_translation_placeholders,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -67,6 +65,12 @@ from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
+from .helper_flow import (
+    HelperFlowResult,
+    async_get_flow_manager,
+    async_get_helper_item,
+    helper_field_serializer,
+)
 
 _SEARCH_LIMIT = 15
 _STATUS_VALUES = ["loaded", "error", "not_loaded"]
@@ -218,6 +222,7 @@ def _iter_searchable_matches(
     descriptions: dict[str, Any],
     title_trans: dict[str, str],
     category: str | None,
+    storage_helpers: Container[str],
 ) -> Iterator[tuple[int, str, str, str, list[str]]]:
     """Yield (rank, sort_name, domain, name, categories) for matching config-flow integrations.
 
@@ -246,7 +251,7 @@ def _iter_searchable_matches(
     seen: set[str] = set()
     for domain, meta, brand in sources:
         # Exclude YAML-only, hardware, virtual, and IoT-standard-only entries for now.
-        if domain in seen or not meta.get("config_flow"):
+        if domain in seen or not (meta.get("config_flow") or domain in storage_helpers):
             continue
         name = (
             meta.get("name") or title_trans.get(f"component.{domain}.title") or domain
@@ -473,7 +478,13 @@ class SearchIntegrationsTool(Tool):
         )
 
         matches = list(
-            _iter_searchable_matches(query, descriptions, title_trans, category)
+            _iter_searchable_matches(
+                query,
+                descriptions,
+                title_trans,
+                category,
+                hass.data.get(DATA_HELPER_COLLECTIONS, {}),
+            )
         )
         best = heapq.nsmallest(offset + _SEARCH_LIMIT, matches)[offset:]
         result: JsonObjectType = {
@@ -495,7 +506,8 @@ class SearchIntegrationsTool(Tool):
 def _resolve_short_flow_id(
     hass: HomeAssistant, flow_id: str
 ) -> tuple[
-    data_entry_flow.FlowManager[Any, Any, Any], ConfigFlowResult | SubentryFlowResult
+    data_entry_flow.FlowManager[Any, Any, Any],
+    ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
 ]:
     """Resolve an active flow from a '<domain>:<suffix>' short ID."""
     domain, sep, suffix = flow_id.partition(":")
@@ -506,13 +518,20 @@ def _resolve_short_flow_id(
     matches: list[
         tuple[
             data_entry_flow.FlowManager[Any, Any, Any],
-            ConfigFlowResult | SubentryFlowResult,
+            ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
         ]
     ] = [
         (flow_mgr, flw)
         for flw in flow_mgr.async_progress_by_handler(domain)
         if flw["flow_id"].endswith(suffix)
     ]
+
+    helper_mgr = async_get_flow_manager(hass)
+    matches.extend(
+        (helper_mgr, flw)
+        for flw in helper_mgr.async_progress_by_handler(domain)
+        if flw["flow_id"].endswith(suffix)
+    )
 
     options_mgr = hass.config_entries.options
     subentry_mgr = hass.config_entries.subentries
@@ -565,7 +584,7 @@ def _build_external_step_error(domain: str, *, is_new_entry: bool = True) -> Too
 async def _async_finalize_flow_step(
     hass: HomeAssistant,
     flow_mgr: data_entry_flow.FlowManager[Any, Any, Any],
-    result: ConfigFlowResult | SubentryFlowResult,
+    result: ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
     domain: str,
     language: str | None,
     *,
@@ -575,6 +594,7 @@ async def _async_finalize_flow_step(
 ) -> ToolResult:
     """Handle external/OAuth steps or format a DataEntryFlow result with translations."""
     flow_type = result["type"]
+    is_helper = flow_mgr is async_get_flow_manager(hass)
     if (
         flow_type is data_entry_flow.FlowResultType.EXTERNAL_STEP
         or result.get("step_id") == "pick_implementation"
@@ -627,7 +647,12 @@ async def _async_finalize_flow_step(
         flow_id=flow_id,
         fallback_title=title_trans.get(f"component.{domain}.title"),
         fallback_abort_description=fallback_abort,
+        custom_serializer=(
+            helper_field_serializer if is_helper else cv.custom_serializer
+        ),
     )
+    if is_helper and flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY:
+        formatted["entity_id"] = result["data"][CONF_ENTITY_ID]
     if flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY and isinstance(
         created_entry := result.get("result"), ConfigEntry
     ):
@@ -776,7 +801,8 @@ class StartFlowTool(Tool):
         "Assistant and return its initial step.\n"
         "- 'config' (default): set up a new integration or helper instance by 'domain'.\n"
         "- 'options': update runtime options on a loaded config entry by 'entry_id' "
-        "(requires supports_options).\n"
+        "(requires supports_options), or change a helper without a config entry, "
+        "like a counter or input_boolean, by 'entity_id'.\n"
         "- 'reconfigure': update connection or authentication settings on an existing "
         "config entry by 'entry_id' (requires supports_reconfigure), or on an existing "
         "subentry by also passing 'subentry_id'.\n"
@@ -813,6 +839,14 @@ class StartFlowTool(Tool):
                 ),
             ): _NON_EMPTY_STRING,
             probatio.Optional(
+                "entity_id",
+                description=(
+                    "The entity_id of a helper without a config entry when "
+                    "flow_type is 'options' (e.g. 'counter.visitors'). Submit all "
+                    "its fields, as a field that is left out is reset."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
                 "subentry_type",
                 description=(
                     "Subentry type key from supported_subentry_types when adding a "
@@ -839,11 +873,19 @@ class StartFlowTool(Tool):
         flow_type: str = args["flow_type"]
         domain: str | None = args.get("domain")
         entry_id: str | None = args.get("entry_id")
+        entity_id: str | None = args.get("entity_id")
         subentry_type: str | None = args.get("subentry_type")
         subentry_id: str | None = args.get("subentry_id")
 
         if domain is not None and entry_id is not None:
             return _error_result("Cannot specify both 'domain' and 'entry_id'.")
+        if entity_id is not None and (
+            flow_type != "options" or domain is not None or entry_id is not None
+        ):
+            return _error_result(
+                "'entity_id' is only valid when flow_type is 'options', without "
+                "'domain' and 'entry_id'."
+            )
         if (subentry_type is not None or subentry_id is not None) and flow_type not in (
             "subentry",
             "reconfigure",
@@ -865,11 +907,24 @@ class StartFlowTool(Tool):
                 )
             if domain is None:
                 return _error_result("'domain' is required when flow_type is 'config'.")
-            flow_mgr = hass.config_entries.flow
+            flow_mgr = (
+                async_get_flow_manager(hass)
+                if domain in hass.data.get(DATA_HELPER_COLLECTIONS, {})
+                else hass.config_entries.flow
+            )
             handler = domain
             target_domain = domain
             context = {"source": config_entries.SOURCE_USER}
             unsupported_msg = f"Integration '{domain}' does not exist or does not support config flows."
+        elif entity_id is not None:
+            try:
+                target_domain, item_id = async_get_helper_item(hass, entity_id)
+            except HomeAssistantError as err:
+                return _error_result(str(err))
+            flow_mgr = async_get_flow_manager(hass)
+            handler = target_domain
+            context = {"item_id": item_id}
+            unsupported_msg = f"Helper '{entity_id}' does not support options."
         else:
             if entry_id is None:
                 return _error_result(
@@ -2412,252 +2467,6 @@ class UpdateDeviceSettingsTool(Tool):
         return ToolResult(data={"result": _format_device_settings(updated)})
 
 
-def _get_helper(
-    hass: HomeAssistant, helpers: Mapping[str, HelperCollection], entity_id: str
-) -> tuple[str, HelperCollection, str]:
-    """Return the domain, collection and item ID of a helper made in the UI."""
-    entry = er.async_get(hass).async_get(entity_id)
-    if (
-        entry is None
-        or entry.platform != entry.domain
-        or (helper := helpers.get(entry.domain)) is None
-    ):
-        raise HomeAssistantError(f"Entity '{entity_id}' is not a helper.")
-    if entry.unique_id not in helper.storage_collection.data:
-        raise HomeAssistantError(
-            f"Helper '{entity_id}' is defined in YAML and cannot be changed here."
-        )
-    return entry.domain, helper, entry.unique_id
-
-
-def _format_helper_config(item: Mapping[str, Any]) -> JsonObjectType:
-    """Return the config of a helper without its internal ID."""
-    return {key: value for key, value in item.items() if key != CONF_ID}
-
-
-def _helper_field_serializer(schema: Any) -> Any:
-    """Convert the fields of a helper into OpenAPI schema."""
-    if schema is cv.icon:
-        return {"type": "string", "description": "An icon such as mdi:lightbulb."}
-    return selector_serializer(schema)
-
-
-class GetHelperTool(Tool):
-    """LLM Tool to get the config of a helper, or the fields of a helper domain."""
-
-    name = "config__get_helper"
-    title = "Get helper"
-    description = (
-        "Get the config of a helper that was made in the UI, by entity_id, or "
-        "the fields of a helper domain, by domain. Use the fields to create a "
-        "helper with config__create_helper or to change one with "
-        "config__update_helper."
-    )
-    annotations = ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
-    )
-    integration = DOMAIN
-
-    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
-        """Initialize the tool with the helper domains."""
-        self._helpers = helpers
-        self.parameters = probatio.Schema(
-            {
-                probatio.Optional(
-                    "entity_id", description="The entity_id of the helper."
-                ): _NON_EMPTY_STRING,
-                probatio.Optional(
-                    "domain", description=f"A helper domain: {', '.join(helpers)}."
-                ): probatio.In(list(helpers)),
-            }
-        )
-
-    @override
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
-    ) -> ToolResult:
-        """Return the config or the fields."""
-        args = self.parameters(tool_input.tool_args)
-        if "entity_id" in args and "domain" in args:
-            raise HomeAssistantError("Give an entity_id or a domain, not both.")
-        if "entity_id" in args:
-            domain, helper, item_id = _get_helper(
-                hass, self._helpers, args["entity_id"]
-            )
-            result: JsonObjectType = {
-                "domain": domain,
-                "entity_id": args["entity_id"],
-                "config": _format_helper_config(
-                    helper.storage_collection.data[item_id]
-                ),
-            }
-        elif "domain" in args:
-            domain = args["domain"]
-            result = {"domain": domain}
-        else:
-            raise HomeAssistantError("Give an entity_id or a domain.")
-        result["fields"] = probatio.to_openapi(
-            probatio.Schema(self._helpers[domain].fields),
-            custom_serializer=_helper_field_serializer,
-        )
-        return ToolResult(data={"result": result})
-
-
-class CreateHelperTool(Tool):
-    """LLM Tool to create a helper."""
-
-    name = "config__create_helper"
-    title = "Create helper"
-    description = (
-        "Create a helper, like a toggle (input_boolean), a number "
-        "(input_number), a dropdown (input_select), a counter or a timer. Get "
-        "the fields of the domain with config__get_helper first. Returns the "
-        "entity_id and the config of the new helper."
-    )
-    annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=False
-    )
-    integration = DOMAIN
-
-    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
-        """Initialize the tool with the helper domains."""
-        self._helpers = helpers
-        self.parameters = probatio.Schema(
-            {
-                probatio.Required(
-                    "domain",
-                    description=f"The helper domain: {', '.join(helpers)}.",
-                ): probatio.In(list(helpers)),
-                probatio.Required(
-                    "config", description="The fields of the helper."
-                ): dict,
-            }
-        )
-
-    @override
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
-    ) -> ToolResult:
-        """Create the helper and return its entity_id and config."""
-        args = self.parameters(tool_input.tool_args)
-        domain = args["domain"]
-        helper = self._helpers[domain]
-        try:
-            # Validate like the websocket API, as some collections store the input
-            item = await helper.storage_collection.async_create_item(
-                probatio.Schema(helper.fields)(args["config"])
-            )
-        except probatio.Invalid as err:
-            raise HomeAssistantError(humanize_error(args["config"], err)) from err
-        return ToolResult(
-            data={
-                "result": {
-                    "entity_id": er.async_get(hass).async_get_entity_id(
-                        domain, domain, item[CONF_ID]
-                    ),
-                    "config": _format_helper_config(item),
-                }
-            }
-        )
-
-
-class UpdateHelperTool(Tool):
-    """LLM Tool to change a helper."""
-
-    name = "config__update_helper"
-    title = "Update helper"
-    description = (
-        "Change the config of a helper that was made in the UI. Only the given "
-        "fields change; set a field to null to remove it. Returns the new config."
-    )
-    annotations = ToolAnnotations(
-        read_only=False, destructive=True, idempotent=True, open_world=False
-    )
-    integration = DOMAIN
-
-    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
-        """Initialize the tool with the helper domains."""
-        self._helpers = helpers
-
-    parameters = probatio.Schema(
-        {
-            probatio.Required(
-                "entity_id", description="The entity_id of the helper."
-            ): _NON_EMPTY_STRING,
-            probatio.Required("changes", description="The fields to change."): dict,
-        }
-    )
-
-    @override
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
-    ) -> ToolResult:
-        """Change the helper and return its new config."""
-        args = self.parameters(tool_input.tool_args)
-        _, helper, item_id = _get_helper(hass, self._helpers, args["entity_id"])
-        if unknown := set(args["changes"]) - {str(key) for key in helper.fields}:
-            raise HomeAssistantError(
-                f"Unknown fields: {', '.join(sorted(unknown))}. Get the fields "
-                "with config__get_helper."
-            )
-        # The collection replaces the whole item, so merge the changes into it
-        config = {
-            key: value
-            for key, value in (
-                helper.storage_collection.data[item_id] | args["changes"]
-            ).items()
-            if key != CONF_ID and value is not None
-        }
-        try:
-            item = await helper.storage_collection.async_update_item(
-                item_id, probatio.Schema(helper.fields)(config)
-            )
-        except probatio.Invalid as err:
-            raise HomeAssistantError(humanize_error(config, err)) from err
-        return ToolResult(
-            data={
-                "result": {
-                    "entity_id": args["entity_id"],
-                    "config": _format_helper_config(item),
-                }
-            }
-        )
-
-
-class DeleteHelperTool(Tool):
-    """LLM Tool to delete a helper."""
-
-    name = "config__delete_helper"
-    title = "Delete helper"
-    description = "Delete a helper that was made in the UI, and its entity."
-    annotations = ToolAnnotations(
-        read_only=False, destructive=True, idempotent=True, open_world=False
-    )
-    integration = DOMAIN
-
-    def __init__(self, helpers: Mapping[str, HelperCollection]) -> None:
-        """Initialize the tool with the helper domains."""
-        self._helpers = helpers
-
-    parameters = probatio.Schema(
-        {
-            probatio.Required(
-                "entity_id", description="The entity_id of the helper."
-            ): _NON_EMPTY_STRING
-        }
-    )
-
-    @override
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
-    ) -> ToolResult:
-        """Delete the helper."""
-        entity_id = self.parameters(tool_input.tool_args)["entity_id"]
-        _, helper, item_id = _get_helper(hass, self._helpers, entity_id)
-        await helper.storage_collection.async_delete_item(item_id)
-        return ToolResult(data={"result": {"entity_id": entity_id}})
-
-
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -2666,7 +2475,7 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    llm_tools = LLMTools(
+    return LLMTools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
@@ -2696,13 +2505,3 @@ def async_get_tools(
             UpdateDeviceSettingsTool(),
         ]
     )
-    if helpers := hass.data.get(DATA_HELPER_COLLECTIONS):
-        llm_tools.tools.extend(
-            [
-                GetHelperTool(helpers),
-                CreateHelperTool(helpers),
-                UpdateHelperTool(helpers),
-                DeleteHelperTool(helpers),
-            ]
-        )
-    return llm_tools
