@@ -2,7 +2,7 @@
   "domain": "rehlko",
   "name": "Rehlko",
   "categories": ["energy.backup_power"],
-  "codeowners": ["@bdraco", "@peterager"],
+  "codeowners": ["@bdraco", "@PeteRager"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dhcp": [

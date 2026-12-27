@@ -2294,6 +2294,35 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
+            key="EnergyEvseSessionDuration",
+            translation_key="evse_session_duration",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            suggested_unit_of_measurement=UnitOfTime.MINUTES,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        required_attributes=(clusters.EnergyEvse.Attributes.SessionDuration,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="EnergyEvseSessionEnergyCharged",
+            translation_key="evse_session_energy_charged",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.MILLIWATT_HOUR,
+            suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=3,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        required_attributes=(clusters.EnergyEvse.Attributes.SessionEnergyCharged,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
             key="WaterHeaterManagementTankVolume",
             translation_key="tank_volume",
             device_class=SensorDeviceClass.VOLUME_STORAGE,

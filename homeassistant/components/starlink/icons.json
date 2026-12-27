@@ -4,6 +4,9 @@
       "azimuth": {
         "default": "mdi:compass"
       },
+      "connection_state": {
+        "default": "mdi:satellite-uplink"
+      },
       "downlink_throughput": {
         "default": "mdi:download"
       },
@@ -12,6 +15,9 @@
       },
       "elevation": {
         "default": "mdi:compass"
+      },
+      "gps_satellites": {
+        "default": "mdi:crosshairs-gps"
       },
       "last_boot_time": {
         "default": "mdi:clock"

@@ -104,6 +104,9 @@
           "none": "None"
         }
       },
+      "bed_target_temperature": {
+        "name": "Bed target temperature"
+      },
       "bed_temperature": {
         "name": "Bed temperature"
       },
@@ -232,6 +235,17 @@
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
       },
+      "hotend_filament": {
+        "name": "Hotend {number} filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
       "job_name": {
         "name": "Job name"
       },
@@ -251,6 +265,9 @@
         "state": {
           "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         }
+      },
+      "left_nozzle_target_temperature": {
+        "name": "Left nozzle target temperature"
       },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
@@ -283,6 +300,9 @@
           "6": "Hotend 6",
           "none": "[%key:component::bambu_lab::entity::sensor::active_tool::state::none%]"
         }
+      },
+      "nozzle_target_temperature": {
+        "name": "Nozzle target temperature"
       },
       "nozzle_temperature": {
         "name": "Nozzle temperature"
@@ -322,6 +342,9 @@
         "state": {
           "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         }
+      },
+      "right_nozzle_target_temperature": {
+        "name": "Right nozzle target temperature"
       },
       "right_nozzle_temperature": {
         "name": "Right nozzle temperature"

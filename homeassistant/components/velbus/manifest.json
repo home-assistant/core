@@ -2,7 +2,7 @@
   "domain": "velbus",
   "name": "Velbus",
   "categories": ["hubs_protocols.building_automation"],
-  "codeowners": ["@Cereal2nd", "@brefra"],
+  "codeowners": ["@cereal2nd", "@brefra"],
   "config_flow": true,
   "connectivity": ["network", "serial"],
   "dependencies": ["usb", "file_upload"],

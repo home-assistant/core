@@ -21,7 +21,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER, EngieBeTouDirection
+from .const import (
+    ATTRIBUTION,
+    BRUSSELS_TIME_ZONE,
+    LOGGER,
+    EngieBeTouDirection,
+    EngieBeTouSource,
+)
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
@@ -72,6 +78,7 @@ class _TouSensorKey(NamedTuple):
     ban: str
     device_ean: str
     ean: str
+    source: EngieBeTouSource
     direction: EngieBeTouDirection
 
 
@@ -210,7 +217,7 @@ async def async_setup_entry(
 
     @callback
     def _async_add_new_tou_sensors(ean: str | None = None) -> None:
-        """Add slot sensors for any household/EAN/direction combination not yet known."""
+        """Add slot sensors for any household/EAN/source/direction combination not yet known."""
         new_entities: list[EngieBeTouSlotSensor] = []
         for ban, household in runtime_data.households.items():
             tou = household.tou
@@ -219,24 +226,26 @@ async def async_setup_entry(
             for raw_ean, canonical, meter in _iter_scanned(
                 household, tou.data.meters.items(), ean
             ):
-                if (supplier := meter.supplier) is None:
-                    continue
-                for direction in EngieBeTouDirection:
-                    slots = direction.schedule(supplier)
-                    if slots is None or not slots.has_multiple_slot_codes():
+                for source in EngieBeTouSource:
+                    if (tou_schedule := source.schedule(meter)) is None:
                         continue
-                    key = _TouSensorKey(ban, canonical, raw_ean, direction)
-                    if key in tracker.known_tou:
-                        continue
-                    tracker.known_tou.add(key)
-                    new_entities.append(
-                        EngieBeTouSlotSensor(
-                            tou,
-                            device_info=household.ean_device_info(canonical),
-                            meter_ean=raw_ean,
-                            direction=direction,
+                    for direction in EngieBeTouDirection:
+                        slots = direction.schedule(tou_schedule)
+                        if slots is None or not slots.has_multiple_slot_codes():
+                            continue
+                        key = _TouSensorKey(ban, canonical, raw_ean, source, direction)
+                        if key in tracker.known_tou:
+                            continue
+                        tracker.known_tou.add(key)
+                        new_entities.append(
+                            EngieBeTouSlotSensor(
+                                tou,
+                                device_info=household.ean_device_info(canonical),
+                                meter_ean=raw_ean,
+                                source=source,
+                                direction=direction,
+                            )
                         )
-                    )
         if new_entities:
             async_add_entities(new_entities)
 
@@ -504,7 +513,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
 
 
 class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
-    """Supplier time-of-use slot sensor on an EAN child device."""
+    """Time-of-use slot sensor on an EAN child device."""
 
     _attr_attribution = ATTRIBUTION
     _attr_device_class = SensorDeviceClass.ENUM
@@ -517,27 +526,27 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
         *,
         device_info: ChildDeviceInfo,
         meter_ean: str,
+        source: EngieBeTouSource,
         direction: EngieBeTouDirection,
     ) -> None:
         """Initialize the slot sensor."""
         super().__init__(coordinator)
         self._attr_device_info = device_info
-        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
-        self._attr_translation_key = f"supplier_{direction}_slot"
+        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_{source}_{direction}"
+        self._attr_translation_key = f"{source}_{direction}_slot"
         self._meter_ean = meter_ean
+        self._source = source
         self._direction = direction
         self._warned_codes: set[str] = set()
 
     @property
     @override
     def native_value(self) -> str | None:
-        """Return the supplier slot code covering now, or None in a schedule gap."""
+        """Return the slot code covering now, or None in a schedule gap."""
         meter = self.coordinator.data.meters.get(self._meter_ean)
-        if (
-            meter is None
-            or meter.supplier is None
-            or (direction_schedule := self._direction.schedule(meter.supplier)) is None
-        ):
+        if meter is None or (tou_schedule := self._source.schedule(meter)) is None:
+            return None
+        if (direction_schedule := self._direction.schedule(tou_schedule)) is None:
             return None
         code, _ = direction_schedule.current_slot(
             dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE
