@@ -594,7 +594,7 @@ async def test_initiate_backup(
 
     with (
         patch("pathlib.Path.open", mock_open(read_data=b"test")),
-        patch("pathlib.Path.unlink") as unlink_mock,
+        patch("pathlib.Path.unlink", autospec=True) as unlink_mock,
     ):
         await ws_client.send_json_auto_id(
             {"type": "backup/generate", "agent_ids": agent_ids, "name": name} | params
@@ -652,7 +652,8 @@ async def test_initiate_backup(
     result = await ws_client.receive_json()
     assert result["event"] == {"manager_state": BackupManagerState.IDLE}
 
-    assert unlink_mock.call_count == temp_file_unlink_call_count
+    unlinked = [call.args[0].suffix for call in unlink_mock.mock_calls]
+    assert unlinked.count(".tar") == temp_file_unlink_call_count
 
     assert mocked_json_bytes.call_count == 1
     backup_json_dict = mocked_json_bytes.call_args[0][0]
@@ -3189,6 +3190,8 @@ async def test_restore_backup(
 ) -> None:
     """Test restore backup."""
     password = password_param.get("password")
+    config_dir = Path(hass.config.path())
+    (config_dir / "tmp_backups/ha_backup_1.partial").touch()
     await setup_backup_integration(
         hass,
         remote_agents=["test.remote"],
@@ -3274,6 +3277,8 @@ async def test_restore_backup(
     validate_password_mock.assert_called_once_with(Path(full_backup_path), password)
     assert mocked_write_text.call_args[0][0] == expected_restore_file
     assert mocked_service_call.called
+    # An incomplete archive which was left behind isn't kept by the restore.
+    assert not list(config_dir.glob("*backups/*.partial"))
 
 
 @pytest.mark.parametrize("available_backups", [[TEST_BACKUP_PATH_ABC123]])

@@ -12,7 +12,6 @@ from queue import SimpleQueue
 import sys
 import tarfile
 import threading
-import time
 from typing import IO, TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
@@ -29,7 +28,6 @@ from securetar import (
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import instance_id
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_iterator import (
     Abort,
@@ -93,25 +91,31 @@ async def async_write_archive(
 ) -> None:
     """Write the archive of a backup.
 
-    Only a complete archive gets the name of a backup, whatever is killed. If an
-    incomplete one is left behind, a later backup removes it.
+    Only a complete archive gets the name of a backup, whatever is killed.
     """
-    # Other installations may write to this directory as well.
-    pattern = PARTIAL_ARCHIVE.replace("*", f"{await instance_id.async_get(hass)}_*")
+    config_dir = Path(hass.config.path())
     # Each archive has its own name, so a process which didn't stop can't change it.
-    partial_path = tar_file_path.with_name(pattern.replace("*", uuid4().hex))
+    name = PARTIAL_ARCHIVE.replace("*", uuid4().hex)
+    partial_path = tar_file_path.with_name(name)
     arguments = {
         "backup_json": backup_json,
         "bufsize": BUF_SIZE,
-        "config_dir": hass.config.path(),
+        "config_dir": str(config_dir),
         "create_version": SECURETAR_CREATE_VERSION,
         "excludes": excludes,
         "password": password,
         "tar_file_path": str(partial_path),
     }
-    await hass.async_add_executor_job(
-        _remove_partial_archives, Path(hass.config.path()), pattern
-    )
+
+    def prepare() -> None:
+        """Remove archives which were left behind, and note the name of this one."""
+        remove_partial_archives(config_dir)
+        # Only a later clean-up needs this file, so the backup goes on without it.
+        with suppress(OSError):
+            make_backup_dir(config_dir / "tmp_backups")
+            (config_dir / "tmp_backups" / name).touch()
+
+    await hass.async_add_executor_job(prepare)
     try:
         await _async_run_write_archive(arguments)
         await hass.async_add_executor_job(partial_path.replace, tar_file_path)
@@ -119,19 +123,20 @@ async def async_write_archive(
         with suppress(OSError):
             await hass.async_add_executor_job(partial_path.unlink)
         raise
+    finally:
+        await hass.async_add_executor_job(remove_partial_archives, config_dir)
 
 
-def _remove_partial_archives(config_dir: Path, pattern: str) -> None:
-    """Remove incomplete archives which were left behind."""
-    for path in (
-        *config_dir.glob(f"backups/{pattern}"),
-        *config_dir.glob(f"tmp_backups/{pattern}"),
-    ):
+def remove_partial_archives(config_dir: Path) -> None:
+    """Remove the incomplete archives of this installation.
+
+    Others can write to backups as well, so only a name which is in tmp_backups is
+    removed there. That file is empty, or the archive if it isn't stored in backups.
+    """
+    for path in (config_dir / "tmp_backups").glob(PARTIAL_ARCHIVE):
         with suppress(OSError):
-            # A copy of this installation may still write to one which changed recently.
-            # The clock of a network share can be ahead or behind.
-            if abs(time.time() - path.stat().st_mtime) > 600:
-                path.unlink()
+            (config_dir / "backups" / path.name).unlink(missing_ok=True)
+            path.unlink()
 
 
 async def _async_run_write_archive(arguments: dict[str, Any]) -> None:

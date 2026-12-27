@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractContextManager
 import json
-import os
 from pathlib import Path, PurePath
 import runpy
 import signal
@@ -13,7 +12,7 @@ import tarfile
 import threading
 import time
 from typing import Any
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import pytest
 from securetar import SecureTarFile
@@ -36,7 +35,6 @@ def hass_config_dir(tmp_path: Path) -> str:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "backups").mkdir()
-    (config_dir / "tmp_backups").mkdir()
     (config_dir / "configuration.yaml").write_text("test")
     (config_dir / "home-assistant.log").write_text("test")
     # An archive with this file is never complete.
@@ -78,7 +76,7 @@ async def process(hass_config_dir: str) -> AsyncGenerator[asyncio.subprocess.Pro
         "config_dir": hass_config_dir,
         "create_version": 3,
         "excludes": ["*backups"],
-        "tar_file_path": f"{hass_config_dir}/backups/ha_backup_our_uuid_1.partial",
+        "tar_file_path": f"{hass_config_dir}/backups/ha_backup_running.partial",
     }
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-P", write_archive.__file__, stdin=asyncio.subprocess.PIPE
@@ -100,6 +98,7 @@ async def test_async_write_archive(hass: HomeAssistant, tmp_path: Path) -> None:
 
     _assert_archive(tmp_path / "test.tar")
     assert not list(tmp_path.glob("*.partial"))
+    assert not list((tmp_path / "config/tmp_backups").iterdir())
 
 
 def test_write_archive_in_this_process(tmp_path: Path) -> None:
@@ -122,11 +121,6 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
         patch("sys.stdin", stdin),
         patch("signal.signal"),
         patch("os._exit", side_effect=lambda _: exited.set()),
-        patch(
-            "select.select",
-            side_effect=[([], [], []), ([], [], []), ([stdin], [], [])],
-        ) as mock_select,
-        patch("os.utime", side_effect=[OSError, None]) as mock_utime,
         patch("securetar.SecureTarArchive") as mock_archive,
         patch(
             "securetar.atomic_contents_add", side_effect=tarfile.TarError
@@ -134,10 +128,8 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
     ):
         with pytest.raises(SystemExit, match=r"\(TarError\)$"):
             runpy.run_path(write_archive.__file__, run_name="__main__")
+        # The end of the file is the same as when Home Assistant is gone.
         assert exited.wait(5)
-    # Other computers see that the archive is still written.
-    assert mock_select.mock_calls == [call([stdin], [], [], 60)] * 3
-    assert mock_utime.mock_calls == [call(arguments["tar_file_path"])] * 2
     assert mock_archive.call_args.kwargs["bufsize"] == 4194304
     assert mock_add.call_args.kwargs["file_filter"](PurePath("data/test.log"))
 
@@ -170,6 +162,8 @@ async def test_async_write_archive_rename_error(
 ) -> None:
     """Test the archive is removed when it can't get the name of its backup."""
     (tmp_path / "test.tar").mkdir()
+    # The name of the archive can't be kept either.
+    (tmp_path / "config/tmp_backups").touch()
 
     with pytest.raises(IsADirectoryError):
         await async_write_archive(hass, tmp_path / "test.tar", **ARGUMENTS)
@@ -199,6 +193,9 @@ async def test_async_write_archive_stopped(
     expected_error: AbstractContextManager[Any],
 ) -> None:
     """Test an incomplete archive is removed when it's cancelled or its process killed."""
+    tmp_backups = tmp_path / "config/tmp_backups"
+    tmp_backups.mkdir()
+    (tmp_backups / "ha_backup_1.partial").touch()
     processes: list[asyncio.subprocess.Process] = []
     create_subprocess_exec = asyncio.create_subprocess_exec
 
@@ -213,6 +210,9 @@ async def test_async_write_archive_stopped(
             )
         )
         await _async_wait_for_partial_archive(tmp_path)
+        # An earlier one is gone, and this one can be found if everything is killed.
+        names = [path.name for path in tmp_path.glob("*.partial")]
+        assert [path.name for path in tmp_backups.iterdir()] == names
         stop(task, processes[0])
         with expected_error:
             await task
@@ -224,33 +224,30 @@ async def test_async_write_archive_stopped(
 async def test_async_write_archive_left_behind(
     hass: HomeAssistant, process: asyncio.subprocess.Process
 ) -> None:
-    """Test only archives which were left behind are removed."""
+    """Test only incomplete archives of this installation are removed."""
     config_dir = Path(hass.config.path())
-    # The process still writes to backups/ha_backup_our_uuid_1.partial.
-    for name, minutes in (
-        ("backups/ha_backup_our_uuid_2.partial", 15),
-        ("tmp_backups/ha_backup_our_uuid_2.partial", 15),
-        ("tmp_backups/ha_backup_our_uuid_3.partial", 5),
-        # The clock of a network share can be ahead.
-        ("backups/ha_backup_our_uuid_4.partial", -15),
-        ("backups/ha_backup_other_uuid_1.partial", 15),
+    (config_dir / "tmp_backups").mkdir()
+    for name in (
+        "backups/ha_backup_1.partial",
+        "tmp_backups/ha_backup_1.partial",
+        # The archive itself is in tmp_backups if the backup is only stored elsewhere.
+        "tmp_backups/ha_backup_2.partial",
+        "tmp_backups/ha_backup_3.partial",
     ):
-        (config_dir / name).touch()
-        os.utime(config_dir / name, (time.time() - minutes * 60,) * 2)
-    # This can't be removed, and doesn't stop the backup.
-    (config_dir / "backups/ha_backup_our_uuid_5.partial").mkdir()
-    os.utime(config_dir / "backups/ha_backup_our_uuid_5.partial", (0, 0))
+        (config_dir / name).write_text("test")
+    # This can't be removed now, so it's tried again later.
+    (config_dir / "backups/ha_backup_3.partial").mkdir()
 
     await async_write_archive(hass, config_dir / "backups/test.tar", **ARGUMENTS)
 
+    # Another installation still writes to backups/ha_backup_running.partial.
     assert process.returncode is None
     _assert_archive(config_dir / "backups/test.tar")
     assert {str(path.relative_to(config_dir)) for path in config_dir.glob("*/*")} == {
-        "backups/ha_backup_other_uuid_1.partial",
-        "backups/ha_backup_our_uuid_1.partial",
-        "backups/ha_backup_our_uuid_5.partial",
+        "backups/ha_backup_3.partial",
+        "backups/ha_backup_running.partial",
         "backups/test.tar",
-        "tmp_backups/ha_backup_our_uuid_3.partial",
+        "tmp_backups/ha_backup_3.partial",
     }
 
 

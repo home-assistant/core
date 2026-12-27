@@ -67,6 +67,7 @@ from .util import (
     make_backup_dir,
     read_backup,
     receive_file,
+    remove_partial_archives,
     validate_password,
     validate_password_stream,
 )
@@ -2127,6 +2128,8 @@ class CoreBackupReaderWriter(BackupReaderWriter):
 
         def _write_restore_file() -> None:
             """Write the restore file."""
+            # The restore removes tmp_backups, which has the names of these archives.
+            remove_partial_archives(Path(self._hass.config.path()))
             Path(self._hass.config.path(RESTORE_BACKUP_FILE)).write_text(
                 json.dumps(
                     {
