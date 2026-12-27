@@ -34,6 +34,8 @@
       'additionalProperties': False,
       'properties': dict({
         'icon': dict({
+          'description': 'An icon such as mdi:lightbulb.',
+          'type': 'string',
         }),
         'initial': dict({
           'default': 0,

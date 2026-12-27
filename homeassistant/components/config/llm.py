@@ -2435,6 +2435,13 @@ def _format_helper_config(item: Mapping[str, Any]) -> JsonObjectType:
     return {key: value for key, value in item.items() if key != CONF_ID}
 
 
+def _helper_field_serializer(schema: Any) -> Any:
+    """Convert the fields of a helper into OpenAPI schema."""
+    if schema is cv.icon:
+        return {"type": "string", "description": "An icon such as mdi:lightbulb."}
+    return selector_serializer(schema)
+
+
 class GetHelperTool(Tool):
     """LLM Tool to get the config of a helper, or the fields of a helper domain."""
 
@@ -2491,7 +2498,7 @@ class GetHelperTool(Tool):
             raise HomeAssistantError("Give an entity_id or a domain.")
         result["fields"] = probatio.to_openapi(
             probatio.Schema(self._helpers[domain].fields),
-            custom_serializer=selector_serializer,
+            custom_serializer=_helper_field_serializer,
         )
         return ToolResult(data={"result": result})
 
