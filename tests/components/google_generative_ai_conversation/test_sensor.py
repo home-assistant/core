@@ -30,7 +30,6 @@ from homeassistant.components import ai_task, conversation, media_source, stt
 from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_CHAT_MODEL,
     DEFAULT_LIVE_NAME,
-    DOMAIN,
     RECOMMENDED_LIVE_OPTIONS,
 )
 from homeassistant.config_entries import ConfigSubentry
@@ -114,7 +113,6 @@ async def _async_audio_stream(data: bytes) -> AsyncIterable[bytes]:
 async def test_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
@@ -149,28 +147,70 @@ async def test_sensors(
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
+    assert entity_registry.async_get("sensor.unknown_subentry_input_tokens") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors_share_device_with_primary_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test each subentry's token sensors attach to its primary entity's device."""
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
+            subentry_type="live",
+            title=DEFAULT_LIVE_NAME,
+            subentry_id="ulid-live",
+            unique_id=None,
+        ),
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
     subentries = {
         subentry.subentry_type: subentry
         for subentry in mock_config_entry.subentries.values()
     }
-    for subentry_type, entity_prefix in (
-        ("conversation", "sensor.google_ai_conversation"),
-        ("ai_task_data", "sensor.google_ai_task"),
-        ("live", "sensor.google_ai_live"),
-        ("stt", "sensor.google_ai_stt"),
-        ("tts", "sensor.google_ai_tts"),
+    assert (
+        len(
+            dr.async_entries_for_config_entry(
+                device_registry, mock_config_entry.entry_id
+            )
+        )
+        == 5
+    )
+
+    for subentry_type, primary_entity_id, sensor_prefix in (
+        (
+            "conversation",
+            "conversation.google_ai_conversation",
+            "google_ai_conversation",
+        ),
+        ("ai_task_data", "ai_task.google_ai_task", "google_ai_task"),
+        ("live", "conversation.google_ai_live", "google_ai_live"),
+        ("stt", "stt.google_ai_stt", "google_ai_stt"),
+        ("tts", "tts.google_ai_tts", "google_ai_tts"),
     ):
         subentry = subentries[subentry_type]
-        device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, subentry.subentry_id), mock_config_entry.entry_id
-        )
-        assert device is not None
-        entity_entry = entity_registry.async_get(f"{entity_prefix}_input_tokens")
-        assert entity_entry is not None
-        assert entity_entry.device_id == device.id
-        assert entity_entry.config_subentry_id == subentry.subentry_id
+        primary_entry = entity_registry.async_get(primary_entity_id)
+        assert primary_entry is not None
+        assert primary_entry.device_id is not None
+        assert primary_entry.config_subentry_id == subentry.subentry_id
 
-    assert entity_registry.async_get("sensor.unknown_subentry_input_tokens") is None
+        for suffix in (
+            "input_tokens",
+            "cached_input_tokens",
+            "output_tokens",
+            "thought_tokens",
+        ):
+            sensor_entry = entity_registry.async_get(f"sensor.{sensor_prefix}_{suffix}")
+            assert sensor_entry is not None
+            assert sensor_entry.device_id == primary_entry.device_id
+            assert sensor_entry.config_subentry_id == subentry.subentry_id
 
 
 async def test_sensors_disabled_by_default(
