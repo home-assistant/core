@@ -1,5 +1,6 @@
 """Tests for the logger LLM tools."""
 
+import asyncio
 from collections.abc import Generator
 import logging
 
@@ -242,6 +243,24 @@ async def test_get_log_level_invalid_domain(
 
     assert result.data["integrations"] == [
         {"domain": "homeassistant.components.sun", "level": "warning", "setting": None}
+    ]
+
+
+@pytest.mark.usefixtures("setup_logger")
+async def test_get_log_level_repeated_domain(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test a repeated integration domain that is not loaded yet."""
+    async with asyncio.timeout(5):
+        result = await _call(
+            hass,
+            llm_context,
+            GetLogLevelsTool(),
+            {"integrations": ["not_loaded", "not_loaded"]},
+        )
+
+    assert result.data["integrations"] == [
+        {"domain": "not_loaded", "level": "warning", "setting": None}
     ]
 
 

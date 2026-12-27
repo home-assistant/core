@@ -92,7 +92,8 @@ class GetLogLevelsTool(Tool):
         args = self.parameters(tool_input.tool_args)
         settings = hass.data[DATA_LOGGER].settings.async_get_settings()
         if "integrations" in args or "modules" in args:
-            integrations = args.get("integrations", [])
+            # The loader waits forever on a repeated domain that is not loaded yet
+            integrations = list(dict.fromkeys(args.get("integrations", [])))
             modules = args.get("modules", [])
         else:
             integrations = sorted(
