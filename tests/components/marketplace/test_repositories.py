@@ -3155,6 +3155,35 @@ async def test_dashboard_resource_restart_issue(
     assert (issue is not None) is expect_issue
 
 
+async def test_dashboard_resource_uninstall_clears_restart_issue(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test uninstall clears only the dashboard resource's restart repair."""
+    marketplace.status.created_www_directory = True
+    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
+    await plugin.async_install_repository()
+    issue_id = f"restart_required_{plugin.data.id}_{plugin.ref}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    other_issue_id = f"restart_required_{plugin.data.id}0_tags/1.0.0"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        other_issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="restart_required",
+        translation_placeholders={"name": "Another repository"},
+    )
+
+    await plugin.uninstall()
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert issue_registry.async_get_issue(DOMAIN, other_issue_id)
+
+
 async def test_resource_handler(installed_plugin: PluginRepository) -> None:
     """Test that the dashboard resources are reachable in storage mode."""
     assert installed_plugin._get_resource_handler() is not None

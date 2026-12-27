@@ -1377,25 +1377,43 @@ class Repository:
         """Return if the install takes the place of a built-in integration."""
         return False
 
-    def _async_refresh_restart_issues(self) -> ir.IssuesRefresh:
+    def _async_update_restart_issue(
+        self,
+        *,
+        required: bool,
+        uninstall: bool = False,
+        issue_domain: str | None = None,
+    ) -> None:
         """Keep only the restart repair for the current state of this repository."""
-        return ir.async_refresh_issues(
-            self.marketplace.hass,
-            DOMAIN,
-            issue_id_pattern=f"{RESTART_ISSUE_PREFIX}{self.data.id}_",
-        )
+        prefix = f"{RESTART_ISSUE_PREFIX}{self.data.id}_"
+        with ir.async_refresh_issues(
+            self.marketplace.hass, DOMAIN, issue_id_pattern=prefix
+        ):
+            if not required:
+                return
+
+            ir.async_create_issue(
+                self.marketplace.hass,
+                DOMAIN,
+                f"{prefix}{'uninstall' if uninstall else self.ref}",
+                is_fixable=True,
+                issue_domain=issue_domain,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="restart_required_uninstall"
+                if uninstall
+                else self.restart_issue_translation_key,
+                translation_placeholders={"name": self.display_name},
+            )
 
     async def _async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
-        with self._async_refresh_restart_issues():
-            await self.async_post_uninstall()
+        await self.async_post_uninstall()
 
     async def _async_post_install(self) -> None:
         """Run post install steps."""
         self.logger.info("%s Running post installation steps", self.string)
         try:
-            with self._async_refresh_restart_issues():
-                await self.async_post_installation()
+            await self.async_post_installation()
         except Exception as exception:
             # Only its message reaches the user, the log gets where it came from
             self.logger.exception("%s Post installation steps failed", self.string)
