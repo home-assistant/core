@@ -33,8 +33,6 @@ ALIVE_OPTS = {
     "TCP_KEEPCNT": 3,
 }
 
-# Errors the client raises when the connection or the read timeout fails.
-# Unexpected exceptions are allowed to surface with a traceback instead.
 CONNECTION_ERRORS = (OSError, TimeoutError, asyncio.IncompleteReadError)
 
 
@@ -63,6 +61,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: GPSDConfigEntry) -> None
         )
     )
     entry.runtime_data = data
+
+    def _mark_unavailable() -> None:
+        """Mark the entities unavailable and notify them."""
+        if not data.available:
+            return
+        data.available = False
+        data.satellites_received = False
+        async_dispatcher_send(hass, f"{SIGNAL_CONNECTION_STATE}-{entry.entry_id}")
 
     async def _async_listen() -> None:
         """Read messages from gpsd and reconnect when the connection fails."""
@@ -100,12 +106,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: GPSDConfigEntry) -> None
                 raise
             except CONNECTION_ERRORS as err:
                 if data.available:
-                    data.available = False
-                    data.satellites_received = False
                     _LOGGER.warning("Connection to GPSD failed: %s", err)
-                    async_dispatcher_send(
-                        hass, f"{SIGNAL_CONNECTION_STATE}-{entry.entry_id}"
-                    )
+                _mark_unavailable()
+            except Exception:
+                _mark_unavailable()
+                raise
             await asyncio.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, RECONNECT_MAX_DELAY)
 
