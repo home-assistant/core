@@ -1,6 +1,5 @@
 """LLM tools for the config integration."""
 
-import asyncio
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 import heapq
@@ -60,9 +59,9 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
-from homeassistant.setup import async_get_component_setup_result
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
+from .config_entries import async_set_config_entry_disabled_by
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
 
@@ -412,7 +411,9 @@ class SetConfigEntryEnabledTool(Tool):
     title = "Enable or disable config entry"
     description = (
         "Enable or disable a config entry and its devices and entities without "
-        "deleting the configuration. Use config__get_config_entries to find the entry_id."
+        "deleting the configuration. Use config__get_config_entries to find the entry_id. "
+        "If require_restart is true in the result, tell the user to restart Home "
+        "Assistant to apply the change."
     )
     integration = DOMAIN
     annotations = ToolAnnotations(
@@ -448,38 +449,20 @@ class SetConfigEntryEnabledTool(Tool):
             None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
         )
         try:
-            # The setter persists the flag before waiting for setup. Finish the
-            # reload even if the conversation ends while the entry is locked.
-            result = await asyncio.shield(
-                hass.async_create_task(
-                    hass.config_entries.async_set_disabled_by(
-                        entry.entry_id, disabled_by, include_restart_info=True
-                    )
-                )
+            require_restart = await async_set_config_entry_disabled_by(
+                hass, entry.entry_id, disabled_by
             )
-            # Component setup can take the entry lock, so wait for it first.
-            setup_failed = (
-                disabled_by is None
-                and entry.state is ConfigEntryState.NOT_LOADED
-                and await async_get_component_setup_result(hass, entry.domain) is False
-            )
-            async with entry.setup_lock:
-                entry = hass.config_entries.async_get_known_entry(entry.entry_id)
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
 
-        data = _format_config_entry(entry, entry_id)
-        if not entry.state.recoverable or (
-            entry.disabled_by is not None and entry.state is ConfigEntryState.LOADED
-        ):
-            data["require_restart"] = True
-        elif entry.state is ConfigEntryState.NOT_LOADED:
-            data["require_restart"] = entry.disabled_by is None and (
-                result.require_restart or setup_failed
-            )
-        else:
-            data["require_restart"] = result.require_restart
-        return ToolResult(data={"result": data})
+        return ToolResult(
+            data={
+                "result": {
+                    **_format_config_entry(entry, entry_id),
+                    "require_restart": require_restart,
+                }
+            }
+        )
 
 
 class SearchIntegrationsTool(Tool):

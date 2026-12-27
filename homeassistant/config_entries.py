@@ -21,17 +21,7 @@ from functools import cache
 import logging
 from random import randint
 from types import MappingProxyType
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Literal,
-    NamedTuple,
-    Self,
-    TypedDict,
-    cast,
-    overload,
-    override,
-)
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, TypedDict, cast, override
 
 from async_interrupt import interrupt
 import orjson
@@ -99,7 +89,6 @@ from .helpers.typing import ConfigType, DiscoveryInfoType, NoEventData, Undefine
 from .loader import async_suggest_report_issue
 from .setup import (
     SetupPhases,
-    async_get_component_setup_result,
     async_pause_setup,
     async_process_deps_reqs,
     async_setup_component,
@@ -260,14 +249,6 @@ class ConfigEntryDisabler(StrEnum):
     """What disabled a config entry."""
 
     USER = "user"
-
-
-@dataclass(frozen=True, kw_only=True)
-class ConfigEntrySetDisabledByResult:
-    """Outcome of enabling or disabling a config entry."""
-
-    success: bool
-    require_restart: bool
 
 
 RELOAD_AFTER_UPDATE_DELAY = 30
@@ -2838,46 +2819,17 @@ class ConfigEntries:
         finally:
             entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
 
-    @overload
     async def async_set_disabled_by(
-        self,
-        entry_id: str,
-        disabled_by: ConfigEntryDisabler | None,
-        *,
-        include_restart_info: Literal[False] = False,
-    ) -> bool: ...
+        self, entry_id: str, disabled_by: ConfigEntryDisabler | None
+    ) -> bool:
+        """Disable an entry.
 
-    @overload
-    async def async_set_disabled_by(
-        self,
-        entry_id: str,
-        disabled_by: ConfigEntryDisabler | None,
-        *,
-        include_restart_info: Literal[True],
-    ) -> ConfigEntrySetDisabledByResult: ...
-
-    async def async_set_disabled_by(
-        self,
-        entry_id: str,
-        disabled_by: ConfigEntryDisabler | None,
-        *,
-        include_restart_info: bool = False,
-    ) -> bool | ConfigEntrySetDisabledByResult:
-        """Enable or disable an entry.
-
-        Return True if the entry was unchanged or reloaded successfully.
-        With include_restart_info, return both success and whether a restart
-        is required. A blocked reload then reports a required restart instead
-        of raising OperationNotAllowed.
+        If disabled_by is changed, the config entry will be reloaded.
         """
         entry = self.async_get_known_entry(entry_id)
 
         _validate_item(disabled_by=disabled_by)
         if entry.disabled_by is disabled_by:
-            if include_restart_info:
-                return ConfigEntrySetDisabledByResult(
-                    success=True, require_restart=False
-                )
             return True
 
         entry.disabled_by = disabled_by
@@ -2894,43 +2846,15 @@ class ConfigEntries:
             dr.async_config_entry_disabled_by_changed(dev_reg, entry)
             er.async_config_entry_disabled_by_changed(ent_reg, entry)
 
-        try:
-            # Pending component setup loads enabled entries. Reloading afterwards
-            # would unload the entry that just finished setting up.
-            if (
-                include_restart_info
-                and entry.domain not in self.hass.config.components
-                and await async_get_component_setup_result(self.hass, entry.domain)
-                is not None
-            ):
-                if entry.disabled_by:
-                    _abort_reauth_flows(self.hass, entry.domain, entry_id)
-                else:
-                    entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
-                success = entry.state is ConfigEntryState.LOADED
-            else:
-                success = await self.async_reload(entry_id)
-        except OperationNotAllowed:
-            if not include_restart_info:
-                raise
-            return ConfigEntrySetDisabledByResult(success=False, require_restart=True)
+        # Load or unload the config entry
+        reload_result = await self.async_reload(entry_id)
 
         if entry.disabled_by:
             # The config entry has been disabled, disable devices and entities
             dr.async_config_entry_disabled_by_changed(dev_reg, entry)
             er.async_config_entry_disabled_by_changed(ent_reg, entry)
 
-        if not include_restart_info:
-            return success
-
-        # The entry may have been removed while it was reloading.
-        entry = self.async_get_known_entry(entry_id)
-        return ConfigEntrySetDisabledByResult(
-            success=success,
-            require_restart=not success
-            and entry.state
-            not in (ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR),
-        )
+        return reload_result
 
     @callback
     def async_update_entry(
