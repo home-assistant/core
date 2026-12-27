@@ -9,6 +9,8 @@ LOGGER = logging.getLogger(__package__)
 
 REQUESTS = "requests"
 
+CONF_MANAGE_WEBHOOK = "manage_webhook"
+
 EVENT_KEY = f"{DOMAIN}_event"
 
 REGISTERED_NOTIFICATIONS = (

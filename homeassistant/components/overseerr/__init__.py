@@ -20,7 +20,14 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, EVENT_KEY, JSON_PAYLOAD, LOGGER, REGISTERED_NOTIFICATIONS
+from .const import (
+    CONF_MANAGE_WEBHOOK,
+    DOMAIN,
+    EVENT_KEY,
+    JSON_PAYLOAD,
+    LOGGER,
+    REGISTERED_NOTIFICATIONS,
+)
 from .coordinator import OverseerrConfigEntry, OverseerrCoordinator
 from .services import async_setup_services
 
@@ -45,14 +52,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: OverseerrConfigEntry) ->
 
     entry.runtime_data = coordinator
 
-    webhook_manager = OverseerrWebhookManager(hass, entry)
+    if entry.options.get(CONF_MANAGE_WEBHOOK, True):
+        webhook_manager = OverseerrWebhookManager(hass, entry)
 
-    try:
-        await webhook_manager.register_webhook()
-    except OverseerrConnectionError:
-        LOGGER.error("Failed to register Overseerr webhook")
+        try:
+            await webhook_manager.register_webhook()
+        except OverseerrConnectionError:
+            LOGGER.error("Failed to register Overseerr webhook")
 
-    entry.async_on_unload(webhook_manager.unregister_webhook)
+        entry.async_on_unload(webhook_manager.unregister_webhook)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

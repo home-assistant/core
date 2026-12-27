@@ -10,8 +10,8 @@ from python_overseerr.exceptions import (
     OverseerrConnectionError,
 )
 
-from homeassistant.components.overseerr.const import DOMAIN
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.components.overseerr.const import CONF_MANAGE_WEBHOOK, DOMAIN
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -23,6 +23,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from . import setup_integration
 from .const import WEBHOOK_ID
 
 
@@ -295,3 +296,28 @@ async def test_reconfigure_flow_errors(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+
+
+async def test_options_flow(
+    hass: HomeAssistant,
+    mock_overseerr_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test turning off webhook management reloads without touching the webhook."""
+    await setup_integration(hass, mock_config_entry)
+    mock_overseerr_client.get_webhook_notification_config.assert_called_once()
+    mock_overseerr_client.get_webhook_notification_config.reset_mock()
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MANAGE_WEBHOOK: False}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.options == {CONF_MANAGE_WEBHOOK: False}
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_overseerr_client.get_webhook_notification_config.assert_not_called()
