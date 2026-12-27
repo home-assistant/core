@@ -1,4 +1,4 @@
-"""Tests for Broadlink devices."""
+"""Tests for the Broadlink integration setup."""
 
 from unittest.mock import patch
 

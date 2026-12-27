@@ -339,9 +339,8 @@ async def async_setup_entry(
             model_descriptions=_MODEL_DESCRIPTIONS,
         )
     )
-    if data.api.has_public_bootstrap:
-        for public in data.api.public_bootstrap.chimes.values():
-            _add_ring_volumes(public)
+    for public in data.api.public_bootstrap.chimes.values():
+        _add_ring_volumes(public)
 
 
 class ProtectNumbers(ProtectDeviceEntity, NumberEntity):

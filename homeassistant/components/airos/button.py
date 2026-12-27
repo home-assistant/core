@@ -3,6 +3,7 @@
 from typing import override
 
 from airos.exceptions import AirOSException
+from airos.wave import WAVE_FAMILY
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -32,9 +33,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the AirOS button from a config entry."""
-    async_add_entities(
-        [AirOSRebootButton(config_entry.runtime_data.status, REBOOT_BUTTON)]
-    )
+    coordinator = config_entry.runtime_data.status
+    # The library does not support rebooting Wave devices yet
+    if coordinator.device_data["family"] == WAVE_FAMILY:
+        return
+    async_add_entities([AirOSRebootButton(coordinator, REBOOT_BUTTON)])
 
 
 class AirOSRebootButton(AirOSEntity, ButtonEntity):
