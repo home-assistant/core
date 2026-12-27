@@ -623,17 +623,30 @@ async def test_exception_handling_battery_sensor(
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery_empty"))
     assert temp_entity.state == STATE_UNAVAILABLE
 
-    assert "OS error when accessing battery sensors" in caplog.text
-
-    mock_psutil.sensors_battery.side_effect = None
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    assert [
+        record.levelname
+        for record in caplog.records
+        if record.getMessage().startswith("OS error when accessing battery sensors")
+    ] == ["INFO"]
+
+    mock_psutil.sensors_battery.side_effect = None
+    for _ in range(2):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records].count(
+        ("INFO", "Battery sensors are available again")
+    ) == 1
+
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery"))
     assert temp_entity.state == "93"
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery_empty"))
-    assert temp_entity.state == "2024-02-24T19:38:00+00:00"
+    assert temp_entity.state == "2024-02-24T19:40:00+00:00"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

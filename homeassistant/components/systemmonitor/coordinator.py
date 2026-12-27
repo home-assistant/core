@@ -139,6 +139,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self._disk_partitions: set[sdiskpart] = set()
         self._disk_mounts: set[sdiskpart] = set()
         self._unavailable_disks: set[str] = set()
+        self._battery_unavailable = False
 
         self._initial_update: bool = True
         self.update_subscribers: dict[tuple[str, str], set[str]] = (
@@ -358,12 +359,18 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 _LOGGER.debug("battery: %s", battery)
                 self.battery_missing = battery is None
             except PermissionError as err:
-                _LOGGER.debug("OS error when accessing battery sensors: %s", err)
+                if not self._battery_unavailable:
+                    _LOGGER.info("OS error when accessing battery sensors: %s", err)
+                self._battery_unavailable = True
             except (FileNotFoundError, AttributeError) as err:
                 # Without the power supply class in the kernel, or without battery
                 # support in psutil, no battery can appear
                 _LOGGER.debug("OS does not provide battery sensors: %s", err)
                 self.battery_missing = True
+            else:
+                if self._battery_unavailable:
+                    _LOGGER.info("Battery sensors are available again")
+                    self._battery_unavailable = False
 
         pressure: dict[str, Any] = {}
         if self.update_subscribers[("pressure", "")] or self._initial_update:
