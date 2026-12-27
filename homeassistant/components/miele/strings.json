@@ -1133,9 +1133,11 @@
         "name": "Status",
         "state": {
           "autocleaning": "Automatic cleaning",
+          "default": "Default",
           "failure": "Failure",
           "idle": "[%key:common::state::idle%]",
           "in_use": "In use",
+          "locked": "[%key:common::state::locked%]",
           "not_connected": "Not connected",
           "off": "[%key:common::state::off%]",
           "on": "[%key:common::state::on%]",

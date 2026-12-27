@@ -29,6 +29,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfLength,
     UnitOfMass,
     UnitOfPower,
@@ -160,6 +161,16 @@ SENSOR_DESCRIPTIONS = {
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.TOTAL,
     ),
+    # Frequency (Hz)
+    (
+        BTHomeSensorDeviceClass.FREQUENCY,
+        Units.FREQUENCY_HERTZ,
+    ): SensorEntityDescription(
+        key=f"{BTHomeSensorDeviceClass.FREQUENCY}_{Units.FREQUENCY_HERTZ}",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
     # Gas (m3)
     (
         BTHomeSensorDeviceClass.GAS,
@@ -272,6 +283,13 @@ SENSOR_DESCRIPTIONS = {
         device_class=SensorDeviceClass.PRESSURE,
         native_unit_of_measurement=UnitOfPressure.MBAR,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    # Progress (percent)
+    ("progress", Units.PERCENTAGE): SensorEntityDescription(
+        key=f"progress_{Units.PERCENTAGE}",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="progress",
     ),
     # Raw (-)
     (BTHomeExtendedSensorDeviceClass.RAW, None): SensorEntityDescription(
