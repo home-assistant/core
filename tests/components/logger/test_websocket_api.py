@@ -3,6 +3,7 @@
 import logging
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import (
     MockModule,
     MockUser,
@@ -187,15 +188,26 @@ async def test_integration_log_level(
     }
 
 
+@pytest.mark.parametrize(
+    ("yaml_level", "expected_level"),
+    [
+        pytest.param("warning", logging.WARNING, id="warning"),
+        pytest.param("notset", logging.NOTSET, id="notset"),
+    ],
+)
 async def test_integration_log_level_notset_restores_yaml(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    yaml_level: str,
+    expected_level: int,
 ) -> None:
     """Test removing an integration log level restores the level from YAML."""
     websocket_client = await hass_ws_client()
     assert await async_setup_component(
         hass,
         DOMAIN,
-        {"logger": {"logs": {"homeassistant.components.websocket_api": "warning"}}},
+        {"logger": {"logs": {"homeassistant.components.websocket_api": yaml_level}}},
     )
 
     for msg_id, level in ((7, "DEBUG"), (8, "NOTSET")):
@@ -212,7 +224,7 @@ async def test_integration_log_level_notset_restores_yaml(
         assert msg["success"]
 
     assert hass.data[DATA_LOGGER].overrides == {
-        "homeassistant.components.websocket_api": logging.WARNING
+        "homeassistant.components.websocket_api": expected_level
     }
 
 

@@ -1,6 +1,5 @@
 """Helpers for the logger integration."""
 
-from collections import defaultdict
 from collections.abc import Mapping
 import contextlib
 from dataclasses import asdict, dataclass, field
@@ -240,7 +239,7 @@ class LoggerSettings:
 
     async def async_get_levels(self, hass: HomeAssistant) -> dict[str, int]:
         """Get combination of levels from yaml and storage."""
-        combined_logs = defaultdict(lambda: logging.CRITICAL)
+        combined_logs: dict[str, int] = {}
         for domain, settings in self._stored_config[STORAGE_LOG_KEY].items():
             if settings.type == LogSettingsType.INTEGRATION:
                 loggers = await get_integration_loggers(hass, domain)
@@ -252,11 +251,13 @@ class LoggerSettings:
 
         if yaml_log_settings := self._async_get_logger_logs():
             for domain, level in yaml_log_settings.items():
-                combined_logs[domain] = _chattiest_log_level(
-                    combined_logs[domain], level
+                combined_logs[domain] = (
+                    _chattiest_log_level(combined_logs[domain], level)
+                    if domain in combined_logs
+                    else level
                 )
 
-        return dict(combined_logs)
+        return combined_logs
 
 
 get_logger = lru_cache(maxsize=256)(logging.getLogger)
