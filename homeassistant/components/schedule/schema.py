@@ -12,7 +12,7 @@ from homeassistant.helpers.typing import VolDictType
 from .const import CONF_ALL_DAYS, CONF_DATA, CONF_FROM, CONF_TO
 
 
-def valid_schedule(schedule: list[dict[str, str]]) -> list[dict[str, str]]:
+def valid_schedule(schedule: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate the schedule of time ranges.
 
     Ensure they have no overlap and the end time is greater than the start time.

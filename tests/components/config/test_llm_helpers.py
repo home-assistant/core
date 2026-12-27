@@ -120,6 +120,15 @@ async def test_create_form(
     assert json_loads(json_dumps(step)) == snapshot
 
 
+async def test_schedule_form_allows_custom_data(call: ToolCaller) -> None:
+    """Test the form does not limit the values of a time range to strings."""
+    step = await call.start(domain="schedule")
+    monday = next(field for field in step["fields"] if field["name"] == "monday")
+    assert {"type": "string"} not in [
+        schema["items"].get("additionalProperties") for schema in monday["allOf"]
+    ]
+
+
 async def test_create_and_change_helper(hass: HomeAssistant, call: ToolCaller) -> None:
     """Test creating a helper and changing it."""
     step = await call.start(domain="input_boolean")
@@ -165,6 +174,15 @@ async def test_create_and_change_helper(hass: HomeAssistant, call: ToolCaller) -
             {"name": "Work", "monday": [{"from": "07:00", "to": "16:00"}]},
             {"monday": [{"from": "07:00:00", "to": "16:00:00"}]},
             id="schedule",
+        ),
+        pytest.param(
+            "schedule",
+            {
+                "name": "Heat",
+                "monday": [{"from": "07:00", "to": "16:00", "data": {"temp": 21}}],
+            },
+            {"monday": [{"from": "07:00:00", "to": "16:00:00", "data": {"temp": 21}}]},
+            id="schedule_custom_data",
         ),
         pytest.param(
             "timer",

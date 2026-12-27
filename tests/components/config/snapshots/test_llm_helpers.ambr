@@ -436,9 +436,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -536,9 +534,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -632,9 +628,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -723,9 +717,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -814,9 +806,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -905,9 +895,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
@@ -996,9 +984,7 @@
           }),
           dict({
             'items': dict({
-              'additionalProperties': dict({
-                'type': 'string',
-              }),
+              'additionalProperties': True,
               'type': 'object',
             }),
             'type': 'array',
