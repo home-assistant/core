@@ -9,7 +9,7 @@ from xml.etree.ElementTree import ParseError
 from pyhik.hikvision import HikCamera
 import requests
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -57,6 +57,15 @@ class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
         self._camera = camera
         self._auth_retry_at = 0.0
 
+    @callback
+    def async_handle_stream_update(self) -> None:
+        """Check the device when its event stream drops."""
+        if self._camera.stream_connected:
+            # The device accepted the credentials again
+            self._auth_retry_at = 0.0
+            return
+        self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+
     @override
     async def _async_update_data(self) -> None:
         """Check the device, unless the event stream already proves it is up."""
@@ -65,7 +74,11 @@ class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
             return
         # Stream notifications request a check too, so the wait is enforced here
         if (wait := self._auth_retry_at - monotonic()) > 0:
-            raise UpdateFailed("The device rejected the credentials", retry_after=wait)
+            # The coordinator schedules from the current whole second, so without
+            # the extra second the next run could be due already
+            raise UpdateFailed(
+                "The device rejected the credentials", retry_after=wait + 1
+            )
         try:
             info = await self.hass.async_add_executor_job(self._camera.get_device_info)
         except (requests.exceptions.RequestException, ParseError) as err:

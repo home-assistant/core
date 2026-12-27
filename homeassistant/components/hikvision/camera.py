@@ -98,12 +98,10 @@ class HikvisionCamera(HikvisionEntity, Camera):
     @callback
     @override
     def _async_handle_stream_update(self) -> None:
-        """Check the device when the event stream drops."""
+        """Tell the coordinator when the event stream connects or drops."""
         super()._async_handle_stream_update()
-        if self._stream_updates_wanted and not self._camera.stream_connected:
-            self._data.reachability.config_entry.async_create_task(
-                self.hass, self._data.reachability.async_request_refresh()
-            )
+        if self._stream_updates_wanted:
+            self._data.reachability.async_handle_stream_update()
 
     @override
     async def async_camera_image(

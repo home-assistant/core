@@ -39,12 +39,14 @@ def platforms() -> list[Platform]:
     return [Platform.CAMERA]
 
 
-async def notify_stream_down(hass: HomeAssistant, camera: MagicMock) -> None:
-    """Drop the event stream, which queues a check of the device."""
-    camera.stream_connected = False
-    # pyhik notifies every registered callback when the stream drops
+async def notify_stream(
+    hass: HomeAssistant, camera: MagicMock, *, connected: bool
+) -> None:
+    """Connect or drop the event stream; a drop queues a check of the device."""
+    camera.stream_connected = connected
+    # pyhik notifies every registered callback when the stream connects or drops
     for call in camera.add_update_callback.call_args_list:
-        call.args[0]("stream disconnected")
+        call.args[0]("stream connected" if connected else "stream disconnected")
     await hass.async_block_till_done()
 
 
@@ -52,7 +54,7 @@ async def drop_event_stream(
     hass: HomeAssistant, camera: MagicMock, freezer: FrozenDateTimeFactory
 ) -> None:
     """Drop the event stream and wait for the check of the device."""
-    await notify_stream_down(hass, camera)
+    await notify_stream(hass, camera, connected=False)
     freezer.tick(REFRESH_DELAY_SECONDS + 1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -344,6 +346,32 @@ async def test_rejected_credentials_are_retried_slowly(
     assert state.state == CameraState.IDLE
 
 
+async def test_reconnected_stream_ends_the_credentials_wait(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a drop after a reconnect is checked without the credentials wait."""
+    camera = mock_hikcamera.return_value
+    await setup_integration(hass, mock_config_entry)
+
+    camera.get_device_info.return_value = None
+    camera.auth_failed = True
+    await drop_event_stream(hass, camera, freezer)
+    camera.get_device_info.assert_called_once_with()
+
+    camera.get_device_info.return_value = {"model": "DVR"}
+    camera.auth_failed = False
+    await notify_stream(hass, camera, connected=True)
+    camera.get_device_info.assert_called_once_with()
+
+    await drop_event_stream(hass, camera, freezer)
+    assert camera.get_device_info.call_count == 2
+    assert (state := hass.states.get("camera.front_camera"))
+    assert state.state == CameraState.IDLE
+
+
 @pytest.mark.parametrize("amount_of_channels", [2])
 async def test_one_check_for_all_cameras(
     hass: HomeAssistant,
@@ -371,7 +399,7 @@ async def test_no_check_at_shutdown(
     camera = mock_hikcamera.return_value
     await setup_integration(hass, mock_config_entry)
 
-    await notify_stream_down(hass, camera)
+    await notify_stream(hass, camera, connected=False)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
     camera.disconnect.assert_called_once_with()
