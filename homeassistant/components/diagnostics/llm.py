@@ -62,6 +62,15 @@ def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
     if secret and value not in ("", None) and not isinstance(value, bool):
         return REDACTED
     if isinstance(value, str):
+        # Some integrations keep JSON payloads as text, such as MQTT messages
+        if value.lstrip().startswith(("{", "[")):
+            try:
+                decoded = json.loads(value)
+            except ValueError:
+                pass
+            else:
+                if (masked := _mask_secrets(decoded)) != decoded:
+                    return json.dumps(masked)
         return _AUTHORIZATION.sub(rf"\1{REDACTED}", value)
     return value
 

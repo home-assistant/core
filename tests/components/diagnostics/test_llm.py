@@ -42,6 +42,10 @@ SECRET_DATA = {
     "Longitude": -9.139,
     "location": {"lat": 38.723, "lon": -9.139},
     "relative": 5,
+    "message": '{"password": "hunter2", "state": "on"}',
+    "messages": '[{"token": "abc"}]',
+    "payload": '{"state": "on"}',
+    "text": "{not json",
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -457,6 +461,10 @@ async def test_secrets_are_masked(
             "Longitude": REDACTED,
             "location": {"lat": REDACTED, "lon": REDACTED},
             "relative": 5,
+            "message": f'{{"password": "{REDACTED}", "state": "on"}}',
+            "messages": f'[{{"token": "{REDACTED}"}}]',
+            "payload": '{"state": "on"}',
+            "text": "{not json",
         }
     }
 
