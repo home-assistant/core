@@ -395,6 +395,42 @@ async def test_get_outline_in_pages(
     assert list(second["outline"]["sizes"])[0] == f"key{next_offset:04}"
 
 
+@pytest.mark.parametrize(
+    "handler", [AsyncMock(return_value={"k" * 30000: 1, "small": 2})]
+)
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        (
+            0,
+            {
+                "type": "object",
+                "keys": 2,
+                "sizes": {},
+                "long_key": {"length": 30000, "size": 1},
+                "next_offset": 1,
+            },
+        ),
+        (1, {"type": "object", "keys": 2, "sizes": {"small": 1}}),
+    ],
+)
+async def test_get_outline_with_long_key(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    config_entry: MockConfigEntry,
+    offset: int,
+    expected: dict[str, Any],
+) -> None:
+    """Test the outline moves on past a key that does not fit."""
+    result = await _call(
+        hass,
+        llm_context,
+        {"entry_id": config_entry.entry_id, "pointer": "/data", "offset": offset},
+    )
+    assert result["outline"] == expected
+    assert len(json_dumps(result)) <= 20000
+
+
 @pytest.mark.parametrize("handler", [AsyncMock(return_value=SECRET_DATA)])
 async def test_secrets_are_masked(
     hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry

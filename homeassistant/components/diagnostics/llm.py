@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from typing import TYPE_CHECKING, override
 
 import probatio
@@ -125,16 +126,24 @@ def _object_outline(
     """Return the sizes of the keys from the offset that fit in the room."""
     sizes: dict[str, JsonValueType] = {}
     outline: JsonObjectType = {"type": "object", "keys": len(value), "sizes": sizes}
-    budget = room - _size({**outline, "next_offset": len(value)})
+    # Leave room for next_offset and long_key
+    long_key: JsonObjectType = {"length": sys.maxsize, "size": sys.maxsize}
+    budget = room - _size({**outline, "next_offset": len(value), "long_key": long_key})
     keys = list(value)
     for index in range(offset, len(keys)):
         key = keys[index]
         size = _size(value[key])
         budget -= len(json_dumps(key)) + len(str(size)) + 2
-        if budget < 0:
+        if budget >= 0:
+            sizes[key] = size
+            continue
+        if not sizes:
+            # Give the length of a key that does not fit, so the next page moves on
+            outline["long_key"] = {"length": len(key), "size": size}
+            index += 1
+        if index < len(keys):
             outline["next_offset"] = index
-            break
-        sizes[key] = size
+        break
     return outline
 
 
