@@ -243,17 +243,23 @@ class LoggerSettings:
 
         set_log_levels(hass, combined_logs)
 
-    async def async_get_levels(self, hass: HomeAssistant) -> dict[str, int]:
-        """Get combination of levels from yaml and storage."""
-        combined_logs: dict[str, int] = {}
-        for domain, settings in self._stored_config[STORAGE_LOG_KEY].items():
+    async def _async_get_stored_levels(self, hass: HomeAssistant) -> dict[str, int]:
+        """Get the levels of the stored settings."""
+        levels: dict[str, int] = {}
+        # Another update can change the settings while the loggers are looked up
+        for domain, settings in list(self._stored_config[STORAGE_LOG_KEY].items()):
             if settings.type == LogSettingsType.INTEGRATION:
                 loggers = await get_integration_loggers(hass, domain)
             else:
                 loggers = {domain}
 
             for logger in loggers:
-                combined_logs[logger] = LOGSEVERITY[settings.level]
+                levels[logger] = LOGSEVERITY[settings.level]
+        return levels
+
+    async def async_get_levels(self, hass: HomeAssistant) -> dict[str, int]:
+        """Get combination of levels from yaml and storage."""
+        combined_logs = await self._async_get_stored_levels(hass)
 
         if yaml_log_settings := self._async_get_logger_logs():
             for domain, level in yaml_log_settings.items():
