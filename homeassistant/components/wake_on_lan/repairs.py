@@ -31,6 +31,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .const import CONF_OFF_ACTION, CONF_ON_ACTION, DOMAIN
+from .switch import PLATFORM_SCHEMA
 
 
 class MigrateSwitchFlow(RepairsFlow):
@@ -51,11 +52,7 @@ class MigrateSwitchFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Handle the migration step of a fix flow."""
-        ping_host: str | None = self._data.get(CONF_HOST)
         mac: str = self._data[CONF_MAC]
-        broadcast_address: str | None = self._data.get(CONF_BROADCAST_ADDRESS)
-        broadcast_port: int | None = self._data.get(CONF_BROADCAST_PORT)
-        name: str = self._data[CONF_NAME]
 
         if user_input is None:
             return self.async_show_form(
@@ -76,6 +73,15 @@ class MigrateSwitchFlow(RepairsFlow):
                 description_placeholders={"mac": mac},
             )
         turn_off_action = switch_config.get(CONF_OFF_ACTION)
+        # Several switches can have the same MAC, the issue holds the last one set up
+        try:
+            validated_config = PLATFORM_SCHEMA(switch_config)
+        except probatio.Invalid:
+            return self.async_abort(reason="could_not_read_configuration")
+        ping_host: str | None = validated_config.get(CONF_HOST)
+        broadcast_address: str | None = validated_config.get(CONF_BROADCAST_ADDRESS)
+        broadcast_port: int | None = validated_config.get(CONF_BROADCAST_PORT)
+        name: str = validated_config[CONF_NAME]
 
         entity_reg = er.async_get(self.hass)
 
@@ -283,7 +289,7 @@ class MigrateSwitchFlow(RepairsFlow):
         await self.hass.config_entries.async_setup(template_entry_id)
 
     async def _async_get_raw_switch_config(self, mac: str) -> dict[str, Any] | None:
-        """Return the unvalidated configuration of the YAML switch for this MAC."""
+        """Return the unvalidated configuration of the first YAML switch for this MAC."""
         config = await conf_util.async_hass_config_yaml(self.hass)
         for platform, platform_config in conf_util.config_per_platform(
             config, SWITCH_DOMAIN

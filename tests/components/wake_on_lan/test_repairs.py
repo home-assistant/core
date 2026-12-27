@@ -429,10 +429,7 @@ async def test_turn_off_action_not_json_serializable_when_validated(
     )
     msg = await ws_client.receive_json()
     assert msg["success"]
-    assert msg["result"]["issue_data"] == {
-        "mac": "00-01-02-03-04-05",
-        "name": "Test",
-    }
+    assert msg["result"]["issue_data"] == {"mac": "00-01-02-03-04-05"}
 
     data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
     data = await process_repair_fix_flow(client, data["flow_id"], json={})
@@ -479,6 +476,47 @@ async def test_turn_off_action_lookup(
     template_config_entries = hass.config_entries.async_entries("template")
     assert len(template_config_entries) == 1
     assert template_config_entries[0].options.get("turn_off") == expected_turn_off
+
+
+async def test_migrate_uses_first_switch_for_mac(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_yaml_config: MagicMock,
+) -> None:
+    """Test the first YAML switch is migrated when several have the same MAC."""
+    first_config = {
+        **NO_HOST_CONFIG,
+        "name": "First",
+        "broadcast_address": "192.168.1.255",
+        "broadcast_port": 9,
+    }
+    second_config = {
+        **MINIMAL_CONFIG,
+        "name": "Second",
+        "broadcast_address": "192.168.2.255",
+        "broadcast_port": 7,
+    }
+    assert await async_setup_component(hass, "repairs", {})
+    # The issue holds the switch that was set up last
+    assert await async_setup_component(
+        hass, SWITCH_DOMAIN, {SWITCH_DOMAIN: [second_config]}
+    )
+    mock_yaml_config.return_value = {SWITCH_DOMAIN: [first_config, second_config]}
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+
+    assert data["type"] == FlowResultType.CREATE_ENTRY
+    wol_entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(wol_entries) == 1
+    assert wol_entries[0].options["broadcast_address"] == "192.168.1.255"
+    assert wol_entries[0].options["broadcast_port"] == 9
+    template_entries = hass.config_entries.async_entries("template")
+    assert len(template_entries) == 1
+    assert template_entries[0].options["name"] == "First"
+    assert template_entries[0].options["turn_off"] == NO_HOST_CONFIG["turn_off"]
 
 
 @pytest.mark.parametrize(
