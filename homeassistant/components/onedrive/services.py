@@ -6,6 +6,7 @@ from enum import StrEnum
 import glob
 from pathlib import Path, PurePosixPath
 from typing import cast
+from urllib.parse import quote
 
 from aioonedrive.exceptions import OneDriveException
 import probatio
@@ -285,7 +286,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         results = await asyncio.gather(
             *[
                 client.delete_drive_item(
-                    f"{approot_id}:/{file_path}:", delete_permanently
+                    f"{approot_id}:/{quote(file_path)}:", delete_permanently
                 )
                 for file_path in file_paths
             ],

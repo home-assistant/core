@@ -211,9 +211,15 @@ def mock_onedrive_client(
     client.get_drive_item.return_value = mock_folder
     client.upload_file.return_value = mock_metadata_file
 
-    class MockDownload:
-        async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b"backup data"
+    class MockDownload(AsyncIterator[bytes]):
+        def __init__(self) -> None:
+            self._chunks = iter([b"backup ", b"data"])
+
+        async def __anext__(self) -> bytes:
+            try:
+                return next(self._chunks)
+            except StopIteration:
+                raise StopAsyncIteration from None
 
         async def read(self) -> bytes:
             # Metadata contains just the backup metadata (no backup_file_id)

@@ -5,6 +5,7 @@ from functools import wraps
 import logging
 from time import time
 from typing import Any, Concatenate, override
+from urllib.parse import quote
 
 from aiohttp import ClientTimeout
 from aioonedrive.clients.large_file_upload import LargeFileUploadClient
@@ -139,6 +140,10 @@ class OneDriveBackupAgent(BackupAgent):
         self._cache_backup_metadata: dict[str, AgentBackup] = {}
         self._cache_expiration = time()
 
+    def _get_path(self, filename: str) -> str:
+        """Return the path of a file in the backup folder."""
+        return f"{self._folder_id}:/{quote(filename)}:"
+
     @handle_backup_errors
     @override
     async def async_download_backup(
@@ -149,7 +154,7 @@ class OneDriveBackupAgent(BackupAgent):
         backup_filename, _ = suggested_filenames(backup)
 
         return await self._client.download_drive_item(
-            f"{self._folder_id}:/{backup_filename}:", timeout=TIMEOUT
+            self._get_path(backup_filename), timeout=TIMEOUT
         )
 
     @handle_backup_errors
@@ -225,9 +230,7 @@ class OneDriveBackupAgent(BackupAgent):
             _LOGGER.debug(
                 "Uploading metadata failed, deleting backup file %s", backup_filename
             )
-            await self._client.delete_drive_item(
-                f"{self._folder_id}:/{backup_filename}:"
-            )
+            await self._client.delete_drive_item(self._get_path(backup_filename))
             raise
 
         _LOGGER.debug("Uploaded metadata file %s", metadata_filename)
@@ -247,10 +250,10 @@ class OneDriveBackupAgent(BackupAgent):
         delete_permanently = self._entry.options.get(CONF_DELETE_PERMANENTLY, False)
 
         await self._client.delete_drive_item(
-            f"{self._folder_id}:/{backup_filename}:", delete_permanently
+            self._get_path(backup_filename), delete_permanently
         )
         await self._client.delete_drive_item(
-            f"{self._folder_id}:/{metadata_filename}:", delete_permanently
+            self._get_path(metadata_filename), delete_permanently
         )
 
         _LOGGER.debug("Deleted backup %s", backup_filename)

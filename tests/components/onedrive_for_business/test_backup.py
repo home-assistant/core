@@ -498,6 +498,42 @@ async def test_agents_download(
     assert await resp.content.read() == b"backup data"
 
 
+async def test_special_characters_in_name(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    mock_onedrive_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the name in a path is encoded, as files are uploaded with the plain name."""
+    backup = {**BACKUP_METADATA, "name": "50%20 #1"}
+    mock_onedrive_client.download_drive_item.return_value.read = AsyncMock(
+        return_value=dumps(backup).encode()
+    )
+    backup_id = backup["backup_id"]
+
+    client = await hass_client()
+    resp = await client.get(
+        f"/api/backup/download/{backup_id}?agent_id={DOMAIN}.{mock_config_entry.unique_id}"
+    )
+    assert resp.status == 200
+    download_path = mock_onedrive_client.download_drive_item.call_args.args[0]
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id({"type": "backup/delete", "backup_id": backup_id})
+    response = await ws_client.receive_json()
+    assert response["success"]
+    delete_paths = [
+        call.args[0] for call in mock_onedrive_client.delete_drive_item.call_args_list
+    ]
+
+    assert ":/50%2520_%231_" in download_path
+    assert delete_paths == [
+        download_path,
+        download_path.replace(".tar:", ".metadata.json:"),
+    ]
+
+
 async def test_error_on_agents_download(
     hass_client: ClientSessionGenerator,
     mock_onedrive_client: MagicMock,
