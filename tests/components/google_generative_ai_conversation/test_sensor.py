@@ -435,67 +435,63 @@ async def test_live_usage(
     await setup_integration(hass, mock_config_entry)
     mock_chat_log.mock_tool_results({"live-call-1": "Done"})
 
-    steps = iter(
+    steps = [
+        # Step 1: two messages with cumulative usage_metadata + a tool call;
+        # only the final metadata in this step must be added.
         [
-            # Step 1: two messages with cumulative usage_metadata + a tool call;
-            # only the final metadata in this step must be added.
-            [
-                LiveServerMessage(
-                    server_content=types.LiveServerContent(
-                        output_transcription=types.Transcription(text="Checking..."),
-                    ),
-                    usage_metadata=UsageMetadata(
-                        prompt_token_count=300,
-                        cached_content_token_count=100,
-                        response_token_count=10,
-                        thoughts_token_count=5,
-                    ),
+            LiveServerMessage(
+                server_content=types.LiveServerContent(
+                    output_transcription=types.Transcription(text="Checking..."),
                 ),
-                LiveServerMessage(
-                    tool_call=LiveServerToolCall(
-                        function_calls=[
-                            FunctionCall(
-                                id="live-call-1",
-                                name="HassTurnOn",
-                                args={"name": "kitchen light"},
-                            )
-                        ]
-                    ),
-                    server_content=types.LiveServerContent(
-                        generation_complete=True,
-                        turn_complete=True,
-                    ),
-                    usage_metadata=UsageMetadata(
-                        prompt_token_count=300,
-                        cached_content_token_count=100,
-                        response_token_count=55,
-                        thoughts_token_count=25,
-                    ),
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=300,
+                    cached_content_token_count=100,
+                    response_token_count=10,
+                    thoughts_token_count=5,
                 ),
-            ],
-            # Step 2: post-tool-response model step adds its own usage
-            [
-                LiveServerMessage(
-                    server_content=types.LiveServerContent(
-                        output_transcription=types.Transcription(
-                            text="The light is on."
-                        ),
-                        generation_complete=True,
-                        turn_complete=True,
-                    ),
-                    usage_metadata=UsageMetadata(
-                        prompt_token_count=450,
-                        cached_content_token_count=200,
-                        response_token_count=40,
-                        thoughts_token_count=15,
-                    ),
+            ),
+            LiveServerMessage(
+                tool_call=LiveServerToolCall(
+                    function_calls=[
+                        FunctionCall(
+                            id="live-call-1",
+                            name="HassTurnOn",
+                            args={"name": "kitchen light"},
+                        )
+                    ]
                 ),
-            ],
-        ]
-    )
+                server_content=types.LiveServerContent(
+                    generation_complete=True,
+                    turn_complete=True,
+                ),
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=300,
+                    cached_content_token_count=100,
+                    response_token_count=55,
+                    thoughts_token_count=25,
+                ),
+            ),
+        ],
+        # Step 2: post-tool-response model step adds its own usage
+        [
+            LiveServerMessage(
+                server_content=types.LiveServerContent(
+                    output_transcription=types.Transcription(text="The light is on."),
+                    generation_complete=True,
+                    turn_complete=True,
+                ),
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=450,
+                    cached_content_token_count=200,
+                    response_token_count=40,
+                    thoughts_token_count=15,
+                ),
+            ),
+        ],
+    ]
 
     async def fake_receive() -> AsyncIterable[LiveServerMessage]:
-        for message in next(steps):
+        for message in steps.pop(0):
             yield message
 
     session = MagicMock()
