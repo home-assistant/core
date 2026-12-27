@@ -1,5 +1,6 @@
 """Matter climate platform."""
 
+from asyncio import Lock
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
@@ -251,6 +252,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._matter_presets = []
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
+        self._setpoint_hold_lock = Lock()
         super().__init__(*args, **kwargs)
 
     @override
@@ -396,26 +398,27 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                 translation_domain=DOMAIN,
                 translation_key="thermostat_setpoint_hold_not_supported",
             )
-        if enabled:
-            if self._endpoint.has_attribute(
-                None, attributes.TemperatureSetpointHoldDuration
-            ):
-                # An untimed hold must clear any duration left by a previous hold.
-                await self._async_write_hold_attribute(
-                    attributes.TemperatureSetpointHoldDuration,
-                    duration if duration is not None else NullValue,
-                )
-            elif duration is not None:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="thermostat_setpoint_hold_duration_not_supported",
-                )
+        async with self._setpoint_hold_lock:
+            if enabled:
+                if self._endpoint.has_attribute(
+                    None, attributes.TemperatureSetpointHoldDuration
+                ):
+                    # An untimed hold must clear any duration left by a previous hold.
+                    await self._async_write_hold_attribute(
+                        attributes.TemperatureSetpointHoldDuration,
+                        duration if duration is not None else NullValue,
+                    )
+                elif duration is not None:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="thermostat_setpoint_hold_duration_not_supported",
+                    )
 
-        hold = clusters.Thermostat.Enums.TemperatureSetpointHoldEnum
-        await self._async_write_hold_attribute(
-            attributes.TemperatureSetpointHold,
-            hold.kSetpointHoldOn if enabled else hold.kSetpointHoldOff,
-        )
+            hold = clusters.Thermostat.Enums.TemperatureSetpointHoldEnum
+            await self._async_write_hold_attribute(
+                attributes.TemperatureSetpointHold,
+                hold.kSetpointHoldOn if enabled else hold.kSetpointHoldOff,
+            )
 
     async def _async_write_hold_attribute(
         self,

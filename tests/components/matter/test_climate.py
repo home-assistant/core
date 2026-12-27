@@ -1,5 +1,6 @@
 """Test Matter locks."""
 
+import asyncio
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
@@ -1686,6 +1687,48 @@ async def test_set_thermostat_setpoint_hold(
     ]
 
 
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_concurrent_thermostat_setpoint_holds(
+    hass: HomeAssistant, matter_client: MagicMock, matter_node: MatterNode
+) -> None:
+    """Test that overlapping holds keep each duration paired with its hold write."""
+
+    async def write_attribute(**kwargs: int | str | Nullable) -> list[dict[str, int]]:
+        await asyncio.sleep(0)
+        return [{"Status": 0}]
+
+    matter_client.write_attribute.side_effect = write_attribute
+
+    await asyncio.gather(
+        hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
+            {
+                TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                "enabled": True,
+                "duration": 30,
+            },
+            blocking=True,
+        ),
+        hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
+            {TargetKey.ENTITY_ID: EVE_THERMO_ENTITY_ID, "enabled": True},
+            blocking=True,
+        ),
+    )
+
+    assert matter_client.write_attribute.await_args_list == [
+        call(node_id=matter_node.node_id, attribute_path=path, value=value)
+        for path, value in (
+            ("1/513/36", 30),
+            ("1/513/35", 1),
+            ("1/513/36", NullValue),
+            ("1/513/35", 1),
+        )
+    ]
+
+
 @pytest.mark.parametrize("node_fixture", ["longan_link_thermostat"])
 @pytest.mark.parametrize(
     ("attributes", "translation_key"),
@@ -1783,6 +1826,16 @@ async def test_thermostat_setpoint_hold_rejected(
         ),
         pytest.param(
             MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
+            {"enabled": True, "duration": 1440.9},
+            id="fraction-above-maximum",
+        ),
+        pytest.param(
+            MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
+            {"enabled": True, "duration": 30.5},
+            id="fraction-within-range",
+        ),
+        pytest.param(
+            MatterService.SET_THERMOSTAT_SETPOINT_HOLD,
             {"enabled": False, "duration": 30},
             id="duration-on-release",
         ),
@@ -1790,7 +1843,7 @@ async def test_thermostat_setpoint_hold_rejected(
 )
 @pytest.mark.usefixtures("integration")
 async def test_invalid_thermostat_action_data(
-    hass: HomeAssistant, service: MatterService, data: dict[str, str | int | bool]
+    hass: HomeAssistant, service: MatterService, data: dict[str, str | float | bool]
 ) -> None:
     """Test invalid schedule selectors and hold durations."""
     with pytest.raises(probatio.Invalid):
