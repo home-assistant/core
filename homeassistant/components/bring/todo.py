@@ -3,7 +3,7 @@
 from asyncio import Lock
 from itertools import chain
 from time import time
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 import uuid
 
 from bring_api import (
@@ -269,20 +269,19 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                         )
                         break
                 flags[label] = enabled
+                change = {
+                    "uuid": entry.uuid,
+                    "itemId": entry.itemId,
+                    "operation": "ATTRIBUTE_UPDATE",
+                    "timestamp": time(),
+                    "attribute": {
+                        "type": "PURCHASE_CONDITIONS",
+                        "content": flags,
+                    },
+                }
+                # bring-api accepts structured attributes but annotates dict values as strings.
                 await self.coordinator.bring.batch_update_list(
-                    self._list_uuid,
-                    [
-                        {
-                            "uuid": entry.uuid,
-                            "itemId": entry.itemId,
-                            "operation": "ATTRIBUTE_UPDATE",
-                            "timestamp": time(),
-                            "attribute": {
-                                "type": "PURCHASE_CONDITIONS",
-                                "content": flags,
-                            },
-                        }
-                    ],
+                    self._list_uuid, [cast("dict[str, str]", change)]
                 )
                 updated = await self.coordinator.bring.get_list(self._list_uuid)
                 if not any(
