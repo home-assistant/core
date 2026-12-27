@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from time import monotonic
 from typing import TYPE_CHECKING, override
 from xml.etree.ElementTree import ParseError
 
@@ -54,17 +55,23 @@ class HikvisionReachabilityCoordinator(DataUpdateCoordinator[None]):
             always_update=False,
         )
         self._camera = camera
+        self._auth_retry_at = 0.0
 
     @override
     async def _async_update_data(self) -> None:
         """Check the device, unless the event stream already proves it is up."""
         if self._camera.stream_connected:
+            self._auth_retry_at = 0.0
             return
+        # Stream notifications request a check too, so the wait is enforced here
+        if (wait := self._auth_retry_at - monotonic()) > 0:
+            raise UpdateFailed("The device rejected the credentials", retry_after=wait)
         try:
             info = await self.hass.async_add_executor_job(self._camera.get_device_info)
         except (requests.exceptions.RequestException, ParseError) as err:
             raise UpdateFailed(f"Error communicating with the device: {err}") from err
         if self._camera.auth_failed:
+            self._auth_retry_at = monotonic() + AUTH_FAILED_RETRY_SECONDS
             raise UpdateFailed(
                 "The device rejected the credentials",
                 retry_after=AUTH_FAILED_RETRY_SECONDS,

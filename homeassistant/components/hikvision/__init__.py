@@ -150,6 +150,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     await hass.async_add_executor_job(camera.start_stream)
 
     async def _async_stop_stream(event: Event) -> None:
+        # A dropped stream may have queued a check of the device
+        await entry.runtime_data.reachability.async_shutdown()
         await hass.async_add_executor_job(camera.disconnect)
 
     # pyHik's stream thread is non-daemonic and publishes straight into hass, so

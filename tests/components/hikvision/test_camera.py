@@ -24,8 +24,8 @@ from homeassistant.components.hikvision.coordinator import (
     REFRESH_DELAY_SECONDS,
     SCAN_INTERVAL,
 )
-from homeassistant.const import STATE_UNAVAILABLE, Platform
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE, Platform
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -39,15 +39,20 @@ def platforms() -> list[Platform]:
     return [Platform.CAMERA]
 
 
-async def drop_event_stream(
-    hass: HomeAssistant, camera: MagicMock, freezer: FrozenDateTimeFactory
-) -> None:
-    """Drop the event stream and wait for the check of the device."""
+async def notify_stream_down(hass: HomeAssistant, camera: MagicMock) -> None:
+    """Drop the event stream, which queues a check of the device."""
     camera.stream_connected = False
     # pyhik notifies every registered callback when the stream drops
     for call in camera.add_update_callback.call_args_list:
         call.args[0]("stream disconnected")
     await hass.async_block_till_done()
+
+
+async def drop_event_stream(
+    hass: HomeAssistant, camera: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Drop the event stream and wait for the check of the device."""
+    await notify_stream_down(hass, camera)
     freezer.tick(REFRESH_DELAY_SECONDS + 1)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -318,6 +323,12 @@ async def test_rejected_credentials_are_retried_slowly(
     assert (state := hass.states.get("camera.front_camera"))
     assert state.state == STATE_UNAVAILABLE
 
+    # pyhik also notifies when it gives up on the credentials
+    await drop_event_stream(hass, camera, freezer)
+    camera.get_device_info.assert_called_once_with()
+    assert (state := hass.states.get("camera.front_camera"))
+    assert state.state == STATE_UNAVAILABLE
+
     freezer.tick(AUTH_FAILED_RETRY_SECONDS - 60)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -334,30 +345,41 @@ async def test_rejected_credentials_are_retried_slowly(
 
 
 @pytest.mark.parametrize("amount_of_channels", [2])
-@pytest.mark.parametrize(
-    ("core_state", "expected_checks"),
-    [
-        pytest.param(CoreState.running, 1, id="one_check_for_all_cameras"),
-        pytest.param(CoreState.stopping, 0, id="no_check_at_shutdown"),
-    ],
-)
-async def test_checks_when_stream_drops(
+async def test_one_check_for_all_cameras(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_hik_nvr: MagicMock,
     freezer: FrozenDateTimeFactory,
-    core_state: CoreState,
-    expected_checks: int,
 ) -> None:
-    """Test how often the device is checked when the event stream drops."""
+    """Test all cameras of a device share one check when the stream drops."""
     camera = mock_hik_nvr.return_value
     await setup_integration(hass, mock_config_entry)
     assert camera.add_update_callback.call_count == 2
 
-    hass.set_state(core_state)
     await drop_event_stream(hass, camera, freezer)
 
-    assert camera.get_device_info.call_count == expected_checks
+    camera.get_device_info.assert_called_once_with()
+
+
+async def test_no_check_at_shutdown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test neither a queued check nor a new one runs at shutdown."""
+    camera = mock_hikcamera.return_value
+    await setup_integration(hass, mock_config_entry)
+
+    await notify_stream_down(hass, camera)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    camera.disconnect.assert_called_once_with()
+
+    # Disconnecting reports the stream as down as well
+    await drop_event_stream(hass, camera, freezer)
+
+    camera.get_device_info.assert_not_called()
 
 
 async def test_failed_video_stream_is_not_hidden(
