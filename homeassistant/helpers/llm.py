@@ -671,6 +671,12 @@ class MergedAPI(API):
 # Best effort, as text can hold credentials that an LLM does not need. The
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
+# The whole value of an authorization header with another scheme
+_TEXT_AUTHORIZATION_HEADER = re.compile(
+    r"(\bauthorization[\"']?\s*+[:=]\s*+[\"']?)(?!(?:bearer|basic)\s)"
+    r"[^\"'\r\n,;}]+",
+    re.IGNORECASE,
+)
 # A key is a whole word before : or =, possessive so it is never rescanned
 _TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
 _TEXT_SEPARATOR_VALUE = re.compile(
@@ -689,6 +695,7 @@ def mask_secrets_in_text(
 
     Values of keys that match extra_key are masked too.
     """
+    text = _TEXT_AUTHORIZATION_HEADER.sub(rf"\1{mask}", text)
     text = _TEXT_AUTHORIZATION.sub(rf"\1{mask}", text)
     parts: list[str] = []
     position = 0

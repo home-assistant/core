@@ -53,6 +53,7 @@ SECRET_DATA = {
     "bytes": """b'{"password":"hunter2","state":"on"}'""",
     "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
     "position": "latitude=32.87336 longitude=-117.22743",
+    "header": "Authorization: Token abc123, Proxy-Authorization=Token def",
     "position_bytes": """b'{"latitude":32.87336,"longitude":-117.22743}'""",
 }
 LARGE_DATA = {
@@ -508,6 +509,7 @@ async def test_secrets_are_masked(
             "bytes": f"""b'{{"password":"{REDACTED}","state":"on"}}'""",
             "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
             "position": f"latitude={REDACTED} longitude={REDACTED}",
+            "header": (f"Authorization: {REDACTED}, Proxy-Authorization={REDACTED}"),
             "position_bytes": (
                 f"""b'{{"latitude":{REDACTED},"longitude":{REDACTED}}}'"""
             ),
