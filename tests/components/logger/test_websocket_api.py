@@ -301,7 +301,9 @@ async def test_integration_log_level_notset_without_setting(
     assert hass.data[DATA_LOGGER].overrides == {
         "homeassistant.components.websocket_api": logging.NOTSET
     }
-    assert hass.data[DATA_LOGGER].action_levels == {}
+    assert hass.data[DATA_LOGGER].runtime_levels == {
+        "homeassistant.components.websocket_api": logging.NOTSET
+    }
 
 
 @pytest.mark.parametrize(
@@ -388,6 +390,35 @@ async def test_integration_log_level_notset_restores_newest_shared_level(
         assert msg["success"]
 
     assert hass.data[DATA_LOGGER].overrides["shared_lib"] == logging.DEBUG
+
+
+async def test_integration_log_level_reset_survives_debug_session(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test a reset of a YAML level stays after a later debug session."""
+    websocket_client = await hass_ws_client()
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {"logger": {"logs": {"homeassistant.components.websocket_api": "debug"}}},
+    )
+
+    for msg_id, level in enumerate(("NOTSET", "DEBUG", "NOTSET"), start=7):
+        await websocket_client.send_json(
+            {
+                "id": msg_id,
+                "type": "logger/integration_log_level",
+                "integration": "websocket_api",
+                "level": level,
+                "persistence": "none",
+            }
+        )
+        msg = await websocket_client.receive_json()
+        assert msg["success"]
+
+    assert hass.data[DATA_LOGGER].overrides == {
+        "homeassistant.components.websocket_api": logging.NOTSET
+    }
 
 
 async def test_custom_integration_log_level(

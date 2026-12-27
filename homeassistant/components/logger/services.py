@@ -21,7 +21,7 @@ def _async_service_handler(service: ServiceCall) -> None:
     if service.service == LoggerService.SET_DEFAULT_LEVEL:
         set_default_log_level(service.hass, service.data[LoggerServiceArgument.LEVEL])
     else:
-        service.hass.data[DATA_LOGGER].action_levels.update(service.data)
+        service.hass.data[DATA_LOGGER].runtime_levels.update(service.data)
         set_log_levels(service.hass, service.data)
 
 

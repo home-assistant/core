@@ -110,8 +110,9 @@ class LoggerDomainConfig:
 
     overrides: dict[str, Any]
     settings: LoggerSettings
-    # Levels from the set_level action, restored when a setting is removed
-    action_levels: dict[str, int] = field(default_factory=dict)
+    # Levels set without a stored setting, by the set_level action or by a
+    # reset, restored when a setting is removed
+    runtime_levels: dict[str, int] = field(default_factory=dict)
 
 
 class LogPersistance(StrEnum):
@@ -222,21 +223,20 @@ class LoggerSettings:
         else:
             loggers = {domain}
 
-        action_levels = hass.data[DATA_LOGGER].action_levels
+        runtime_levels = hass.data[DATA_LOGGER].runtime_levels
         if settings.level == LOGSEVERITY_NOTSET and removed is None:
             # Nothing was stored, so turn off the level from the action or YAML
-            for logger in loggers:
-                action_levels.pop(logger, None)
             combined_logs = dict.fromkeys(loggers, logging.NOTSET)
+            runtime_levels.update(combined_logs)
         elif settings.level == LOGSEVERITY_NOTSET:
-            # Go back to the other stored settings, then the level from the
-            # action, then YAML
+            # Go back to the other stored settings, then the runtime level,
+            # then YAML
             stored_levels = await self._async_get_stored_levels(hass)
             yaml_levels = self._async_get_logger_logs()
             combined_logs = {
                 logger: stored_levels.get(
                     logger,
-                    action_levels.get(logger, yaml_levels.get(logger, logging.NOTSET)),
+                    runtime_levels.get(logger, yaml_levels.get(logger, logging.NOTSET)),
                 )
                 for logger in loggers
             }
