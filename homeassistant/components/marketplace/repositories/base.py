@@ -1810,7 +1810,8 @@ class Repository:
     ) -> list[GitHubGitTreeEntryModel]:
         """Return the whole tree from a forge, which answers it a page at a time."""
         tree: list[GitHubGitTreeEntryModel] = []
-        for page in range(1, FORGE_TREE_MAX_PAGES + 1):
+        # One page past the limit, only an empty one tells that the last was the last
+        for page in range(1, FORGE_TREE_MAX_PAGES + 2):
             response = await self.async_api_method(
                 method=self.api.repos.git.get_tree,
                 repository=self.api_name,
@@ -1821,6 +1822,8 @@ class Repository:
                     "per_page": str(FORGE_TREE_PAGE_SIZE),
                 },
             )
+            if page > FORGE_TREE_MAX_PAGES and response.data.tree:
+                break
             tree.extend(response.data.tree)
             if not response.data.truncated:
                 return tree

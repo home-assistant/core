@@ -451,7 +451,20 @@ async def test_forge_tree_too_large(mock_repository: Repository) -> None:
     ):
         await mock_repository.get_tree("main")
     assert raised.value.translation_key == "forge_tree_too_large"
-    assert get_tree.await_count == 20
+    assert get_tree.await_count == 21
+
+
+async def test_forge_tree_as_large_as_allowed(mock_repository: Repository) -> None:
+    """A tree that fills every page allowed is complete, an empty page tells so."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    page = MagicMock(data=MagicMock(tree=["a"], truncated=True))
+    end = MagicMock(data=MagicMock(tree=[], truncated=False))
+    with patch.object(
+        mock_repository.api.repos.git,
+        "get_tree",
+        AsyncMock(side_effect=[page] * 20 + [end]),
+    ):
+        assert await mock_repository.get_tree("main") == ["a"] * 20
 
 
 async def test_forge_download_stays_on_the_forge(
