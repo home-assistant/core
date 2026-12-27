@@ -1025,6 +1025,7 @@ async def _validate_unused_translation_placeholders(
         return
     translations = await async_get_translations(hass, "en", category, [component])
     if not translations:
+        # Mostly mock integrations, which have no translations at all
         return
     used = {
         placeholder
@@ -1035,10 +1036,14 @@ async def _validate_unused_translation_placeholders(
     if not (unused := placeholders.keys() - used - exempt):
         return
     full_key = f"component.{component}.{category}.{key}"
-    if (current := translation_errors.get(full_key)) is not None:
+    for known_key, current in translation_errors.items():
+        if known_key != full_key and not (
+            known_key.endswith(".") and f"{full_key}.".startswith(known_key)
+        ):
+            continue
         if current in {"used", "unused"}:
             # This translation key is in the ignore list, mark it as used
-            translation_errors[full_key] = "used"
+            translation_errors[known_key] = "used"
         return
     translation_errors[full_key] = (
         f"Placeholder(s) {', '.join(f'`{p}`' for p in sorted(unused))} passed to "
