@@ -55,6 +55,8 @@ SECRET_DATA = {
     "position": "latitude=32.87336 longitude=-117.22743",
     "header": "Authorization: Token abc123\nProxy-Authorization=Token def",
     "digest": 'Authorization: Digest username="alice", nonce="n1", response="r1"',
+    "digest_json": 'Headers {"Authorization": "Digest username=\\"alice\\", nonce=\\"n1\\""}',
+    "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
     "empty_header": "Authorization:\nContent-Type: application/json",
     "digest_mapping": (
         "{'Authorization': 'Digest username=\"alice\", response=\"r1\"', "
@@ -517,6 +519,8 @@ async def test_secrets_are_masked(
             "position": f"latitude={REDACTED} longitude={REDACTED}",
             "header": f"Authorization: {REDACTED}\nProxy-Authorization={REDACTED}",
             "digest": f"Authorization: {REDACTED}",
+            "digest_json": f'Headers {{"Authorization": "{REDACTED}"}}',
+            "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
             "empty_header": "Authorization:\nContent-Type: application/json",
             "digest_mapping": f"{{'Authorization': '{REDACTED}', 'Accept': '*/*'}}",
             "position_bytes": (
