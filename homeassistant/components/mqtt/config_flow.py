@@ -5170,6 +5170,7 @@ class MQTTSubentryFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="availability",
             data_schema=data_schema,
+            description_placeholders=TRANSLATION_DESCRIPTION_PLACEHOLDERS,
             errors=errors,
             last_step=False,
         )
