@@ -220,9 +220,16 @@ class LoggerSettings:
         else:
             loggers = {domain}
 
-        combined_logs = dict.fromkeys(loggers, LOGSEVERITY[settings.level])
-        # Don't override the log levels with the ones from YAML
-        # since we want whatever the user is asking for to be honored.
+        if settings.level == LOGSEVERITY_NOTSET:
+            # Go back to the levels from YAML and the other stored settings
+            levels = await self.async_get_levels(hass)
+            combined_logs = {
+                logger: levels.get(logger, logging.NOTSET) for logger in loggers
+            }
+        else:
+            # Don't override the log levels with the ones from YAML
+            # since we want whatever the user is asking for to be honored.
+            combined_logs = dict.fromkeys(loggers, LOGSEVERITY[settings.level])
 
         set_log_levels(hass, combined_logs)
 
