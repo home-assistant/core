@@ -493,6 +493,9 @@ class RoonDevice(MediaPlayerEntity):
             if name is None:
                 _LOGGER.error("No roon player found for %s", entity_id)
                 return
+            if name == self.name:
+                # Some cards send the player itself as well
+                continue
             if name not in sync_available:
                 _LOGGER.error(
                     (
