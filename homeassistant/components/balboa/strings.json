@@ -113,6 +113,11 @@
       }
     }
   },
+  "exceptions": {
+    "not_connected": {
+      "message": "The spa at {host} is not connected, so the command was not sent."
+    }
+  },
   "options": {
     "step": {
       "init": {
@@ -120,11 +125,6 @@
           "sync_time": "Keep your Balboa spa's time synchronized with Home Assistant"
         }
       }
-    }
-  },
-  "exceptions": {
-    "not_connected": {
-      "message": "The spa at {host} is not connected, so the command was not sent."
     }
   }
 }

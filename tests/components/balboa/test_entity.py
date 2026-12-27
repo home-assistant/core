@@ -6,11 +6,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
+    ClimateServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -53,8 +53,11 @@ async def test_command_raises_when_disconnected(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_CLIMATE, ATTR_TEMPERATURE: 35},
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_CLIMATE,
+                ClimateServiceArgument.TEMPERATURE: 35,
+            },
             blocking=True,
         )
     assert err.value.translation_key == "not_connected"
@@ -71,8 +74,8 @@ async def test_command_sent_when_connected(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_CLIMATE, ATTR_TEMPERATURE: 35},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_CLIMATE, ClimateServiceArgument.TEMPERATURE: 35},
         blocking=True,
     )
     client.set_temperature.assert_awaited_once_with(35)
