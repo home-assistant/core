@@ -1,5 +1,6 @@
 """Tests for the LaMetric select platform."""
 
+import copy
 from dataclasses import replace
 from datetime import time
 from unittest.mock import MagicMock, call
@@ -337,13 +338,15 @@ async def test_app(
     assert entry.entity_category is None
     assert entry.unique_id == "SA110405124500W00BS9-app"
 
-    # Simulate the device switching to the selected widget.
-    apps = mock_lametric.apps.return_value
+    # Simulate the device switching to the selected widget. Return a copy so
+    # the mutation does not leak into the objects the coordinator caches.
+    apps = copy.deepcopy(mock_lametric.apps.return_value)
     for app in apps.values():
         for widget in app.widgets.values():
             widget.visible = False
     weather = next(iter(apps["com.lametric.weather"].widgets.values()))
     weather.visible = True
+    mock_lametric.apps.return_value = apps
 
     await hass.services.async_call(
         SELECT_DOMAIN,
