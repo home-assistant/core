@@ -58,6 +58,15 @@ SENSORS: tuple[FastdotcomSensorEntityDescription, ...] = (
         suggested_display_precision=1,
         value_fn=lambda data: data["unloaded_ping"] or None,
     ),
+    FastdotcomSensorEntityDescription(
+        key="loaded_ping",
+        translation_key="loaded_ping",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda data: data["loaded_ping"] or None,
+    ),
 )
 
 

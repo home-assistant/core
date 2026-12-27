@@ -56,6 +56,90 @@
     'state': '-179.003448486328',
   })
 # ---
+# name: test_all_entities[sensor.starlink_connection_state-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'actuator_activity',
+        'booting',
+        'cable_test',
+        'connected',
+        'inhibit_rf',
+        'no_downlink',
+        'no_pings',
+        'no_sats',
+        'obstructed',
+        'searching',
+        'sky_search',
+        'sleeping',
+        'stowed',
+        'thermal_shutdown',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('starlink', 'ut00000000-00000000-000000aa')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.starlink_connection_state',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Connection state',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Connection state',
+    'platform': 'starlink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'connection_state',
+    'unique_id': 'ut00000000-00000000-000000aa_connection_state',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.starlink_connection_state-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Starlink Connection state',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'actuator_activity',
+        'booting',
+        'cable_test',
+        'connected',
+        'inhibit_rf',
+        'no_downlink',
+        'no_pings',
+        'no_sats',
+        'obstructed',
+        'searching',
+        'sky_search',
+        'sleeping',
+        'stowed',
+        'thermal_shutdown',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.starlink_connection_state',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'connected',
+  })
+# ---
 # name: test_all_entities[sensor.starlink_downlink_throughput-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -291,6 +375,59 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.00786231368488736',
+  })
+# ---
+# name: test_all_entities[sensor.starlink_gps_satellites-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('starlink', 'ut00000000-00000000-000000aa')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.starlink_gps_satellites',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'GPS satellites',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'GPS satellites',
+    'platform': 'starlink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'gps_satellites',
+    'unique_id': 'ut00000000-00000000-000000aa_gps_satellites',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.starlink_gps_satellites-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Starlink GPS satellites',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.starlink_gps_satellites',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '12',
   })
 # ---
 # name: test_all_entities[sensor.starlink_last_restart-entry]
