@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BalboaConfigEntry
-from .entity import BalboaEntity
+from .entity import BalboaEntity, balboa_command
 
 FILTER_CYCLE = "filter_cycle_"
 
@@ -50,6 +50,7 @@ class BalboaTimeEntity(BalboaEntity, TimeEntity):
         return getattr(self._client, f"{FILTER_CYCLE}{self.index}_{self.period}")
 
     @override
+    @balboa_command
     async def async_set_value(self, value: time) -> None:
         """Change the time."""
         args: dict[str, Any] = {self.period: value}

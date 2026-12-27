@@ -1,9 +1,12 @@
 """Balboa entities."""
 
-from typing import override
+from collections.abc import Awaitable, Callable, Coroutine
+from functools import wraps
+from typing import Any, Concatenate, override
 
 from pybalboa import EVENT_UPDATE, SpaClient
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
@@ -33,11 +36,29 @@ class BalboaEntity(Entity):
 
     @property
     @override
-    def assumed_state(self) -> bool:
-        """Return whether the state is based on actual reading from device."""
-        return not self._client.available
+    def available(self) -> bool:
+        """Return True while the spa is connected and reporting."""
+        return self._client.available
 
     @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added to hass."""
         self.async_on_remove(self._client.on(EVENT_UPDATE, self.async_write_ha_state))
+
+
+def balboa_command[_EntityT: BalboaEntity, **_P](
+    func: Callable[Concatenate[_EntityT, _P], Awaitable[None]],
+) -> Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, None]]:
+    """Raise instead of letting pybalboa drop a command while disconnected."""
+
+    @wraps(func)
+    async def handler(self: _EntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        if not self._client.connected:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_connected",
+                translation_placeholders={"host": self._client.host},
+            )
+        await func(self, *args, **kwargs)
+
+    return handler

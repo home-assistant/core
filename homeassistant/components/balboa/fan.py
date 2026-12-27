@@ -15,7 +15,7 @@ from homeassistant.util.percentage import (
 )
 
 from . import BalboaConfigEntry
-from .entity import BalboaEntity
+from .entity import BalboaEntity, balboa_command
 
 
 async def async_setup_entry(
@@ -48,11 +48,13 @@ class BalboaPumpFanEntity(BalboaEntity, FanEntity):
         }
 
     @override
+    @balboa_command
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the pump off."""
         await self._control.set_state(OffOnState.OFF)
 
     @override
+    @balboa_command
     async def async_turn_on(
         self,
         percentage: int | None = None,
@@ -65,6 +67,7 @@ class BalboaPumpFanEntity(BalboaEntity, FanEntity):
         await self.async_set_percentage(percentage)
 
     @override
+    @balboa_command
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the speed of the pump."""
         if percentage > 0:

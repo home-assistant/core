@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BalboaConfigEntry
 from .const import DOMAIN
-from .entity import BalboaEntity
+from .entity import BalboaEntity, balboa_command
 
 HEAT_HVAC_MODE_MAP: dict[IntEnum, HVACMode] = {
     HeatMode.READY: HVACMode.HEAT,
@@ -137,22 +137,26 @@ class BalboaClimateEntity(BalboaEntity, ClimateEntity):
         return self._client.heat_mode.state.name.lower()
 
     @override
+    @balboa_command
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature."""
         await self._client.set_temperature(kwargs[ClimateServiceArgument.TEMPERATURE])
 
     @override
+    @balboa_command
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new preset mode."""
         await self._client.heat_mode.set_state(HeatMode[preset_mode.upper()])
 
     @override
+    @balboa_command
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new fan mode."""
         if (blower := self._blower) is not None:
             await blower.set_state(self._fan_mode_map[fan_mode])
 
     @override
+    @balboa_command
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         await self._client.heat_mode.set_state(HVAC_HEAT_MODE_MAP[hvac_mode])

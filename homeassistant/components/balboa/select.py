@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BalboaConfigEntry
-from .entity import BalboaEntity
+from .entity import BalboaEntity, balboa_command
 
 
 async def async_setup_entry(
@@ -48,6 +48,7 @@ class BalboaTempRangeSelectEntity(BalboaEntity, SelectEntity):
         return LowHighRange.LOW.name.lower()
 
     @override
+    @balboa_command
     async def async_select_option(self, option: str) -> None:
         """Select temperature range high/low mode."""
         if option == LowHighRange.HIGH.name.lower():
