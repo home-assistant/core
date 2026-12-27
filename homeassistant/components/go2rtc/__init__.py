@@ -2,14 +2,15 @@
 
 import asyncio
 import atexit
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 import logging
+import os
 import re
 from secrets import token_hex
 import shutil
 from tempfile import mkdtemp
-import threading
 from typing import override
 
 from aiohttp import ClientSession, UnixConnector, encode_basic_auth
@@ -187,11 +188,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         def clean_up_at_exit() -> None:
             # An interrupted startup exits without firing the stop event
-            server.kill()
-            # Not in the event loop's thread, where blocking calls are reported
-            thread = threading.Thread(target=remove_temp_dir)
-            thread.start()
-            thread.join()
+            server.clean_up_at_exit()
+            # Not with rmtree, which is reported as blocking the event loop
+            with suppress(FileNotFoundError):
+                os.remove(get_go2rtc_unix_socket_path(temp_dir))
+            with suppress(FileNotFoundError):
+                os.rmdir(temp_dir)
 
         atexit.register(clean_up_at_exit)
 

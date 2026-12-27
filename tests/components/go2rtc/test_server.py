@@ -1057,6 +1057,46 @@ async def test_server_not_restarted_when_stopped_as_process_exits(
     mock_create_subprocess.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("rest_client", "mock_write_config_file")
+@pytest.mark.parametrize("ticks", range(4))
+async def test_server_not_restarted_when_cancelled_as_process_exits(
+    hass: HomeAssistant,
+    mock_create_subprocess: AsyncMock,
+    server: Server,
+    ticks: int,
+) -> None:
+    """Test the final cancellation of all tasks ends the watchdog.
+
+    An interrupted startup cancels the watchdog without stopping the server. As
+    when stopping, that is tried at several points as the process exits.
+    """
+    evt = asyncio.Event()
+
+    async def wait_event() -> None:
+        await evt.wait()
+
+    mock_create_subprocess.return_value.wait.side_effect = wait_event
+
+    before = asyncio.all_tasks()
+    await server.start()
+    mock_create_subprocess.reset_mock()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    evt.set()
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    tasks = asyncio.all_tasks() - before
+    assert tasks
+    for task in tasks:
+        task.cancel()
+    _, pending = await asyncio.wait(tasks, timeout=5)
+
+    assert not pending
+    mock_create_subprocess.assert_not_awaited()
+
+    await server.stop()
+
+
 @patch("homeassistant.components.go2rtc.server._RESPAWN_COOLDOWN", 0)
 async def test_server_restart_process_error(
     hass: HomeAssistant,

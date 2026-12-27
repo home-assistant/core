@@ -1651,17 +1651,11 @@ async def test_server_killed_and_working_dir_removed_at_exit(
     registered_when_created: list[bool] = []
     exists_when_killed: list[bool] = []
     process.kill.side_effect = lambda: exists_when_killed.append(server_dir.exists())
-    removal_threads: list[int] = []
-    rmtree = shutil.rmtree
+    # Killing go2rtc leaves its socket behind
+    socket = Path(get_go2rtc_unix_socket_path(server_dir))
+    socket.touch()
 
-    def recorded_rmtree(*args: Any, **kwargs: Any) -> None:
-        removal_threads.append(threading.get_ident())
-        rmtree(*args, **kwargs)
-
-    with (
-        patch("homeassistant.components.go2rtc.atexit") as mock_atexit,
-        patch("homeassistant.components.go2rtc.shutil.rmtree", recorded_rmtree),
-    ):
+    with patch("homeassistant.components.go2rtc.atexit") as mock_atexit:
 
         def create_process(*args: Any, **kwargs: Any) -> AsyncMock:
             registered_when_created.append(mock_atexit.register.called)
@@ -1674,13 +1668,21 @@ async def test_server_killed_and_working_dir_removed_at_exit(
         assert registered_when_created == [True]
         mock_atexit.unregister.assert_not_called()
         clean_up_at_exit = mock_atexit.register.call_args.args[0]
-        clean_up_at_exit()
+        assert list(server_dir.glob("*.yaml"))
+        # Python documents starting a thread at exit as an error, and Home
+        # Assistant reports rmtree as blocking the event loop
+        with (
+            patch("threading.Thread.start", side_effect=AssertionError),
+            patch("shutil.rmtree", side_effect=AssertionError),
+        ):
+            clean_up_at_exit()
 
         assert exists_when_killed == [True]
         assert not server_dir.exists()
-        # Home Assistant reports blocking calls in the event loop's thread
-        assert len(removal_threads) == 1
-        assert removal_threads[0] != threading.get_ident()
+        process.kill.side_effect = None
+
+        # Also when there is nothing left to clean up
+        clean_up_at_exit()
 
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()

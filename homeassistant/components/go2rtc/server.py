@@ -204,13 +204,11 @@ class Server:
         self._startup_complete = asyncio.Event()
         self._watchdog_task: asyncio.Task | None = None
         self._watchdog_tasks: list[asyncio.Task] = []
-        self._stopping = False
         # Known before it is written, so stopping always removes it
         self._config_file = os.path.join(working_dir, _CONFIG_FILE_NAME)
 
     async def start(self) -> None:
         """Start the server."""
-        self._stopping = False
         await self._start()
         self._watchdog_task = asyncio.create_task(
             self._watchdog(), name="Go2rtc respawn"
@@ -260,7 +258,7 @@ class Server:
         except (Exception, asyncio.CancelledError) as err:
             if isinstance(err, asyncio.CancelledError):
                 # The final shutdown doesn't wait long enough for a graceful stop
-                self.kill()
+                self._kill()
             # Shielded from further cancellation, as there may be no later stop
             cleanup = asyncio.create_task(
                 self._clean_up_failed_start(
@@ -278,7 +276,7 @@ class Server:
                     cancelled = True
             if cleanup.cancelled():
                 # The caller removes the working directory, so finish writing first
-                self.kill()
+                self._kill()
                 while not write_config_file.done():
                     try:
                         await asyncio.wait([write_config_file])
@@ -324,6 +322,8 @@ class Server:
         A new go2rtc server is spawned if the process terminates or the API
         stops responding.
         """
+        watchdog_task = asyncio.current_task()
+        assert watchdog_task is not None
         while True:
             try:
                 monitor_process_task = asyncio.create_task(self._monitor_process())
@@ -343,7 +343,7 @@ class Server:
                             continue
                         task.cancel()
                     # A cancellation is lost if a monitor raises at the same time
-                    if self._stopping:
+                    if watchdog_task.cancelling():
                         return
                     await asyncio.sleep(_RESPAWN_COOLDOWN)
                     try:
@@ -398,16 +398,20 @@ class Server:
     async def stop(self) -> None:
         """Stop the server and abort the watchdog task."""
         _LOGGER.debug("Server stop requested")
-        self._stopping = True
         try:
             await self._stop_watchdog()
         except asyncio.CancelledError:
             # A cancelled stop may never be completed
-            self.kill()
+            self._kill()
             raise
         await self._stop()
 
-    def kill(self) -> None:
+    def clean_up_at_exit(self) -> None:
+        """Kill the process and remove its config without the event loop."""
+        self._kill()
+        _remove_config_file(self._config_file)
+
+    def _kill(self) -> None:
         """Kill the process without waiting for it."""
         if process := self._process:
             with suppress(ProcessLookupError):
@@ -440,7 +444,7 @@ class Server:
                     _LOGGER.warning("Could not wait for the killed go2rtc server")
             except asyncio.CancelledError:
                 # See stop()
-                self.kill()
+                self._kill()
                 raise
             else:
                 _LOGGER.debug("Go2rtc server has been stopped")
