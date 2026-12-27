@@ -205,7 +205,7 @@ async def test_streaming_non_token_error(
     caplog: pytest.LogCaptureFixture,
     error: TeslaFleetError,
 ) -> None:
-    """Test non-token errors trigger neither reauth nor duplicate outage logs."""
+    """Test non-token errors do not trigger reauth or log output."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
     await setup_platform(hass, [Platform.LOCK])
@@ -218,7 +218,7 @@ async def test_streaming_non_token_error(
         await hass.async_block_till_done()
 
     assert hass.config_entries.flow.async_progress() == []
-    assert "Tessie telemetry stream stopped" not in caplog.text
+    assert not caplog.records
 
 
 async def test_streaming_closes_on_homeassistant_stop(
