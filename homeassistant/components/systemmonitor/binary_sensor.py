@@ -193,3 +193,9 @@ class SystemMonitorSensor(
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.value_fn(self)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the binary sensor is available."""
+        return super().available and self.is_on is not None

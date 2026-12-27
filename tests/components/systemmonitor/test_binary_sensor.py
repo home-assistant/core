@@ -12,7 +12,7 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.systemmonitor.binary_sensor import get_cpu_icon
 from homeassistant.components.systemmonitor.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -156,3 +156,39 @@ async def test_disabled_charging_entity_removed_without_battery(
         )
         is None
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_binary_sensor_unavailable_on_read_error(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the charging binary sensor is unavailable when the battery read fails."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    battery = mock_psutil.sensors_battery.return_value
+    charging_sensor = hass.states.get("binary_sensor.system_monitor_charging")
+    assert charging_sensor is not None
+    assert charging_sensor.state == STATE_OFF
+
+    mock_psutil.sensors_battery.side_effect = PermissionError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    charging_sensor = hass.states.get("binary_sensor.system_monitor_charging")
+    assert charging_sensor is not None
+    assert charging_sensor.state == STATE_UNAVAILABLE
+
+    mock_psutil.sensors_battery.side_effect = None
+    mock_psutil.sensors_battery.return_value = battery
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    charging_sensor = hass.states.get("binary_sensor.system_monitor_charging")
+    assert charging_sensor is not None
+    assert charging_sensor.state == STATE_OFF
