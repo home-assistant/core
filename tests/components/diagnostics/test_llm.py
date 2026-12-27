@@ -38,6 +38,10 @@ SECRET_DATA = {
     "api_keys": ["abc", 123],
     "password": {"value": "hunter2", "enabled": True, "hint": None, "old": ""},
     "secret": 1234,
+    "latitude": 38.723,
+    "Longitude": -9.139,
+    "location": {"lat": 38.723, "lon": -9.139},
+    "relative": 5,
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -435,7 +439,7 @@ async def test_get_outline_with_long_key(
 async def test_secrets_are_masked(
     hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
 ) -> None:
-    """Test values that look like credentials are masked."""
+    """Test values that look like credentials or locations are masked."""
     result = await _call(
         hass, llm_context, {"entry_id": config_entry.entry_id, "pointer": "/data"}
     )
@@ -449,6 +453,10 @@ async def test_secrets_are_masked(
             "api_keys": [REDACTED, REDACTED],
             "password": {"value": REDACTED, "enabled": True, "hint": None, "old": ""},
             "secret": REDACTED,
+            "latitude": REDACTED,
+            "Longitude": REDACTED,
+            "location": {"lat": REDACTED, "lon": REDACTED},
+            "relative": 5,
         }
     }
 

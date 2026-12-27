@@ -30,7 +30,11 @@ from .const import DOMAIN, REDACTED
 # The number of characters of JSON that the tool returns at most
 _MAX_SIZE = 20000
 # Best effort on top of the redaction of the integration
-_SECRET_KEY = re.compile(r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE)
+_SECRET_KEY = re.compile(
+    r"token|password|passwd|secret|api[_-]?key|latitude|longitude"
+    r"|^(?:lat|lon|lng|location|coordinates)$",
+    re.IGNORECASE,
+)
 _AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 
 
@@ -46,7 +50,7 @@ def _parse_int(value: str) -> int | str:
 
 
 def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
-    """Mask the values under keys that name a secret, and authorization headers."""
+    """Mask secrets, locations and authorization headers."""
     if isinstance(value, dict):
         return {
             key: _mask_secrets(item, secret or bool(_SECRET_KEY.search(key)))
