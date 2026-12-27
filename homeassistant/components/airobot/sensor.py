@@ -126,7 +126,6 @@ SENSOR_TYPES: tuple[AirobotSensorEntityDescription, ...] = (
 )
 
 VU_SENSOR_TYPES: tuple[AirobotVUSensorEntityDescription, ...] = (
-    # Temperatures
     AirobotVUSensorEntityDescription(
         key="extract_air_temperature",
         translation_key="extract_air_temperature",
@@ -173,7 +172,6 @@ VU_SENSOR_TYPES: tuple[AirobotVUSensorEntityDescription, ...] = (
         value_fn=lambda data: data.extra_temp,
         supported_fn=lambda data: data.extra_temp is not None,
     ),
-    # Humidity
     AirobotVUSensorEntityDescription(
         key="extract_air_humidity",
         translation_key="extract_air_humidity",
@@ -215,7 +213,6 @@ VU_SENSOR_TYPES: tuple[AirobotVUSensorEntityDescription, ...] = (
         value_fn=lambda data: data.extra_humidity,
         supported_fn=lambda data: data.extra_humidity is not None,
     ),
-    # Air quality
     AirobotVUSensorEntityDescription(
         key="co2_level",
         device_class=SensorDeviceClass.CO2,
@@ -236,7 +233,6 @@ VU_SENSOR_TYPES: tuple[AirobotVUSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.pm25,
     ),
-    # Fan
     AirobotVUSensorEntityDescription(
         key="supply_fan_rpm",
         translation_key="supply_fan_rpm",
@@ -282,7 +278,6 @@ VU_SENSOR_TYPES: tuple[AirobotVUSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         value_fn=lambda data: data.extract_airflow,
     ),
-    # Device
     AirobotVUSensorEntityDescription(
         key="heat_recovery_efficiency",
         translation_key="heat_recovery_efficiency",

@@ -277,7 +277,7 @@
     'state': '45.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_carbon_dioxide-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_carbon_dioxide-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -289,11 +289,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_carbon_dioxide',
+    'entity_id': 'sensor.airobot_ventilation_01234567_carbon_dioxide',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -312,27 +312,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'aa:bb:cc:dd:ee:ff_co2_level',
+    'unique_id': '01234567_co2_level',
     'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_carbon_dioxide-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_carbon_dioxide-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'carbon_dioxide',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Carbon dioxide',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Carbon dioxide',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_carbon_dioxide',
+    'entity_id': 'sensor.airobot_ventilation_01234567_carbon_dioxide',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '450',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_exhaust_air_humidity-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_exhaust_air_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -344,11 +344,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_exhaust_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_exhaust_air_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -367,27 +367,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'exhaust_air_humidity',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_exhaust_air_humidity',
+    'unique_id': '01234567_exhaust_air_humidity',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_exhaust_air_humidity-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_exhaust_air_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Exhaust air humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Exhaust air humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_exhaust_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_exhaust_air_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '90.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_exhaust_air_temperature-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_exhaust_air_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -399,11 +399,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_exhaust_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_exhaust_air_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -425,27 +425,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'exhaust_air_temperature',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_exhaust_air_temperature',
+    'unique_id': '01234567_exhaust_air_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_exhaust_air_temperature-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_exhaust_air_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Exhaust air temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Exhaust air temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_exhaust_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_exhaust_air_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '8.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extra_humidity-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extra_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -457,11 +457,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extra_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extra_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -480,27 +480,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extra_humidity',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extra_humidity',
+    'unique_id': '01234567_extra_humidity',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extra_humidity-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extra_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extra humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extra humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extra_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extra_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '55.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extra_temperature-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extra_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -512,11 +512,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extra_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extra_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -538,27 +538,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extra_temperature',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extra_temperature',
+    'unique_id': '01234567_extra_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extra_temperature-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extra_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extra temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extra temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extra_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extra_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '18.5',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_air_humidity-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_air_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -570,11 +570,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extract_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_air_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -593,27 +593,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extract_air_humidity',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extract_air_humidity',
+    'unique_id': '01234567_extract_air_humidity',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_air_humidity-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_air_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extract air humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extract air humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extract_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_air_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '45.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_air_temperature-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_air_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -625,11 +625,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extract_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_air_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -651,27 +651,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extract_air_temperature',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extract_air_temperature',
+    'unique_id': '01234567_extract_air_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_air_temperature-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_air_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extract air temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extract air temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extract_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_air_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '22.5',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_airflow-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_airflow-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -683,11 +683,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extract_airflow',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_airflow',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -709,27 +709,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extract_airflow',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extract_airflow',
+    'unique_id': '01234567_extract_airflow',
     'unit_of_measurement': <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_airflow-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_airflow-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'volume_flow_rate',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extract airflow',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extract airflow',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extract_airflow',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_airflow',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '115',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_fan_level-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_fan_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -741,11 +741,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extract_fan_level',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_fan_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -764,25 +764,25 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extract_fan_level',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extract_fan_level',
+    'unique_id': '01234567_extract_fan_level',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_fan_level-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_fan_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extract fan level',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extract fan level',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extract_fan_level',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_fan_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '3',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_fan_speed-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_fan_speed-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -794,11 +794,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_extract_fan_speed',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_fan_speed',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -817,26 +817,26 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'extract_fan_rpm',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_extract_fan_rpm',
+    'unique_id': '01234567_extract_fan_rpm',
     'unit_of_measurement': 'rpm',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_extract_fan_speed-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_extract_fan_speed-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Extract fan speed',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Extract fan speed',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'rpm',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_extract_fan_speed',
+    'entity_id': 'sensor.airobot_ventilation_01234567_extract_fan_speed',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1150',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_heat_recovery_efficiency-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_heat_recovery_efficiency-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -848,11 +848,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_heat_recovery_efficiency',
+    'entity_id': 'sensor.airobot_ventilation_01234567_heat_recovery_efficiency',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -871,26 +871,26 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'heat_recovery_efficiency',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_heat_recovery_efficiency',
+    'unique_id': '01234567_heat_recovery_efficiency',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_heat_recovery_efficiency-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_heat_recovery_efficiency-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Heat recovery efficiency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Heat recovery efficiency',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_heat_recovery_efficiency',
+    'entity_id': 'sensor.airobot_ventilation_01234567_heat_recovery_efficiency',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '85',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_outside_air_humidity-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_outside_air_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -902,11 +902,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_outside_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_outside_air_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -925,27 +925,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'outside_air_humidity',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_outside_air_humidity',
+    'unique_id': '01234567_outside_air_humidity',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_outside_air_humidity-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_outside_air_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Outside air humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Outside air humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_outside_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_outside_air_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '80.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_outside_air_temperature-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_outside_air_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -957,11 +957,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_outside_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_outside_air_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -983,27 +983,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'outside_air_temperature',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_outside_air_temperature',
+    'unique_id': '01234567_outside_air_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_outside_air_temperature-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_outside_air_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Outside air temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Outside air temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_outside_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_outside_air_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '5.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_pm2_5-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_pm2_5-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1015,11 +1015,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_pm2_5',
+    'entity_id': 'sensor.airobot_ventilation_01234567_pm2_5',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1038,27 +1038,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'aa:bb:cc:dd:ee:ff_pm25',
+    'unique_id': '01234567_pm25',
     'unit_of_measurement': <UnitOfDensity.MICROGRAMS_PER_CUBIC_METER: 'μg/m³'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_pm2_5-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_pm2_5-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'pm25',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation PM2.5',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 PM2.5',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfDensity.MICROGRAMS_PER_CUBIC_METER: 'μg/m³'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_pm2_5',
+    'entity_id': 'sensor.airobot_ventilation_01234567_pm2_5',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '15',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_air_humidity-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_air_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1070,11 +1070,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_supply_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_air_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1093,27 +1093,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'supply_air_humidity',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_supply_air_humidity',
+    'unique_id': '01234567_supply_air_humidity',
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_air_humidity-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_air_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Supply air humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Supply air humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_supply_air_humidity',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_air_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '35.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_air_temperature-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_air_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1125,11 +1125,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_supply_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_air_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1151,27 +1151,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'supply_air_temperature',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_supply_air_temperature',
+    'unique_id': '01234567_supply_air_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_air_temperature-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_air_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Supply air temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Supply air temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_supply_air_temperature',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_air_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '21.0',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_airflow-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_airflow-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1183,11 +1183,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_supply_airflow',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_airflow',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1209,27 +1209,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'supply_airflow',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_supply_airflow',
+    'unique_id': '01234567_supply_airflow',
     'unit_of_measurement': <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_airflow-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_airflow-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'volume_flow_rate',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Supply airflow',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Supply airflow',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: 'm³/h'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_supply_airflow',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_airflow',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '120',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_fan_level-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_fan_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1241,11 +1241,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_supply_fan_level',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_fan_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1264,25 +1264,25 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'supply_fan_level',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_supply_fan_level',
+    'unique_id': '01234567_supply_fan_level',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_fan_level-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_fan_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Supply fan level',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Supply fan level',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_supply_fan_level',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_fan_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '3',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_fan_speed-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_fan_speed-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1294,11 +1294,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_supply_fan_speed',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_fan_speed',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1317,26 +1317,26 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'supply_fan_rpm',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_supply_fan_rpm',
+    'unique_id': '01234567_supply_fan_rpm',
     'unit_of_measurement': 'rpm',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_supply_fan_speed-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_supply_fan_speed-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation Supply fan speed',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 Supply fan speed',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'rpm',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_supply_fan_speed',
+    'entity_id': 'sensor.airobot_ventilation_01234567_supply_fan_speed',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1200',
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_voc_index-entry]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_voc_index-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1348,11 +1348,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('airobot', '01JRVXRM5WBCVRAC076RFGNQF8')]>,
+    'device_id': <DeviceEntry identifiers=[('airobot', '01234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.airobot_ventilation_voc_index',
+    'entity_id': 'sensor.airobot_ventilation_01234567_voc_index',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1371,18 +1371,18 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'voc_index',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_voc_index',
+    'unique_id': '01234567_voc_index',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_vu_sensors[sensor.airobot_ventilation_voc_index-state]
+# name: test_vu_sensors[sensor.airobot_ventilation_01234567_voc_index-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation VOC index',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Airobot Ventilation 01234567 VOC index',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.airobot_ventilation_voc_index',
+    'entity_id': 'sensor.airobot_ventilation_01234567_voc_index',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

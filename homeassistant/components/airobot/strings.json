@@ -2,14 +2,15 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reauth_unsupported": "Reauthentication is not supported for ventilation units.",
-      "unidentified_ventilation_unit": "The ventilation unit at this address does not report its identity, so it can't be confirmed as the configured unit.",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unidentified_ventilation_unit": "[%key:component::airobot::config::error::unidentified_ventilation_unit%]",
       "wrong_device": "Device ID does not match the existing configuration. Please use the correct device credentials.",
       "wrong_ventilation_unit": "A different ventilation unit answered at this address."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unidentified_ventilation_unit": "Home Assistant couldn't read a valid serial number. Try again. If the problem persists, check that the unit can report its serial number over Modbus TCP.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -82,7 +83,7 @@
         "description": "Enter your Airobot ventilation unit connection details."
       },
       "vu_dhcp_confirm": {
-        "description": "Airobot ventilation unit discovered at {host}. Confirm to complete setup."
+        "description": "Airobot ventilation unit {serial_number} discovered at {host}. Confirm to complete setup."
       }
     }
   },
@@ -207,6 +208,12 @@
     },
     "wrong_ventilation_unit": {
       "message": "A different ventilation unit answered at {host}."
+    }
+  },
+  "issues": {
+    "wrong_ventilation_unit": {
+      "description": "A different ventilation unit answered at {host}. Home Assistant stopped updating the sensors for {name} to avoid showing readings from the wrong unit.\n\n1. Check the Ethernet IP address of {name} in the Airobot app.\n2. Go to **Settings** > **Devices & services** > **Airobot**.\n3. Open the menu for {name}, select **Reconfigure**, and enter the current address.\n\nUpdates resume when the unit reports the expected serial number.",
+      "title": "Check the address of {name}"
     }
   }
 }

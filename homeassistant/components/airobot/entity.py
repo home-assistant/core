@@ -51,23 +51,21 @@ class AirobotVUEntity(CoordinatorEntity[AirobotVUCoordinator]):
     ) -> None:
         """Initialize the entity."""
         super().__init__(coordinator)
-        entry = coordinator.config_entry
+        identity = coordinator.identity
 
         self.entity_description = description
-        self._attr_unique_id = f"{entry.unique_id or entry.entry_id}_{description.key}"
+        self._attr_unique_id = f"{identity.serial_number}_{description.key}"
 
         connections = set()
-        if (mac := entry.data.get(CONF_MAC)) is not None:
-            connections.add((CONNECTION_NETWORK_MAC, mac))
+        if identity.mac_address not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
+            connections.add((CONNECTION_NETWORK_MAC, identity.mac_address))
 
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
+            identifiers={(DOMAIN, identity.serial_number)},
             connections=connections,
-            name=entry.title,
+            name=coordinator.config_entry.title,
             manufacturer="Airobot",
             model="Ventilation unit",
-            serial_number=(
-                coordinator.identity.serial_number if coordinator.identity else None
-            ),
+            serial_number=identity.serial_number,
             sw_version=str(coordinator.data.firmware_version),
         )

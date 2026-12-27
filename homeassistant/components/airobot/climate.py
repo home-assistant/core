@@ -27,7 +27,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import AirobotConfigEntry, AirobotDataUpdateCoordinator
+from .coordinator import AirobotDataUpdateCoordinator, AirobotThermostatConfigEntry
 from .entity import AirobotEntity
 
 PARALLEL_UPDATES = 1
@@ -40,14 +40,11 @@ _PRESET_MODE_2_MODE = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: AirobotConfigEntry,
+    entry: AirobotThermostatConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Airobot climate platform."""
     coordinator = entry.runtime_data
-    if not isinstance(coordinator, AirobotDataUpdateCoordinator):
-        return
-
     async_add_entities([AirobotClimate(coordinator)])
 
 

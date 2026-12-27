@@ -7,7 +7,7 @@ from typing import override
 
 from modbus_connection import ModbusUnit
 from pyairobotmodbus import AirobotModbusClient
-from pyairobotmodbus.exceptions import AirobotError as VUError, AirobotReadError
+from pyairobotmodbus.exceptions import AirobotError as VUError
 from pyairobotmodbus.models import AirobotData as AirobotVUData, AirobotIdentity
 from pyairobotrest import AirobotClient
 from pyairobotrest.exceptions import AirobotAuthError, AirobotConnectionError
@@ -16,11 +16,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN
+from .const import DOMAIN, INVALID_VU_SERIAL
 from .models import AirobotData
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ _LOGGER = logging.getLogger(__name__)
 # Update interval - the devices measure air every 30 seconds
 UPDATE_INTERVAL = timedelta(seconds=30)
 
+type AirobotThermostatConfigEntry = ConfigEntry[AirobotDataUpdateCoordinator]
 type AirobotConfigEntry = ConfigEntry[
     AirobotDataUpdateCoordinator | AirobotVUCoordinator
 ]
@@ -82,7 +83,7 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
     """Class to manage fetching Airobot VU data via Modbus."""
 
     config_entry: AirobotConfigEntry
-    identity: AirobotIdentity | None = None
+    identity: AirobotIdentity
 
     def __init__(
         self, hass: HomeAssistant, entry: AirobotConfigEntry, unit: ModbusUnit
@@ -106,22 +107,35 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
 
     async def _async_verify_identity(self) -> None:
         """Make sure the configured unit is the one answering at the host."""
-        try:
-            identity = await self.client.async_get_identity()
-        except AirobotReadError:
-            # Firmware without the undocumented identity registers
-            identity = None
-        mac = self.config_entry.unique_id
-        if (
-            identity is not None
-            and mac is not None
-            and format_mac(identity.mac_address) != mac
-        ):
+        self._verify_identity = True
+        identity = await self.client.async_get_identity()
+        if identity.serial_number == INVALID_VU_SERIAL:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="connection_failed",
+            )
+
+        issue_id = f"wrong_ventilation_unit_{self.config_entry.entry_id}"
+        if identity.serial_number != self.config_entry.unique_id:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="wrong_ventilation_unit",
+                translation_placeholders={
+                    "name": self.config_entry.title,
+                    "host": self.config_entry.data[CONF_HOST],
+                },
+            )
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="wrong_ventilation_unit",
                 translation_placeholders={"host": self.config_entry.data[CONF_HOST]},
             )
+        ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self.identity = identity
         self._verify_identity = False
 
@@ -129,10 +143,12 @@ class AirobotVUCoordinator(DataUpdateCoordinator[AirobotVUData]):
     async def _async_update_data(self) -> AirobotVUData:
         """Fetch data from the Modbus device."""
         try:
-            if self._verify_identity:
+            # Explicit disconnects don't trigger the connection-lost callback.
+            if self._verify_identity or not self.client.connected:
                 await self._async_verify_identity()
             return await self.client.async_get_data()
         except VUError as err:
+            self._verify_identity = True
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="connection_failed",

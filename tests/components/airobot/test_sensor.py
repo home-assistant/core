@@ -1,7 +1,7 @@
 """Tests for the Airobot sensor platform."""
 
 from dataclasses import replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from pyairobotmodbus.models import AirobotData as VUData
 import pytest
@@ -69,14 +69,14 @@ async def test_vu_sensors_without_extra_probe(
     )
     mock_vu_config_entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.airobot.VU_PLATFORMS", [Platform.SENSOR]):
-        await hass.config_entries.async_setup(mock_vu_config_entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(mock_vu_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.airobot_ventilation_extra_temperature") is None
-    assert hass.states.get("sensor.airobot_ventilation_extra_humidity") is None
-    # Non-optional sensors are still created
-    assert hass.states.get("sensor.airobot_ventilation_supply_air_temperature")
+    assert (
+        hass.states.get("sensor.airobot_ventilation_01234567_extra_temperature") is None
+    )
+    assert hass.states.get("sensor.airobot_ventilation_01234567_extra_humidity") is None
+    assert hass.states.get("sensor.airobot_ventilation_01234567_supply_air_temperature")
 
 
 @pytest.mark.parametrize(

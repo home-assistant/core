@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 @pytest.fixture
 def platforms() -> list[Platform]:
     """Diagnostics do not need any platform set up."""
-    return [Platform.SENSOR]
+    return []
 
 
 async def test_entry_diagnostics(

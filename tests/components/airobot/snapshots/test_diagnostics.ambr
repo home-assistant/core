@@ -98,7 +98,6 @@
     'entry_data': dict({
       'device_type': 'ventilation',
       'host': '**REDACTED**',
-      'mac': '**REDACTED**',
     }),
   })
 # ---

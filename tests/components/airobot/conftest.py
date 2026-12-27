@@ -106,7 +106,6 @@ def mock_config_entry() -> MockConfigEntry:
     """Mock a config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        minor_version=2,
         data={
             CONF_HOST: "192.168.1.100",
             CONF_USERNAME: "T01A1B2C3",
@@ -192,11 +191,7 @@ def mock_vu_data() -> VUData:
 
 @pytest.fixture
 def mock_vu_client(mock_vu_data: VUData) -> Generator[AsyncMock]:
-    """Mock AirobotModbusClient.
-
-    autospec provides spec'd AsyncMocks for every method, so renamed or
-    re-signatured library methods fail tests instead of drifting.
-    """
+    """Mock the ventilation unit client for setup and polling."""
     with (
         patch(
             "homeassistant.components.airobot.coordinator.AirobotModbusClient",
@@ -220,15 +215,12 @@ def mock_vu_config_entry() -> MockConfigEntry:
     """Mock a VU config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        minor_version=2,
         data={
             CONF_HOST: "192.168.1.200",
             "device_type": "ventilation",
-            CONF_MAC: "aa:bb:cc:dd:ee:ff",
         },
-        unique_id="aa:bb:cc:dd:ee:ff",
-        title="Airobot Ventilation",
-        entry_id="01JRVXRM5WBCVRAC076RFGNQF8",
+        unique_id="01234567",
+        title="Airobot Ventilation 01234567",
     )
 
 
@@ -237,13 +229,10 @@ async def init_vu_integration(
     hass: HomeAssistant,
     mock_vu_config_entry: MockConfigEntry,
     mock_vu_client: AsyncMock,
-    platforms: list[Platform],
 ) -> MockConfigEntry:
     """Set up the Airobot VU integration for testing."""
     mock_vu_config_entry.add_to_hass(hass)
-
-    with patch("homeassistant.components.airobot.VU_PLATFORMS", platforms):
-        await hass.config_entries.async_setup(mock_vu_config_entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(mock_vu_config_entry.entry_id)
+    await hass.async_block_till_done()
 
     return mock_vu_config_entry

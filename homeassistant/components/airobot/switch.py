@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import AirobotConfigEntry, AirobotDataUpdateCoordinator
+from .coordinator import AirobotDataUpdateCoordinator, AirobotThermostatConfigEntry
 from .entity import AirobotEntity
 
 PARALLEL_UPDATES = 0
@@ -59,13 +59,11 @@ SWITCH_TYPES: tuple[AirobotSwitchEntityDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: AirobotConfigEntry,
+    entry: AirobotThermostatConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Airobot switch entities."""
     coordinator = entry.runtime_data
-    if not isinstance(coordinator, AirobotDataUpdateCoordinator):
-        return
 
     async_add_entities(
         AirobotSwitch(coordinator, description) for description in SWITCH_TYPES
