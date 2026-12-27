@@ -85,12 +85,11 @@ class MetWeatherData:
         resp = await weather_data.fetching_data()
         if not resp:
             raise CannotConnect
-        # The library also reports success when it serves its cache, and the
-        # location can have changed while waiting for the response.
-        if (
-            weather_data is self._weather_data
-            and weather_data.next_fetch_at != previous_next_fetch
-        ):
+        if weather_data is not self._weather_data:
+            # The location changed while waiting for the response
+            self.last_retrieval = None
+        elif weather_data.next_fetch_at != previous_next_fetch:
+            # The library also reports success when it serves its cache
             self.last_retrieval = dt_util.utcnow()
         geometry = (self._weather_data.data or {}).get("geometry")
         self.longitude, self.latitude = (

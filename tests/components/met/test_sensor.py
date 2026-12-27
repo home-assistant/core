@@ -256,7 +256,7 @@ async def test_location_change_during_request(
     assert hass.states.get(WEATHER).state == STATE_UNKNOWN
     assert hass.states.get(LATITUDE).state == STATE_UNKNOWN
     assert hass.states.get(LONGITUDE).state == STATE_UNKNOWN
-    assert hass.states.get(RETRIEVAL).state == START
+    assert hass.states.get(RETRIEVAL).state == STATE_UNKNOWN
 
     new_gate.set()
     await hass.async_block_till_done()
