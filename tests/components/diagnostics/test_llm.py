@@ -1,6 +1,7 @@
 """Tests for the diagnostics LLM tools."""
 
 from datetime import UTC, datetime
+import math
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -384,6 +385,38 @@ async def test_secrets_are_masked(
             "api_keys": [REDACTED, REDACTED],
             "password": {"value": REDACTED, "enabled": True, "hint": None, "old": ""},
             "secret": REDACTED,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        AsyncMock(
+            return_value={
+                "big": 2**64,
+                "small": -(2**63) - 1,
+                "max": 2**64 - 1,
+                "nan": math.nan,
+                "infinity": math.inf,
+            }
+        )
+    ],
+)
+async def test_numbers_outside_json_range(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test integers outside 64 bits become text and non-finite numbers null."""
+    result = await _call(
+        hass, llm_context, {"entry_id": config_entry.entry_id, "pointer": "/data"}
+    )
+    assert result == {
+        "diagnostics": {
+            "big": str(2**64),
+            "small": str(-(2**63) - 1),
+            "max": 2**64 - 1,
+            "nan": None,
+            "infinity": None,
         }
     }
 

@@ -38,6 +38,12 @@ def _size(value: JsonValueType) -> int:
     return len(json_dumps(value))
 
 
+def _parse_int(value: str) -> int | str:
+    """Return an integer, or its text when it does not fit in 64 bits."""
+    number = int(value)
+    return number if -(2**63) <= number < 2**64 else value
+
+
 def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
     """Mask the values under keys that name a secret, and authorization headers."""
     if isinstance(value, dict):
@@ -218,7 +224,13 @@ class GetDiagnosticsTool(Tool):
             domain,
         )
         try:
-            diagnostics = json.loads(json.dumps(payload, cls=ExtendedJSONEncoder))
+            # NaN and infinity become null, and integers too big for the JSON
+            # encoders of Home Assistant become text
+            diagnostics = json.loads(
+                json.dumps(payload, cls=ExtendedJSONEncoder),
+                parse_constant=lambda _: None,
+                parse_int=_parse_int,
+            )
         except TypeError as err:
             raise HomeAssistantError(
                 f"The diagnostics of the integration '{domain}' are not valid: {err}"
