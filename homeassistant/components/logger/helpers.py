@@ -229,11 +229,15 @@ class LoggerSettings:
                 action_levels.pop(logger, None)
             combined_logs = dict.fromkeys(loggers, logging.NOTSET)
         elif settings.level == LOGSEVERITY_NOTSET:
-            # Go back to the levels from the action, YAML and the other
-            # stored settings
-            levels = await self.async_get_levels(hass)
+            # Go back to the other stored settings, then the level from the
+            # action, then YAML
+            stored_levels = await self._async_get_stored_levels(hass)
+            yaml_levels = self._async_get_logger_logs()
             combined_logs = {
-                logger: action_levels.get(logger, levels.get(logger, logging.NOTSET))
+                logger: stored_levels.get(
+                    logger,
+                    action_levels.get(logger, yaml_levels.get(logger, logging.NOTSET)),
+                )
                 for logger in loggers
             }
         else:

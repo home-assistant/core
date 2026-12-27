@@ -304,6 +304,56 @@ async def test_integration_log_level_notset_without_setting(
     assert hass.data[DATA_LOGGER].action_levels == {}
 
 
+@pytest.mark.parametrize(
+    ("yaml_logs", "action_logs"),
+    [
+        pytest.param(
+            {"homeassistant.components.websocket_api": "debug"}, {}, id="yaml"
+        ),
+        pytest.param(
+            {}, {"homeassistant.components.websocket_api": "debug"}, id="action"
+        ),
+    ],
+)
+async def test_integration_log_level_notset_keeps_stored_module_level(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    yaml_logs: dict[str, str],
+    action_logs: dict[str, str],
+) -> None:
+    """Test removing an integration level restores a stored module level first."""
+    websocket_client = await hass_ws_client()
+    assert await async_setup_component(hass, DOMAIN, {"logger": {"logs": yaml_logs}})
+    await hass.services.async_call(DOMAIN, "set_level", action_logs, blocking=True)
+
+    for msg_id, msg_type, target, level in (
+        (
+            7,
+            "logger/log_level",
+            {"module": "homeassistant.components.websocket_api"},
+            "ERROR",
+        ),
+        (8, "logger/integration_log_level", {"integration": "websocket_api"}, "DEBUG"),
+        (9, "logger/integration_log_level", {"integration": "websocket_api"}, "NOTSET"),
+    ):
+        await websocket_client.send_json(
+            {
+                "id": msg_id,
+                "type": msg_type,
+                **target,
+                "level": level,
+                "persistence": "none",
+            }
+        )
+        msg = await websocket_client.receive_json()
+        assert msg["success"]
+
+    assert hass.data[DATA_LOGGER].overrides == {
+        "homeassistant.components.websocket_api": logging.ERROR
+    }
+
+
 async def test_custom_integration_log_level(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:
