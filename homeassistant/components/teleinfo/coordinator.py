@@ -42,8 +42,7 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
         try:
             return decode(frame)
         except Exception as err:  # noqa: BLE001
-            # The meter sends frames continuously and one is occasionally
-            # corrupted on the line, so read the next one before giving up.
+            # The first frame read after a pause can be truncated, so read another one.
             _LOGGER.debug("Failed to decode frame, reading the next one: %s", err)
 
         frame = await self._async_read_frame()
