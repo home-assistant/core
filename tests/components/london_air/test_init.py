@@ -59,6 +59,33 @@ async def test_migrate_entry(
     assert state.state == "Low"
 
 
+async def test_migrate_entry_already_migrated_is_noop(
+    hass: HomeAssistant,
+    london_air_data: LondonAirData,
+    mock_london_air_client: AsyncMock,
+) -> None:
+    """Test that the migration is a no-op for an already-migrated entry."""
+    mock_london_air_client.async_update.return_value = london_air_data
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        options={CONF_LOCATIONS: ["Merton"]},
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=2,
+        title="London Air",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.version == CONFIG_ENTRY_VERSION
+    assert entry.data == {}
+    assert entry.options == {CONF_LOCATIONS: ["Merton"]}
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+
+
 async def test_import_from_yaml(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,

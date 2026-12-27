@@ -23,6 +23,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LondonAirConfigEntry) ->
 
 async def async_migrate_entry(hass: HomeAssistant, entry: LondonAirConfigEntry) -> None:
     """Migrate a London Air config entry to the current version."""
+    if entry.version != 1:
+        return
     _LOGGER.debug(
         "Migrating %s config entry from version %s to version %s",
         DOMAIN,
