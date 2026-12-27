@@ -11,7 +11,7 @@ import aiohttp
 import probatio
 from yarl import URL
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 API_VERSION = 1
@@ -48,6 +48,7 @@ EVENT_SCHEMAS = {
             "wake_word_output": {probatio.Optional("reason"): probatio.Any(str, None)}
         },
         "stt-vad-start": {"timestamp": TIMESTAMP_SCHEMA},
+        "stt-vad-waiting": {"timestamp": TIMESTAMP_SCHEMA},
         "stt-vad-end": {"timestamp": TIMESTAMP_SCHEMA},
         "error": {"code": str, "message": str},
     }.items()
@@ -153,6 +154,8 @@ class AudioRun:
         self.wake_word_timed_out = False
         self.speech_started_ms: int | None = None
         """Milliseconds from the first audio of the run."""
+        self.speech_waiting_ms: int | None = None
+        """Nobody has spoken since the wake word: the pipeline may ask for the command."""
         self.speech_ended_ms: int | None = None
         """End of the command, measured from the first audio byte."""
         self.listening = True
@@ -165,6 +168,7 @@ class AudioRun:
         self._error: Exception | None = None
         self._wake_word_known = asyncio.Event()
         self._finished = asyncio.Event()
+        self._speech_waiting_listeners: list[Callable[[], None]] = []
         self._feeder = hass.async_create_background_task(
             self._async_feed(), "voice_support run audio", eager_start=True
         )
@@ -183,6 +187,22 @@ class AudioRun:
             self.wake_word_timed_out = True
             _LOGGER.debug("No wake word verdict within %ss", WAKE_WORD_VERDICT_SECONDS)
         return self.wake_word
+
+    @callback
+    def async_on_speech_waiting(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` as soon as the app says nobody has spoken.
+
+        The app hears the audio whether or not anything reads the stream, as
+        speech-to-text that is still connecting does not. Returns a function
+        that removes the listener.
+        """
+        self._speech_waiting_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._speech_waiting_listeners.remove(listener)
+
+        return remove
 
     async def async_stream(self) -> AsyncGenerator[bytes]:
         """Stream audio through the command boundary, preserving source errors."""
@@ -270,6 +290,10 @@ class AudioRun:
             self._wake_word_known.set()
         elif event_type == "stt-vad-start":
             self.speech_started_ms = event["timestamp"]
+        elif event_type == "stt-vad-waiting":
+            self.speech_waiting_ms = event["timestamp"]
+            for listener in list(self._speech_waiting_listeners):
+                listener()
         elif event_type == "stt-vad-end":
             self.speech_ended_ms = event["timestamp"]
             self._finished.set()

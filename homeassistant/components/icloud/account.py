@@ -87,7 +87,11 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .coordinator import IcloudCalendarCoordinator, IcloudRemindersCoordinator
+    from .coordinator import (
+        IcloudCalendarCoordinator,
+        IcloudRemindersCoordinator,
+        IcloudStorageCoordinator,
+    )
     from .media_source import PhotoCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -265,6 +269,8 @@ class IcloudAccount:
         # Built in async_setup_entry, before the platforms are forwarded.
         self.calendar_coordinator: IcloudCalendarCoordinator | None = None
         self.reminders_coordinator: IcloudRemindersCoordinator | None = None
+
+        self.storage_coordinator: IcloudStorageCoordinator | None = None
 
         self.photo_cache: PhotoCache | None = None
 
@@ -980,6 +986,15 @@ class IcloudAccount:
             # Still no session. Try again at the longest interval rather than
             # giving up, so the account recovers on its own once iCloud is
             # reachable again or the user has finished logging in.
+            self._fetch_interval = self._max_interval
+            self._schedule_next_fetch()
+            return
+
+        if not self.api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN"):
+            # The cached Apple ID token can outlive the iCloud web session.
+            # authenticate() still reuses it, but every webservice request is
+            # then rejected with 421 (missing X-APPLE-WEBAUTH-TOKEN).
+            self._handle_auth_required(two_factor=False, keep_session=False)
             self._fetch_interval = self._max_interval
             self._schedule_next_fetch()
             return

@@ -141,21 +141,21 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         translation_key="resting_heart_rate_status",
         health_sensor=True,
         device_class=SensorDeviceClass.ENUM,
-        options=["elevated", "normal"],
+        options=["elevated", "lower", "normal"],
     ),
     TractiveSensorEntityDescription(
         key="resting_respiratory_rate_status",
         translation_key="resting_respiratory_rate_status",
         health_sensor=True,
         device_class=SensorDeviceClass.ENUM,
-        options=["elevated", "normal"],
+        options=["elevated", "lower", "normal"],
     ),
     TractiveSensorEntityDescription(
         key="scratch_status",
         translation_key="scratch_status",
         health_sensor=True,
         device_class=SensorDeviceClass.ENUM,
-        options=["infrequent", "normal"],
+        options=["infrequent", "normal", "occasional"],
     ),
 )
 

@@ -46,6 +46,12 @@
   "device": {
     "lens": {
       "name": "Lens {lens}"
+    },
+    "telephoto": {
+      "name": "Telephoto lens"
+    },
+    "wide": {
+      "name": "Wide lens"
     }
   },
   "entity": {
@@ -258,47 +264,17 @@
       "ext": {
         "name": "Balanced"
       },
-      "ext_lens_0": {
-        "name": "Balanced lens 0"
-      },
-      "ext_lens_1": {
-        "name": "Balanced lens 1"
-      },
       "main": {
         "name": "Clear"
-      },
-      "main_lens_0": {
-        "name": "Clear lens 0"
-      },
-      "main_lens_1": {
-        "name": "Clear lens 1"
       },
       "snapshots_main": {
         "name": "Snapshots clear"
       },
-      "snapshots_main_lens_0": {
-        "name": "Snapshots clear lens 0"
-      },
-      "snapshots_main_lens_1": {
-        "name": "Snapshots clear lens 1"
-      },
       "snapshots_sub": {
         "name": "Snapshots fluent"
       },
-      "snapshots_sub_lens_0": {
-        "name": "Snapshots fluent lens 0"
-      },
-      "snapshots_sub_lens_1": {
-        "name": "Snapshots fluent lens 1"
-      },
       "sub": {
         "name": "Fluent"
-      },
-      "sub_lens_0": {
-        "name": "Fluent lens 0"
-      },
-      "sub_lens_1": {
-        "name": "Fluent lens 1"
       },
       "telephoto_main": {
         "name": "Telephoto clear"
@@ -896,9 +872,6 @@
       "privacy_mask": {
         "name": "Privacy mask"
       },
-      "privacy_mask_lens": {
-        "name": "Privacy mask lens {channel}"
-      },
       "privacy_mode": {
         "name": "Privacy mode"
       },
@@ -980,7 +953,7 @@
       "message": "Device returned no data: {err}"
     },
     "no_mac_address": {
-      "message": "Could not get the MAC address of the device"
+      "message": "[%key:component::reolink::config::error::no_mac_address%]"
     },
     "not_supported": {
       "message": "Function not supported by this device: {err}"

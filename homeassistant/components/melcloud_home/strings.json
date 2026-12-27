@@ -194,7 +194,7 @@
       "message": "The minimum temperature must be lower than the maximum temperature."
     },
     "timeout_connect": {
-      "message": "Timeout while communicating with MELCloud Home API"
+      "message": "[%key:component::melcloud_home::config::error::timeout_connect%]"
     }
   }
 }

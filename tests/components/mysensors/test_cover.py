@@ -13,7 +13,7 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -31,7 +31,7 @@ async def test_cover_node_percentage(
     assert state
     assert state.state == CoverState.CLOSED
     assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     await hass.services.async_call(
         COVER_DOMAIN,

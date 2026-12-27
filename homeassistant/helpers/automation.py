@@ -102,6 +102,14 @@ def move_top_level_schema_fields_to_options(
     return config
 
 
+def _base_schema_keys(base_schema: probatio.Schema) -> set[Any]:
+    """Return the keys of a base schema."""
+    return {
+        key.schema if isinstance(key, probatio.Marker) else key
+        for key in base_schema.schema
+    }
+
+
 def move_options_fields_to_top_level(
     config: ConfigType, base_schema: probatio.Schema
 ) -> ConfigType:
@@ -113,11 +121,12 @@ def move_options_fields_to_top_level(
     The config is returned as-is, if any of the following is true:
     - options is not present
     - options is not a dict
-    - the config with options field removed fails the base_schema validation (most
-    likely due to additional keys being present)
+    - the config has a key other than options which is not a key of the base_schema
 
     Those conditions are checked to make it so that only configs that have the structure
     of the new-style are modified, whereas valid old-style configs are preserved.
+
+    The base fields are returned as written for the caller to validate.
     """
     options = config.get(CONF_OPTIONS)
 
@@ -127,10 +136,8 @@ def move_options_fields_to_top_level(
     new_config: ConfigType = config.copy()
     new_config.pop(CONF_OPTIONS)
 
-    try:
-        # Check only: the base fields are returned as written for the caller to validate
-        base_schema(new_config)
-    except probatio.Invalid:
+    base_keys = _base_schema_keys(base_schema)
+    if any(key not in base_keys for key in new_config):
         return config
 
     new_config.update(options)
@@ -178,18 +185,47 @@ def validate_options_fields_at_top_level(
     Yields the config returned by move_options_fields_to_top_level. Errors raised
     in the context about a field are reported in options, unless the field was
     set at the top-level.
+
+    The fields of the base schema are not valid in options: they are not moved,
+    and an error is raised for each of them when the context exits.
     """
     moved_config = move_options_fields_to_top_level(config, base_schema)
+    if moved_config is config:
+        yield moved_config
+        return
+
+    options = config[CONF_OPTIONS]
+    base_keys = _base_schema_keys(base_schema)
+    base_key_errors: list[probatio.Invalid] = []
+    for key in options:
+        if key not in base_keys:
+            continue
+        if key in config:
+            moved_config[key] = config[key]
+        else:
+            del moved_config[key]
+        base_key_errors.append(
+            probatio.ExtraKeysInvalid(
+                path=[CONF_OPTIONS, key], translation_key="not_a_valid_option"
+            )
+        )
+
     try:
         yield moved_config
     except probatio.Invalid as err:
-        if moved_config is not config:
-            options = config[CONF_OPTIONS]
-            for sub_err in _iter_errors(err):
-                path = sub_err.path
-                if path and (path[0] in options or path[0] not in config):
-                    sub_err.prepend([CONF_OPTIONS])
-        raise
+        for sub_err in _iter_errors(err):
+            path = sub_err.path
+            if (
+                path
+                and path[0] not in base_keys
+                and (path[0] in options or path[0] not in config)
+            ):
+                sub_err.prepend([CONF_OPTIONS])
+        if not base_key_errors:
+            raise
+        raise probatio.MultipleInvalid([*_iter_errors(err), *base_key_errors]) from err
+    if base_key_errors:
+        raise probatio.MultipleInvalid(base_key_errors)
 
 
 @dataclass(frozen=True, kw_only=True)

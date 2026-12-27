@@ -23,6 +23,7 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import (
     CONF_CHAT_MODEL,
+    CONF_IMAGE_MODEL,
     CONF_REASONING_SUMMARY,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_EVALUATION_NAME,
@@ -33,6 +34,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_EVALUATION_OPTIONS,
+    RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_REASONING_SUMMARY,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
@@ -272,6 +274,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> 
                 ),
             )
         hass.config_entries.async_update_entry(entry, minor_version=8)
+
+    if entry.version == 2 and entry.minor_version == 8:
+        for subentry in entry.subentries.values():
+            if subentry.subentry_type == "ai_task_data" and subentry.data.get(
+                CONF_IMAGE_MODEL
+            ) in ("gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"):
+                hass.config_entries.async_update_subentry(
+                    entry,
+                    subentry,
+                    data={**subentry.data, CONF_IMAGE_MODEL: RECOMMENDED_IMAGE_MODEL},
+                )
+        hass.config_entries.async_update_entry(entry, minor_version=9)
 
     LOGGER.debug(
         "Migration to version %s:%s successful", entry.version, entry.minor_version
