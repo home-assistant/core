@@ -1,14 +1,16 @@
 """AI Task integration for Google Generative AI Conversation."""
 
+import importlib
 from json import JSONDecodeError
 from typing import TYPE_CHECKING, cast, override
+
+from google import genai
 
 # google-genai has no public export of the Interactions error hierarchy; the
 # Decisions client's wrap_sdk_call translates GenAiError into it.
 from google.genai._interactions_errors import APIError as InteractionsAPIError
 from google.genai.decisions import (
     ChoiceAnswer,
-    CreateDecisionResponse,
     DecisionInputContentParam,
     NoulAnswer,
     QuestionParam,
@@ -52,6 +54,21 @@ _MIME_TYPE_ALIASES = {
     "audio/mp4": "audio/m4a",
     "video/quicktime": "video/mov",
 }
+
+
+_DECISIONS_LAZY_MODULES = (
+    "google.genai._gaos.google_genai",
+    "google.genai._gaos.models.createdecision",
+    "google.genai._gaos.utils.headers",
+    "google.genai._gaos.utils.queryparams",
+)
+
+
+def _warm_decisions_imports(genai_client: genai.Client) -> None:
+    """Load the Decisions SDK lazy modules off the event loop."""
+    _ = genai_client.aio.decisions
+    for module_name in _DECISIONS_LAZY_MODULES:
+        importlib.import_module(module_name)
 
 
 async def async_setup_entry(
@@ -280,6 +297,7 @@ class GoogleGenerativeAIEvaluationEntity(
     ) -> None:
         """Initialize the entity."""
         super().__init__(entry, subentry, RECOMMENDED_EVALUATION_MODEL)
+        self._decisions_warmed = False
 
     @override
     async def _async_evaluate(
@@ -305,20 +323,22 @@ class GoogleGenerativeAIEvaluationEntity(
         if "/" not in model:
             model = f"models/{model}"
 
-        # The SDK's generated Decisions client lazily imports its types with
-        # relative importlib.import_module() calls on every request, which Home
-        # Assistant flags as blocking in the event loop. Use the sync client in
-        # the executor, and access .decisions there so its lazy init runs off-loop.
-        def _create_decision() -> CreateDecisionResponse:
-            return self._genai_client.decisions.create(
+        # Warm the Decisions SDK's lazy imports and async client once off the
+        # event loop so subsequent calls on the event loop do not trigger
+        # blocking-I/O warnings.
+        if not self._decisions_warmed:
+            await self.hass.async_add_executor_job(
+                _warm_decisions_imports, self._genai_client
+            )
+            self._decisions_warmed = True
+
+        try:
+            response = await self._genai_client.aio.decisions.create(
                 model=model,
                 input=input_blocks,
                 # HA's EvaluationQuestion schema matches the API's QuestionParam
                 questions=cast(dict[str, QuestionParam], task.questions),
             )
-
-        try:
-            response = await self.hass.async_add_executor_job(_create_decision)
         except InteractionsAPIError as err:
             raise HomeAssistantError(f"Error evaluating Gemini task: {err}") from err
 

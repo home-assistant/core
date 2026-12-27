@@ -1373,6 +1373,44 @@ async def test_creating_evaluation_subentry_strips_model(
     assert result2["data"] == {CONF_CHAT_MODEL: "gemini-decision-2"}
 
 
+async def test_creating_evaluation_subentry_rejects_empty_model(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject blank or whitespace-only custom model names when creating."""
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=get_models_pager(),
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_NAME: "Custom", CONF_CHAT_MODEL: "   "},
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "set_options"
+    assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    schema = result2["data_schema"].schema
+    name_key = next(key for key in schema if key == CONF_NAME)
+    assert name_key.description is not None
+    assert name_key.description["suggested_value"] == "Custom"
+
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_NAME: "Custom", CONF_CHAT_MODEL: "gemini-decision-2"},
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+    assert result3["title"] == "Custom"
+    assert result3["data"] == {CONF_CHAT_MODEL: "gemini-decision-2"}
+
+
 @pytest.mark.usefixtures("mock_init_component")
 async def test_reconfigure_evaluation_subentry(
     hass: HomeAssistant,
@@ -1413,6 +1451,46 @@ async def test_reconfigure_evaluation_subentry(
     updated = mock_config_entry.subentries[subentry.subentry_id]
     assert updated.title == subentry.title
     assert updated.data == {CONF_CHAT_MODEL: "custom-decision-model"}
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reconfigure_evaluation_subentry_rejects_empty_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject blank or whitespace-only custom model names when reconfiguring."""
+    subentry = mock_config_entry.subentries["ulid-ai-task-evaluate"]
+    with patch(
+        "google.genai.models.AsyncModels.list",
+        return_value=get_models_pager(),
+    ):
+        result = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_CHAT_MODEL: " \t\n "},
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "set_options"
+    assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    assert (
+        mock_config_entry.subentries[subentry.subentry_id].data
+        == RECOMMENDED_EVALUATION_OPTIONS
+    )
+
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_CHAT_MODEL: "gemini-decision-2"},
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reconfigure_successful"
+    assert mock_config_entry.subentries[subentry.subentry_id].data == {
+        CONF_CHAT_MODEL: "gemini-decision-2"
+    }
 
 
 async def test_evaluation_subentry_entry_not_loaded(

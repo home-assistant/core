@@ -488,10 +488,10 @@ def _build_decision_response(
 
 
 @pytest.fixture
-def mock_decisions() -> Generator[Mock]:
+def mock_decisions() -> Generator[AsyncMock]:
     """Mock Decisions API create endpoint."""
     with patch(
-        "google.genai._gaos.decisions.Decisions.create",
+        "google.genai._gaos.decisions.AsyncDecisions.create",
         return_value=_build_decision_response(DEFAULT_DECISION_ANSWERS),
     ) as mock:
         yield mock
@@ -507,7 +507,7 @@ def mock_decisions() -> Generator[Mock]:
 )
 async def test_evaluate(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     state: JsonValueType,
     snapshot: SnapshotAssertion,
     entity_registry: er.EntityRegistry,
@@ -604,7 +604,7 @@ async def test_evaluate(
 )
 async def test_evaluate_attachments(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     tmp_path: Path,
     state: JsonValueType,
     filename: str,
@@ -657,7 +657,7 @@ async def test_evaluate_attachments(
 )
 async def test_evaluate_camera_snapshot(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     content_type: str,
 ) -> None:
     """Send camera snapshots as image blocks regardless of stream MIME type."""
@@ -696,7 +696,7 @@ async def test_evaluate_camera_snapshot(
 @pytest.mark.usefixtures("mock_init_component")
 async def test_evaluate_missing_attachment(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     tmp_path: Path,
 ) -> None:
     """Report an unreadable or missing attachment as an action error."""
@@ -729,7 +729,7 @@ async def test_evaluate_missing_attachment(
 @pytest.mark.usefixtures("mock_init_component")
 async def test_evaluate_api_error(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
 ) -> None:
     """Translate Interactions API errors into Home Assistant errors."""
     mock_decisions.side_effect = APIConnectionError(
@@ -750,7 +750,7 @@ async def test_evaluate_api_error(
 @pytest.mark.usefixtures("mock_init_component")
 async def test_evaluate_prompt_feedback_blocked(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
 ) -> None:
     """Raise HomeAssistantError when prompt_feedback reports a block_reason."""
     mock_decisions.return_value = _build_decision_response(
@@ -841,7 +841,7 @@ async def test_evaluate_prompt_feedback_blocked(
 )
 async def test_evaluate_invalid_responses(
     hass: HomeAssistant,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     answers: dict[str, Any] | None,
     error: str,
 ) -> None:
@@ -865,8 +865,8 @@ async def test_evaluate_wire_request(
     """Verify real SDK request hits v1beta/decisions with base64 attachments."""
     captured: list[httpx2.Request] = []
 
-    def send(
-        self: httpx2.Client, request: httpx2.Request, **kwargs: object
+    async def send(
+        self: httpx2.AsyncClient, request: httpx2.Request, **kwargs: object
     ) -> httpx2.Response:
         captured.append(request)
         return httpx2.Response(
@@ -878,7 +878,7 @@ async def test_evaluate_wire_request(
     image_path = tmp_path / "door.png"
     image_path.write_bytes(b"png-bytes")
     with (
-        patch("httpx2.Client.send", send),
+        patch("httpx2.AsyncClient.send", send),
         patch(
             "homeassistant.components.media_source.async_resolve_media",
             return_value=media_source.PlayMedia(
@@ -910,6 +910,7 @@ async def test_evaluate_wire_request(
         {"type": "text", "text": "Front door"},
         {"type": "image", "data": "cG5nLWJ5dGVz", "mime_type": "image/png"},
     ]
+    assert payload["questions"] == QUESTIONS
     assert result.answers["delivered"] == ai_task.NoulAnswer(noul=0.97)
 
 
@@ -933,7 +934,7 @@ async def test_evaluate_wire_request(
 async def test_evaluate_model_normalization(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_decisions: Mock,
+    mock_decisions: AsyncMock,
     configured_model: str,
     expected_model: str,
 ) -> None:

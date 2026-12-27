@@ -267,23 +267,31 @@ class EvaluationSubentryFlowHandler(_BaseSubentryFlowHandler):
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
+        errors: dict[str, str] = {}
         if user_input is not None:
             user_input[CONF_CHAT_MODEL] = user_input[CONF_CHAT_MODEL].strip()
-            if self._is_new:
-                return self.async_create_entry(
-                    title=user_input.pop(CONF_NAME),
+            if not user_input[CONF_CHAT_MODEL]:
+                errors[CONF_CHAT_MODEL] = "empty_model"
+            else:
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=user_input.pop(CONF_NAME),
+                        data=user_input,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
                     data=user_input,
                 )
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                data=user_input,
-            )
 
         options = (
-            RECOMMENDED_EVALUATION_OPTIONS
-            if self._is_new
-            else self._get_reconfigure_subentry().data
+            user_input
+            if user_input is not None
+            else (
+                RECOMMENDED_EVALUATION_OPTIONS
+                if self._is_new
+                else self._get_reconfigure_subentry().data
+            )
         )
         model_names = await _async_list_model_names(
             self._genai_client, "createDecision"
@@ -312,6 +320,7 @@ class EvaluationSubentryFlowHandler(_BaseSubentryFlowHandler):
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(schema), options
             ),
+            errors=errors,
         )
 
     async_step_reconfigure = async_step_set_options
