@@ -25,6 +25,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
+    device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
     label_registry as lr,
@@ -717,6 +718,40 @@ async def test_ping_entity_disabled_by_config_entry(
     assert (
         entity_registry.async_get("binary_sensor.somehostname_local").disabled_by
         is er.RegistryEntryDisabler.CONFIG_ENTRY
+    )
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+
+    assert data["type"] == FlowResultType.ABORT
+    assert data["reason"] == "could_not_get_ping_entity"
+    assert not hass.config_entries.async_entries("template")
+
+
+async def test_ping_entity_disabled_by_device(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_yaml_config: MagicMock,
+) -> None:
+    """Test the repair aborts when the Ping sensor's device is disabled."""
+    assert await async_setup_component(hass, "repairs", {})
+    assert await async_setup_component(
+        hass, SWITCH_DOMAIN, {SWITCH_DOMAIN: FULL_CONFIG}
+    )
+    mock_yaml_config.return_value = {SWITCH_DOMAIN: FULL_CONFIG}
+    await _setup_ping_entry(hass)
+    ping_entity = entity_registry.async_get("binary_sensor.somehostname_local")
+    assert ping_entity.device_id
+    device_registry.async_update_device(
+        ping_entity.device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get("binary_sensor.somehostname_local").disabled_by
+        is er.RegistryEntryDisabler.DEVICE
     )
 
     client = await hass_client()

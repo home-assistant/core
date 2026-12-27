@@ -249,18 +249,17 @@ class MigrateSwitchFlow(RepairsFlow):
         """Return the config entry's entity once it is registered.
 
         A disabled entity is enabled, as the Template switch depends on it.
+        The entity of a disabled config entry or device stays disabled.
         """
         for _ in range(10):
             for entity in er.async_entries_for_config_entry(entity_reg, entry_id):
                 if entity.domain != domain:
                     continue
-                if entity.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY:
-                    return None
                 if entity.disabled:
-                    return entity_reg.async_update_entity(
+                    entity = entity_reg.async_update_entity(
                         entity.entity_id, disabled_by=None
                     )
-                return entity
+                return None if entity.disabled else entity
             await asyncio.sleep(1)
         return None
 
