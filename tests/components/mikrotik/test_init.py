@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+import logging
 from pathlib import Path
 import ssl
 from typing import Any
@@ -341,6 +342,24 @@ async def test_hub_connect_error_retries_setup(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_hub_connect_librouteros_error_retries_setup(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
+) -> None:
+    """Test an unclassified RouterOS API error retains setup retry behavior."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+
+    with patch(
+        "librouteros.connect",
+        side_effect=LibRouterosError("API error"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "cannot_connect"
+
+
 async def test_hub_login_error_starts_reauth(
     hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
 ) -> None:
@@ -438,32 +457,52 @@ async def test_required_command_error_fails_setup(
 
 
 @pytest.mark.parametrize(
-    ("patch_target", "error", "translation_key"),
+    (
+        "patch_target",
+        "errors",
+        "translation_keys",
+    ),
     [
-        pytest.param(API_COMMAND, OSError(), "cannot_connect", id="api_os_error"),
-        pytest.param(API_COMMAND, TimeoutError(), "cannot_connect", id="api_timeout"),
         pytest.param(
             API_COMMAND,
-            ConnectionClosed(),
-            "cannot_connect",
+            (OSError(), OSError()),
+            ("cannot_connect", "cannot_connect"),
+            id="api_os_error",
+        ),
+        pytest.param(
+            API_COMMAND,
+            (TimeoutError(), TimeoutError()),
+            ("cannot_connect", "cannot_connect"),
+            id="api_timeout",
+        ),
+        pytest.param(
+            API_COMMAND,
+            (ConnectionClosed(), ConnectionClosed()),
+            ("cannot_connect", "cannot_connect"),
             id="api_connection_closed",
         ),
         pytest.param(
-            ROUTEROS_CONNECT, OSError(), "cannot_connect", id="reconnect_os_error"
-        ),
-        pytest.param(
-            ROUTEROS_CONNECT, TimeoutError(), "cannot_connect", id="reconnect_timeout"
+            ROUTEROS_CONNECT,
+            (OSError(), OSError()),
+            ("cannot_connect", "cannot_connect"),
+            id="reconnect_os_error",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
-            ConnectionClosed(),
-            "cannot_connect",
+            (TimeoutError(), TimeoutError()),
+            ("cannot_connect", "cannot_connect"),
+            id="reconnect_timeout",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            (ConnectionClosed(), ConnectionClosed()),
+            ("cannot_connect", "cannot_connect"),
             id="reconnect_connection_closed",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
-            ssl.SSLCertVerificationError(),
-            "invalid_certificate",
+            (OSError(), ssl.SSLCertVerificationError(), ssl.SSLCertVerificationError()),
+            ("cannot_connect", "invalid_certificate", "invalid_certificate"),
             id="reconnect_certificate",
         ),
     ],
@@ -472,11 +511,12 @@ async def test_refresh_connection_errors_raise_update_failed(
     hass: HomeAssistant,
     mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
+    freezer: FrozenDateTimeFactory,
     patch_target: str,
-    error: Exception,
-    translation_key: str,
+    errors: tuple[Exception, ...],
+    translation_keys: tuple[str, ...],
 ) -> None:
-    """Test refresh connection errors retain their specific error mapping."""
+    """Test refresh error types and translation keys."""
     entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
@@ -484,14 +524,108 @@ async def test_refresh_connection_errors_raise_update_failed(
     coordinator = entry.runtime_data
     mock_api.side_effect = ConnectionClosed()
 
-    with patch(patch_target, side_effect=error):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    async def _refresh() -> BaseException | None:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return coordinator.last_exception
+
+    with patch(patch_target, side_effect=list(errors)) as mock_call:
+        for translation_key in translation_keys:
+            last_exception = await _refresh()
+            assert type(last_exception) is UpdateFailed
+            assert last_exception.translation_key == translation_key
+
+    assert mock_call.call_count == len(errors)
+
+
+async def test_certificate_failure_and_recovery_through_home_assistant(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test certificate failure, repeated failure, and recovery through HA."""
+    responses = _BASE_COMMAND_RESPONSES | {MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA}
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    await setup_integration(hass, entry, command_responses=responses)
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    mock_api.side_effect = ConnectionClosed()
+    caplog.set_level(logging.INFO, logger="homeassistant.components.mikrotik")
+
+    with patch(
+        "librouteros.connect", side_effect=ssl.SSLCertVerificationError()
+    ) as mock_connect:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    assert mock_connect.call_count == 2
+    certificate_records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.mikrotik"
+        and record.levelno >= logging.INFO
+        and "certificate" in record.getMessage().lower()
+    ]
+    assert len(certificate_records) == 1
+    assert certificate_records[0].levelno == logging.ERROR
+
+    new_api = MagicMock(side_effect=lambda cmd, **params: responses.get(cmd, []))
+    with patch("librouteros.connect", return_value=new_api):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-    assert coordinator.last_exception.translation_key == translation_key
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    assert any(
+        record.name == "homeassistant.components.mikrotik"
+        and record.levelno == logging.INFO
+        and "recovered" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+async def test_unclassified_api_error_is_logged_as_error(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unclassified API error remains an error-level update failure."""
+    responses = _BASE_COMMAND_RESPONSES | {MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA}
+    entry = mock_config_entry()
+    await setup_integration(hass, entry, command_responses=responses)
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    mock_api.side_effect = ConnectionClosed()
+    caplog.set_level(logging.INFO, logger="homeassistant.components.mikrotik")
+
+    with patch(
+        "librouteros.connect",
+        side_effect=LibRouterosError("API error"),
+    ):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+    last_exception = entry.runtime_data.last_exception
+    assert type(last_exception) is UpdateFailed
+    assert last_exception.translation_key == "cannot_connect"
+    assert any(
+        record.name == "homeassistant.components.mikrotik"
+        and record.levelno == logging.ERROR
+        and "Error fetching" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize(
