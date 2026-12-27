@@ -1,6 +1,7 @@
 """The tests for the evohome config flow."""
 
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
@@ -24,26 +25,51 @@ NEW_USERNAME = "new_user@gmail.com"
 
 FLOW_ERROR_TESTS = [
     pytest.param(
-        ec2.BadUserCredentialsError("Bad credentials"),
+        patch.object(
+            ec2.EvohomeClient,
+            "setup",
+            side_effect=ec2.BadUserCredentialsError("Bad credentials"),
+        ),
         "invalid_auth",
         id="invalid_auth",
     ),
     pytest.param(
-        ec2.ApiConnectionFailedError("Connection failed"),
+        patch.object(
+            ec2.EvohomeClient,
+            "setup",
+            side_effect=ec2.ApiConnectionFailedError("Connection failed"),
+        ),
         "cannot_connect",
         id="cannot_connect",
     ),
     pytest.param(
-        ec2.ApiRateLimitExceededError("Rate limit exceeded"),
+        patch.object(
+            ec2.EvohomeClient,
+            "setup",
+            side_effect=ec2.ApiRateLimitExceededError("Rate limit exceeded"),
+        ),
         "rate_limited",
         id="rate_limited",
     ),
     pytest.param(
-        ec2.BadApiResponseError("Invalid response"),
+        patch.object(
+            ec2.EvohomeClient,
+            "setup",
+            side_effect=ec2.BadApiResponseError("Invalid response"),
+        ),
         "cannot_connect",
         id="response_invalid",
     ),
-    pytest.param(ValueError("Unexpected"), "unknown", id="unknown"),
+    pytest.param(
+        patch.object(ec2.EvohomeClient, "setup", side_effect=ValueError("Unexpected")),
+        "unknown",
+        id="unknown",
+    ),
+    pytest.param(
+        patch.object(ec2.Location, "tcs", new_callable=PropertyMock, return_value=None),
+        "no_systems",
+        id="no_systems",
+    ),
 ]
 
 
@@ -84,11 +110,11 @@ async def test_user_flow(
     assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
-@pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
+@pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
 async def test_user_flow_errors(
     hass: HomeAssistant,
     config: ConfigType,
-    exception: Exception,
+    failure: AbstractContextManager[Any],
     error: str,
 ) -> None:
     """Test the user step shows an error by its reason, and can then recover."""
@@ -97,40 +123,13 @@ async def test_user_flow_errors(
         DOMAIN, context={"source": SOURCE_USER}
     )
 
-    with patch.object(ec2.EvohomeClient, "setup", side_effect=exception):
+    with mock_evohome_api("default"), failure:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], config
         )
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
-
-    with mock_evohome_api("default"):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], config
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_no_systems(hass: HomeAssistant, config: ConfigType) -> None:
-    """Test the user step shows an error if no location has a TCS."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    with (
-        mock_evohome_api("default"),
-        patch.object(ec2.Location, "tcs", new_callable=PropertyMock, return_value=None),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], config
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "no_systems"}
 
     with mock_evohome_api("default"):
         result = await hass.config_entries.flow.async_configure(
@@ -193,11 +192,11 @@ async def test_reauth_flow(
     assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
-@pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
+@pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
 async def test_reauth_flow_errors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    exception: Exception,
+    failure: AbstractContextManager[Any],
     error: str,
 ) -> None:
     """Test a reauth shows an error by its reason, and can then recover."""
@@ -206,7 +205,7 @@ async def test_reauth_flow_errors(
 
     result = await mock_config_entry.start_reauth_flow(hass)
 
-    with patch.object(ec2.EvohomeClient, "setup", side_effect=exception):
+    with mock_evohome_api("default"), failure:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_PASSWORD: NEW_PASSWORD}
         )
@@ -263,12 +262,12 @@ async def test_reconfigure_flow(
     assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
-@pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
+@pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
 async def test_reconfigure_flow_errors(
     hass: HomeAssistant,
     config: ConfigType,
     mock_config_entry: MockConfigEntry,
-    exception: Exception,
+    failure: AbstractContextManager[Any],
     error: str,
 ) -> None:
     """Test a reconfigure shows an error by its reason, and can then recover."""
@@ -277,7 +276,7 @@ async def test_reconfigure_flow_errors(
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
 
-    with patch.object(ec2.EvohomeClient, "setup", side_effect=exception):
+    with mock_evohome_api("default"), failure:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], config
         )

@@ -261,7 +261,7 @@ aiodns==4.0.4
 aioeafm==0.1.2
 
 # homeassistant.components.rainforest_eagle
-aioeagle==1.1.1
+aioeagle==1.2.0
 
 # homeassistant.components.ecosmart
 aioecosmart==0.1.0
@@ -402,7 +402,7 @@ aionut==4.3.4
 aioonkyo==0.4.0
 
 # homeassistant.components.openexchangerates
-aioopenexchangerates==0.6.8
+aioopenexchangerates==0.9.0
 
 # homeassistant.components.nmap_tracker
 aiooui==0.1.11
@@ -799,7 +799,7 @@ brother==7.0.0
 brottsplatskartan==1.0.5
 
 # homeassistant.components.bthome
-bthome-ble==3.25.0
+bthome-ble==3.27.2
 
 # homeassistant.components.bt_home_hub_5
 bthomehub5-devicelist==0.1.1
@@ -3590,16 +3590,16 @@ wsdot==0.0.1
 wyoming==1.11.0
 
 # homeassistant.components.xiaomi_ble
-xiaomi-ble==1.25.1
+xiaomi-ble==1.28.0
 
 # homeassistant.components.xiaomi_weather
 xiaomi-weather==0.3.0
 
 # homeassistant.components.knx
-xknx==4.1.1
+xknx==4.2.0
 
 # homeassistant.components.knx
-xknxproject==3.12.0
+xknxproject==3.12.1
 
 # homeassistant.components.fritz
 # homeassistant.components.rest
