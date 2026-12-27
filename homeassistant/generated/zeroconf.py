@@ -935,6 +935,11 @@ ZEROCONF = {
             "domain": "onewire",
         },
     ],
+    "_p1dongle._udp.local.": [
+        {
+            "domain": "earn_e_p1",
+        },
+    ],
     "_philipstv_rpc._tcp.local.": [
         {
             "domain": "philips_js",
