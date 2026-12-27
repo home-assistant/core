@@ -37,6 +37,13 @@ def _get_str(data: dict, key: str) -> str | None:
     return None
 
 
+def _strip_auth_sig(value: str | None) -> str | None:
+    """Strip the auth signature of local media that Home Assistant serves."""
+    if value and (pos := value.find("?authSig=")) != -1:
+        return value[:pos]
+    return value
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: VlcConfigEntry,
@@ -180,7 +187,13 @@ class VlcDevice(MediaPlayerEntity):
         else:
             self._attr_state = MediaPlayerState.IDLE
 
-        if self._attr_state != MediaPlayerState.IDLE:
+        if self._attr_state == MediaPlayerState.IDLE:
+            self._attr_media_content_id = None
+            self._attr_media_duration = None
+            self._attr_media_position = None
+            self._attr_media_position_updated_at = None
+        else:
+            self._attr_media_content_id = _strip_auth_sig(status.input_loc)
             self._attr_media_duration = (await self._vlc.get_length()).length
             time_output = await self._vlc.get_time()
             vlc_position = time_output.time
@@ -211,13 +224,7 @@ class VlcDevice(MediaPlayerEntity):
 
         # Fall back to filename.
         if data_info := data.get("data"):
-            media_title = _get_str(data_info, "filename")
-
-            # Strip out auth signatures if streaming local media
-            if media_title and (pos := media_title.find("?authSig=")) != -1:
-                self._attr_media_title = media_title[:pos]
-            else:
-                self._attr_media_title = media_title
+            self._attr_media_title = _strip_auth_sig(_get_str(data_info, "filename"))
 
     @catch_vlc_errors()
     @override

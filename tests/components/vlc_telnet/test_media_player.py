@@ -12,6 +12,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     SCAN_INTERVAL,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -253,3 +254,85 @@ async def test_update_keeps_command_error_logged_while_unavailable(
     assert state
     assert state.state == "idle"
     assert command_error_records() == 1
+
+
+@pytest.mark.parametrize(
+    ("input_loc", "expected_content_id"),
+    [
+        pytest.param(
+            "file:///tmp/w/c.wav",
+            "file:///tmp/w/c.wav",
+            id="file",
+        ),
+        pytest.param(
+            "http://example.local:8123/api/tts_proxy/abc.mp3?authSig=secret",
+            "http://example.local:8123/api/tts_proxy/abc.mp3",
+            id="auth_signature",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_sets_media_content_id(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    input_loc: str,
+    expected_content_id: str,
+) -> None:
+    """Test that async_update sets the media content id while playing."""
+    vlc_mock.status.return_value.state = "playing"
+    vlc_mock.status.return_value.input_loc = input_loc
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "playing"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        == expected_content_id
+    )
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_clears_media_attributes_when_idle(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that async_update clears the media attributes when VLC stops."""
+
+    async def poll() -> None:
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    media_attributes = (
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID,
+        MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT,
+    )
+    vlc_mock.status.return_value.state = "playing"
+    vlc_mock.status.return_value.input_loc = "file:///tmp/w/c.wav"
+    vlc_mock.get_length.return_value.length = 120
+    vlc_mock.get_time.return_value.time = 30
+    await poll()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "playing"
+    for attribute in media_attributes:
+        assert attribute in state.attributes
+
+    vlc_mock.status.return_value.state = "stopped"
+    vlc_mock.status.return_value.input_loc = None
+    await poll()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "idle"
+    for attribute in media_attributes:
+        assert attribute not in state.attributes
