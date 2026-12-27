@@ -84,8 +84,8 @@ rules:
     status: exempt
     comment: Integration does not raise any exceptions.
   icon-translations:
-    status: todo
-    comment: Some entities set the processor icon at runtime.
+    status: exempt
+    comment: The processor entities show a 32-bit or 64-bit processor icon, which is only known at runtime. All other icons use icon translations.
   reconfiguration-flow:
     status: exempt
     comment: Integration has no configuration to change.
