@@ -133,16 +133,18 @@ async def test_config_entry_not_ready(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize("failing_call", ["device", "apps"])
 async def test_config_entry_authentication_failed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_lametric: MagicMock,
     mock_lametric_local_auth: MagicMock,
+    failing_call: str,
 ) -> None:
     """Test trigger reauthentication flow."""
     mock_config_entry.add_to_hass(hass)
 
-    mock_lametric.device.side_effect = LaMetricAuthenticationError
+    getattr(mock_lametric, failing_call).side_effect = LaMetricAuthenticationError
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
