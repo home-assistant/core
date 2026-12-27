@@ -53,7 +53,12 @@ SECRET_DATA = {
     "bytes": """b'{"password":"hunter2","state":"on"}'""",
     "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
     "position": "latitude=32.87336 longitude=-117.22743",
-    "header": "Authorization: Token abc123, Proxy-Authorization=Token def",
+    "header": "Authorization: Token abc123\nProxy-Authorization=Token def",
+    "digest": 'Authorization: Digest username="alice", nonce="n1", response="r1"',
+    "digest_mapping": (
+        "{'Authorization': 'Digest username=\"alice\", response=\"r1\"', "
+        "'Accept': '*/*'}"
+    ),
     "position_bytes": """b'{"latitude":32.87336,"longitude":-117.22743}'""",
 }
 LARGE_DATA = {
@@ -509,7 +514,9 @@ async def test_secrets_are_masked(
             "bytes": f"""b'{{"password":"{REDACTED}","state":"on"}}'""",
             "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
             "position": f"latitude={REDACTED} longitude={REDACTED}",
-            "header": (f"Authorization: {REDACTED}, Proxy-Authorization={REDACTED}"),
+            "header": f"Authorization: {REDACTED}\nProxy-Authorization={REDACTED}",
+            "digest": f"Authorization: {REDACTED}",
+            "digest_mapping": f"{{'Authorization': '{REDACTED}', 'Accept': '*/*'}}",
             "position_bytes": (
                 f"""b'{{"latitude":{REDACTED},"longitude":{REDACTED}}}'"""
             ),
