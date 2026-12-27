@@ -57,6 +57,7 @@ from homeassistant.helpers.device_registry import (
 )
 from homeassistant.helpers.event import async_track_device_registry_updated_event
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     API_WS_URL,
@@ -1008,6 +1009,9 @@ def get_block_device_info(
     )
 
 
+BLU_TRV_LIVE_OWNERS: HassKey[dict[str, str]] = HassKey("shelly_blu_trv_live_owners")
+
+
 @callback
 def async_get_blu_trv_blocking_device_ids(
     hass: HomeAssistant, config_entry_id: str, ble_addr: str
@@ -1015,15 +1019,17 @@ def async_get_blu_trv_blocking_device_ids(
     """Return ids of other gateways' devices that own the BLU TRV."""
     devices = dr.async_get(hass).async_get_devices(identifiers={(DOMAIN, ble_addr)})
     own = next((dev for dev in devices if dev.config_entry_id == config_entry_id), None)
+    live_owner = hass.data.get(BLU_TRV_LIVE_OWNERS, {}).get(ble_addr)
     return {
         dev.id
         for dev in devices
         if dev.config_entry_id != config_entry_id
         and dev.via_device_id
         and dev.disabled_by is None
-        # Keep the older device when the TRV is already duplicated
+        # A running gateway keeps its TRV; age only breaks ties otherwise
         and (
-            own is None
+            dev.config_entry_id == live_owner
+            or own is None
             or own.disabled_by is not None
             or (dev.created_at, dev.id) < (own.created_at, own.id)
         )
@@ -1078,9 +1084,13 @@ def async_claim_blu_trv_devices(
         LOGGER.debug("Removing stale BLU TRV device %s", device.name)
         dev_reg.async_remove_device(device.id)
 
+    live_owners = hass.data.setdefault(BLU_TRV_LIVE_OWNERS, {})
+    claimed_addrs: list[str] = []
     # Registering here reserves the TRVs before setup yields to another gateway
     for key in config:
         if key.startswith(f"{BLU_TRV_IDENTIFIER}:") and key not in skipped_keys:
+            live_owners[config[key]["addr"]] = entry.entry_id
+            claimed_addrs.append(config[key]["addr"])
             dev_reg.async_get_or_create_from_info(
                 config_entry_id=entry.entry_id,
                 device_info=get_blu_trv_device_info(
@@ -1092,6 +1102,14 @@ def async_claim_blu_trv_devices(
                     rpc_device.status[key].get("fw_ver"),
                 ),
             )
+
+    @callback
+    def _async_release_live_owners() -> None:
+        for addr in claimed_addrs:
+            if live_owners.get(addr) == entry.entry_id:
+                del live_owners[addr]
+
+    entry.async_on_unload(_async_release_live_owners)
 
     if blocking_ids := set().union(*(blockers[key] for key in skipped_keys)):
 

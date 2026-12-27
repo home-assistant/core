@@ -1492,3 +1492,74 @@ async def test_rpc_disabled_ble_scanner_does_not_wait_at_startup(
     assert entry.state is ConfigEntryState.LOADED
     block_event.set()
     await hass.async_block_till_done()
+
+
+async def test_blu_trv_reenabled_gateway_does_not_take_running_trv(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a re-enabled gateway does not take a BLU TRV another gateway runs."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert _trv_entities(entity_registry, entry)
+
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    freezer.tick(1)
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    assert _trv_entities(entity_registry, other_entry)
+
+    caplog.clear()
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [other_entry.entry_id]
+    assert _trv_entities(entity_registry, entry) == []
+    trv_entities = _trv_entities(entity_registry, other_entry)
+    assert trv_entities
+    assert len({entity.unique_id for entity in trv_entities}) == len(trv_entities)
+    assert (
+        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
+    )
+
+
+async def test_blu_trv_reenabled_device_does_not_take_running_trv(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a re-enabled TRV device does not take a BLU TRV another gateway runs."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    own_trv = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+    )
+    assert own_trv is not None
+    device_registry.async_update_device(
+        own_trv.id, disabled_by=DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    freezer.tick(1)
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    assert _trv_entities(entity_registry, other_entry)
+
+    device_registry.async_update_device(own_trv.id, disabled_by=None)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [other_entry.entry_id]
+    assert _trv_entities(entity_registry, entry) == []
