@@ -24,8 +24,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-LIBRARY = [
-    "favorites",
+MY_MUSIC = "my music"
+
+MUSIC_LIBRARY = [
     "artists",
     "albums",
     "tracks",
@@ -33,9 +34,8 @@ LIBRARY = [
     "genres",
     "new music",
     "album artists",
-    "apps",
-    "radios",
 ]
+ROOT_LIBRARY = ["favorites", MY_MUSIC, "apps", "radios"]
 
 MEDIA_TYPE_TO_SQUEEZEBOX: dict[str | MediaType, str] = {
     "favorites": "favorites",
@@ -421,13 +421,15 @@ async def library_payload(
     hass: HomeAssistant,
     player: Player,
     browse_media: BrowseData,
+    *,
+    my_music: bool = False,
 ) -> BrowseMedia:
     """Create response payload to describe contents of library."""
     library_info: dict[str, Any] = {
-        "title": "Music Library",
+        "title": "My Music" if my_music else "Music Library",
         "media_class": MediaClass.DIRECTORY,
-        "media_content_id": "library",
-        "media_content_type": "library",
+        "media_content_id": MY_MUSIC if my_music else "library",
+        "media_content_type": MY_MUSIC if my_music else "library",
         "can_play": False,
         "can_expand": True,
         # search only covers the music server, not the media sources listed here
@@ -435,7 +437,22 @@ async def library_payload(
         "children": [],
     }
 
-    for item in LIBRARY:
+    for item in MUSIC_LIBRARY if my_music else ROOT_LIBRARY:
+        if item == MY_MUSIC:
+            library_info["children"].append(
+                BrowseMedia(
+                    title="My Music",
+                    thumbnail="/api/brands/integration/squeezebox/logo.png",
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_id=MY_MUSIC,
+                    media_content_type=MY_MUSIC,
+                    can_play=False,
+                    can_expand=True,
+                    can_search=True,
+                )
+            )
+            continue
+
         media_class = browse_media.content_type_media_class[item]
 
         result = await player.async_browse(
@@ -447,7 +464,9 @@ async def library_payload(
             library_info["children"].append(
                 BrowseMedia(
                     title=item.title(),
-                    thumbnail="/api/brands/integration/squeezebox/logo.png",
+                    thumbnail=None
+                    if my_music
+                    else "/api/brands/integration/squeezebox/logo.png",
                     media_class=media_class["children"],
                     media_content_id=item,
                     media_content_type=item,
@@ -456,15 +475,16 @@ async def library_payload(
                 )
             )
 
-    with contextlib.suppress(BrowseError):
-        browse = await media_source.async_browse_media(
-            hass, None, content_filter=media_source_content_filter
-        )
-        # If domain is None, it's overview of available sources
-        if browse.domain is None:
-            library_info["children"].extend(browse.children)
-        else:
-            library_info["children"].append(browse)
+    if not my_music:
+        with contextlib.suppress(BrowseError):
+            browse = await media_source.async_browse_media(
+                hass, None, content_filter=media_source_content_filter
+            )
+            # If domain is None, it's overview of available sources
+            if browse.domain is None:
+                library_info["children"].extend(browse.children)
+            else:
+                library_info["children"].append(browse)
 
     return BrowseMedia(**library_info)
 

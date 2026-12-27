@@ -1181,8 +1181,8 @@ AGENTS.md @home-assistant/core
 /tests/components/lorawan/ @balloob
 /homeassistant/components/lovelace/ @home-assistant/frontend
 /tests/components/lovelace/ @home-assistant/frontend
-/homeassistant/components/luci/ @mzdrale
-/tests/components/luci/ @mzdrale
+/homeassistant/components/luci/ @mzdrale @kristbaum
+/tests/components/luci/ @mzdrale @kristbaum
 /homeassistant/components/luftdaten/ @fabaff @frenck
 /tests/components/luftdaten/ @fabaff @frenck
 /homeassistant/components/lunatone/ @MoonDevLT

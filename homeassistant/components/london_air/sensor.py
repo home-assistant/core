@@ -7,6 +7,7 @@ from pylondonair import NO_SPECIES_DATA, Site
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+    SensorDeviceClass,
     SensorEntity,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
@@ -29,6 +30,8 @@ PARALLEL_UPDATES = 0
 BREAKS_IN_HA_VERSION = "2027.6.0"
 
 MANUFACTURER = "Imperial College London"
+
+AIR_QUALITY_BANDS = ["Low", "Moderate", "High", "Very high"]
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -111,6 +114,8 @@ class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "air_quality"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = AIR_QUALITY_BANDS
 
     def __init__(self, coordinator: LondonAirCoordinator, name: str) -> None:
         """Initialize the sensor."""
@@ -129,7 +134,9 @@ class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
     def native_value(self) -> str | None:
         """Return the current air quality status."""
         authority = self.coordinator.data.authorities.get(self._key)
-        return authority.status if authority is not None else None
+        if authority is None:
+            return None
+        return authority.status or None
 
     @property
     @override
