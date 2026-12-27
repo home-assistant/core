@@ -132,7 +132,7 @@ class GetDiagnosticsTool(Tool):
         "outline or the text."
     )
     annotations = ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=False, idempotent=True, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(

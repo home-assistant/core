@@ -119,7 +119,7 @@ async def test_async_get_tools(
     assert [tool.name for tool in ha_tools.tools] == [TOOL_NAME]
     assert ha_tools.tools[0].integration == DOMAIN
     assert ha_tools.tools[0].annotations == llm.ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=False, idempotent=True, open_world=True
     )
     assert ha_tools.prompt is None
 
