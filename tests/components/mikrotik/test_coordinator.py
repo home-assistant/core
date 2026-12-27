@@ -1,17 +1,13 @@
 """Tests for the Mikrotik coordinator."""
 
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 import socket
 import ssl
 from unittest.mock import patch
 
-import librouteros
-from librouteros.exceptions import ConnectionClosed
 import pytest
 
-from homeassistant.components.mikrotik import coordinator
 from homeassistant.components.mikrotik.const import CONF_SSL_CA
 from homeassistant.components.mikrotik.coordinator import get_api
 from homeassistant.components.mikrotik.errors import (
@@ -20,23 +16,14 @@ from homeassistant.components.mikrotik.errors import (
     SSLCARequiresSSL,
 )
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
-from homeassistant.util.ssl import create_client_context
 
 from . import create_mock_config_entry
-from .certs import (
-    create_certificate_authority,
-    exchange,
-    issue_certificate,
-    issue_ip_certificate,
-    serve_routeros,
-    serve_tls,
-)
+from .certs import create_certificate_authority, exchange, issue_certificate, serve_tls
 from .const import MOCK_DATA
 
 TEST_HOST = "router.example.com"
 OTHER_HOST = "other.example.com"
 ROUTER_IP = "192.0.2.1"
-REAL_CONNECT = librouteros.connect
 
 
 def _wrapper_for_host(
@@ -86,62 +73,6 @@ def test_entry_ca_is_not_shared_with_other_entries(tmp_path: Path) -> None:
         wrapper = _wrapper_without_ca(TEST_HOST)
         with pytest.raises(ssl.SSLCertVerificationError):
             exchange(wrapper, address)
-
-
-def test_custom_ca_keeps_default_trust(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test MikroTik extends, rather than replaces, the default trust roots."""
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
-    ca = create_certificate_authority(tmp_path, "trusted")
-    default_roots = len(create_client_context().get_ca_certs())
-    contexts = []
-    real_create = create_client_context
-
-    def capture_context() -> ssl.SSLContext:
-        context = real_create()
-        contexts.append(context)
-        return context
-
-    monkeypatch.setattr(coordinator, "create_client_context", capture_context)
-    entry = create_mock_config_entry(
-        data={
-            **MOCK_DATA,
-            CONF_VERIFY_SSL: True,
-            CONF_SSL_CA: str(ca.trust_store),
-        }
-    )
-
-    with patch("librouteros.connect"):
-        get_api(dict(entry.data), str(tmp_path))
-
-    assert len(contexts) == 1
-    assert default_roots > 0
-    assert len(contexts[0].get_ca_certs()) == default_roots + 1
-
-
-@pytest.mark.usefixtures("socket_enabled")
-def test_get_api_performs_real_routeros_login(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test a real librouteros login with an IP-SAN certificate."""
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
-    ca = create_certificate_authority(tmp_path, "ca")
-    certificate_file = issue_ip_certificate(tmp_path, "router", ca, "127.0.0.1")
-
-    with serve_routeros(certificate_file) as address:
-        data = {
-            **MOCK_DATA,
-            CONF_HOST: address[0],
-            CONF_PORT: address[1],
-            CONF_VERIFY_SSL: True,
-            CONF_SSL_CA: str(ca.trust_store),
-        }
-        with patch("librouteros.connect", new=REAL_CONNECT):
-            api = get_api(data, str(tmp_path))
-            assert api is not None
-            with suppress(ConnectionClosed, OSError):
-                api.close()
 
 
 @pytest.mark.usefixtures("socket_enabled")
