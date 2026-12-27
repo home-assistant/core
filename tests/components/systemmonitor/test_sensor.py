@@ -544,6 +544,61 @@ async def test_exception_handling_disk_sensor(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        pytest.param(
+            OSError("Could not update /"),
+            "OS error for /, error Could not update /",
+            id="os_error",
+        ),
+        pytest.param(
+            PermissionError("No access to /"),
+            "No permission to access /, error No access to /",
+            id="permission_error",
+        ),
+    ],
+)
+async def test_disk_error_logged_once(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_added_config_entry: ConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    error: OSError,
+    message: str,
+) -> None:
+    """Test a disk error is logged once and the recovery is logged once."""
+    usage = mock_psutil.disk_usage.return_value
+    mock_psutil.disk_usage.side_effect = error
+
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [record.getMessage() for record in caplog.records].count(message) == 1
+    disk_sensor = hass.states.get("sensor.system_monitor_disk_free")
+    assert disk_sensor is not None
+    assert disk_sensor.state == STATE_UNAVAILABLE
+
+    mock_psutil.disk_usage.side_effect = None
+    mock_psutil.disk_usage.return_value = usage
+
+    for _ in range(2):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [record.getMessage() for record in caplog.records].count(
+        "Disk / is available again"
+    ) == 1
+    disk_sensor = hass.states.get("sensor.system_monitor_disk_free")
+    assert disk_sensor is not None
+    assert disk_sensor.state == "200.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
 async def test_exception_handling_battery_sensor(
     hass: HomeAssistant,
