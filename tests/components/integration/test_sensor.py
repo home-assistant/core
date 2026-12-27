@@ -213,13 +213,17 @@ async def test_state(hass: HomeAssistant, method) -> None:
 
 
 @pytest.mark.parametrize(
-    ("precision", "first", "second", "display_precision"),
-    [(0.0, "1", "1", 0), (2.0, "0.62", "1.25", 2), (None, "0.624", "1.248", 2)],
+    ("round_options", "first", "second", "display_precision"),
+    [
+        pytest.param({"round": 0.0}, "1", "1", 0, id="zero"),
+        pytest.param({"round": 2.0}, "0.62", "1.25", 2, id="two-decimals"),
+        pytest.param({}, "0.624", "1.248", 2, id="omitted"),
+    ],
 )
 async def test_rounding_precision(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    precision: float | None,
+    round_options: dict[str, float],
     first: str,
     second: str,
     display_precision: int,
@@ -229,9 +233,8 @@ async def test_rounding_precision(
         "source": "sensor.power",
         "method": "left",
         "unit_time": "h",
+        **round_options,
     }
-    if precision is not None:
-        options["round"] = precision
     entry = MockConfigEntry(domain=DOMAIN, title="Integration", options=options)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
