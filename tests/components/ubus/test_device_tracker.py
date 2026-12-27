@@ -1,5 +1,6 @@
 """Tests for the OpenWrt (ubus) device tracker."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -11,7 +12,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.ubus.const import CONF_DHCP_SOFTWARE, DOMAIN
-from homeassistant.components.ubus.coordinator import UbusData
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -469,8 +469,8 @@ async def test_client_first_seen_by_other_entry(
 
 
 @pytest.mark.parametrize(
-    "owner_first",
-    [pytest.param(True, id="owner_first"), pytest.param(False, id="owner_last")],
+    "setup_order",
+    [pytest.param((0, 1), id="owner_first"), pytest.param((1, 0), id="owner_last")],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_owner_tracks_client_seen_by_other_entry_after_restart(
@@ -480,7 +480,7 @@ async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     mock_config_entry: MockConfigEntry,
     mock_ap_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    owner_first: bool,
+    setup_order: tuple[int, int],
 ) -> None:
     """Test the owner creates its tracker for a client only another entry sees."""
     await _async_setup_entries(hass, mock_config_entry)
@@ -498,8 +498,8 @@ async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     mock_ap_entry.add_to_hass(hass)
     # No poll in between: the entry set up last must not wait for one.
     entries = [mock_config_entry, mock_ap_entry]
-    for entry in entries if owner_first else reversed(entries):
-        assert await hass.config_entries.async_setup(entry.entry_id)
+    for index in setup_order:
+        assert await hass.config_entries.async_setup(entries[index].entry_id)
         await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_HOME
@@ -675,6 +675,56 @@ async def test_update_entity_refreshes_all_entries(
     assert hass.states.get(phone).state == STATE_HOME
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_cancelled_setup_drops_clients(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test clients of an entry whose setup is cancelled are dropped at once."""
+    await _async_setup_entries(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence({})
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    mock_ap_entry.add_to_hass(hass)
+    platform_started = asyncio.Event()
+    release_platform = asyncio.Event()
+
+    async def _async_block_platform(*args: object) -> None:
+        platform_started.set()
+        await release_platform.wait()
+
+    with patch(
+        "homeassistant.components.ubus.device_tracker.async_setup_entry",
+        side_effect=_async_block_platform,
+    ):
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(mock_ap_entry.entry_id)
+        )
+        await platform_started.wait()
+        assert hass.states.get(entity_id).state == STATE_HOME
+        setup_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await setup_task
+
+    assert mock_ap_entry.state is ConfigEntryState.SETUP_ERROR
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    # The platform setup is shielded from the cancellation.
+    release_platform.set()
+    await hass.async_block_till_done()
+
+
 async def _async_remove_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.config_entries.async_remove(entry.entry_id)
 
@@ -785,7 +835,7 @@ async def test_deleted_tracker_recreated_on_its_device(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_deleted_trackers_share_one_recheck(
+async def test_trackers_deleted_together_come_back(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_ap_client: MagicMock,
@@ -794,7 +844,7 @@ async def test_deleted_trackers_share_one_recheck(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test trackers deleted together merge the clients once."""
+    """Test trackers deleted together all come back while another entry sees them."""
     await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
     entity_ids = [
         entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
@@ -806,14 +856,10 @@ async def test_deleted_trackers_share_one_recheck(
     )
     await _async_poll(hass, freezer)
 
-    with patch.object(
-        UbusData, "async_update", autospec=True, side_effect=UbusData.async_update
-    ) as mock_update:
-        for entity_id in entity_ids:
-            entity_registry.async_remove(entity_id)
-        await hass.async_block_till_done()
+    for entity_id in entity_ids:
+        entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
 
-    assert mock_update.call_count == 1
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_HOME
 

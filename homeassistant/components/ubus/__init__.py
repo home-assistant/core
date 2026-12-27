@@ -94,6 +94,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
         # from creating them while it is not loaded.
         for mac in [m for m, owner in data.owners.items() if owner == entry.entry_id]:
             del data.owners[mac]
+        # A cancelled setup changes the entry's state before this cleanup.
+        data.async_update()
 
     entry.async_on_unload(_async_remove_coordinator)
     entry.async_on_unload(coordinator.async_add_listener(data.async_update))
