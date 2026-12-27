@@ -60,5 +60,11 @@
     "target_not_found": {
       "message": "Target not found for ID: {target}"
     }
+  },
+  "issues": {
+    "url_not_allowed": {
+      "description": "The `notify.discord` action downloaded an attachment from {origins}, which is not in `allowlist_external_urls`. This happens, for example, when an allowlisted URL redirects to another host. From Home Assistant {breaks_in_ha_version}, Discord skips these attachments.\n\nTo keep the attachments, add these origins to `allowlist_external_urls` in the `homeassistant` section of your `configuration.yaml`, then restart Home Assistant. If you don't trust them, change the attachment URL instead. This issue shows the origins of the last download that was not allowed.",
+      "title": "Discord downloads an attachment from a URL that is not allowed"
+    }
   }
 }

@@ -3,11 +3,13 @@
 from io import BytesIO
 import logging
 import os.path
+import re
 from typing import Any, cast, override
 
 import aiohttp
 import nextcord
 from nextcord.abc import Messageable
+from yarl import URL
 
 from homeassistant.components.notify import (
     BaseNotificationService,
@@ -17,12 +19,16 @@ from homeassistant.components.notify import (
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_API_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.url_download import (
+    DownloadError,
+    DownloadOptions,
+    async_download_url,
+)
 
 from . import DiscordConfigEntry
 from .const import CONF_ENTRY, CONF_TARGET_ID, DOMAIN
@@ -44,6 +50,10 @@ ATTR_URLS = "urls"
 ATTR_VERIFY_SSL = "verify_ssl"
 
 MAX_ALLOWED_DOWNLOAD_SIZE_BYTES = 8000000
+# Used when neither Content-Disposition nor the URL path gives a file name
+DEFAULT_FILENAME = "attachment"
+# The end of the deprecation period for redirect targets that aren't allowlisted
+URL_ALLOWLIST_BREAKS_IN_HA_VERSION = "2027.7.0"
 
 
 async def async_get_service(
@@ -75,6 +85,22 @@ async def async_setup_entry(
         )
 
 
+def _attachment_filename(url: str, filename: str | None) -> str:
+    """Return the file name for an attachment.
+
+    Prefer the name in the requested URL, since an embed can refer to it. Discord
+    needs an extension to show an image, so use the name from the download if the
+    requested name has no extension.
+    """
+    requested = ""
+    if URL(url).name:
+        # As written in the URL, neither encoded nor decoded, without the query
+        requested = os.path.basename(re.split(r"[?#]", url, maxsplit=1)[0])
+    if os.path.splitext(requested)[1]:
+        return requested
+    return filename or requested or DEFAULT_FILENAME
+
+
 class DiscordNotificationService(BaseNotificationService):
     """Implement the notification service for Discord."""
 
@@ -101,67 +127,71 @@ class DiscordNotificationService(BaseNotificationService):
             if self.file_exists(image)
         ]
 
-    def _open_files(
-        self, images: list[tuple[str | bytearray, str]]
-    ) -> list[nextcord.File]:
+    def _open_files(self, images: list[tuple[str | bytes, str]]) -> list[nextcord.File]:
         """Open a file for each image, from its path or its downloaded content."""
         return [
             nextcord.File(image if isinstance(image, str) else BytesIO(image), filename)
             for image, filename in images
         ]
 
-    async def async_get_file_from_url(
-        self, url: str, verify_ssl: bool, max_file_size: int
-    ) -> bytearray | None:
-        """Retrieve file bytes from URL."""
-        if not self.hass.config.is_allowed_external_url(url):
-            _LOGGER.error("URL not allowed: %s", url)
-            return None
+    async def _async_download_urls(
+        self, urls: list[str], verify_ssl: bool | None
+    ) -> list[tuple[bytes, str]]:
+        """Download the files of the URLs and skip the ones that fail."""
+        files: list[tuple[bytes, str]] = []
+        for url in urls:
+            options = DownloadOptions(
+                max_size=MAX_ALLOWED_DOWNLOAD_SIZE_BYTES,
+                # Only an explicit False turns off the verification
+                verify_ssl=verify_ssl is not False,
+                # The aiohttp default that discord used before the helper
+                max_redirects=10,
+                # An allowlisted URL gets a deprecation period for redirect targets
+                # that aren't allowlisted. The helper rejects any other URL.
+                allowlist_warn_only=self.hass.config.is_allowed_external_url(url),
+            )
+            try:
+                result = await async_download_url(self.hass, url, options)
+            except DownloadError as err:
+                _LOGGER.error("Skipping attachment: %s", err)
+                continue
+            if result.not_allowed_origins:
+                self._async_warn_url_not_allowed(result.not_allowed_origins)
+            files.append((result.content, _attachment_filename(url, result.filename)))
+        return files
 
-        session = async_get_clientsession(self.hass)
-
-        async with session.get(
-            url,
-            ssl=verify_ssl,
-            timeout=aiohttp.ClientTimeout(total=30),
-            raise_for_status=True,
-        ) as resp:
-            content_length = resp.headers.get("Content-Length")
-
-            if content_length is not None and int(content_length) > max_file_size:
-                _LOGGER.error(
-                    (
-                        "Attachment too large (Content-Length reports %s). Max size: %s"
-                        " bytes"
-                    ),
-                    int(content_length),
-                    max_file_size,
-                )
-                return None
-
-            file_size = 0
-            byte_chunks = bytearray()
-
-            async for byte_chunk, _ in resp.content.iter_chunks():
-                file_size += len(byte_chunk)
-                if file_size > max_file_size:
-                    _LOGGER.error(
-                        "Attachment too large (Stream reports %s). Max size: %s bytes",
-                        file_size,
-                        max_file_size,
-                    )
-                    return None
-
-                byte_chunks.extend(byte_chunk)
-
-            return byte_chunks
+    @callback
+    def _async_warn_url_not_allowed(self, origins: tuple[str, ...]) -> None:
+        """Warn that downloads from origins stop working after the deprecation."""
+        origins_text = ", ".join(origins)
+        _LOGGER.warning(
+            "Downloaded an attachment from %s, which is not in"
+            " allowlist_external_urls. This stops working in Home Assistant %s."
+            " Add it to allowlist_external_urls",
+            origins_text,
+            URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+        )
+        # One issue, as redirect targets can change with every download
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            "url_not_allowed",
+            breaks_in_ha_version=URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="url_not_allowed",
+            translation_placeholders={
+                "origins": origins_text,
+                "breaks_in_ha_version": URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+            },
+        )
 
     @override
     async def async_send_message(self, message: str, **kwargs: Any) -> None:
         """Login to Discord, send message to channel(s) and log out."""
         nextcord.VoiceClient.warn_nacl = False
         discord_bot = nextcord.Client()
-        images: list[tuple[str | bytearray, str]] = []
+        images: list[tuple[str | bytes, str]] = []
         embedding = None
 
         if NotifyServiceArgument.TARGET not in kwargs:
@@ -203,17 +233,11 @@ class DiscordNotificationService(BaseNotificationService):
             )
 
         if ATTR_URLS in data:
-            for url in data.get(ATTR_URLS, []):
-                file = await self.async_get_file_from_url(
-                    url,
-                    data.get(ATTR_VERIFY_SSL, True),
-                    MAX_ALLOWED_DOWNLOAD_SIZE_BYTES,
+            images.extend(
+                await self._async_download_urls(
+                    data.get(ATTR_URLS, []), data.get(ATTR_VERIFY_SSL, True)
                 )
-
-                if file is not None:
-                    filename = os.path.basename(url)
-
-                    images.append((file, filename))
+            )
 
         await discord_bot.login(self.token)
 
