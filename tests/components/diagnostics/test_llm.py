@@ -324,12 +324,39 @@ async def test_diagnostics_fail(
     assert str(exc_info.value) == error
 
 
-@pytest.mark.parametrize("handler", [AsyncMock(return_value=LARGE_DATA)])
 @pytest.mark.parametrize(
-    ("offset", "expected"),
+    ("handler", "offset", "expected"),
     [
-        (0, {"length": 30000, "text": "x" * 20000, "next_offset": 20000}),
-        (20000, {"length": 30000, "text": "x" * 10000}),
+        pytest.param(
+            AsyncMock(return_value={"log": "x" * 30000}),
+            0,
+            {"length": 30000, "text": "x" * 19954, "next_offset": 19954},
+            id="first_page",
+        ),
+        pytest.param(
+            AsyncMock(return_value={"log": "x" * 30000}),
+            19954,
+            {"length": 30000, "text": "x" * 10046},
+            id="last_page",
+        ),
+        pytest.param(
+            AsyncMock(return_value={"log": '\n"\\' * 10000}),
+            0,
+            {"length": 30000, "text": ('\n"\\' * 10000)[:9977], "next_offset": 9977},
+            id="escaped",
+        ),
+        pytest.param(
+            AsyncMock(return_value={"log": "x" * 19982}),
+            0,
+            {"diagnostics": "x" * 19982},
+            id="fits_with_wrapper",
+        ),
+        pytest.param(
+            AsyncMock(return_value={"log": "x" * 19983}),
+            0,
+            {"length": 19983, "text": "x" * 19954, "next_offset": 19954},
+            id="too_large_with_wrapper",
+        ),
     ],
 )
 async def test_get_long_text(
@@ -346,6 +373,7 @@ async def test_get_long_text(
         {"entry_id": config_entry.entry_id, "pointer": "/data/log", "offset": offset},
     )
     assert result == expected
+    assert len(json_dumps(result)) <= 20000
 
 
 @pytest.mark.parametrize(

@@ -102,20 +102,39 @@ def _resolve_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
     return matches[0]
 
 
-def _object_outline(value: dict[str, JsonValueType], offset: int) -> JsonObjectType:
-    """Return the sizes of the keys from the offset that fit in the result."""
+def _text_page(text: str, offset: int) -> JsonObjectType:
+    """Return the part of a text from the offset that fits in the result."""
+    page: JsonObjectType = {"length": len(text), "text": text[offset:]}
+    if _size(page) <= _MAX_SIZE:
+        return page
+    # Escaped characters take more room, so search the longest part that fits
+    low, high = offset, len(text) - 1
+    while low < high:
+        end = (low + high + 1) // 2
+        page = {"length": len(text), "text": text[offset:end], "next_offset": end}
+        if _size(page) <= _MAX_SIZE:
+            low = end
+        else:
+            high = end - 1
+    return {"length": len(text), "text": text[offset:low], "next_offset": low}
+
+
+def _object_outline(
+    value: dict[str, JsonValueType], offset: int, room: int
+) -> JsonObjectType:
+    """Return the sizes of the keys from the offset that fit in the room."""
     sizes: dict[str, JsonValueType] = {}
     outline: JsonObjectType = {"type": "object", "keys": len(value), "sizes": sizes}
-    # Leave room for the other fields of the result
-    budget = _MAX_SIZE // 2
+    budget = room - _size({**outline, "next_offset": len(value)})
     keys = list(value)
     for index in range(offset, len(keys)):
         key = keys[index]
-        budget -= len(json_dumps(key)) + len(str(_size(value[key]))) + 2
+        size = _size(value[key])
+        budget -= len(json_dumps(key)) + len(str(size)) + 2
         if budget < 0:
             outline["next_offset"] = index
             break
-        sizes[key] = _size(value[key])
+        sizes[key] = size
     return outline
 
 
@@ -237,30 +256,24 @@ class GetDiagnosticsTool(Tool):
             ) from err
 
         part = _resolve(_mask_secrets(diagnostics), pointer)
-        if isinstance(part, str) and _size(part) > _MAX_SIZE:
-            end = offset + _MAX_SIZE
-            result: JsonObjectType = {"length": len(part), "text": part[offset:end]}
-            if end < len(part):
-                result["next_offset"] = end
-            return ToolResult(data=result)
-        if _size(part) <= _MAX_SIZE:
+        if _size({"diagnostics": part}) <= _MAX_SIZE:
             return ToolResult(data={"diagnostics": part})
+        if isinstance(part, str):
+            return ToolResult(data=_text_page(part, offset))
+        instructions = (
+            "This part of the diagnostics is too large. Get a part of it: "
+            f"add '/<key>' or '/<index>' to the pointer '{pointer}'."
+        )
         if isinstance(part, dict):
-            outline = _object_outline(part, offset)
+            # The outline takes the place of the empty object
+            room = _MAX_SIZE - _size({"instructions": instructions, "outline": {}})
+            outline = _object_outline(part, offset, room + len("{}"))
         else:
             # Only text, objects and arrays can be too large
             if TYPE_CHECKING:
                 assert isinstance(part, list)
             outline = {"type": "array", "length": len(part)}
-        return ToolResult(
-            data={
-                "outline": outline,
-                "instructions": (
-                    "This part of the diagnostics is too large. Get a part of it: "
-                    f"add '/<key>' or '/<index>' to the pointer '{pointer}'."
-                ),
-            }
-        )
+        return ToolResult(data={"outline": outline, "instructions": instructions})
 
 
 @callback
