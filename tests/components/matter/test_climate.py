@@ -56,7 +56,7 @@ SCHEDULE_ATTRIBUTES = {
             "3": "AQ==",
             "4": [
                 {"0": 127, "1": 65, "2": "Ag=="},
-                {"0": 1, "1": 1335, "3": 3, "4": 2425},
+                {"0": 129, "1": 1335, "3": 3, "4": 2425},
             ],
             "5": None,
         },
@@ -1454,6 +1454,13 @@ async def test_get_thermostat_schedules(
             "thermostat_schedule_data_missing",
             id="missing-active-schedule-handle",
         ),
+        pytest.param(
+            "mock_thermostat",
+            {"1/513/75": 1, "1/513/76": 56, "1/513/79": None, "1/513/81": []},
+            MOCK_THERMOSTAT_ENTITY_ID,
+            "thermostat_schedule_data_missing",
+            id="missing-daily-limit",
+        ),
     ],
 )
 @pytest.mark.usefixtures("matter_node")
@@ -1473,19 +1480,28 @@ async def test_get_thermostat_schedules_unavailable(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
-@pytest.mark.parametrize("attributes", [SCHEDULE_ATTRIBUTES])
 @pytest.mark.parametrize(
-    ("selection", "handle"),
+    ("attributes", "selection", "handle"),
     [
-        pytest.param({"schedule_name": "Work week"}, b"\x01", id="name"),
-        pytest.param({"schedule_handle": "Ag=="}, b"\x02", id="handle"),
+        pytest.param(
+            SCHEDULE_ATTRIBUTES, {"schedule_name": "Work week"}, b"\x01", id="name"
+        ),
+        pytest.param(
+            SCHEDULE_ATTRIBUTES, {"schedule_handle": "Ag=="}, b"\x02", id="handle"
+        ),
+        pytest.param(
+            {"1/513/81": [{"0": "Aw==", "1": 4, "2": "2", "4": [], "5": False}]},
+            {"schedule_name": 2},
+            b"\x03",
+            id="numeric-name",
+        ),
     ],
 )
 async def test_set_thermostat_active_schedule(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
-    selection: dict[str, str],
+    selection: dict[str, str | int],
     handle: bytes,
 ) -> None:
     """Test selecting a named or unnamed schedule."""
@@ -1519,6 +1535,30 @@ async def test_thermostat_schedule_activation_failed(
             {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, "schedule_handle": "Ag=="},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.parametrize(
+    "selection",
+    [
+        pytest.param({"schedule_name": "Work week"}, id="name"),
+        pytest.param({"schedule_handle": "AQ=="}, id="handle"),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_schedule_activation_data_missing(
+    hass: HomeAssistant, matter_client: MagicMock, selection: dict[str, str]
+) -> None:
+    """Test unreported schedules are not mistaken for an unknown selection."""
+    with pytest.raises(HomeAssistantError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            MatterService.SET_THERMOSTAT_ACTIVE_SCHEDULE,
+            {TargetKey.ENTITY_ID: MOCK_THERMOSTAT_ENTITY_ID, **selection},
+            blocking=True,
+        )
+    assert exc.value.translation_key == "thermostat_schedule_data_missing"
+    matter_client.send_device_command.assert_not_awaited()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
@@ -1679,11 +1719,24 @@ async def test_thermostat_setpoint_hold_unsupported(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
-async def test_thermostat_setpoint_hold_duration_rejected(
-    hass: HomeAssistant, matter_client: MagicMock, matter_node: MatterNode
+@pytest.mark.parametrize(
+    ("statuses", "writes"),
+    [
+        pytest.param([0x87], [("1/513/36", 30)], id="duration"),
+        pytest.param([0, 0x87], [("1/513/36", 30), ("1/513/35", 1)], id="hold"),
+    ],
+)
+async def test_thermostat_setpoint_hold_rejected(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    statuses: list[int],
+    writes: list[tuple[str, int]],
 ) -> None:
-    """Test a rejected duration prevents enabling the hold."""
-    matter_client.write_attribute.return_value = [{"Status": 0x87}]
+    """Test a rejected write is reported, and a rejected duration starts no hold."""
+    matter_client.write_attribute.side_effect = [
+        [{"Status": status}] for status in statuses
+    ]
     with pytest.raises(HomeAssistantError) as exc:
         await hass.services.async_call(
             DOMAIN,
@@ -1696,9 +1749,10 @@ async def test_thermostat_setpoint_hold_duration_rejected(
             blocking=True,
         )
     assert exc.value.translation_key == "thermostat_setpoint_hold_failed"
-    matter_client.write_attribute.assert_awaited_once_with(
-        node_id=matter_node.node_id, attribute_path="1/513/36", value=30
-    )
+    assert matter_client.write_attribute.await_args_list == [
+        call(node_id=matter_node.node_id, attribute_path=path, value=value)
+        for path, value in writes
+    ]
 
 
 @pytest.mark.parametrize(

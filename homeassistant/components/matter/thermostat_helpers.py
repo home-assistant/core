@@ -101,10 +101,11 @@ def _format_transition(
 ) -> ScheduleTransitionData:
     """Format a transition without applying schedule defaults."""
     hour, minute = divmod(transition.transitionTime, 60)
+    days = [day[:3] for day, bit in WEEKDAY_MAP.items() if transition.dayOfWeek & bit]
+    if transition.dayOfWeek & Thermostat.Bitmaps.ScheduleDayOfWeekBitmap.kAway:
+        days.append("away")
     return ScheduleTransitionData(
-        days=[
-            day[:3] for day, bit in WEEKDAY_MAP.items() if transition.dayOfWeek & bit
-        ],
+        days=days,
         time=f"{hour:02d}:{minute:02d}",
         preset_handle=_encode_handle(transition.presetHandle),
         system_mode=(
@@ -152,8 +153,11 @@ def get_thermostat_schedules(endpoint: MatterEndpoint) -> GetThermostatSchedules
         or thermostat.scheduleTypes is None
         or thermostat.numberOfSchedules is None
         or thermostat.numberOfScheduleTransitions is None
-        # The client also decodes an explicitly null handle as None.
+        # The client decodes both an explicit null and an unreported value as None.
         or not endpoint.has_attribute(None, Thermostat.Attributes.ActiveScheduleHandle)
+        or not endpoint.has_attribute(
+            None, Thermostat.Attributes.NumberOfScheduleTransitionPerDay
+        )
     ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -195,9 +199,14 @@ async def set_thermostat_active_schedule(
 ) -> None:
     """Activate a stored schedule by its base64 handle or unique name."""
     thermostat = _get_schedule_cluster(endpoint)
+    if thermostat.schedules is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="thermostat_schedule_data_missing",
+        )
     matches = [
         schedule.scheduleHandle
-        for schedule in thermostat.schedules or ()
+        for schedule in thermostat.schedules
         if isinstance(schedule.scheduleHandle, bytes)
         and (
             schedule.name == schedule_name

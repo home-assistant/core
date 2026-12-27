@@ -48,10 +48,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 {
                     probatio.Optional(
                         MatterServiceArgument.SCHEDULE_HANDLE
-                    ): probatio.All(probatio.Base64(), probatio.NonEmpty()),
+                    ): probatio.All(cv.string, probatio.Base64(), probatio.NonEmpty()),
                     probatio.Optional(
                         MatterServiceArgument.SCHEDULE_NAME
-                    ): probatio.All(str, probatio.NonEmpty()),
+                    ): probatio.All(cv.string, probatio.NonEmpty()),
                 }
             ),
             probatio.ExactlyOne(

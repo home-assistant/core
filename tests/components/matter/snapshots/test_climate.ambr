@@ -1087,6 +1087,7 @@
               'cooling_setpoint': 24.25,
               'days': list([
                 'sun',
+                'away',
               ]),
               'heating_setpoint': None,
               'preset_handle': None,
