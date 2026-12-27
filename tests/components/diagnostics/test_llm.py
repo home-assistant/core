@@ -57,6 +57,10 @@ SECRET_DATA = {
     "digest": 'Authorization: Digest username="alice", nonce="n1", response="r1"',
     "digest_json": 'Headers {"Authorization": "Digest username=\\"alice\\", nonce=\\"n1\\""}',
     "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
+    "digest_list": (
+        'Headers {"Authorization": ["Digest nonce=\\"n1\\"", "Digest nonce=\\"n2\\""],'
+        ' "Accept": "*/*"}'
+    ),
     "empty_header": "Authorization:\nContent-Type: application/json",
     "digest_mapping": (
         "{'Authorization': 'Digest username=\"alice\", response=\"r1\"', "
@@ -521,6 +525,7 @@ async def test_secrets_are_masked(
             "digest": f"Authorization: {REDACTED}",
             "digest_json": f'Headers {{"Authorization": "{REDACTED}"}}',
             "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
+            "digest_list": f'Headers {{"Authorization": [{REDACTED}], "Accept": "*/*"}}',
             "empty_header": "Authorization:\nContent-Type: application/json",
             "digest_mapping": f"{{'Authorization': '{REDACTED}', 'Accept': '*/*'}}",
             "position_bytes": (
