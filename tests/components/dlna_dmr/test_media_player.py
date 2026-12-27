@@ -513,7 +513,8 @@ async def test_feature_flags(
         ("has_presets", MediaPlayerEntityFeature.SELECT_SOUND_MODE),
     ]
 
-    # Clear all feature properties
+    # While playing, Play alone cannot enable the play/pause toggle.
+    dmr_device_mock.transport_state = TransportState.PLAYING
     dmr_device_mock.valid_play_modes = set()
     for feat_prop, _ in FEATURE_FLAGS:
         setattr(dmr_device_mock, feat_prop, False)
@@ -671,6 +672,65 @@ async def test_attributes(
         attrs = await get_attrs(hass, mock_entity_id)
         assert MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE not in attrs
         assert MediaPlayerEntityStateAttribute.MEDIA_REPEAT not in attrs
+
+
+@pytest.mark.parametrize(
+    ("can_play", "expected"),
+    [
+        pytest.param(False, MediaPlayerEntityFeature(0), id="no-actions"),
+        pytest.param(True, MediaPlayerEntityFeature.PLAY, id="cannot-pause"),
+    ],
+)
+async def test_play_pause_unavailable(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    can_play: bool,
+    expected: MediaPlayerEntityFeature,
+) -> None:
+    """Do not enable the toggle when the current stream cannot be paused."""
+    dmr_device_mock.has_play = dmr_device_mock.has_pause = True
+    dmr_device_mock.transport_state = TransportState.PLAYING
+    dmr_device_mock.can_play = can_play
+    dmr_device_mock.can_pause = False
+
+    attrs = await get_attrs(hass, mock_entity_id)
+    mask = MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE
+    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] & mask == expected
+
+
+@pytest.mark.parametrize(
+    ("state", "can_play", "can_pause", "expected_action"),
+    [
+        pytest.param(TransportState.PLAYING, False, True, "async_pause", id="playing"),
+        pytest.param(
+            TransportState.PAUSED_PLAYBACK, True, False, "async_play", id="paused"
+        ),
+    ],
+)
+async def test_play_pause(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    state: TransportState,
+    can_play: bool,
+    can_pause: bool,
+    expected_action: str,
+) -> None:
+    """Test toggling a renderer that advertises only the currently valid action."""
+    dmr_device_mock.has_play = dmr_device_mock.has_pause = True
+    dmr_device_mock.transport_state = state
+    dmr_device_mock.can_play = can_play
+    dmr_device_mock.can_pause = can_pause
+    await async_update_entity(hass, mock_entity_id)
+
+    await hass.services.async_call(
+        mp.DOMAIN,
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: mock_entity_id},
+        blocking=True,
+    )
+    getattr(dmr_device_mock, expected_action).assert_awaited_once_with()
 
 
 async def test_services(

@@ -600,9 +600,13 @@ class DlnaDmrEntity(MediaPlayerEntity):
             supported_features |= MediaPlayerEntityFeature.VOLUME_SET
         if self._device.has_volume_mute:
             supported_features |= MediaPlayerEntityFeature.VOLUME_MUTE
-        if self._device.can_play:
+        # Play/pause requires both flags even when only the next action is available.
+        playing = self.state == MediaPlayerState.PLAYING
+        can_play = self._device.can_play
+        can_pause = self._device.can_pause
+        if can_play or (playing and can_pause and self._device.has_play):
             supported_features |= MediaPlayerEntityFeature.PLAY
-        if self._device.can_pause:
+        if can_pause or (not playing and can_play and self._device.has_pause):
             supported_features |= MediaPlayerEntityFeature.PAUSE
         if self._device.can_stop:
             supported_features |= MediaPlayerEntityFeature.STOP
