@@ -74,6 +74,7 @@ def _make_media_state(
         seek_back_enabled=False,
         seek_forward_enabled=False,
         shuffle_enabled=False,
+        shuffle_on=False,
         repeat_enabled=False,
         media_provider="Test Provider",
         media_provider_url=None,
