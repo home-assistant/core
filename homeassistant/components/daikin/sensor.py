@@ -184,6 +184,7 @@ SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
     DaikinSensorEntityDescription(
         key=ATTR_DEMAND_CONTROL,
         translation_key="demand_control_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
         options=["off", MODE_AUTO, MODE_MANUAL],
         value_func=_demand_control_mode,
@@ -191,6 +192,7 @@ SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
     DaikinSensorEntityDescription(
         key=ATTR_DEMAND_CONTROL_MAX_POWER,
         translation_key="demand_control_max_power",
+        entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         value_func=_demand_control_max_power,
