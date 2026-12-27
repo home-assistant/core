@@ -382,8 +382,7 @@ async def test_config_flow_accepts_trusted_certificate(
     ca = create_certificate_authority(tmp_path, "ca")
     issue = issue_ip_certificate if certificate_host == ROUTER_IP else issue_certificate
     certificate_file = issue(tmp_path, "router", ca, certificate_host)
-    context = ssl.create_default_context(cafile=str(ca.trust_store))
-    monkeypatch.setattr(coordinator, "create_client_context", lambda: context)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca.trust_store))
 
     def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
         assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
