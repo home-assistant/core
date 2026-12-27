@@ -39,6 +39,7 @@ from ..exceptions import (
     AppRepositoryError,
     CatalogContentUnresolvedError,
     DownloadFailedError,
+    ForgeRateLimitError,
     GitHubAnonymousRateLimitError,
     GitHubRateLimitError,
     MarketplaceError,
@@ -1638,7 +1639,7 @@ class Repository:
         A refusal or a rate limit from a forge only fails the call that hit
         it: it says nothing about GitHub or the connected GitHub account.
         """
-        if self.forge_host is None:
+        if (host := self.forge_host) is None:
             return await self.marketplace.async_github_api_method(
                 method, *args, raise_exception=raise_exception, **kwargs
             )
@@ -1650,9 +1651,16 @@ class Repository:
         except GitHubRatelimitException as exception:
             # Out of requests on that forge: what was known is kept, as on GitHub
             if raise_exception:
-                raise GitHubRateLimitError from exception
+                raise ForgeRateLimitError(host) from exception
             return None
         except GitHubException as exception:
+            if raise_exception:
+                raise self._forge_error(exception) from exception
+            return None
+        except Exception as exception:
+            # An error page of a proxy in front of the forge is no JSON, and the
+            # API client fails on it with an error of its own
+            LOGGER.exception("Unexpected error calling the API of %s", host)
             if raise_exception:
                 raise self._forge_error(exception) from exception
             return None
@@ -1710,7 +1718,7 @@ class Repository:
                 translation_domain=DOMAIN, translation_key="not_modified"
             ) from exception
         except GitHubRatelimitException as exception:
-            raise GitHubRateLimitError from exception
+            raise ForgeRateLimitError(host) from exception
         except GitHubException as exception:
             raise self._forge_error(exception) from exception
 

@@ -36,7 +36,7 @@ class RemoteFile:
 
 
 def _forge_file(host: str, path: str) -> RemoteFile:
-    """Return a file on the web host of a forge."""
+    """Return a file on the web host of a forge, by its path encoded for a URL."""
     return RemoteFile(Endpoint.GITHUB, path, forge_web_base(host))
 
 
@@ -55,7 +55,9 @@ def github_release_asset(
     """Return a release asset to download."""
     host, name = split_full_name(repository)
     if host is not None:
-        return _forge_file(host, f"{name}/releases/download/{version}/{filename}")
+        return _forge_file(
+            host, f"{name}/releases/download/{quote(version)}/{quote(filename)}"
+        )
     return RemoteFile(
         Endpoint.GITHUB, f"{repository}/releases/download/{version}/{filename}"
     )
@@ -89,7 +91,8 @@ def github_raw_file(*, repository: str, ref: str | None, path: str) -> RemoteFil
         # branch, a tag or a commit, a shortened one too; the web's /raw/{ref}/
         # finds a commit only by its whole id
         return _forge_file(
-            host, f"api/v1/repos/{name}/raw/{path}?ref={quote(ref or '', safe='')}"
+            host,
+            f"api/v1/repos/{name}/raw/{quote(path)}?ref={quote(ref or '', safe='')}",
         )
     return RemoteFile(Endpoint.RAW, f"{repository}/{ref}/{path}")
 
@@ -105,7 +108,7 @@ def github_archive(
     host, name = split_full_name(repository)
     if host is not None:
         # A forge takes a branch, a tag or a commit by the same path
-        return _forge_file(host, f"{name}/archive/{version}.zip")
+        return _forge_file(host, f"{name}/archive/{quote(version)}.zip")
     if GIT_SHA.match(version):
         return RemoteFile(Endpoint.GITHUB, f"{repository}/archive/{version}.zip")
     return RemoteFile(

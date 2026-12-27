@@ -151,6 +151,9 @@
     "forge_invalid_repository": {
       "message": "{host} answered with repository data that cannot be used"
     },
+    "forge_rate_limited": {
+      "message": "{host} limits how often the Marketplace can reach it. Try again later."
+    },
     "forge_tree_too_large": {
       "message": "The repository on {host} has too many files to read"
     },

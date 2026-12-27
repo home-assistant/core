@@ -15,6 +15,7 @@ import pytest
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.enums import DisabledReason
 from homeassistant.components.marketplace.exceptions import (
+    ForgeRateLimitError,
     GitHubRateLimitError,
     MarketplaceError,
     NotModifiedError,
@@ -197,6 +198,53 @@ async def test_forge_errors_stay_with_the_repository(
     assert not marketplace.system.disabled
 
 
+async def test_forge_error_page_is_a_failed_call(
+    mock_repository: Repository, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An HTML error page of a forge fails the call like any refusal."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    api = mock_repository.api
+    page = MagicMock(
+        status=HTTPStatus.BAD_GATEWAY,
+        headers={"Content-Type": "text/html"},
+        text=AsyncMock(return_value="<html>502 Bad Gateway</html>"),
+    )
+    with patch.object(api._session, "request", AsyncMock(return_value=page)):
+        with pytest.raises(MarketplaceError) as raised:
+            await mock_repository.async_api_method(
+                api.repos.releases.latest, "owner/repo"
+            )
+        assert raised.value.translation_key == "forge_failed"
+        assert (
+            await mock_repository.async_api_method(
+                api.repos.releases.latest, "owner/repo", raise_exception=False
+            )
+            is None
+        )
+    assert "Unexpected error calling the API of codeberg.org" in caplog.text
+
+
+def test_forge_downloads_encode_names() -> None:
+    """A name with characters that mean something in a URL stays one name."""
+    repository = "codeberg.org/owner/repo"
+    assert (
+        github_release_asset(
+            repository=repository, version="v1#2", filename="package#debug?.zip"
+        ).path
+        == "owner/repo/releases/download/v1%232/package%23debug%3F.zip"
+    )
+    assert (
+        github_raw_file(
+            repository=repository, ref="main", path="icons/logo#dark?.svg"
+        ).path
+        == "api/v1/repos/owner/repo/raw/icons/logo%23dark%3F.svg?ref=main"
+    )
+    assert (
+        github_archive(repository=repository, version="feature/x#1").path
+        == "owner/repo/archive/feature/x%231.zip"
+    )
+
+
 async def test_forge_file_downloads_from_the_forge(
     marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
 ) -> None:
@@ -265,8 +313,17 @@ async def test_forge_rate_limit_stays_a_rate_limit(
     """A forge out of requests is a rate limit, so what was known is kept."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
     limited = AsyncMock(side_effect=GitHubRatelimitException("slow down"))
-    with pytest.raises(GitHubRateLimitError):
+    with pytest.raises(GitHubRateLimitError) as raised:
         await mock_repository.async_api_method(limited)
+    # named by its host: it is not GitHub that ran out
+    assert isinstance(raised.value, ForgeRateLimitError)
+    assert raised.value.translation_key == "forge_rate_limited"
+    assert raised.value.translation_placeholders == {"host": "codeberg.org"}
+    with (
+        patch.object(mock_repository.api, "generic", limited),
+        pytest.raises(ForgeRateLimitError),
+    ):
+        await mock_repository.async_get_repository_object()
     assert (
         await mock_repository.async_api_method(limited, raise_exception=False) is None
     )
