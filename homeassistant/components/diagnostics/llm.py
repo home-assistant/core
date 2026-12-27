@@ -207,8 +207,8 @@ class GetDiagnosticsTool(Tool):
         except Exception as err:
             # An integration can fail in any way, mostly when the entry is not loaded
             raise HomeAssistantError(
-                f"The integration '{domain}' failed to give its diagnostics, the "
-                f"state of the config entry is '{config_entry.state.value}': {err!r}"
+                f"The integration '{domain}' failed to give its diagnostics. The "
+                f"state of the config entry is '{config_entry.state.value}'."
             ) from err
 
         payload = await _async_get_payload(

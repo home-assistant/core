@@ -300,9 +300,8 @@ async def test_integration_without_diagnostics(
     [
         (
             AsyncMock(side_effect=AttributeError("runtime_data")),
-            "The integration 'fake_integration' failed to give its diagnostics, "
-            "the state of the config entry is 'not_loaded': "
-            "AttributeError('runtime_data')",
+            "The integration 'fake_integration' failed to give its diagnostics. "
+            "The state of the config entry is 'not_loaded'.",
         ),
         (
             AsyncMock(return_value={("not", "a key"): 1}),
