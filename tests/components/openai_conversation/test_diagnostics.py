@@ -34,7 +34,7 @@ def mock_conversation_subentry_data() -> dict[str, Any]:
         CONF_RECOMMENDED: False,
         CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
         CONF_PROMPT: "You are a private assistant.",
-        CONF_CHAT_MODEL: "gpt-5-mini",
+        CONF_CHAT_MODEL: "gpt-5.4-mini",
         CONF_MAX_TOKENS: 1500,
         CONF_TEMPERATURE: 0.7,
         CONF_REASONING_EFFORT: "medium",

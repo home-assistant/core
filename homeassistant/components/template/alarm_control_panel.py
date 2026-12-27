@@ -16,7 +16,7 @@ from homeassistant.components.alarm_control_panel import (
     CodeFormat,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_STATE, Platform
+from homeassistant.const import CONF_NAME, CONF_STATE, Platform
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import (
@@ -210,7 +210,7 @@ class AbstractTemplateAlarmControlPanel(
 
         if script:
             await self.async_run_script(
-                script, run_variables={ATTR_CODE: code}, context=self._context
+                script, run_variables={"code": code}, context=self._context
             )
 
         if self._attr_assumed_state:

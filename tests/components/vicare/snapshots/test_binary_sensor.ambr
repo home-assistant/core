@@ -100,108 +100,6 @@
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_circulation_pump-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': None,
-    'entity_id': 'binary_sensor.model0_circulation_pump',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Circulation pump',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
-    'original_icon': None,
-    'original_name': 'Circulation pump',
-    'platform': 'vicare',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'circulation_pump',
-    'unique_id': 'gateway0_deviceSerialVitodens300W-circulationpump_active-0',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities[binary_sensor.model0_circulation_pump-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Circulation pump',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_circulation_pump',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unavailable',
-  })
-# ---
-# name: test_all_entities[binary_sensor.model0_circulation_pump_2-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': None,
-    'entity_id': 'binary_sensor.model0_circulation_pump_2',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Circulation pump',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
-    'original_icon': None,
-    'original_name': 'Circulation pump',
-    'platform': 'vicare',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'circulation_pump',
-    'unique_id': 'gateway0_deviceSerialVitodens300W-circulationpump_active-1',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities[binary_sensor.model0_circulation_pump_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Circulation pump',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_circulation_pump_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unavailable',
-  })
-# ---
 # name: test_all_entities[binary_sensor.model0_dhw_charging-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -355,7 +253,7 @@
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_frost_protection-entry]
+# name: test_all_entities[binary_sensor.model0_heating_circuit_0_circulation_pump-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -365,11 +263,62 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_0')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.model0_frost_protection',
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_circulation_pump',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Circulation pump',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
+    'original_icon': None,
+    'original_name': 'Circulation pump',
+    'platform': 'vicare',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'circulation_pump',
+    'unique_id': 'gateway0_deviceSerialVitodens300W-circulationpump_active-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_heating_circuit_0_circulation_pump-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 0 Circulation pump',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_circulation_pump',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_heating_circuit_0_frost_protection-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_0')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_frost_protection',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -392,20 +341,20 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_frost_protection-state]
+# name: test_all_entities[binary_sensor.model0_heating_circuit_0_frost_protection-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Frost protection',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 0 Frost protection',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_frost_protection',
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_frost_protection',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_frost_protection_2-entry]
+# name: test_all_entities[binary_sensor.model0_heating_circuit_1_circulation_pump-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -415,11 +364,62 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_1')]>,
     'disabled_by': None,
     'domain': 'binary_sensor',
     'entity_category': None,
-    'entity_id': 'binary_sensor.model0_frost_protection_2',
+    'entity_id': 'binary_sensor.model0_heating_circuit_1_circulation_pump',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Circulation pump',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.RUNNING: 'running'>,
+    'original_icon': None,
+    'original_name': 'Circulation pump',
+    'platform': 'vicare',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'circulation_pump',
+    'unique_id': 'gateway0_deviceSerialVitodens300W-circulationpump_active-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_heating_circuit_1_circulation_pump-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 1 Circulation pump',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.model0_heating_circuit_1_circulation_pump',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---
+# name: test_all_entities[binary_sensor.model0_heating_circuit_1_frost_protection-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_1')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.model0_heating_circuit_1_frost_protection',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -442,13 +442,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[binary_sensor.model0_frost_protection_2-state]
+# name: test_all_entities[binary_sensor.model0_heating_circuit_1_frost_protection-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Frost protection',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 1 Frost protection',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_frost_protection_2',
+    'entity_id': 'binary_sensor.model0_heating_circuit_1_frost_protection',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1026,27 +1026,27 @@
     'state': 'unavailable',
   })
 # ---
-# name: test_binary_sensors[circulation_pump]
+# name: test_binary_sensors[heating_circuit_0_circulation_pump]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'running',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Circulation pump',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 0 Circulation pump',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_circulation_pump',
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_circulation_pump',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_binary_sensors[frost_protection]
+# name: test_binary_sensors[heating_circuit_0_frost_protection]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Frost protection',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 0 Frost protection',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.model0_frost_protection',
+    'entity_id': 'binary_sensor.model0_heating_circuit_0_frost_protection',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

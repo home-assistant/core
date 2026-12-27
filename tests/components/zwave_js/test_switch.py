@@ -1,12 +1,16 @@
 """Test the Z-Wave JS switch platform."""
 
+from unittest.mock import MagicMock
+
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
@@ -83,11 +87,20 @@ async def test_switch(
 
 
 async def test_barrier_signaling_switch(
-    hass: HomeAssistant, gdc_zw062, integration, client
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    gdc_zw062,
+    integration,
+    client,
 ) -> None:
     """Test barrier signaling state switch."""
     node = gdc_zw062
     entity = "switch.aeon_labs_garage_door_controller_gen5_signaling_state_visual"
+
+    entity_entry = entity_registry.async_get(entity)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
 
     state = hass.states.get(entity)
     assert state
@@ -192,6 +205,71 @@ async def test_barrier_signaling_switch(
 
     state = hass.states.get(entity)
     assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "signalingState-1",
+            "switch.aeon_labs_garage_door_controller_gen5_signaling_state_audible",
+            id="signaling_state_audible",
+        ),
+        pytest.param(
+            "signalingState-2",
+            "switch.aeon_labs_garage_door_controller_gen5_signaling_state_visual",
+            id="signaling_state_visual",
+        ),
+        pytest.param("currentState", None, id="current_state"),
+    ],
+)
+async def test_barrier_signaling_switch_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    gdc_zw062: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test Barrier Operator CC switches are created for the signaling states."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{gdc_zw062.node_id}"
+        f"-{CommandClass.BARRIER_OPERATOR}-0-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "Test-Switch", "switch.this_is_a_fake_device_switch", id="writeable"
+        ),
+        # The new Indicator binary sensor schema (writeable=False) runs before
+        # the switch schema and takes this value.
+        pytest.param("Test-Binary Sensor", None, id="read_only"),
+    ],
+)
+async def test_indicator_switch_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    indicator_test: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test Indicator CC switches are created only for writeable booleans."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{indicator_test.node_id}"
+        f"-{CommandClass.INDICATOR}-0-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
 
 
 async def test_switch_no_value(

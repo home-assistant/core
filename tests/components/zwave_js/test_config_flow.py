@@ -475,6 +475,7 @@ async def test_manual_already_configured(hass: HomeAssistant) -> None:
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -677,6 +678,7 @@ async def test_abort_discovery_with_existing_entry(
         data={"url": "ws://localhost:3000"},
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2069,6 +2071,7 @@ async def test_esphome_discovery_usb_same_home_id(
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

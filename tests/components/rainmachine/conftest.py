@@ -33,9 +33,18 @@ def config_fixture() -> dict[str, Any]:
     }
 
 
+@pytest.fixture(name="config_entry_version")
+def config_entry_version_fixture() -> int:
+    """Define a config entry version fixture."""
+    return 2
+
+
 @pytest.fixture(name="config_entry")
 def config_entry_fixture(
-    hass: HomeAssistant, config: dict[str, Any], controller_mac: str
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    controller_mac: str,
+    config_entry_version: int,
 ) -> MockConfigEntry:
     """Define a config entry fixture."""
     entry = MockConfigEntry(
@@ -43,6 +52,7 @@ def config_entry_fixture(
         unique_id=controller_mac,
         data=config,
         entry_id="81bd010ed0a63b705f6da8407cb26d4b",
+        version=config_entry_version,
     )
     entry.add_to_hass(hass)
     return entry

@@ -48,6 +48,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import FritzConnectionMock, FritzServiceMock
 from .const import (
+    MOCK_FB_SERVICES,
     MOCK_HOST_FRITZBOX,
     MOCK_HOST_PRINTER,
     MOCK_MESH_MASTER_MAC,
@@ -173,6 +174,11 @@ async def test_no_software_version(
 
     device_info = deepcopy(MOCK_STATUS_DEVICE_INFO_DATA)
     device_info["NewSoftwareVersion"] = "string_version_not_number"
+    services = deepcopy(MOCK_FB_SERVICES)
+    services["DeviceInfo1"]["GetInfo"]["NewSoftwareVersion"] = (
+        "string_version_not_number"
+    )
+    fc_class_mock.return_value.override_services(services)
     with patch.object(
         fs_class_mock,
         "get_device_info",

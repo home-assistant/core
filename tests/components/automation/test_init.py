@@ -95,7 +95,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 @pytest.fixture
@@ -864,6 +864,58 @@ async def test_reload_from_changed_automation(
     hass.bus.async_fire("bystander")
     await hass.async_block_till_done()
     assert len(calls) == 2
+
+
+async def test_reload_when_an_automation_fails_to_unload(
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An automation failing to unload does not stop the others from reloading."""
+    config = {
+        automation.DOMAIN: [
+            {
+                "id": automation_id,
+                "alias": automation_id,
+                "triggers": [{"trigger": "event", "event_type": automation_id}],
+                "actions": [
+                    {
+                        "action": "test.automation",
+                        "data": {"event": "{{ trigger.event.event_type }}"},
+                    }
+                ],
+            }
+            for automation_id in ("failing", "bystander")
+        ]
+    }
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+    failing = hass.data[automation.DATA_COMPONENT].get_entity("automation.failing")
+    new_config = {
+        automation.DOMAIN: [
+            {**automation_config, "description": "changed"}
+            for automation_config in config[automation.DOMAIN]
+        ]
+    }
+
+    with (
+        patch("homeassistant.config.load_yaml_config_file", return_value=new_config),
+        patch.object(
+            failing.action_script, "async_unload", side_effect=RuntimeError("boom")
+        ),
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    assert hass.states.get("automation.failing").state == STATE_ON
+    assert hass.states.get("automation.bystander").state == STATE_ON
+    assert "Error unloading automation.failing" in caplog.text
+    assert "boom" in caplog.text
+
+    hass.bus.async_fire("failing")
+    hass.bus.async_fire("bystander")
+    await hass.async_block_till_done()
+    assert [call.data["event"] for call in calls] == ["failing", "bystander"]
 
 
 async def test_reload_cancellation_preserves_serialization(hass: HomeAssistant) -> None:
@@ -2399,6 +2451,18 @@ automation:
     triggers:
       - trigger: event
         event_type: test_event
+
+  - alias: included_action
+    triggers: []
+    actions: !include bad_action.yaml
+
+  - alias: blueprint_item
+    use_blueprint:
+      path: item_blueprint.yaml
+""",
+    "bad_action.yaml": """\
+# An action
+not_an_action: 1
 """,
     "included_automation.yaml": """\
 alias: included
@@ -2439,6 +2503,21 @@ actions:
   - delay: !input a_delay
   - action: !input an_action
   - delay: !input a_default
+""",
+    "blueprints/automation/item_blueprint.yaml": """\
+blueprint:
+  name: Item blueprint
+  domain: automation
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: 1
+  - choose:
+      - conditions: []
+        sequence:
+          - delay: 1
+          - not_an_action: 1
 """,
 }
 
@@ -4098,7 +4177,7 @@ async def test_extraction_functions_with_condition_targets(
 
 async def test_logbook_humanify_automation_triggered_event(hass: HomeAssistant) -> None:
     """Test humanifying Automation Trigger event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, automation.DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()

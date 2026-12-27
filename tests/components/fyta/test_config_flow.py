@@ -155,6 +155,7 @@ async def test_reauth(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         title=USERNAME,
         data={
             CONF_USERNAME: USERNAME,

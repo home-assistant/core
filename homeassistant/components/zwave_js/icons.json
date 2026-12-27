@@ -65,6 +65,11 @@
       "timeout_response": {
         "default": "mdi:timer-sand-empty"
       }
+    },
+    "switch": {
+      "beta_firmware": {
+        "default": "mdi:test-tube"
+      }
     }
   },
   "services": {

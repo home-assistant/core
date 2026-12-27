@@ -28,11 +28,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .const import DEFAULT_CHANNEL, DOMAIN
-from .util import (
-    compose_default_network_name,
-    generate_random_pan_id,
-    get_allowed_channel,
-)
+from .util import get_allowed_channel, new_network_dataset_tlvs
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -107,13 +103,8 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                     thread_dataset_channel,
                     otbr_url,
                 )
-                pan_id = generate_random_pan_id()
-                await api.create_active_dataset(
-                    python_otbr_api.ActiveDataSet(
-                        channel=allowed_channel or DEFAULT_CHANNEL,
-                        network_name=compose_default_network_name(pan_id),
-                        pan_id=pan_id,
-                    )
+                await api.set_active_dataset_tlvs(
+                    new_network_dataset_tlvs(allowed_channel or DEFAULT_CHANNEL)
                 )
             await api.set_enabled(True)
 
