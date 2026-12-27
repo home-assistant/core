@@ -81,7 +81,7 @@ class WebControlProConfigFlow(ConfigFlow, domain=DOMAIN):
             hub = WebControlPro(host, session)
             try:
                 pong = await hub.ping()
-            except aiohttp.ClientError:
+            except aiohttp.ClientError, TimeoutError:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected error during ping to %s", host)
@@ -92,7 +92,7 @@ class WebControlProConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 try:
                     await hub.refresh()
-                except aiohttp.ClientError:
+                except aiohttp.ClientError, TimeoutError:
                     errors["base"] = "cannot_connect"
                 except Exception:
                     _LOGGER.exception("Unexpected error during refresh of %s", host)
