@@ -131,10 +131,10 @@ async def test_unload_entry(
         ),
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_migrate_entry(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    mock_brother_client: AsyncMock,
     minor_version: int,
     data: dict[str, Any],
 ) -> None:
