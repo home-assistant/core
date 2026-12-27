@@ -138,9 +138,6 @@
     },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"
-    },
-    "routeros_api_error": {
-      "message": "The MikroTik API returned an error."
     }
   },
   "options": {

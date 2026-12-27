@@ -255,9 +255,9 @@ async def test_config_flow_shows_certificate_error(
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
         pytest.param(
-            LibRouterosError("API error: connection refused"),
+            LibRouterosError("API error"),
             {"base": "cannot_connect"},
-            id="api_error_with_transport_marker",
+            id="api_error",
         ),
         pytest.param(
             ssl.SSLCertVerificationError(),
@@ -391,9 +391,9 @@ async def test_reauth_failed(
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
         pytest.param(
-            LibRouterosError("API error: connection refused"),
+            LibRouterosError("API error"),
             {"base": "cannot_connect"},
-            id="api_error_with_transport_marker",
+            id="api_error",
         ),
         pytest.param(
             ssl.SSLCertVerificationError(),
@@ -501,9 +501,9 @@ async def test_reconfigure_host_already_configured(
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
         pytest.param(
-            LibRouterosError("API error: connection refused"),
+            LibRouterosError("API error"),
             {"base": "cannot_connect"},
-            id="api_error_with_transport_marker",
+            id="api_error",
         ),
         pytest.param(
             ssl.SSLCertVerificationError(),

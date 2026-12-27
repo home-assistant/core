@@ -37,10 +37,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
-from homeassistant.helpers.update_coordinator import (
-    UpdateFailed,
-    UpdateFailedUnreachable,
-)
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -183,7 +180,7 @@ async def test_hub_connect_error_retries_setup(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_hub_connect_routeros_error_retries_setup(
+async def test_hub_connect_librouteros_error_retries_setup(
     hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
 ) -> None:
     """Test an unclassified RouterOS API error retains setup retry behavior."""
@@ -192,13 +189,13 @@ async def test_hub_connect_routeros_error_retries_setup(
 
     with patch(
         "librouteros.connect",
-        side_effect=LibRouterosError("API error: connection refused"),
+        side_effect=LibRouterosError("API error"),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.error_reason_translation_key == "routeros_api_error"
+    assert entry.error_reason_translation_key == "cannot_connect"
 
 
 async def test_hub_login_error_starts_reauth(
@@ -301,60 +298,48 @@ async def test_required_command_error_fails_setup(
     (
         "patch_target",
         "errors",
-        "exception_types",
         "translation_keys",
     ),
     [
         pytest.param(
             API_COMMAND,
             (OSError(), OSError()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="api_os_error",
         ),
         pytest.param(
             API_COMMAND,
             (TimeoutError(), TimeoutError()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="api_timeout",
         ),
         pytest.param(
             API_COMMAND,
             (ConnectionClosed(), ConnectionClosed()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="api_connection_closed",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
             (OSError(), OSError()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="reconnect_os_error",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
             (TimeoutError(), TimeoutError()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="reconnect_timeout",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
             (ConnectionClosed(), ConnectionClosed()),
-            (UpdateFailedUnreachable, UpdateFailedUnreachable),
             ("cannot_connect", "cannot_connect"),
             id="reconnect_connection_closed",
         ),
         pytest.param(
             ROUTEROS_CONNECT,
             (OSError(), ssl.SSLCertVerificationError(), ssl.SSLCertVerificationError()),
-            (
-                UpdateFailedUnreachable,
-                UpdateFailedUnreachable,
-                UpdateFailedUnreachable,
-            ),
             ("cannot_connect", "invalid_certificate", "invalid_certificate"),
             id="reconnect_certificate",
         ),
@@ -367,7 +352,6 @@ async def test_refresh_connection_errors_raise_update_failed(
     freezer: FrozenDateTimeFactory,
     patch_target: str,
     errors: tuple[Exception, ...],
-    exception_types: tuple[type[UpdateFailed], ...],
     translation_keys: tuple[str, ...],
 ) -> None:
     """Test refresh error types and translation keys."""
@@ -385,12 +369,9 @@ async def test_refresh_connection_errors_raise_update_failed(
         return coordinator.last_exception
 
     with patch(patch_target, side_effect=list(errors)) as mock_call:
-        for expected_type, translation_key in zip(
-            exception_types, translation_keys, strict=True
-        ):
+        for translation_key in translation_keys:
             last_exception = await _refresh()
-            assert isinstance(last_exception, UpdateFailed)
-            assert type(last_exception) is expected_type
+            assert type(last_exception) is UpdateFailed
             assert last_exception.translation_key == translation_key
 
     assert mock_call.call_count == len(errors)
@@ -433,7 +414,7 @@ async def test_certificate_failure_and_recovery_through_home_assistant(
         and "certificate" in record.getMessage().lower()
     ]
     assert len(certificate_records) == 1
-    assert certificate_records[0].levelno == logging.INFO
+    assert certificate_records[0].levelno == logging.ERROR
 
     new_api = MagicMock(side_effect=lambda cmd, **params: responses.get(cmd, []))
     with patch("librouteros.connect", return_value=new_api):
@@ -450,7 +431,7 @@ async def test_certificate_failure_and_recovery_through_home_assistant(
     )
 
 
-async def test_routeros_api_error_is_not_an_unreachable_error(
+async def test_unclassified_api_error_is_logged_as_error(
     hass: HomeAssistant,
     mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
@@ -467,7 +448,7 @@ async def test_routeros_api_error_is_not_an_unreachable_error(
 
     with patch(
         "librouteros.connect",
-        side_effect=LibRouterosError("API error: connection refused"),
+        side_effect=LibRouterosError("API error"),
     ):
         freezer.tick(timedelta(seconds=10))
         async_fire_time_changed(hass)
@@ -476,7 +457,7 @@ async def test_routeros_api_error_is_not_an_unreachable_error(
     assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
     last_exception = entry.runtime_data.last_exception
     assert type(last_exception) is UpdateFailed
-    assert last_exception.translation_key == "routeros_api_error"
+    assert last_exception.translation_key == "cannot_connect"
     assert any(
         record.name == "homeassistant.components.mikrotik"
         and record.levelno == logging.ERROR
