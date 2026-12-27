@@ -216,6 +216,41 @@ async def test_integration_log_level_notset_restores_yaml(
     }
 
 
+async def test_integration_log_level_notset_restores_action_level(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test removing an integration log level restores the level from the action."""
+    websocket_client = await hass_ws_client()
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {"logger": {"logs": {"homeassistant.components.websocket_api": "error"}}},
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        "set_level",
+        {"homeassistant.components.websocket_api": "warning"},
+        blocking=True,
+    )
+
+    for msg_id, level in ((7, "DEBUG"), (8, "NOTSET")):
+        await websocket_client.send_json(
+            {
+                "id": msg_id,
+                "type": "logger/integration_log_level",
+                "integration": "websocket_api",
+                "level": level,
+                "persistence": "none",
+            }
+        )
+        msg = await websocket_client.receive_json()
+        assert msg["success"]
+
+    assert hass.data[DATA_LOGGER].overrides == {
+        "homeassistant.components.websocket_api": logging.WARNING
+    }
+
+
 async def test_custom_integration_log_level(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:

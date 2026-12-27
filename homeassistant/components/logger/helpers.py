@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Mapping
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from functools import lru_cache
 import logging
@@ -111,6 +111,8 @@ class LoggerDomainConfig:
 
     overrides: dict[str, Any]
     settings: LoggerSettings
+    # Levels from the set_level action, restored when a setting is removed
+    action_levels: dict[str, int] = field(default_factory=dict)
 
 
 class LogPersistance(StrEnum):
@@ -221,10 +223,13 @@ class LoggerSettings:
             loggers = {domain}
 
         if settings.level == LOGSEVERITY_NOTSET:
-            # Go back to the levels from YAML and the other stored settings
+            # Go back to the levels from the action, YAML and the other
+            # stored settings
             levels = await self.async_get_levels(hass)
+            action_levels = hass.data[DATA_LOGGER].action_levels
             combined_logs = {
-                logger: levels.get(logger, logging.NOTSET) for logger in loggers
+                logger: action_levels.get(logger, levels.get(logger, logging.NOTSET))
+                for logger in loggers
             }
         else:
             # Don't override the log levels with the ones from YAML
