@@ -413,7 +413,13 @@ async def test_forge_rate_limit_stays_a_rate_limit(
 
 @pytest.mark.parametrize(
     ("answer", "contents"),
-    [("<html>Sign in</html>", None), (["v1"], None), ({"assets": None}, [])],
+    [
+        ("<html>Sign in</html>", None),
+        (["v1"], None),
+        ({"assets": None}, []),
+        ({"assets": [None]}, None),
+        ({"assets": "v1.zip"}, None),
+    ],
 )
 async def test_forge_release_answer_is_checked(
     mock_repository: Repository, answer: Any, contents: list | None

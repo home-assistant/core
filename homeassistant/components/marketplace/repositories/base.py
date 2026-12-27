@@ -2119,6 +2119,10 @@ class Repository:
             return None
 
         assets = release.data.get("assets") or []
+        if not isinstance(assets, list) or not all(
+            isinstance(asset, dict) for asset in assets
+        ):
+            return None
 
         # Every asset is downloaded, together they have to fit the download limit
         if sum(asset.get("size") or 0 for asset in assets) > MAX_DOWNLOAD_SIZE:
