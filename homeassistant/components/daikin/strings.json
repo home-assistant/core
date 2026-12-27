@@ -37,6 +37,9 @@
       "cool_energy_consumption": {
         "name": "Cool energy consumption (last hour)"
       },
+      "demand_control_max_power": {
+        "name": "Demand control maximum power"
+      },
       "demand_control_mode": {
         "name": "Demand control mode",
         "state": {

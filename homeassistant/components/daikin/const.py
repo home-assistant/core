@@ -12,6 +12,8 @@ ATTR_HUMIDITY = "humidity"
 ATTR_COMPRESSOR_FREQUENCY = "compressor_frequency"
 ATTR_HEAT_EXCHANGER_TEMPERATURE = "heat_exchanger_temperature"
 ATTR_FAN_SPEED = "fan_speed"
+ATTR_DEMAND_CONTROL = "demand_control"
+ATTR_DEMAND_CONTROL_MAX_POWER = "demand_control_max_power"
 
 ATTR_ENERGY_TODAY = "energy_today"
 ATTR_COOL_ENERGY = "cool_energy"
