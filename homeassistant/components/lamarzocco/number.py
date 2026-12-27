@@ -37,7 +37,11 @@ from .coordinator import (
     LaMarzoccoConfigEntry,
     LaMarzoccoUpdateCoordinator,
 )
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import (
+    LaMarzoccoEntity,
+    LaMarzoccoEntityDescription,
+    async_add_supported_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -344,14 +348,15 @@ async def async_setup_entry(
     """Set up number entities."""
     coordinator = entry.runtime_data.config_coordinator
 
-    async_add_entities(
-        (
+    async_add_supported_entities(
+        coordinator,
+        async_add_entities,
+        ENTITIES,
+        lambda description: (
             LaMarzoccoCoffeeTemperatureNumberEntity
             if description.key == "coffee_temp"
             else LaMarzoccoNumberEntity
-        )(coordinator, description, entry.runtime_data.bluetooth_coordinator)
-        for description in ENTITIES
-        if description.supported_fn(coordinator)
+        )(coordinator, description, entry.runtime_data.bluetooth_coordinator),
     )
 
 
