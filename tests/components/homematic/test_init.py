@@ -244,6 +244,15 @@ async def test_set_device_value_unknown_device(
     [
         pytest.param({}, id="all_hubs"),
         pytest.param({ATTR_ENTITY_ID: "sensor.ccu2_service_messages"}, id="entity_id"),
+        pytest.param(
+            {
+                ATTR_ENTITY_ID: [
+                    "sensor.ccu2_service_messages",
+                    "sensor.ccu2_service_messages",
+                ]
+            },
+            id="duplicate_entity_id",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_homematic")

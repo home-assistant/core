@@ -159,7 +159,11 @@ async def _service_handle_value(service: ServiceCall) -> None:
                     translation_key="hub_not_found",
                     translation_placeholders={"entity_id": entity_id},
                 )
-        hubs = [hubs_by_entity_id[entity_id] for entity_id in entity_ids]
+        hubs = [
+            hub
+            for entity_id, hub in hubs_by_entity_id.items()
+            if entity_id in entity_ids
+        ]
 
     if not hubs:
         _LOGGER.error("No HomeMatic hubs available")
