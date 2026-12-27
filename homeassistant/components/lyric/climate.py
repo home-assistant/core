@@ -109,6 +109,7 @@ async def async_setup_entry(
         LyricClimate(coordinator, location, device)
         for location in coordinator.data.locations
         for device in location.devices
+        if device.device_class == "Thermostat"
     )
 
 
