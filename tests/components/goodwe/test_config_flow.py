@@ -130,7 +130,7 @@ async def test_reconfigure(hass: HomeAssistant, mock_inverter: MagicMock) -> Non
     assert result["step_id"] == "reconfigure"
     assert not result["errors"]
 
-    with patch("homeassistant.components.goodwe.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.goodwe.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: TEST_HOST_2}
         )
@@ -248,7 +248,7 @@ async def test_reconfigure_device_offline(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_HOST: "connection_error"}
 
-    with patch("homeassistant.components.goodwe.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.goodwe.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: TEST_HOST_2}
         )
