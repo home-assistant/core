@@ -31,7 +31,13 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util, language as language_util
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, MAX_ARCHIVE_MEMBERS, MAX_DOWNLOAD_SIZE, RELEASE_LIMIT
+from ..const import (
+    DOMAIN,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_DOWNLOAD_SIZE,
+    RELEASE_LIMIT,
+    RESTART_ISSUE_PREFIX,
+)
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -1371,15 +1377,25 @@ class Repository:
         """Return if the install takes the place of a built-in integration."""
         return False
 
+    def _async_refresh_restart_issues(self) -> ir.IssuesRefresh:
+        """Keep only the restart repair for the current state of this repository."""
+        return ir.async_refresh_issues(
+            self.marketplace.hass,
+            DOMAIN,
+            issue_id_pattern=f"{RESTART_ISSUE_PREFIX}{self.data.id}_",
+        )
+
     async def _async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
-        await self.async_post_uninstall()
+        with self._async_refresh_restart_issues():
+            await self.async_post_uninstall()
 
     async def _async_post_install(self) -> None:
         """Run post install steps."""
         self.logger.info("%s Running post installation steps", self.string)
         try:
-            await self.async_post_installation()
+            with self._async_refresh_restart_issues():
+                await self.async_post_installation()
         except Exception as exception:
             # Only its message reaches the user, the log gets where it came from
             self.logger.exception("%s Post installation steps failed", self.string)
