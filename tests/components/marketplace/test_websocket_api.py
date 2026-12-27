@@ -1627,33 +1627,32 @@ async def test_commands_need_github(
     assert not github_api_calls(aioclient_mock)
 
 
-@pytest.mark.parametrize("command", ["detect", "add"])
-@pytest.mark.parametrize("github_token", [None])
-@pytest.mark.usefixtures("init_integration")
-async def test_forge_repository_needs_no_github(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, command: str
-) -> None:
-    """Test a repository on a forge is not refused for want of a GitHub account."""
-    client = await hass_ws_client(hass)
-
-    message: dict[str, Any] = {
-        "type": f"marketplace/repositories/{command}",
-        "repository": "https://codeberg.org/owner/repo",
-    }
-    if command == "add":
-        message["category"] = "integration"
-    await client.send_json_auto_id(message)
-    response = await client.receive_json()
-
-    assert response.get("error", {}).get("code") != "github_not_connected"
-
-
 FORGE_REPOSITORY = "codeberg.org/hacs-test-org/integration-forge"
 FORGE_COMMIT = "4a5b6c7d8e9f00112233445566778899aabbccdd"
 FORGE_RAW = (
     Path(__file__).parent
     / "fixtures/proxy/codeberg.org/api/v1/repos/hacs-test-org/integration-forge/raw"
 )
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration")
+async def test_forge_repository_needs_no_github(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test what a forge repository holds is found out without a GitHub account."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/detect",
+            "repository": f"https://{FORGE_REPOSITORY}",
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {"categories": ["integration"]}
 
 
 @pytest.mark.parametrize("github_token", [None, TOKEN], ids=["no_github", "github"])
@@ -1733,6 +1732,69 @@ async def test_forge_repository_add_and_install(
     assert reloaded.data.id == "codeberg.org:42"
     assert reloaded.data.installed
     assert reloaded.data.installed_commit == FORGE_COMMIT[:7]
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration", "warning_accepted")
+async def test_forge_repository_update(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    config_dir: Path,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test the scheduled check finds a new commit on a forge, and it installs."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/add",
+            "repository": f"https://{FORGE_REPOSITORY}",
+            "category": "integration",
+        }
+    )
+    assert (await client.receive_json())["success"]
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert repository is not None
+    install = {
+        "type": "marketplace/repository/install",
+        "repository": repository.data.id,
+    }
+    await client.send_json_auto_id(install)
+    assert (await client.receive_json())["success"]
+    assert not repository.pending_update
+
+    api = "https://codeberg.org/api/v1/repos/hacs-test-org/integration-forge"
+    commit = "5b6c7d8e9f00112233445566778899aabbccddee"
+    content = b'"""Forge example, second version."""\n'
+    raw = f"{api}/raw/custom_components/forge_example/__init__.py?ref=main"
+    for url, response in (
+        (
+            f"{api}/branches/main",
+            mocked_response(
+                f"{api}/branches/main",
+                json_content={"name": "main", "commit": {"id": commit}},
+            ),
+        ),
+        (raw, mocked_response(raw, content=content)),
+    ):
+        response_mocker.add(url, response, keep=True)
+
+    await marketplace.async_update_installed_custom_repositories()
+    await asyncio.gather(*marketplace.recurring_runs)
+
+    # found, and not installed by itself
+    assert repository.data.last_commit == commit[:7]
+    assert repository.data.installed_commit == FORGE_COMMIT[:7]
+    assert repository.pending_update
+
+    await client.send_json_auto_id(install)
+    assert (await client.receive_json())["success"]
+
+    installed = config_dir / "custom_components" / "forge_example" / "__init__.py"
+    assert installed.read_bytes() == content
+    assert repository.data.installed_commit == commit[:7]
+    assert not repository.pending_update
 
 
 @pytest.mark.parametrize("github_token", [None])
