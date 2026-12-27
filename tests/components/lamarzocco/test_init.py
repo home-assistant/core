@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec, p
 
 from freezegun.api import FrozenDateTimeFactory
 from pylamarzocco import LaMarzoccoMachine
-from pylamarzocco.const import FirmwareType
+from pylamarzocco.const import FirmwareType, ModelName, WidgetType
 from pylamarzocco.exceptions import (
     AuthFail,
     PolicyAcceptanceRequired,
@@ -32,6 +32,7 @@ from homeassistant.const import (
     CONF_MAC,
     CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -116,6 +117,42 @@ async def test_unreadable_boiler_widget(
     }
     assert not keys & missing
     assert {"main", "smart_standby_time", "water_tank"} <= keys
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize("device_fixture", [ModelName.LINEA_MICRA])
+async def test_unreadable_prebrew_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test prebrew settings the library can't read only affect their own entities."""
+    config = await async_load_json_object_fixture(hass, "config_micra.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMPreBrewing":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_PRE_BREWING}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"number.{serial_number}_prebrew_on_time",
+        f"number.{serial_number}_prebrew_off_time",
+        f"number.{serial_number}_preinfusion_time",
+        f"select.{serial_number}_prebrew_infusion_mode",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    assert (
+        state := hass.states.get(f"number.{serial_number}_coffee_target_temperature")
+    )
+    assert state.state != STATE_UNAVAILABLE
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 

@@ -144,7 +144,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
         ),
         available_fn=(
             lambda coordinator: (
-                cast(
+                WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+                and cast(
                     PreBrewing,
                     coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
                 ).mode
@@ -189,7 +190,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
             )
         ),
         available_fn=lambda coordinator: (
-            cast(
+            WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+            and cast(
                 PreBrewing,
                 coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
             ).mode
@@ -234,7 +236,8 @@ ENTITIES: tuple[LaMarzoccoNumberEntityDescription, ...] = (
         ),
         available_fn=(
             lambda coordinator: (
-                cast(
+                WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+                and cast(
                     PreBrewing,
                     coordinator.device.dashboard.config[WidgetType.CM_PRE_BREWING],
                 ).mode
