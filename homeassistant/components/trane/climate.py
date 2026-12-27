@@ -5,14 +5,13 @@ from typing import Any, override
 from steamloop import FanMode, HoldType, ThermostatConnection, ZoneMode
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -193,9 +192,9 @@ class TraneClimateEntity(TraneZoneEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        heat_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        cool_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        set_temp = kwargs.get(ATTR_TEMPERATURE)
+        heat_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        cool_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        set_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         if set_temp is not None:
             if self._zone.mode == ZoneMode.COOL:

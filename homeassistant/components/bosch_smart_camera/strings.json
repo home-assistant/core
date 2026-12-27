@@ -27,12 +27,23 @@
         "name": "Camera light"
       }
     },
+    "number": {
+      "speaker_level": {
+        "name": "Speaker level"
+      }
+    },
     "sensor": {
       "wifi_signal_strength": {
         "name": "Wi-Fi signal strength"
       }
     },
     "switch": {
+      "motion_detection": {
+        "name": "Motion detection"
+      },
+      "notifications": {
+        "name": "Notifications"
+      },
       "privacy_mode": {
         "name": "Privacy mode"
       }
@@ -50,8 +61,17 @@
     "cannot_connect": {
       "message": "Unable to fetch the cameras from Bosch."
     },
+    "invalid_speaker_level": {
+      "message": "The speaker level must be a number between 0 and 100."
+    },
     "light_failed": {
       "message": "Unable to switch the camera light."
+    },
+    "motion_detection_failed": {
+      "message": "Unable to change the motion detection at Bosch."
+    },
+    "notifications_failed": {
+      "message": "Unable to change the notifications at Bosch."
     },
     "privacy_mode_failed": {
       "message": "Unable to change the privacy mode at Bosch."
@@ -61,6 +81,9 @@
     },
     "snapshot_failed": {
       "message": "Unable to fetch the camera image from Bosch."
+    },
+    "speaker_level_failed": {
+      "message": "Unable to change the speaker level at Bosch."
     }
   }
 }

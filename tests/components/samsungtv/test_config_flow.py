@@ -2176,7 +2176,9 @@ async def test_update_ssdp_location_unique_id_added_from_ssdp_with_rendering_con
 @pytest.mark.usefixtures("remote_legacy")
 async def test_form_reauth_legacy(hass: HomeAssistant) -> None:
     """Test reauthenticate legacy."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRYDATA_LEGACY)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=ENTRYDATA_LEGACY
+    )
     entry.add_to_hass(hass)
     result = await entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -2193,7 +2195,9 @@ async def test_form_reauth_legacy(hass: HomeAssistant) -> None:
 
 async def test_reconfigure_host(hass: HomeAssistant) -> None:
     """Test reconfigure flow updates the host."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRYDATA_WEBSOCKET)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=ENTRYDATA_WEBSOCKET
+    )
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)
@@ -2216,7 +2220,9 @@ async def test_reconfigure_host(hass: HomeAssistant) -> None:
 
 async def test_reconfigure_host_invalid(hass: HomeAssistant) -> None:
     """Test reconfigure flow retries on invalid host."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRYDATA_WEBSOCKET)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=ENTRYDATA_WEBSOCKET
+    )
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)
@@ -2253,7 +2259,9 @@ async def test_reconfigure_host_invalid(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("remote_websocket", "rest_api")
 async def test_form_reauth_websocket(hass: HomeAssistant) -> None:
     """Test reauthenticate websocket."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRYDATA_WEBSOCKET)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=ENTRYDATA_WEBSOCKET
+    )
     entry.add_to_hass(hass)
     assert entry.state is ConfigEntryState.NOT_LOADED
 
@@ -2276,7 +2284,9 @@ async def test_form_reauth_websocket_cannot_connect(
     hass: HomeAssistant, remote_websocket: Mock
 ) -> None:
     """Test reauthenticate websocket when we cannot connect on the first attempt."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRYDATA_WEBSOCKET)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=ENTRYDATA_WEBSOCKET
+    )
     entry.add_to_hass(hass)
     result = await entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -2331,7 +2341,9 @@ async def test_form_reauth_encrypted(hass: HomeAssistant) -> None:
     del encrypted_entry_data[CONF_TOKEN]
     del encrypted_entry_data[CONF_SESSION_ID]
 
-    entry = MockConfigEntry(domain=DOMAIN, data=encrypted_entry_data)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=2, data=encrypted_entry_data
+    )
     entry.add_to_hass(hass)
     assert entry.state is ConfigEntryState.NOT_LOADED
 

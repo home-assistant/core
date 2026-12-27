@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
+    Generic8KeyCode,
     Generic10KeyB708Code,
     Generic10KeyCode,
     Generic13KeyCode,
@@ -56,6 +58,8 @@ def event_only() -> Generator[None]:
 @pytest.mark.parametrize(
     "config_entry",
     [
+        LEDIrDeviceType.GENERIC_6_KEY,
+        LEDIrDeviceType.GENERIC_8_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
@@ -87,6 +91,24 @@ async def test_setup(
 _RECEIVED_COMMANDS: dict[
     LEDIrDeviceType, list[tuple[BaseGenericLEDCode, str, str | None]]
 ] = {
+    LEDIrDeviceType.GENERIC_6_KEY: [
+        (Generic6KeyCode.TIMER_4H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_6H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_8H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_10H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.ON, "on", None),
+        (Generic6KeyCode.OFF, "off", None),
+    ],
+    LEDIrDeviceType.GENERIC_8_KEY: [
+        (Generic8KeyCode.BRIGHTNESS_UP, STATE_UNKNOWN, None),
+        (Generic8KeyCode.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
+        (Generic8KeyCode.TIMER_4H, STATE_UNKNOWN, None),
+        (Generic8KeyCode.TIMER_8H, STATE_UNKNOWN, None),
+        (Generic8KeyCode.ON, "on", None),
+        (Generic8KeyCode.OFF, "off", None),
+        (Generic8KeyCode.CANDLE, "on", "candle"),
+        (Generic8KeyCode.LIGHT, "on", "light"),
+    ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         (Generic10KeyCode.BRIGHTNESS_UP, STATE_UNKNOWN, None),
         (Generic10KeyCode.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
@@ -313,8 +335,12 @@ async def test_event(
         assert (state := hass.states.get(LIGHT_ENTITY_ID))
         assert state.state == expected_light_state
         assert (
-            state.attributes[LightEntityStateAttribute.EFFECT] == expected_light_effect
+            state.attributes.get(LightEntityStateAttribute.EFFECT)
+            == expected_light_effect
         )
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == "2026-01-01T13:12:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -349,6 +375,8 @@ async def test_event_unknown_commands(
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
     assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-01-01T13:12:00.000+00:00")
@@ -374,4 +402,6 @@ async def test_event_non_nec_commands(
         )
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
     assert state.state == STATE_UNKNOWN

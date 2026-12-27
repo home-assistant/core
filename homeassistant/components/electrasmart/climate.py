@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any, override
 
-from electrasmart.api import STATUS_SUCCESS, Attributes, ElectraApiError
+from electrasmart.api import ElectraApiError, WriteOutcome
 from electrasmart.device import ElectraAirConditioner, OperationMode
 from electrasmart.device.const import MAX_TEMP, MIN_TEMP, Feature
 
@@ -19,9 +19,10 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -259,7 +260,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         and this entity only supports a target temperature, so the value is
         always there.
         """
-        self._device.set_temperature(int(kwargs[ATTR_TEMPERATURE]))
+        self._device.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE]))
         await self._async_operate_electra_ac()
 
     def _update_device_attrs(self) -> None:
@@ -345,19 +346,16 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         """Send HVAC parameters to API."""
 
         try:
-            resp = await self.coordinator.api.set_state(self._device)
+            result = await self.coordinator.api.set_state(self._device)
         except ElectraApiError as exp:
             raise HomeAssistantError(
                 f"Error communicating with Electra API: {exp}"
             ) from exp
 
-        if not (
-            resp[Attributes.STATUS] == STATUS_SUCCESS
-            and resp[Attributes.DATA][Attributes.RES] == STATUS_SUCCESS
-        ):
+        if result.outcome is not WriteOutcome.ACCEPTED:
             self._async_write_ha_state()
             raise HomeAssistantError(
-                f"Failed to update {self.entity_id}, error: {resp}"
+                f"Failed to update {self.entity_id}, error: {result.response}"
             )
 
         # The API keeps serving the previous state for a few seconds, so the

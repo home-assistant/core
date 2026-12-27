@@ -28,7 +28,6 @@ from .const import (
     PURIFIER_NIGHT_LIGHT_LEVEL_DIM,
     PURIFIER_NIGHT_LIGHT_LEVEL_OFF,
     PURIFIER_NIGHT_LIGHT_LEVEL_ON,
-    VS_DEVICES,
     VS_DISCOVERY,
 )
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
@@ -49,31 +48,41 @@ HA_TO_VS_HUMIDIFIER_NIGHT_LIGHT_LEVEL_MAP = {
 PARALLEL_UPDATES = 1
 
 
-def _set_humidifier_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _set_humidifier_nightlight(
+    device: VeSyncBaseDevice[Any], *args: Any
+) -> Awaitable[bool]:
     """Toggle humidifier nightlight on."""
     if is_humidifier(device):
         return device.set_nightlight_brightness(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
 def _toggle_purifier_nightlight(
-    device: VeSyncBaseDevice, *args: Any
+    device: VeSyncBaseDevice[Any], *args: Any
 ) -> Awaitable[bool]:
     """Toggle air purifier nightlight on."""
     if is_purifier(device):
         return device.set_nightlight_mode(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
-def _toggle_outlet_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _toggle_outlet_nightlight(
+    device: VeSyncBaseDevice[Any], *args: Any
+) -> Awaitable[bool]:
     """Toggle outlet nightlight on."""
     if is_outlet(device) and device.supports_nightlight:
         return device.set_nightlight_state(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
 def _set_purifier_auto_preference(
-    device: VeSyncBaseDevice, preference: str
+    device: VeSyncBaseDevice[Any], preference: str
 ) -> Awaitable[bool]:
     """Set the auto mode preference of a purifier."""
     if is_purifier(device):
@@ -90,9 +99,9 @@ def _set_purifier_auto_preference(
 class VeSyncSelectEntityDescription(SelectEntityDescription):
     """Class to describe a Vesync select entity."""
 
-    exists_fn: Callable[[VeSyncBaseDevice], bool]
-    current_option_fn: Callable[[VeSyncBaseDevice], str | None]
-    select_option_fn: Callable[[VeSyncBaseDevice, str], Awaitable[bool]]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool]
+    current_option_fn: Callable[[VeSyncBaseDevice[Any]], str | None]
+    select_option_fn: Callable[[VeSyncBaseDevice[Any], str], Awaitable[bool]]
 
 
 SELECT_DESCRIPTIONS: list[VeSyncSelectEntityDescription] = [
@@ -173,12 +182,14 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -188,7 +199,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
@@ -202,14 +213,14 @@ def _setup_entities(
     )
 
 
-class VeSyncSelectEntity(VeSyncBaseEntity[VeSyncBaseDevice], SelectEntity):
+class VeSyncSelectEntity(VeSyncBaseEntity[VeSyncBaseDevice[Any]], SelectEntity):
     """A class to set numeric options on Vesync device."""
 
     entity_description: VeSyncSelectEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncSelectEntityDescription,
         coordinator: VeSyncDataCoordinator,
     ) -> None:

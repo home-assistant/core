@@ -8,14 +8,7 @@ from switchbot_api import Device
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.switchbot_cloud import SwitchBotAPI
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import configure_integration
@@ -32,6 +25,8 @@ from . import configure_integration
         ("Lock Vision Pro", 5),
         ("Smart Lock Pro Wifi", 6),
         ("Smart Lock Ultra Max", 7),
+        ("Smart Lock Nano", 8),
+        ("Smart SwitchBot UWB Lock", 9),
     ],
 )
 async def test_lock(
@@ -84,6 +79,8 @@ async def test_lock(
         ("Smart Lock Ultra", 2),
         ("Smart Lock Ultra Max", 3),
         ("Smart Lock Pro Wifi", 5),
+        ("Smart Lock Nano", 6),
+        ("Smart SwitchBot UWB Lock", 7),
     ],
 )
 async def test_lock_open(
@@ -165,9 +162,9 @@ async def test_lock_states(
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        (SERVICE_LOCK, LockState.LOCKED),
-        (SERVICE_UNLOCK, LockState.UNLOCKED),
-        (SERVICE_OPEN, LockState.UNLOCKED),
+        (LockService.LOCK, LockState.LOCKED),
+        (LockService.UNLOCK, LockState.UNLOCKED),
+        (LockService.OPEN, LockState.UNLOCKED),
     ],
 )
 async def test_command_replaces_a_jam(
@@ -199,6 +196,6 @@ async def test_command_replaces_a_jam(
 
     with patch.object(SwitchBotAPI, "send_command"):
         await hass.services.async_call(
-            LOCK_DOMAIN, service, {ATTR_ENTITY_ID: lock_id}, blocking=True
+            LOCK_DOMAIN, service, {TargetKey.ENTITY_ID: lock_id}, blocking=True
         )
     assert hass.states.get(lock_id).state == expected_state

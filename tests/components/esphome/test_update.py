@@ -17,21 +17,20 @@ from homeassistant.components.esphome.coordinator import REFRESH_INTERVAL
 from homeassistant.components.esphome.update import KEY_UPDATE_LOCK
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -423,7 +422,7 @@ async def test_update_becomes_available_at_runtime(
     state = hass.states.get("update.test_firmware")
     assert state is not None
     # We now know the version so install is enabled
-    features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert features is UpdateEntityFeature.INSTALL
 
 
@@ -544,12 +543,12 @@ async def test_generic_device_update_entity_has_update(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 50
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -569,8 +568,8 @@ async def test_generic_device_update_entity_has_update(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     mock_client.update_command.assert_called_with(
         key=1, command=UpdateCommand.CHECK, device_id=0

@@ -1,16 +1,21 @@
 """Fixtures for the OpenWrt (ubus) integration tests."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
+from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aioubus import (
+    Capabilities,
+    CapabilityReason,
+    Presence,
+    PresenceSource,
+    PresentClient,
+    SourceStatus,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ubus.const import (
-    CONF_DHCP_SOFTWARE,
-    DEFAULT_DHCP_SOFTWARE,
-    DOMAIN,
-)
+from homeassistant.components.ubus.const import DOMAIN
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -27,12 +32,37 @@ MOCK_CONFIG = {
     CONF_PASSWORD: "password",
     CONF_SSL: False,
     CONF_VERIFY_SSL: True,
-    CONF_DHCP_SOFTWARE: DEFAULT_DHCP_SOFTWARE,
 }
 
-MAC_PHONE = "AA:BB:CC:DD:EE:FF"
+MAC_PHONE = "aa:bb:cc:dd:ee:ff"
 MAC_LAPTOP = "11:22:33:44:55:66"
 MAC_GUEST = "99:88:77:66:55:44"
+
+
+def wifi_presence(
+    clients: Mapping[str, str | None],
+    reason: CapabilityReason = CapabilityReason.OK,
+) -> Presence:
+    """Return a Wi-Fi-only presence result with the clients and their hostnames."""
+    return Presence(
+        clients=MappingProxyType(
+            {
+                mac: PresentClient(
+                    mac=mac,
+                    ip_address=None,
+                    sources=frozenset({PresenceSource.WIFI}),
+                    interface="phy0-ap0",
+                    hostname=hostname,
+                )
+                for mac, hostname in clients.items()
+            }
+        ),
+        wifi_available=reason is CapabilityReason.OK,
+        arp_scan_available=False,
+        status=Capabilities(
+            sources=MappingProxyType({PresenceSource.WIFI: SourceStatus(reason)})
+        ),
+    )
 
 
 @pytest.fixture
@@ -45,77 +75,18 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def dhcp_software() -> str:
-    """Return the DHCP software the mock config entry is created with."""
-    return DEFAULT_DHCP_SOFTWARE
-
-
-@pytest.fixture
-def mock_config_entry(dhcp_software: str) -> MockConfigEntry:
+def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
-    return MockConfigEntry(
-        domain=DOMAIN,
-        data={**MOCK_CONFIG, CONF_DHCP_SOFTWARE: dhcp_software},
-        title=MOCK_HOST,
-    )
+    return MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, version=2)
 
 
 @pytest.fixture
-def mock_ubus() -> Generator[MagicMock]:
-    """Mock the Ubus client with the raw router API responses."""
-    with (
-        patch("homeassistant.components.ubus.coordinator.Ubus", autospec=True) as mock,
-        patch("homeassistant.components.ubus.config_flow.Ubus", new=mock),
-    ):
-        instance = mock.return_value
-        instance.session_id = None
-
-        def _connect() -> str:
-            instance.session_id = "session-id"
-            return "session-id"
-
-        instance.connect.side_effect = _connect
-        instance.get_hostapd.return_value = {
-            "hostapd.wlan0": {},
-            "hostapd.wlan1": {},
-        }
-
-        # Some clients appear only in one WLAN interface.  Others (particularly
-        # clients that roam between WLAN interfaces) can appear on more than one.
-        # Authorization can be different among interface views of the same client.
-        def _hostapd_clients(interface: str):
-            if interface == "hostapd.wlan0":
-                return {
-                    "clients": {
-                        MAC_PHONE: {"authorized": True},
-                        MAC_LAPTOP: {"authorized": True},
-                    }
-                }
-            return {
-                "clients": {
-                    MAC_PHONE: {"authorized": False},
-                    MAC_GUEST: {"authorized": False},
-                }
-            }
-
-        instance.get_hostapd_clients.side_effect = _hostapd_clients
-        instance.get_uci_config.return_value = {
-            "values": {"cfg01": {"leasefile": "/var/dhcp/dnsmasq.leases"}}
-        }
-        instance.file_read.return_value = {
-            "data": (
-                "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"
-                "1600000000 11:22:33:44:55:66 192.168.1.11 my-laptop *"
-            )
-        }
-        instance.get_dhcp_method.return_value = {
-            "device": {
-                "br-lan": {
-                    "leases": [
-                        {"mac": "aabbccddeeff", "hostname": "my-phone"},
-                        {"mac": "112233445566", "hostname": "my-laptop"},
-                    ]
-                }
-            }
-        }
-        yield mock
+def mock_ubus_client() -> Generator[MagicMock]:
+    """Mock the aioubus client with the phone and laptop connected over Wi-Fi."""
+    with patch(
+        "homeassistant.components.ubus.coordinator.UbusClient", autospec=True
+    ) as mock_client:
+        mock_client.return_value.get_presence.return_value = wifi_presence(
+            {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}
+        )
+        yield mock_client

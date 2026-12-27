@@ -362,9 +362,14 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
     def _async_bluetooth_telemetry_received(
         self, telemetry: BluetoothMachineTelemetry
     ) -> None:
-        """Refresh right away when the machine reports a new mode."""
+        """Refresh right away when the machine reports a new mode or temperature."""
         if telemetry.machine_mode is not None:
+            # the mode updates the dashboard, which entities read from cloud or Bluetooth
             self._async_update_all_listeners()
+        else:
+            # the rest of the telemetry only comes from Bluetooth, so only entities
+            # listening to the Bluetooth coordinator show it
+            self.async_update_listeners()
 
     async def _async_connect_shot_timer(self) -> None:
         """Connect the Bluetooth shot timer, back off on failures."""

@@ -12,8 +12,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -72,7 +72,11 @@ async def test_select_params(hass: HomeAssistant) -> None:
     select_entity = hass.states.get(entity_id + "_display_orientation")
     assert select_entity
     assert select_entity.state == "forward"
-    assert select_entity.attributes.get(ATTR_OPTIONS) == ["forward", "left", "right"]
+    assert select_entity.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "forward",
+        "left",
+        "right",
+    ]
 
 
 async def test_select_bad_attr(hass: HomeAssistant) -> None:

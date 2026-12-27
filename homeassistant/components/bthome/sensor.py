@@ -1,5 +1,6 @@
 """Support for BTHome sensors."""
 
+from datetime import datetime
 from typing import cast, override
 
 from bthome_ble import SensorDeviceClass as BTHomeSensorDeviceClass, SensorUpdate, Units
@@ -28,6 +29,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfLength,
     UnitOfMass,
     UnitOfPower,
@@ -42,6 +44,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.sensor import sensor_device_info_to_hass_device_info
+from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from .coordinator import BTHomePassiveBluetoothDataProcessor
 from .device import device_key_to_bluetooth_entity_key
@@ -157,6 +161,16 @@ SENSOR_DESCRIPTIONS = {
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.TOTAL,
     ),
+    # Frequency (Hz)
+    (
+        BTHomeSensorDeviceClass.FREQUENCY,
+        Units.FREQUENCY_HERTZ,
+    ): SensorEntityDescription(
+        key=f"{BTHomeSensorDeviceClass.FREQUENCY}_{Units.FREQUENCY_HERTZ}",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
     # Gas (m3)
     (
         BTHomeSensorDeviceClass.GAS,
@@ -269,6 +283,13 @@ SENSOR_DESCRIPTIONS = {
         device_class=SensorDeviceClass.PRESSURE,
         native_unit_of_measurement=UnitOfPressure.MBAR,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    # Progress (percent)
+    ("progress", Units.PERCENTAGE): SensorEntityDescription(
+        key=f"progress_{Units.PERCENTAGE}",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        translation_key="progress",
     ),
     # Raw (-)
     (BTHomeExtendedSensorDeviceClass.RAW, None): SensorEntityDescription(
@@ -424,7 +445,7 @@ SENSOR_DESCRIPTIONS = {
 
 def sensor_update_to_bluetooth_data_update(
     sensor_update: SensorUpdate,
-) -> PassiveBluetoothDataUpdate[float | None]:
+) -> PassiveBluetoothDataUpdate[StateType | datetime]:
     """Convert a sensor update to a bluetooth data update."""
     return PassiveBluetoothDataUpdate(
         devices={
@@ -440,7 +461,7 @@ def sensor_update_to_bluetooth_data_update(
         },
         entity_data={
             device_key_to_bluetooth_entity_key(device_key): cast(
-                float | None, sensor_values.native_value
+                StateType | datetime, sensor_values.native_value
             )
             for device_key, sensor_values in sensor_update.entity_values.items()
         },
@@ -469,16 +490,21 @@ async def async_setup_entry(
 
 
 class BTHomeBluetoothSensorEntity(
-    PassiveBluetoothProcessorEntity[BTHomePassiveBluetoothDataProcessor[float | None]],
+    PassiveBluetoothProcessorEntity[
+        BTHomePassiveBluetoothDataProcessor[StateType | datetime]
+    ],
     SensorEntity,
 ):
     """Representation of a BTHome BLE sensor."""
 
     @property
     @override
-    def native_value(self) -> int | float | None:
+    def native_value(self) -> StateType | datetime:
         """Return the native value."""
-        return self.processor.entity_data.get(self.entity_key)
+        value = self.processor.entity_data.get(self.entity_key)
+        if self.device_class == SensorDeviceClass.TIMESTAMP and isinstance(value, str):
+            return dt_util.parse_datetime(value)
+        return value
 
     @property
     @override

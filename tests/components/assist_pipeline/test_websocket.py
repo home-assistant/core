@@ -18,18 +18,21 @@ from homeassistant.components.assist_pipeline.const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
 )
+from homeassistant.components.assist_pipeline.models import Pipeline
 from homeassistant.components.assist_pipeline.pipeline import (
-    DeviceAudioQueue,
-    Pipeline,
-    PipelineData,
     async_get_pipelines,
     async_update_pipeline,
+)
+from homeassistant.components.assist_pipeline.runtime import (
+    DeviceAudioQueue,
+    PipelineData,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, device_registry as dr
 
 from .conftest import (
+    AUDIO_AGENT_ID,
     BYTES_ONE_SECOND,
     BYTES_PER_CHUNK,
     MockWakeWordEntity,
@@ -540,7 +543,7 @@ async def test_text_pipeline_timeout(
         await asyncio.sleep(3600)
 
     with patch(
-        "homeassistant.components.assist_pipeline.pipeline.PipelineInput.execute",
+        "homeassistant.components.assist_pipeline.run.PipelineInput.execute",
         new=sleepy_run,
     ):
         await client.send_json_auto_id(
@@ -736,7 +739,7 @@ async def test_audio_pipeline_timeout(
         await asyncio.sleep(3600)
 
     with patch(
-        "homeassistant.components.assist_pipeline.pipeline.PipelineInput.execute",
+        "homeassistant.components.assist_pipeline.run.PipelineInput.execute",
         new=sleepy_run,
     ):
         await client.send_json_auto_id(
@@ -984,6 +987,47 @@ async def test_invalid_stage_order(
     # result
     msg = await client.receive_json()
     assert not msg["success"]
+    assert msg["error"]["code"] == "validation-error"
+
+
+@pytest.mark.parametrize(
+    ("end_stage", "error_code"),
+    [("wake_word", "validation-error"), ("tts", "tts-not-supported")],
+)
+async def test_invalid_audio_run_releases_binary_handler(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    init_components,
+    mock_tts_provider,
+    caplog: pytest.LogCaptureFixture,
+    end_stage: str,
+    error_code: str,
+) -> None:
+    """Test an audio run that fails validation does not keep its binary handler."""
+    client = await hass_ws_client(hass)
+
+    pipelines = async_get_pipelines(hass)
+    await async_update_pipeline(hass, pipelines[0], tts_engine="unavailable")
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/run",
+            "start_stage": "stt",
+            "end_stage": end_stage,
+            "input": {"sample_rate": 16000},
+        }
+    )
+
+    # result
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == error_code
+
+    # The first binary handler of a connection has ID 1
+    await client.send_bytes(bytes([1]) + b"audio")
+    await client.send_json_auto_id({"type": "ping"})
+    await client.receive_json()
+    assert "Received binary message for non-existing handler 1" in caplog.text
 
 
 async def test_add_pipeline(
@@ -1349,6 +1393,37 @@ async def test_list_pipelines(
             }
         ],
         "preferred_pipeline": ANY,
+    }
+
+
+async def test_list_pipelines_conversation_entity(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, init_audio_agent: None
+) -> None:
+    """Test the list has a conversation entity that handles audio itself."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "assist_pipeline/pipeline/list"})
+    msg = await client.receive_json()
+    assert msg["success"]
+
+    # The Home Assistant conversation entity has no pipeline of its own
+    stored_pipeline, entity_pipeline = msg["result"]["pipelines"]
+    assert stored_pipeline["name"] == "Home Assistant"
+    assert msg["result"]["preferred_pipeline"] == stored_pipeline["id"]
+    assert entity_pipeline == {
+        "conversation_engine": AUDIO_AGENT_ID,
+        "conversation_language": "en",
+        "id": AUDIO_AGENT_ID,
+        "language": "en",
+        "name": "Audio Agent",
+        "stt_engine": None,
+        "stt_language": None,
+        "tts_engine": None,
+        "tts_language": None,
+        "tts_voice": None,
+        "wake_word_entity": None,
+        "wake_word_id": None,
+        "prefer_local_intents": False,
     }
 
 

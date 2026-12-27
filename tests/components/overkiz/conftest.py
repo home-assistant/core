@@ -170,6 +170,7 @@ def mock_somfy_config_entry() -> MockConfigEntry:
             "region": "EMEA",
             "gateway_id": TEST_GATEWAY_ID,
         },
+        minor_version=OverkizConfigFlow.MINOR_VERSION,
     )
 
 

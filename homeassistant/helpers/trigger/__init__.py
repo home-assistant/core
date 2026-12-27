@@ -44,7 +44,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     get_absolute_description_key,
     get_relative_description_key,
-    move_options_fields_to_top_level,
+    validate_options_fields_at_top_level,
 )
 from homeassistant.helpers.frame import report_usage
 from homeassistant.helpers.integration_platform import (
@@ -528,12 +528,14 @@ async def _async_validate_trigger(hass: HomeAssistant, conf: ConfigType) -> Conf
         if not (trigger := trigger_descriptors.get(relative_trigger_key)):
             raise probatio.Invalid(f"Invalid trigger '{trigger_key}' specified")
         conf = await trigger.async_validate_complete_config(hass, conf)
-    elif hasattr(platform, "async_validate_trigger_config"):
-        conf = move_options_fields_to_top_level(conf, cv.TRIGGER_BASE_SCHEMA)
-        conf = await platform.async_validate_trigger_config(hass, conf)
     else:
-        conf = move_options_fields_to_top_level(conf, cv.TRIGGER_BASE_SCHEMA)
-        conf = platform.TRIGGER_SCHEMA(conf)
+        with validate_options_fields_at_top_level(
+            conf, cv.TRIGGER_BASE_SCHEMA
+        ) as legacy_conf:
+            if hasattr(platform, "async_validate_trigger_config"):
+                conf = await platform.async_validate_trigger_config(hass, legacy_conf)
+            else:
+                conf = platform.TRIGGER_SCHEMA(legacy_conf)
     return conf
 
 

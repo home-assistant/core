@@ -31,6 +31,27 @@
     "deprecated_yaml_import_issue_invalid_country": {
       "description": "Configuring MeteoAlarm using YAML is being removed, but your configuration for {province} ({country}) could not be imported because MeteoAlarm has no feed for that country.\n\nCorrect the country in your YAML configuration and restart Home Assistant, or remove the `meteoalarm` binary sensor from your configuration.yaml and add the integration in the UI.",
       "title": "[%key:component::meteoalarm::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "partial_province": {
+      "fix_flow": {
+        "abort": {
+          "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+          "entry_removed": "This MeteoAlarm region has been removed."
+        },
+        "step": {
+          "pick_area": {
+            "data": {
+              "province": "Area"
+            },
+            "data_description": {
+              "province": "The area to get warnings for."
+            },
+            "description": "MeteoAlarm now matches a region by its whole area name or EMMA_ID code. No area named exactly {province} has had a warning yet, but {province} is part of the names of areas that have.\n\nUntil you pick one, {title} also shows the warnings for those areas. From Home Assistant {version}, it will only show warnings for an area named exactly {province}.\n\nPick the area you mean, or pick {province} to keep the name as it is.",
+            "title": "Pick the area for {title}"
+          }
+        }
+      },
+      "title": "MeteoAlarm region {province} may be only part of an area name"
     }
   }
 }

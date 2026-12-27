@@ -25,6 +25,10 @@ from homeassistant.components.unifi.const import (
     CONF_TRACK_DEVICES,
     DOMAIN,
 )
+from homeassistant.components.unifi.coordinator import (
+    IDLE_POLL_INTERVAL,
+    WEBSOCKET_FALLBACK_INTERVAL,
+)
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
     CONF_HOST,
@@ -997,7 +1001,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1009,7 +1013,7 @@ async def test_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1099,11 +1103,11 @@ async def test_block_switches(
 
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     unblocked = hass.states.get("switch.block_client_2_blocked")
     assert unblocked is not None
-    assert unblocked.state == "on"
+    assert unblocked.state == "off"
 
     mock_websocket_message(
         message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_UNBLOCKED
@@ -1113,7 +1117,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "on"
+    assert blocked.state == "off"
 
     mock_websocket_message(message=MessageKey.EVENT, data=EVENT_BLOCKED_CLIENT_BLOCKED)
     await hass.async_block_till_done()
@@ -1121,7 +1125,7 @@ async def test_block_switches(
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 2
     blocked = hass.states.get("switch.block_client_1_blocked")
     assert blocked is not None
-    assert blocked.state == "off"
+    assert blocked.state == "on"
 
     aioclient_mock.clear_requests()
     aioclient_mock.post(
@@ -1131,7 +1135,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_off",
+        "turn_on",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1143,7 +1147,7 @@ async def test_block_switches(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        "turn_on",
+        "turn_off",
         {"entity_id": "switch.block_client_1_blocked"},
         blocking=True,
     )
@@ -1180,6 +1184,74 @@ async def test_dpi_switches(
 
     assert hass.states.get("switch.unifi_network_block_media_streaming") is None
     assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 0
+
+
+@pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+async def test_dpi_app_polling_follows_group_entity(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep app data fresh while a DPI group switch uses it."""
+    hub = config_entry_setup.runtime_data
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.dpi_apps)
+    assert coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
+
+    entity_id = "switch.unifi_network_block_media_streaming"
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert coordinator.update_interval == IDLE_POLL_INTERVAL
+
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1)
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hub = config_entry_setup.runtime_data
+    coordinator = hub.entity_loader.get_data_update_coordinator(hub.api.dpi_apps)
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]])
+@pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
+@pytest.mark.parametrize("dpi_group_payload", [DPI_GROUPS])
+@pytest.mark.parametrize(
+    ("handler_name", "entity_id"),
+    [
+        pytest.param("wlans", "switch.ssid_1_enabled", id="wlan"),
+        pytest.param(
+            "dpi_groups", "switch.unifi_network_block_media_streaming", id="dpi_group"
+        ),
+        pytest.param(
+            "dpi_apps", "switch.unifi_network_block_media_streaming", id="dpi_app"
+        ),
+    ],
+)
+async def test_failed_fallback_keeps_switch_available(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    handler_name: str,
+    entity_id: str,
+) -> None:
+    """A transient fallback failure does not invalidate websocket-fed switches."""
+    api = config_entry_setup.runtime_data.api
+    with (
+        patch.object(getattr(api, handler_name), "update", side_effect=TimeoutError),
+        patch.object(api.system_information, "update") as probe,
+    ):
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + WEBSOCKET_FALLBACK_INTERVAL + timedelta(seconds=1)
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+    probe.assert_called_once()
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert "Error fetching UniFi" not in caplog.text
 
 
 @pytest.mark.parametrize("dpi_app_payload", [DPI_APPS])
@@ -1885,8 +1957,8 @@ async def test_hub_state_change(
     hass: HomeAssistant, mock_websocket_state: WebsocketStateManager
 ) -> None:
     """Verify entities state reflect on hub connection becoming unavailable."""
+    unblocked_entity_id = "switch.block_client_2_blocked"
     entity_ids = (
-        "switch.block_client_2_blocked",
         "switch.mock_name_port_1_poe",
         "switch.mock_name_port_1",
         "switch.plug_outlet_1",
@@ -1898,16 +1970,18 @@ async def test_hub_state_change(
     )
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(unblocked_entity_id).state == STATE_OFF
 
     # Controller disconnects
     await mock_websocket_state.disconnect()
-    for entity_id in entity_ids:
+    for entity_id in (*entity_ids, unblocked_entity_id):
         assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
     # Controller reconnects
     await mock_websocket_state.reconnect()
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(unblocked_entity_id).state == STATE_OFF
 
 
 @pytest.mark.parametrize("device_payload", [[DEVICE_1]])

@@ -17,7 +17,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homekit_controller.const import (
     DEBOUNCE_COOLDOWN,
-    DOMAIN,
     ENTITY_MAP,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -182,7 +181,6 @@ async def test_offline_device_raises(
     create_alive_service(accessory)
 
     with patch("aiohomekit.testing.FakePairing", OfflineFakePairing):
-        await async_setup_component(hass, DOMAIN, {})
         config_entry, _ = await setup_test_accessories_with_controller(
             hass, [accessory], controller
         )
@@ -241,7 +239,6 @@ async def test_ble_device_only_checks_is_available(
     create_alive_service(accessory)
 
     with patch("aiohomekit.testing.FakePairing", FakeBLEPairing):
-        await async_setup_component(hass, DOMAIN, {})
         config_entry, _ = await setup_test_accessories_with_controller(
             hass, [accessory], controller
         )
@@ -282,7 +279,6 @@ async def test_ble_device_populates_connections(
     )
     create_alive_service(accessory)
 
-    await async_setup_component(hass, DOMAIN, {})
     config_entry, _ = await setup_test_accessories_with_controller(
         hass, [accessory], controller
     )
@@ -363,7 +359,6 @@ async def test_ble_device_polls_after_reload(
         1, "TestDevice", "example.com", "Test", "0001", "0.1"
     )
     create_alive_service(accessory)
-    await async_setup_component(hass, DOMAIN, {})
     config_entry, pairing = await setup_test_accessories_with_controller(
         hass, [accessory], controller
     )

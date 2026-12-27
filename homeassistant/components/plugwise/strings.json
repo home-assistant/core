@@ -400,7 +400,7 @@
       "message": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "invalid_setup": {
-      "message": "Add your Adam instead of your Anna, see the documentation"
+      "message": "[%key:component::plugwise::config::error::invalid_setup%]"
     },
     "response_error": {
       "message": "[%key:component::plugwise::config::error::response_error%]"

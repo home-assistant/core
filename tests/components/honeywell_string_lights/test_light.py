@@ -8,11 +8,11 @@ from rf_protocols.codes.honeywell.string_lights import CODES
 
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant, State
@@ -23,13 +23,13 @@ ENTITY_ID = "light.honeywell_string_lights"
 async def test_turn_on_off_sends_commands(
     hass: HomeAssistant,
     mock_rf_entity: MockRadioFrequencyEntity,
-    init_string_lights: MockConfigEntry,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Test turning the light on and off sends the correct RF commands."""
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
     context = Context()
 
@@ -85,12 +85,12 @@ async def test_restore_state(
 
 
 async def test_unload_entry(
-    hass: HomeAssistant, init_string_lights: MockConfigEntry
+    hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test unloading the config entry removes the entity."""
     assert hass.states.get(ENTITY_ID) is not None
 
-    assert await hass.config_entries.async_unload(init_string_lights.entry_id)
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)

@@ -8,17 +8,15 @@ from tuya_device_handlers.definition.light import (
     LightDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_WHITE,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
     color_supported,
     filter_supported_color_modes,
 )
@@ -45,7 +43,7 @@ class TuyaLightEntityDescription(TuyaEntityDescription, LightEntityDescription):
     fallback_color_data_mode: FallbackColorDataMode = FallbackColorDataMode.V1
 
 
-LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
+LIGHTS: dict[str, tuple[TuyaLightEntityDescription, ...]] = {
     DeviceCategory.BZYD: (
         TuyaLightEntityDescription(
             key=DPCode.SWITCH_LED,
@@ -231,6 +229,10 @@ LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
             key=DPCode.LIGHT,
             translation_key="backlight",
             entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaLightEntityDescription(
+            key=DPCode.SWITCH_LED,
+            translation_key="light",
         ),
     ),
     DeviceCategory.KS: (
@@ -418,14 +420,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up tuya light dynamically through tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]):
         """Discover and add a discovered tuya light."""
         entities: list[TuyaLightEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := LIGHTS.get(device.category):
                 entities.extend(
                     TuyaLightEntity(device, manager, description, definition)
@@ -447,7 +450,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -466,7 +469,7 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaLightEntityDescription,
         definition: LightDefinition,
@@ -521,7 +524,8 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
         commands = self._switch_wrapper.get_update_commands(self.device, True)
 
         if self._color_mode_wrapper and (
-            ATTR_WHITE in kwargs or ATTR_COLOR_TEMP_KELVIN in kwargs
+            LightServiceArgument.WHITE in kwargs
+            or LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
         ):
             commands.extend(
                 self._color_mode_wrapper.get_update_commands(
@@ -529,20 +533,23 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
                 ),
             )
 
-        if self._color_temp_wrapper and ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if (
+            self._color_temp_wrapper
+            and LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+        ):
             commands.extend(
                 self._color_temp_wrapper.get_update_commands(
-                    self.device, kwargs[ATTR_COLOR_TEMP_KELVIN]
+                    self.device, kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
                 )
             )
 
         if self._color_data_wrapper and (
-            ATTR_HS_COLOR in kwargs
+            LightServiceArgument.HS_COLOR in kwargs
             or (
-                ATTR_BRIGHTNESS in kwargs
+                LightServiceArgument.BRIGHTNESS in kwargs
                 and self.color_mode == ColorMode.HS
-                and ATTR_WHITE not in kwargs
-                and ATTR_COLOR_TEMP_KELVIN not in kwargs
+                and LightServiceArgument.WHITE not in kwargs
+                and LightServiceArgument.COLOR_TEMP_KELVIN not in kwargs
             )
         ):
             if self._color_mode_wrapper:
@@ -552,10 +559,10 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
                     ),
                 )
 
-            if not (brightness := kwargs.get(ATTR_BRIGHTNESS)):
+            if not (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)):
                 brightness = self.brightness or 0
 
-            if not (color := kwargs.get(ATTR_HS_COLOR)):
+            if not (color := kwargs.get(LightServiceArgument.HS_COLOR)):
                 color = self.hs_color or (0, 0)
 
             commands.extend(
@@ -565,12 +572,13 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
             )
 
         elif self._brightness_wrapper and (
-            ATTR_BRIGHTNESS in kwargs or ATTR_WHITE in kwargs
+            LightServiceArgument.BRIGHTNESS in kwargs
+            or LightServiceArgument.WHITE in kwargs
         ):
-            if ATTR_BRIGHTNESS in kwargs:
-                brightness = kwargs[ATTR_BRIGHTNESS]
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             else:
-                brightness = kwargs[ATTR_WHITE]
+                brightness = kwargs[LightServiceArgument.WHITE]
 
             commands.extend(
                 self._brightness_wrapper.get_update_commands(self.device, brightness),

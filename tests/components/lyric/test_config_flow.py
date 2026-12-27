@@ -27,7 +27,7 @@ CLIENT_SECRET = "5678"
 @pytest.fixture
 async def mock_impl(hass: HomeAssistant) -> None:
     """Mock implementation."""
-    await async_setup_component(hass, DOMAIN, {})
+    await async_setup_component(hass, "application_credentials", {})
     await hass.async_block_till_done()
 
     await async_import_client_credential(

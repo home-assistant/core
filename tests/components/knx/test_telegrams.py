@@ -1,7 +1,5 @@
 """KNX Telegrams Tests."""
 
-from __future__ import annotations
-
 import asyncio
 from contextlib import AbstractContextManager
 from copy import copy

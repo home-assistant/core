@@ -789,3 +789,183 @@ async def test_first_refresh_failure_will_retry(
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert not list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+async def _post_webhook_steps(
+    hass: HomeAssistant,
+    client: Any,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    freezer: FrozenDateTimeFactory,
+    steps: list[tuple[bool, dict[str, Any]]],
+) -> None:
+    """Send webhooks that leave the lock online or offline, one at a time."""
+    for online, event_data in steps:
+
+        async def receive_webhook(
+            *args: Any,
+            online: bool = online,
+            event_data: dict[str, Any] = event_data,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
+            lock.online = online
+            return event_data
+
+        lock.receiveWebhook = AsyncMock(side_effect=receive_webhook)
+        await client.post(
+            f"/api/webhook/{integration.data[CONF_WEBHOOK_ID]}",
+            data="{}",
+            headers={"timestamp": "1653304609", "hash": "hash"},
+        )
+        # Step past the coordinator's refresh cooldown.
+        freezer.tick(timedelta(seconds=15))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+
+def _status_reads(lock: loqed.Lock, results: list[dict[str, Any] | Exception]) -> Any:
+    """Return a status read mock that also reports the lock availability."""
+    remaining = iter(results)
+
+    async def get_lock_details() -> dict[str, Any]:
+        result = next(remaining)
+        if isinstance(result, Exception):
+            raise result
+        lock.online = bool(result["lock_online"])
+        return result
+
+    return patch(
+        "loqedAPI.loqed.LoqedAPI.async_get_lock_details",
+        side_effect=get_lock_details,
+    )
+
+
+ONLINE_STATUS = {"bolt_state": "night_lock", "lock_online": 1}
+OFFLINE_STATUS = {"bolt_state": "unknown", "lock_online": 0}
+STATE_REACHED = {"event_type": "state_reached"}
+
+
+@pytest.mark.parametrize(
+    ("online_steps", "status_reads"),
+    [
+        pytest.param([True], 0, id="online_stays_online"),
+        pytest.param([False], 0, id="goes_offline"),
+        pytest.param([False, False], 0, id="stays_offline"),
+        pytest.param([False, True], 1, id="reconnect"),
+        pytest.param([False, True, True], 1, id="read_once_per_reconnect"),
+        pytest.param([False, True, False, True], 2, id="read_on_each_reconnect"),
+    ],
+)
+async def test_webhook_reads_status_when_lock_reconnects(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    freezer: FrozenDateTimeFactory,
+    online_steps: list[bool],
+    status_reads: int,
+) -> None:
+    """Test the bridge status is read only when the lock reconnects."""
+    await async_setup_component(hass, "http", {"http": {}})
+    client = await hass_client_no_auth()
+    lock.updateState.side_effect = lambda state: setattr(lock, "bolt_state", state)
+
+    with _status_reads(lock, [ONLINE_STATUS] * 4) as mock_details:
+        await _post_webhook_steps(
+            hass,
+            client,
+            integration,
+            lock,
+            freezer,
+            [(online, {}) for online in online_steps],
+        )
+
+    assert mock_details.call_count == status_reads
+    if status_reads:
+        state = hass.states.get("lock.home")
+        assert state
+        assert state.state == LockState.LOCKED
+
+
+async def test_webhook_reads_status_again_while_bridge_reports_lock_offline(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reconnect read reporting the lock offline allows another read."""
+    await async_setup_component(hass, "http", {"http": {}})
+    client = await hass_client_no_auth()
+    lock.updateState.side_effect = lambda state: setattr(lock, "bolt_state", state)
+
+    with _status_reads(lock, [OFFLINE_STATUS, ONLINE_STATUS]) as mock_details:
+        await _post_webhook_steps(
+            hass,
+            client,
+            integration,
+            lock,
+            freezer,
+            [(False, {}), (True, {}), (True, {}), (True, {})],
+        )
+
+    assert mock_details.call_count == 2
+    state = hass.states.get("lock.home")
+    assert state
+    assert state.state == LockState.LOCKED
+
+
+async def test_webhook_retries_failed_reconnect_status_read(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed status read on reconnect is retried on the next message."""
+    await async_setup_component(hass, "http", {"http": {}})
+    client = await hass_client_no_auth()
+    lock.updateState.side_effect = lambda state: setattr(lock, "bolt_state", state)
+
+    with _status_reads(lock, [aiohttp.ClientError(), ONLINE_STATUS]) as mock_details:
+        await _post_webhook_steps(
+            hass,
+            client,
+            integration,
+            lock,
+            freezer,
+            [(False, {}), (True, {}), (True, {}), (True, {})],
+        )
+
+    assert mock_details.call_count == 2
+    state = hass.states.get("lock.home")
+    assert state
+    assert state.state == LockState.LOCKED
+
+
+async def test_webhook_lock_event_keeps_failed_reconnect_read_pending(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a lock event does not cancel a failed reconnect status read."""
+    await async_setup_component(hass, "http", {"http": {}})
+    client = await hass_client_no_auth()
+    lock.updateState.side_effect = lambda state: setattr(lock, "bolt_state", state)
+
+    with _status_reads(lock, [aiohttp.ClientError(), ONLINE_STATUS]) as mock_details:
+        await _post_webhook_steps(
+            hass,
+            client,
+            integration,
+            lock,
+            freezer,
+            [(False, {}), (True, {}), (True, STATE_REACHED), (True, {}), (True, {})],
+        )
+
+    assert mock_details.call_count == 2
+    state = hass.states.get("lock.home")
+    assert state
+    assert state.state == LockState.LOCKED

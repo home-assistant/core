@@ -8,9 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -49,8 +48,8 @@ async def test_fan_preset_state(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(FAN_ENTITY)
-    assert state.attributes[ATTR_PRESET_MODE] == "night"
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "night"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None
 
 
 async def test_fan_set_preset(
