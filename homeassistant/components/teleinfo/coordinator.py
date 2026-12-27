@@ -38,10 +38,29 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
     @override
     async def _async_update_data(self) -> dict[str, str]:
         """Read a Teleinfo frame from the serial port and decode it."""
+        frame = await self._async_read_frame()
+        try:
+            return decode(frame)
+        except Exception as err:  # noqa: BLE001
+            # The meter sends frames continuously and one is occasionally
+            # corrupted on the line, so read the next one before giving up.
+            _LOGGER.debug("Failed to decode frame, reading the next one: %s", err)
+
+        frame = await self._async_read_frame()
+        try:
+            return decode(frame)
+        except Exception as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="decode_error",
+            ) from err
+
+    async def _async_read_frame(self) -> bytes:
+        """Read a Teleinfo frame from the serial port."""
         port = self.config_entry.data[CONF_SERIAL_PORT]
 
         try:
-            frame = await self.hass.async_add_executor_job(read_frame, port)
+            return await self.hass.async_add_executor_job(read_frame, port)
         except serial.SerialException as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
@@ -51,12 +70,4 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="timeout_error",
-            ) from err
-
-        try:
-            return decode(frame)
-        except Exception as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="decode_error",
             ) from err

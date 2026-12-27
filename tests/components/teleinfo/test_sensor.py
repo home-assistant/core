@@ -12,6 +12,7 @@ from pytest_homeassistant.common import (
 )
 import serial
 from syrupy.assertion import SnapshotAssertion
+from teleinfo import ChecksumError
 
 from homeassistant.components.teleinfo.const import DOMAIN
 from homeassistant.components.teleinfo.coordinator import SCAN_INTERVAL
@@ -121,6 +122,37 @@ async def test_sensor_unavailable_on_decode_error(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_sensor_stays_available_on_single_corrupt_frame(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_teleinfo: MagicMock,
+    mock_serial_port: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the next frame is read when a single frame cannot be decoded."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, f"{ADCO}_PAPP")
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "2830"
+
+    mock_serial_port.reset_mock()
+    mock_teleinfo.decode.side_effect = [
+        ChecksumError("PAPP 02830 ", ["!", "(", "H"]),
+        {**MOCK_DECODED_DATA_TEMPO, "PAPP": "01500"},
+    ]
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_serial_port.call_count == 2
+    assert hass.states.get(entity_id).state == "1500"
 
 
 async def test_sensor_recovers_after_error(
