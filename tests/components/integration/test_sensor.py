@@ -248,6 +248,8 @@ async def test_rounding_precision(
 
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
+        assert hass.states.is_state("sensor.integration", first)
+
         freezer.tick(3600)
         await _update_source_sensor(hass, "0.624")
         assert hass.states.is_state("sensor.integration", second)
