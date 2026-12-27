@@ -22,17 +22,9 @@ from homeassistant.components.homeassistant_hardware.coordinator import (
 from homeassistant.components.homeassistant_hardware.switch import (
     BaseBetaFirmwareSwitch,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    EntityCategory,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -213,8 +205,8 @@ async def test_switch_restore_state(
 @pytest.mark.parametrize(
     ("service", "target_state", "expected_prerelease"),
     [
-        (SERVICE_TURN_ON, STATE_ON, True),
-        (SERVICE_TURN_OFF, STATE_OFF, False),
+        (SwitchService.TURN_ON, STATE_ON, True),
+        (SwitchService.TURN_OFF, STATE_OFF, False),
     ],
 )
 async def test_switch_turn_on_off(
@@ -233,7 +225,7 @@ async def test_switch_turn_on_off(
         [
             State(
                 TEST_SWITCH_ENTITY_ID,
-                STATE_ON if service == SERVICE_TURN_OFF else STATE_OFF,
+                STATE_ON if service == SwitchService.TURN_OFF else STATE_OFF,
             )
         ],
     )
@@ -253,7 +245,7 @@ async def test_switch_turn_on_off(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: TEST_SWITCH_ENTITY_ID},
+            {TargetKey.ENTITY_ID: TEST_SWITCH_ENTITY_ID},
             blocking=True,
         )
 

@@ -18,27 +18,19 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -56,6 +48,7 @@ from . import (
     register_entity,
 )
 from .conftest import (
+    MOCK_LEDSTRIP_EFFECTS,
     MOCK_LEDSTRIP_STATUS_AURORA,
     MOCK_LEDSTRIP_STATUS_BLINK,
     MOCK_LEDSTRIP_STATUS_RAINBOW,
@@ -91,15 +84,18 @@ async def test_block_device_rgbw_bulb(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGBW_COLOR] == (45, 55, 65, 70)
-    assert state.attributes[ATTR_BRIGHTNESS] == 48
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (45, 55, 65, 70)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 48
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGBW,
     ]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.EFFECT
-    assert len(state.attributes[ATTR_EFFECT_LIST]) == 7
-    assert state.attributes[ATTR_EFFECT] == "Off"
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.EFFECT
+    )
+    assert len(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 7
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Off"
 
     # Turn off
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -133,10 +129,10 @@ async def test_block_device_rgbw_bulb(
     )
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
-    assert state.attributes[ATTR_RGBW_COLOR] == (70, 80, 90, 30)
-    assert state.attributes[ATTR_BRIGHTNESS] == 33
-    assert state.attributes[ATTR_EFFECT] == "Flash"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBW
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (70, 80, 90, 30)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 33
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Flash"
 
     # Turn on, COLOR_TEMP_KELVIN = 3500
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -151,8 +147,10 @@ async def test_block_device_rgbw_bulb(
     )
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3500
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3500
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-light_0"
@@ -177,18 +175,18 @@ async def test_block_device_rgb_bulb(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGB_COLOR] == (45, 55, 65)
-    assert state.attributes[ATTR_BRIGHTNESS] == 48
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (45, 55, 65)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 48
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGB,
     ]
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == LightEntityFeature.EFFECT | LightEntityFeature.TRANSITION
     )
-    assert len(state.attributes[ATTR_EFFECT_LIST]) == 4
-    assert state.attributes[ATTR_EFFECT] == "Off"
+    assert len(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 4
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Off"
 
     # Turn off
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -222,10 +220,10 @@ async def test_block_device_rgb_bulb(
     )
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert state.attributes[ATTR_RGB_COLOR] == (70, 80, 90)
-    assert state.attributes[ATTR_BRIGHTNESS] == 33
-    assert state.attributes[ATTR_EFFECT] == "Flash"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (70, 80, 90)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 33
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Flash"
 
     # Turn on, COLOR_TEMP_KELVIN = 3500
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -240,8 +238,10 @@ async def test_block_device_rgb_bulb(
     )
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3500
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3500
 
     # Turn on with unsupported effect
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -257,7 +257,7 @@ async def test_block_device_rgb_bulb(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Off"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Off"
     assert "Effect 'Breath' not supported" in caplog.text
 
     assert (entry := entity_registry.async_get(entity_id))
@@ -292,9 +292,14 @@ async def test_block_device_white_bulb(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
 
     # Turn off
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -323,7 +328,7 @@ async def test_block_device_white_bulb(
     )
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 33
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 33
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-light_1"
@@ -360,7 +365,10 @@ async def test_block_device_support_transition(
 
     # Test initial
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & LightEntityFeature.TRANSITION
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & LightEntityFeature.TRANSITION
+    )
 
     # Turn on, TRANSITION = 4
     mock_block_device.blocks[LIGHT_BLOCK_ID].set_state.reset_mock()
@@ -423,8 +431,10 @@ async def test_block_device_relay_app_type_light(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Turn off
     mock_block_device.blocks[RELAY_BLOCK_ID].set_state.reset_mock()
@@ -535,7 +545,7 @@ async def test_rpc_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 135
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 135
 
     # Turn off
     mock_rpc_device.light_set.reset_mock()
@@ -570,7 +580,7 @@ async def test_rpc_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 33
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 33
 
     # Turn on, transition = 10.1
     mock_rpc_device.light_set.reset_mock()
@@ -629,9 +639,14 @@ async def test_rpc_device_rgb_profile(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGB_COLOR] == (45, 55, 65)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (45, 55, 65)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGB
+    ]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
 
     # Turn on, RGB = [70, 80, 90]
     await hass.services.async_call(
@@ -650,8 +665,8 @@ async def test_rpc_device_rgb_profile(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert state.attributes[ATTR_RGB_COLOR] == (70, 80, 90)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (70, 80, 90)
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-rgb:0"
@@ -673,9 +688,14 @@ async def test_rpc_device_rgbw_profile(
     # Test initial
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGBW_COLOR] == (21, 22, 23, 120)
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGBW]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (21, 22, 23, 120)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGBW
+    ]
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
 
     # Turn on, RGBW = [72, 82, 92, 128]
     await hass.services.async_call(
@@ -700,8 +720,8 @@ async def test_rpc_device_rgbw_profile(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
-    assert state.attributes[ATTR_RGBW_COLOR] == (72, 82, 92, 128)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBW
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (72, 82, 92, 128)
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-rgbw:0"
@@ -876,11 +896,17 @@ async def test_rpc_cct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_BRIGHTNESS] == 196  # 77% of 255
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3666
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 3333
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 5555
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 196  # 77% of 255
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3666
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 3333
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 5555
+    )
 
     # Turn on, brightness = 88
     mock_rpc_device.cct_set.reset_mock()
@@ -898,7 +924,7 @@ async def test_rpc_cct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 224  # 88% of 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 224  # 88% of 255
 
     # Turn on, color temp = 4444 K
     mock_rpc_device.cct_set.reset_mock()
@@ -917,7 +943,7 @@ async def test_rpc_cct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4444
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4444
 
 
 async def test_rpc_remove_cct_light(
@@ -970,8 +996,12 @@ async def test_rpc_cct_light_without_ct_range(
     assert state.state == STATE_OFF
 
     # default values from constants are 2700 and 6500
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
+    )
 
 
 async def test_rpc_rgbcct_light(
@@ -1031,11 +1061,17 @@ async def test_rpc_rgbcct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_BRIGHTNESS] == 112
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3349
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 112
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3349
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
+    )
 
     # Turn on, brightness = 88
     mock_rpc_device.rgbcct_set.reset_mock()
@@ -1055,7 +1091,7 @@ async def test_rpc_rgbcct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 224  # 88% of 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 224  # 88% of 255
 
     # Turn on, color temp = 4444 K
     mock_rpc_device.rgbcct_set.reset_mock()
@@ -1075,7 +1111,7 @@ async def test_rpc_rgbcct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4444
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4444
 
     # Turn on, color 100, 150, 200
     mock_rpc_device.rgbcct_set.reset_mock()
@@ -1101,8 +1137,8 @@ async def test_rpc_rgbcct_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert state.attributes[ATTR_RGB_COLOR] == (100, 150, 200)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (100, 150, 200)
 
 
 async def test_rpc_ledstrip_light(
@@ -1148,10 +1184,10 @@ async def test_rpc_ledstrip_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert state.attributes[ATTR_BRIGHTNESS] == 92
-    assert state.attributes[ATTR_RGB_COLOR] is None
-    assert state.attributes[ATTR_EFFECT] == "rainbow"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 92
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "rainbow"
 
     mock_ledstrip_rpc_device.ledstrip_set.reset_mock()
     await hass.services.async_call(
@@ -1172,7 +1208,7 @@ async def test_rpc_ledstrip_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 224  # 88% of 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 224  # 88% of 255
 
     mock_ledstrip_rpc_device.ledstrip_set.reset_mock()
     await hass.services.async_call(
@@ -1201,8 +1237,8 @@ async def test_rpc_ledstrip_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "solid"
-    assert state.attributes[ATTR_RGB_COLOR] == (100, 150, 200)
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "solid"
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (100, 150, 200)
 
     mock_ledstrip_rpc_device.ledstrip_set.reset_mock()
     await hass.services.async_call(
@@ -1223,7 +1259,7 @@ async def test_rpc_ledstrip_light(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "fade"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "fade"
 
 
 async def test_rpc_ledstrip_light_device_not_initialized(
@@ -1238,7 +1274,9 @@ async def test_rpc_ledstrip_light_device_not_initialized(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_EFFECT_LIST] == ["solid", "blink", "fade", "rainbow"]
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == list(
+        MOCK_LEDSTRIP_EFFECTS
+    )
 
     monkeypatch.setattr(mock_ledstrip_rpc_device, "initialized", False)
     mock_ledstrip_rpc_device.mock_disconnected()
@@ -1246,7 +1284,10 @@ async def test_rpc_ledstrip_light_device_not_initialized(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes[ATTR_EFFECT_LIST] == []
+    # The effect list should still be available because it comes from the runtime data.
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == list(
+        MOCK_LEDSTRIP_EFFECTS
+    )
 
 
 async def test_rpc_ledstrip_background_light(
@@ -1293,8 +1334,8 @@ async def test_rpc_ledstrip_background_light(
 
     assert (state := hass.states.get(LEDSTRIP_BACKGROUND_ENTITY_ID))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (128, 191, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (128, 191, 255)
 
     mock_ledstrip_rpc_device.ledstrip_set.reset_mock()
     await hass.services.async_call(
@@ -1476,7 +1517,7 @@ async def test_rpc_ledstrip_light_color_by_effect(
 
     assert (state := hass.states.get(LEDSTRIP_ENTITY_ID))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGB_COLOR] == expected_rgb
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == expected_rgb
 
 
 @pytest.mark.parametrize(

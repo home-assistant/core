@@ -9,7 +9,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UnitOfElectricPotential,
@@ -27,20 +26,12 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, MAX_TIME_BETWEEN_UPDATES
 from .coordinator import SensorPushCloudConfigEntry, SensorPushCloudCoordinator
 
-ATTR_ALTITUDE: Final = "altitude"
-ATTR_ATMOSPHERIC_PRESSURE: Final = "atmospheric_pressure"
-ATTR_BATTERY_VOLTAGE: Final = "battery_voltage"
-ATTR_DEWPOINT: Final = "dewpoint"
-ATTR_HUMIDITY: Final = "humidity"
-ATTR_SIGNAL_STRENGTH: Final = "signal_strength"
-ATTR_VAPOR_PRESSURE: Final = "vapor_pressure"
-
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
 
 SENSORS: Final[tuple[SensorEntityDescription, ...]] = (
     SensorEntityDescription(
-        key=ATTR_ALTITUDE,
+        key="altitude",
         device_class=SensorDeviceClass.DISTANCE,
         entity_registry_enabled_default=False,
         translation_key="altitude",
@@ -48,14 +39,14 @@ SENSORS: Final[tuple[SensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_ATMOSPHERIC_PRESSURE,
+        key="atmospheric_pressure",
         device_class=SensorDeviceClass.ATMOSPHERIC_PRESSURE,
         entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfPressure.INHG,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_BATTERY_VOLTAGE,
+        key="battery_voltage",
         device_class=SensorDeviceClass.VOLTAGE,
         entity_registry_enabled_default=False,
         translation_key="battery_voltage",
@@ -63,7 +54,7 @@ SENSORS: Final[tuple[SensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_DEWPOINT,
+        key="dewpoint",
         device_class=SensorDeviceClass.TEMPERATURE,
         entity_registry_enabled_default=False,
         translation_key="dewpoint",
@@ -71,26 +62,26 @@ SENSORS: Final[tuple[SensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_HUMIDITY,
+        key="humidity",
         device_class=SensorDeviceClass.HUMIDITY,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_SIGNAL_STRENGTH,
+        key="signal_strength",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         entity_registry_enabled_default=False,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_TEMPERATURE,
+        key="temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
-        key=ATTR_VAPOR_PRESSURE,
+        key="vapor_pressure",
         device_class=SensorDeviceClass.PRESSURE,
         entity_registry_enabled_default=False,
         translation_key="vapor_pressure",

@@ -9,13 +9,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.nzbget.const import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    EntityStateAttribute,
     UnitOfDataRate,
     UnitOfInformation,
 )
@@ -92,7 +92,7 @@ async def test_sensors(hass: HomeAssistant, entity_registry: er.EntityRegistry) 
 
         state = hass.states.get(f"sensor.nzbgettest_{sensor_id}")
         assert state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == data[2]
+        assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == data[2]
         assert state.state == data[1]
 
 

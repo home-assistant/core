@@ -233,7 +233,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '123456789ABC-ircode:200-ircode',
+    'unique_id': '123456789ABC-ircode:200-ircode-9985fb6e-d805-4ebe-a4fa-12af2541aee5',
     'unit_of_measurement': None,
   })
 # ---
@@ -283,7 +283,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '123456789ABC-ircode:203-ircode',
+    'unique_id': '123456789ABC-ircode:203-ircode-c21a9f48-e6b7-4d03-8f15-9a4e7b6d5c03',
     'unit_of_measurement': None,
   })
 # ---
@@ -333,7 +333,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '123456789ABC-ircode:202-ircode',
+    'unique_id': '123456789ABC-ircode:202-ircode-b7d04e12-8a3f-4f65-a1c9-6e5d2c8b3a02',
     'unit_of_measurement': None,
   })
 # ---
@@ -383,7 +383,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '123456789ABC-ircode:201-ircode',
+    'unique_id': '123456789ABC-ircode:201-ircode-3f1c2a7e-5b4d-4c8a-9e60-1d2b7a9c4f01',
     'unit_of_measurement': None,
   })
 # ---

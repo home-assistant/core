@@ -14,8 +14,8 @@ from syrupy.assertion import SnapshotAssertion
 from trmnl.exceptions import TRMNLError
 from trmnl.models import Device
 
-from homeassistant.components.switch import SERVICE_TURN_OFF, SERVICE_TURN_ON
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -40,8 +40,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service", "expected_value"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (SwitchService.TURN_ON, True),
+        (SwitchService.TURN_OFF, False),
     ],
 )
 async def test_set_switch(
@@ -57,7 +57,7 @@ async def test_set_switch(
     await hass.services.async_call(
         "switch",
         service,
-        {ATTR_ENTITY_ID: "switch.test_trmnl_sleep_mode"},
+        {TargetKey.ENTITY_ID: "switch.test_trmnl_sleep_mode"},
         blocking=True,
     )
 
@@ -69,7 +69,7 @@ async def test_set_switch(
 
 @pytest.mark.parametrize(
     "service",
-    [SERVICE_TURN_ON, SERVICE_TURN_OFF],
+    [SwitchService.TURN_ON, SwitchService.TURN_OFF],
 )
 async def test_action_error(
     hass: HomeAssistant,
@@ -86,7 +86,7 @@ async def test_action_error(
         await hass.services.async_call(
             "switch",
             service,
-            {ATTR_ENTITY_ID: "switch.test_trmnl_sleep_mode"},
+            {TargetKey.ENTITY_ID: "switch.test_trmnl_sleep_mode"},
             blocking=True,
         )
 

@@ -90,6 +90,7 @@ shared configuration if it exists, or provides an empty temporary directory.
 | `pytest_homeassistant.components.diagnostics` | Helpers for requesting integration and device diagnostics. |
 | `pytest_homeassistant.components.repairs` | Helpers for listing repair issues and starting and completing repair flows. |
 | `pytest_homeassistant.components.infrared.common`, `.radio_frequency.common` | Mock IR and RF entities and commands, plus integration setup helpers. |
+| `pytest_homeassistant.components.infrared.config_flow` | Base test classes for the config flow steps of `InfraredConsumerConfigFlow`. |
 | `pytest_homeassistant.test_util.aiohttp` | Mock HTTP client responses and sessions. |
 | `pytest_homeassistant.syrupy` | Snapshot extensions for Home Assistant objects. |
 | `pytest_homeassistant.typing` | Type aliases for shared test fixtures. |

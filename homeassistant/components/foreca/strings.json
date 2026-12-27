@@ -90,6 +90,9 @@
       "observation_station": {
         "name": "Observation station"
       },
+      "observation_station_distance": {
+        "name": "Distance to observation station"
+      },
       "observation_time": {
         "name": "Observation time"
       },
@@ -162,6 +165,9 @@
       },
       "precipitation_probability": {
         "name": "Precipitation probability"
+      },
+      "symbol": {
+        "name": "Weather symbol"
       },
       "thunderstorm_probability": {
         "name": "Thunderstorm probability"

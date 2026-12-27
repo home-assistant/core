@@ -125,7 +125,10 @@ async def test_availability(
 
     # Reset the API to return a new status and update.
     mock_request_status.side_effect = None
-    mock_request_status.return_value = MOCK_STATUS | {"LOADPCT": "15.0 Percent"}
+    mock_request_status.return_value = MOCK_STATUS | {
+        "LOADPCT": "15.0 Percent",
+        "DERIVED_POWER": "49.5 Watts",
+    }
     future = future + UPDATE_INTERVAL
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done()

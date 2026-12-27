@@ -3,20 +3,39 @@
 from collections.abc import Mapping
 from typing import Any, cast, override
 
-from zwave_js_server.const import TARGET_VALUE_PROPERTY
+from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
+from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
+from zwave_js_server.const.command_class.wake_up import WAKE_UP_INTERVAL_PROPERTY
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.value import Value
+from zwave_js_server.model.value import (
+    AllowedRangeValue,
+    AllowedSingleValue,
+    AllowedValue,
+    Value,
+)
 
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberEntity
-from homeassistant.const import EntityCategory
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberDeviceClass,
+    NumberEntity,
+    NumberEntityDescription,
+    NumberMode,
+)
+from homeassistant.const import EntityCategory, Platform, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_RESERVED_VALUES, DOMAIN
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .const import ATTR_RESERVED_VALUES, DOMAIN, SIREN_TONE_SCHEMA
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .models import (
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveDiscoveryInfo,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -30,13 +49,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_number(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_number(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave number entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
         entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "volume":
-            entities.append(ZwaveVolumeNumberEntity(config_entry, driver, info))
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            entities.append(info.entity_class(config_entry, driver, info))
         elif info.platform_hint == "config_parameter":
             entities.append(
                 ZWaveConfigParameterNumberEntity(config_entry, driver, info)
@@ -58,7 +77,10 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
     """Representation of a Z-Wave number entity."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -69,8 +91,13 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
             self._target_value = self.get_zwave_value(TARGET_VALUE_PROPERTY)
 
         # Entity class attributes
+        # Old style schemas (valve control) still name the entity by hint.
+        # Remove the isinstance check when valve control is migrated.
         self._attr_name = self.generate_name(
-            include_value_name=True, alternate_value_name=info.platform_hint
+            include_value_name=True,
+            alternate_value_name=(
+                info.platform_hint if isinstance(info, ZwaveDiscoveryInfo) else None
+            ),
         )
 
     @property
@@ -144,7 +171,10 @@ class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
     """Representation of a volume number entity."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveVolumeNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -172,3 +202,135 @@ class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
         await self._async_set_value(
             self.info.primary_value, round(value * self.correction_factor)
         )
+
+
+def _is_value_allowed(value: int, allowed: list[AllowedValue]) -> bool:
+    """Return whether a value matches one of the allowed values or ranges."""
+    for entry in allowed:
+        if isinstance(entry, AllowedSingleValue):
+            if value == entry.value:
+                return True
+        elif entry.from_ <= value <= entry.to and (
+            (value - entry.from_) % (entry.step or 1) == 0
+        ):
+            return True
+    return False
+
+
+class ZWaveWakeUpIntervalNumberEntity(ZWaveBaseEntity, NumberEntity):
+    """Representation of a Z-Wave Wake Up interval number entity."""
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize a ZWaveWakeUpIntervalNumberEntity entity."""
+        super().__init__(config_entry, driver, info)
+        # Use the translated name, the value metadata doesn't always have a label
+        del self._attr_name
+
+    @property
+    @override
+    def native_min_value(self) -> float:
+        """Return the minimum value."""
+        min_ = self.info.primary_value.metadata.min
+        return float(0 if min_ is None else min_)
+
+    @property
+    @override
+    def native_max_value(self) -> float:
+        """Return the maximum value."""
+        max_ = self.info.primary_value.metadata.max
+        # Wake Up intervals are 24 bit
+        return float(0xFFFFFF if max_ is None else max_)
+
+    @property
+    @override
+    def native_step(self) -> float | None:
+        """Return the step of the single allowed range, if there is one."""
+        ranges = [
+            entry
+            for entry in self.info.primary_value.metadata.allowed or []
+            if isinstance(entry, AllowedRangeValue)
+        ]
+        if len(ranges) == 1 and (step := ranges[0].step):
+            return float(step)
+        return None
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the entity value."""
+        value = self.info.primary_value.value
+        return None if value is None else float(value)
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Set new value."""
+        # Converting from another unit can leave a whole number of seconds
+        # slightly off, for example 1.1 h becomes 3960.0000000000005 s
+        interval = round(value)
+        allowed = self.info.primary_value.metadata.allowed
+        if abs(value - interval) > 1e-6 or (
+            allowed and not _is_value_allowed(interval, allowed)
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_wake_up_interval",
+                translation_placeholders={"value": str(value)},
+            )
+        await self._async_set_value(self.info.primary_value, interval)
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Indicator CC (exclude property keys 3-5)
+    NewZWaveDiscoverySchema(
+        platform=Platform.NUMBER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.NUMBER},
+            not_property_key={3, 4, 5},
+            readable=True,
+            writeable=True,
+        ),
+        entity_description=NumberEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZwaveNumberEntity,
+    ),
+    # Sound Switch CC default volume
+    NewZWaveDiscoverySchema(
+        platform=Platform.NUMBER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SOUND_SWITCH},
+            property={DEFAULT_VOLUME_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        required_values=[SIREN_TONE_SCHEMA],
+        entity_description=NumberEntityDescription(key="default_volume"),
+        entity_class=ZwaveVolumeNumberEntity,
+    ),
+    # Wake Up CC interval
+    NewZWaveDiscoverySchema(
+        platform=Platform.NUMBER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.WAKE_UP},
+            property={WAKE_UP_INTERVAL_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        entity_description=NumberEntityDescription(
+            key="wake_up_interval",
+            translation_key="wake_up_interval",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+            mode=NumberMode.BOX,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+        ),
+        entity_class=ZWaveWakeUpIntervalNumberEntity,
+    ),
+]

@@ -103,13 +103,81 @@ def london_air_data() -> LondonAirData:
         ),
         status="Low",
     )
+    bexley = Authority(
+        name="Bexley",
+        code="10",
+        centre_latitude="51.49000",
+        centre_longitude="0.09000",
+        sites=(
+            Site(
+                site_code="BE1",
+                site_name="Bexley Test Site",
+                site_type="Background",
+                latitude="51.49000",
+                longitude="0.09000",
+                updated=UPDATED,
+                pollutants=(
+                    Pollutant(
+                        code="PM10",
+                        description="PM10 Particulate",
+                        quality="",
+                        index="1",
+                        summary="PM10 is ",
+                        index_source="Trigger",
+                    ),
+                ),
+                status="",
+                number_of_pollutants=1,
+            ),
+        ),
+        status="",
+    )
+    sutton = Authority(
+        name="Sutton",
+        code="25",
+        centre_latitude="51.360000",
+        centre_longitude="-0.190000",
+        sites=(
+            Site(
+                site_code="SU1",
+                site_name="High Street",
+                site_type="Roadside",
+                latitude="51.360000",
+                longitude="-0.190000",
+                updated=UPDATED,
+                pollutants=(
+                    Pollutant(
+                        code="PM10",
+                        description="PM10 Particulate",
+                        quality="Very high",
+                        index="5",
+                        summary="PM10 is Very high",
+                        index_source="Trigger",
+                    ),
+                    Pollutant(
+                        code="NO2",
+                        description="Nitrogen Dioxide",
+                        quality="Very high",
+                        index="5",
+                        summary="NO2 is Very high",
+                        index_source="Trigger",
+                    ),
+                ),
+                status="Very high",
+                number_of_pollutants=2,
+            ),
+        ),
+        status="Very high",
+    )
     return LondonAirData(
         group_name="London",
         time_to_live=38,
         authorities={
             "Barnet": barnet,
+            "Bexley": bexley,
             "City of London": city_of_london,
             "Merton": merton,
+            "Sutton": sutton,
         },
     )
 
@@ -119,13 +187,13 @@ def mock_london_air_client() -> Generator[AsyncMock]:
     """Mock the London Air client."""
     with (
         patch(
-            "homeassistant.components.london_air.sensor.LondonAirClient"
-        ) as mock_sensor_client_cls,
+            "homeassistant.components.london_air.coordinator.LondonAirClient"
+        ) as mock_coordinator_client_cls,
         patch(
             "homeassistant.components.london_air.config_flow.LondonAirClient"
         ) as mock_flow_client_cls,
     ):
-        mock_client = mock_sensor_client_cls.return_value
+        mock_client = mock_coordinator_client_cls.return_value
         mock_client.async_update = AsyncMock()
         mock_client.async_test_connection = AsyncMock()
         mock_flow_client_cls.return_value = mock_client

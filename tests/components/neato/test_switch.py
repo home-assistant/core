@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 from pybotvac.exceptions import NeatoRobotException
 import pytest
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -18,10 +18,13 @@ ENTITY_ID = "switch.mock_robot_schedule"
     ("service", "robot_method", "translation_key"),
     [
         pytest.param(
-            SERVICE_TURN_ON, "enable_schedule", "enable_schedule_failed", id="turn_on"
+            SwitchService.TURN_ON,
+            "enable_schedule",
+            "enable_schedule_failed",
+            id="turn_on",
         ),
         pytest.param(
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "disable_schedule",
             "disable_schedule_failed",
             id="turn_off",
@@ -42,7 +45,7 @@ async def test_switch_action_failed(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

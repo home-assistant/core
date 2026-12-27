@@ -8,13 +8,22 @@
       "ipp_error": "Encountered IPP error.",
       "ipp_version_error": "IPP version not supported by printer.",
       "parse_error": "Failed to parse response from printer.",
+      "tls_certificate": "The printer's certificate could not be verified.",
+      "tls_error": "The secure (TLS) connection to the printer failed.",
+      "tls_not_offered": "The printer did not answer with TLS on the discovered port.",
+      "tls_unsupported": "The printer rejected the secure connection. It may not support any of the TLS versions or cipher suites that Home Assistant offers.",
       "unique_id_required": "Device missing unique identification required for discovery."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "connection_upgrade": "Failed to connect to printer. Please try again with SSL/TLS option checked.",
       "ipp_error": "[%key:component::ipp::config::abort::ipp_error%]",
-      "ipp_version_error": "[%key:component::ipp::config::abort::ipp_version_error%]"
+      "ipp_version_error": "[%key:component::ipp::config::abort::ipp_version_error%]",
+      "tls_certificate": "The printer's certificate could not be verified. If the printer uses a self-signed certificate, uncheck the option to verify the SSL certificate.",
+      "tls_error": "[%key:component::ipp::config::abort::tls_error%]",
+      "tls_not_offered": "The printer did not answer with TLS on this port. Uncheck the SSL/TLS option, or check the port.",
+      "tls_unsupported": "[%key:component::ipp::config::abort::tls_unsupported%]",
+      "tls_unsupported_verify_ssl": "The printer rejected the secure connection. If it only supports older TLS cipher suites, uncheck the option to verify the SSL certificate to set it up."
     },
     "flow_title": "{name}",
     "step": {

@@ -59,7 +59,7 @@ async def async_get_config_entry_diagnostics(
     else:
         discovery = {"running": False}
 
-    return _redact_data(
+    redacted: dict[str, Any] = _redact_data(
         {
             "entry": {
                 **dict(entry.data),
@@ -69,3 +69,4 @@ async def async_get_config_entry_diagnostics(
             "controller": controller.dump_state(),
         }
     )
+    return redacted

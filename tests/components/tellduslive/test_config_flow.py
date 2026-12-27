@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.tellduslive import APPLICATION_NAME, DOMAIN
 from homeassistant.components.tellduslive.const import KEY_SCAN_INTERVAL, KEY_SESSION
-from homeassistant.config_entries import SOURCE_DISCOVERY, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -24,32 +24,22 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def supports_local_api():
-    """Set TelldusLive supports_local_api."""
-    return True
-
-
-@pytest.fixture
 def authorize():
     """Set TelldusLive authorize."""
     return True
 
 
 @pytest.fixture
-def mock_tellduslive(supports_local_api, authorize):
+def mock_tellduslive(authorize: bool) -> Generator[MagicMock]:
     """Mock tellduslive."""
-    with (
-        patch("homeassistant.components.tellduslive.config_flow.Session") as Session,
-        patch(
-            "homeassistant.components.tellduslive.config_flow.supports_local_api"
-        ) as tellduslive_supports_local_api,
-    ):
-        tellduslive_supports_local_api.return_value = supports_local_api
-        Session().authorize.return_value = authorize
-        Session().access_token = "token"
-        Session().access_token_secret = "token_secret"
-        Session().authorize_url = "https://example.com"
-        yield Session, tellduslive_supports_local_api
+    with patch(
+        "homeassistant.components.tellduslive.config_flow.Session"
+    ) as session_cls:
+        session_cls().authorize.return_value = authorize
+        session_cls().access_token = "token"
+        session_cls().access_token_secret = "token_secret"
+        session_cls().authorize_url = "https://example.com"
+        yield session_cls
 
 
 # The "already_setup" abort reason has no translation in strings.json
@@ -68,12 +58,12 @@ async def test_abort_if_already_setup(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_setup"
 
 
-async def test_full_flow_implementation(hass: HomeAssistant, mock_tellduslive) -> None:
-    """Test registering an implementation and finishing flow works."""
+async def test_full_flow_local(
+    hass: HomeAssistant, mock_tellduslive: MagicMock
+) -> None:
+    """Test creating a local API entry from the user step."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_DISCOVERY},
-        data=["localhost", "tellstick"],
+        DOMAIN, context={"source": SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
@@ -87,6 +77,7 @@ async def test_full_flow_implementation(hass: HomeAssistant, mock_tellduslive) -
         "auth_url": "https://example.com",
         "app_name": APPLICATION_NAME,
     }
+    assert mock_tellduslive.call_args.kwargs["host"] == "localhost"
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -96,29 +87,20 @@ async def test_full_flow_implementation(hass: HomeAssistant, mock_tellduslive) -
     assert result["data"]["session"] == {"token": "token", "host": "localhost"}
 
 
-@pytest.mark.parametrize("supports_local_api", [False])
-async def test_step_disco_no_local_api(hass: HomeAssistant, mock_tellduslive) -> None:
-    """Test configuring from discovery, not supporting local api."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_DISCOVERY},
-        data=["localhost", "tellstick"],
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "auth"
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Cloud API"
-
-
-async def test_step_auth(hass: HomeAssistant, mock_tellduslive) -> None:
-    """Test that create cloud entity from auth, without picking a host."""
+async def test_full_flow_cloud(
+    hass: HomeAssistant, mock_tellduslive: MagicMock
+) -> None:
+    """Test creating a cloud API entry when no host is entered."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "auth"
+    assert mock_tellduslive.call_args.kwargs["host"] is None
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -133,18 +115,19 @@ async def test_step_auth(hass: HomeAssistant, mock_tellduslive) -> None:
 
 @pytest.mark.parametrize("authorize", [False])
 async def test_wrong_auth_flow_implementation(
-    hass: HomeAssistant, mock_tellduslive: tuple[MagicMock, MagicMock]
+    hass: HomeAssistant, mock_tellduslive: MagicMock
 ) -> None:
     """Test wrong auth."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "auth"
     assert result["errors"]["base"] == "invalid_auth"
 
-    session_cls, _ = mock_tellduslive
+    session_cls = mock_tellduslive
     session_cls.return_value.authorize.return_value = True
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -159,48 +142,35 @@ async def test_wrong_auth_flow_implementation(
 )
 async def test_abort_if_error_generating_auth_url(
     hass: HomeAssistant,
-    mock_tellduslive: tuple[MagicMock, MagicMock],
+    mock_tellduslive: MagicMock,
     side_effect: type[Exception],
     reason: str,
 ) -> None:
     """Test abort if generating authorize url times out or blows up."""
-    session_cls, _ = mock_tellduslive
+    session_cls = mock_tellduslive
     session_cls.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
 
 
 async def test_abort_no_auth_url(
-    hass: HomeAssistant, mock_tellduslive: tuple[MagicMock, MagicMock]
+    hass: HomeAssistant, mock_tellduslive: MagicMock
 ) -> None:
     """Test abort if generating authorize url returns none."""
-    session_cls, _ = mock_tellduslive
+    session_cls = mock_tellduslive
     session_cls.return_value.authorize_url = None
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown_authorize_url_generation"
-
-
-async def test_discovery_already_configured(
-    hass: HomeAssistant, mock_tellduslive
-) -> None:
-    """Test abort if already configured fires from discovery."""
-    MockConfigEntry(domain=DOMAIN, data={"host": "some-host"}).add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_DISCOVERY},
-        data=["some-host", ""],
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
 
 
 @pytest.mark.parametrize(
@@ -228,7 +198,7 @@ async def test_discovery_already_configured(
 )
 async def test_reauth_flow(
     hass: HomeAssistant,
-    mock_tellduslive: tuple[MagicMock, MagicMock],
+    mock_tellduslive: MagicMock,
     mock_setup_entry: AsyncMock,
     entry_data: dict[str, Any],
     expected_session: dict[str, str],
@@ -257,7 +227,7 @@ async def test_reauth_flow(
 @pytest.mark.parametrize("authorize", [False])
 async def test_reauth_flow_invalid_auth(
     hass: HomeAssistant,
-    mock_tellduslive: tuple[MagicMock, MagicMock],
+    mock_tellduslive: MagicMock,
     mock_setup_entry: AsyncMock,
 ) -> None:
     """Test reauthentication recovers after a failed authorization."""
@@ -278,7 +248,7 @@ async def test_reauth_flow_invalid_auth(
     assert result["step_id"] == "auth"
     assert result["errors"] == {"base": "invalid_auth"}
 
-    session_cls, _ = mock_tellduslive
+    session_cls = mock_tellduslive
     session_cls.return_value.authorize.return_value = True
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT

@@ -2,9 +2,11 @@
 
 from unittest.mock import MagicMock, patch
 
+import probatio
 from probatio import to_field_list
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_get_device_automations
+from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
@@ -2320,8 +2322,12 @@ async def test_failure_scenarios(
     }
 
     # Test that invalid config raises exception
-    with pytest.raises(InvalidDeviceAutomationConfig):
+    with pytest.raises(
+        probatio.Invalid,
+        match=r"^Value 32-98-9999-9999-9999 can't be found on node Node\(node_id=32\)$",
+    ) as exc_info:
         await device_trigger.async_validate_trigger_config(hass, INVALID_CONFIG)
+    assert exc_info.value.path == []
 
     # Unload entry so we can verify that validation will pass on an invalid config
     # since we return early
@@ -2346,6 +2352,48 @@ async def test_failure_scenarios(
                 "endpoint": 9999,
             },
         )
+
+
+async def test_missing_value_websocket_subscribe_trigger(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    client,
+    hank_binary_switch,
+    integration,
+) -> None:
+    """Test the subscribe_trigger command reports a missing value as invalid."""
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, hank_binary_switch), integration.entry_id
+    )
+    assert device
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "subscribe_trigger",
+            "trigger": {
+                "platform": "device",
+                "domain": DOMAIN,
+                "device_id": device.id,
+                "type": "zwave_js.value_updated.value",
+                "command_class": CommandClass.DOOR_LOCK.value,
+                "property": 9999,
+                "property_key": 9999,
+                "endpoint": 9999,
+            },
+        }
+    )
+    msg = await ws_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"] == {
+        "code": "invalid_format",
+        "message": (
+            "Value 32-98-9999-9999-9999 can't be found on node Node(node_id=32) "
+            "at 'trigger[0]'"
+        ),
+    }
 
 
 def test_trigger_schema_coerces_string_values() -> None:
@@ -2387,3 +2435,34 @@ def test_trigger_schema_coerces_string_values() -> None:
             }
         )
         assert config["command_class"] == CommandClass.DOOR_LOCK.value
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        # A device that only has a hardware identifier.
+        "{node_device_id}-0:0:0",
+        # A SmartStart placeholder.
+        "provision_12345-67890",
+    ],
+)
+async def test_get_triggers_device_without_node(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+    identifier: str,
+) -> None:
+    """Test a device without a node has no Z-Wave JS triggers."""
+    node_device_id = get_device_id(client.driver, lock_schlage_be469)[1]
+    device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, identifier.format(node_device_id=node_device_id))},
+    )
+
+    triggers = await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, device.id
+    )
+
+    assert triggers == []
