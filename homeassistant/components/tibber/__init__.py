@@ -182,6 +182,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> None:
     """Set up a config entry."""
 
+    # Clean up the removed notify entity. Added in 2027.1, can be removed after 2027.7.
+    entity_registry = er.async_get(hass)
+    if notify_entity_id := entity_registry.async_get_entity_id(
+        Platform.NOTIFY, DOMAIN, entry.entry_id
+    ):
+        entity_registry.async_remove(notify_entity_id)
+
     implementation = await async_get_config_entry_implementation(hass, entry)
 
     session = OAuth2Session(hass, entry, implementation)
@@ -234,13 +241,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     entry.runtime_data.data_api_coordinator = coordinator
     home_ids = {home.home_id for home in homes}
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
-
-    # Clean up the removed notify entity. Added in 2027.1, can be removed after 2027.7.
-    entity_registry = er.async_get(hass)
-    if notify_entity_id := entity_registry.async_get_entity_id(
-        Platform.NOTIFY, DOMAIN, entry.entry_id
-    ):
-        entity_registry.async_remove(notify_entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

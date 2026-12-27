@@ -177,13 +177,24 @@ async def test_setup_missing_access_token_triggers_reauth(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
-@pytest.mark.usefixtures("recorder_mock", "tibber_mock", "setup_credentials")
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("update_info_side_effect", "expected_state"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(TimeoutError(), ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
 async def test_setup_removes_notify_entity(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    tibber_mock: MagicMock,
+    update_info_side_effect: Exception | None,
+    expected_state: ConfigEntryState,
 ) -> None:
-    """Ensure setup removes the notify entity the integration no longer provides."""
+    """Ensure setup removes the old notify entity, even if Tibber is unreachable."""
+    tibber_mock.update_info.side_effect = update_info_side_effect
     notify_entity = entity_registry.async_get_or_create(
         Platform.NOTIFY, DOMAIN, config_entry.entry_id, config_entry=config_entry
     )
@@ -191,5 +202,5 @@ async def test_setup_removes_notify_entity(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.state is expected_state
     assert entity_registry.async_get(notify_entity.entity_id) is None
