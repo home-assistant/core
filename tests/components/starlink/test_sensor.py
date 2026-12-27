@@ -135,6 +135,32 @@ async def test_obstruction_sensors_enabled_by_default(
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
+@pytest.mark.parametrize(
+    ("dish_state", "expected_state"),
+    [
+        pytest.param("CONNECTED", "connected", id="connected"),
+        pytest.param("SEARCHING", "searching", id="searching"),
+        pytest.param("THERMAL_SHUTDOWN", "thermal_shutdown", id="thermal_shutdown"),
+        pytest.param("UNKNOWN", STATE_UNKNOWN, id="unknown"),
+        pytest.param("SOMETHING_NEW", STATE_UNKNOWN, id="not_in_options"),
+    ],
+)
+async def test_connection_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    status_data: JsonArrayType,
+    dish_state: str,
+    expected_state: str,
+) -> None:
+    """Test the connection state sensor, including states it doesn't know."""
+    status_data[0]["state"] = dish_state
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.starlink_connection_state")
+    assert state is not None
+    assert state.state == expected_state
+
+
 async def _poll_with_ping(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

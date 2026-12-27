@@ -33,8 +33,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NEXT_SP_FROM, EvoService
 from .coordinator import EvoConfigEntry, EvoLocationCoordinator
-from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
-from .helpers import as_snake_case
+from .entity import EvoChild, EvoEntity, is_valid_zone
+from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ async def async_setup_entry(
             "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
             tcs.model,
             tcs.id,
-            tcs.location.name,
+            tcs.name,
             coordinator.loc.id,
         )
 
@@ -189,12 +189,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
         await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
 
     @property
     @override
@@ -330,7 +324,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]

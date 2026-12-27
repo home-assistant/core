@@ -40,7 +40,7 @@ requests==2.34.2
 requests-mock==1.12.1
 respx==0.23.1
 syrupy==7.0.4
-tqdm==4.70.1
+tqdm==4.70.2
 types-aiofiles==25.1.0.20261107
 types-atomicwrites==1.4.5.1
 types-croniter==6.2.4.20261122
@@ -48,12 +48,12 @@ types-chardet==0.1.5
 types-decorator==5.2.0.20260712
 types-pexpect==4.9.0.20261205
 types-protobuf==7.35.1.20261122
-types-psutil==7.2.2.20261206
-types-pyserial==3.5.0.20261206
-types-python-dateutil==2.9.0.20261122
+types-psutil==7.2.2.20261217
+types-pyserial==3.5.0.20261216
+types-python-dateutil==2.9.0.20261218
 types-python-slugify==8.0.2.20240310
 types-pytz==2026.3.1.20260727
-types-PyYAML==6.0.12.20261206
+types-PyYAML==6.0.12.20261217
 types-requests==2.33.0.20261030
 types-xmltodict==1.0.1.20261206
 unidiff==1.0.1
