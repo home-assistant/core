@@ -75,9 +75,7 @@ rules:
     status: exempt
     comment: Integration has one device for the local host.
   entity-category: done
-  entity-device-class:
-    status: todo
-    comment: The pressure total sensors have no duration device class.
+  entity-device-class: done
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations:

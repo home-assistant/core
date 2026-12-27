@@ -516,6 +516,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="memory_pressure_some_total",
         translation_key="memory_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("memory", {})
@@ -564,6 +565,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="memory_pressure_full_total",
         translation_key="memory_pressure_full_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("memory", {})
@@ -606,6 +608,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="io_pressure_some_total",
         translation_key="io_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("io", {}).get("some", {}).get("total")
@@ -646,6 +649,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="io_pressure_full_total",
         translation_key="io_pressure_full_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("io", {}).get("full", {}).get("total")
@@ -688,6 +692,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         key="cpu_pressure_some_total",
         translation_key="cpu_pressure_some_total",
         native_unit_of_measurement=UnitOfTime.MICROSECONDS,
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda entity: (
             entity.coordinator.data.pressure.get("cpu", {}).get("some", {}).get("total")
