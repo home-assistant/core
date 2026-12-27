@@ -16,10 +16,13 @@ from evohomeasync2.const import (
 )
 
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import NEXT_SP_FROM, THIS_SP_FROM
+from .const import DOMAIN, MANUFACTURER, NEXT_SP_FROM, THIS_SP_FROM
 from .coordinator import EvoLocationCoordinator
+from .helpers import as_camel_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,19 +48,46 @@ def is_valid_zone(zone: evo.Zone) -> bool:
     )
 
 
-def unique_zone_id(evo_device: evo.Zone) -> str:
-    """Return a unique identifier for a zone-based entity.
+def evo_device_info(
+    coordinator: EvoLocationCoordinator,
+    evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
+) -> DeviceInfo:
+    """Return the device info of a controller (TCS), or of one of its children.
 
-    Some systems assign the zone the same ID as its parent TCS; in that case
-    we append 'z' so the zone entity doesn't collide with the controller entity.
+    The controller's device is registered at setup, and its zones and DHW are
+    children of it, as in the TCC model.
     """
-    if evo_device.id == evo_device.tcs.id:
-        return f"{evo_device.id}z"
-    return evo_device.id
+
+    if isinstance(evo_device, evo.ControlSystem):
+        return DeviceInfo(identifiers={(DOMAIN, evo_device.id)})
+
+    via_device_id = dr.async_get_device_id_by_identifier(
+        coordinator.hass,
+        (DOMAIN, evo_device.tcs.id),
+        config_entry_id=coordinator.config_entry.entry_id,
+    )
+
+    if isinstance(evo_device, evo.Zone):
+        identifier = unique_zone_id(evo_device)
+        model = as_camel_case(evo_device.model)
+    else:
+        identifier = evo_device.id
+        model = evo_device.type
+
+    return DeviceInfo(
+        identifiers={(DOMAIN, identifier)},
+        manufacturer=MANUFACTURER,
+        model=model,
+        name=evo_device.name,
+        via_device_id=via_device_id,
+    )
 
 
 class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
     """Base for Evohome's Climate & WaterHeater entities."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
 
     _evo_device: evo.ControlSystem | evo.HotWater | evo.Zone
     _evo_id_attr: str
@@ -72,6 +102,7 @@ class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
         super().__init__(coordinator, context=evo_device.id)
         self._evo_device = evo_device
 
+        self._attr_device_info = evo_device_info(coordinator, evo_device)
         self._device_state_attrs: dict[str, Any] = {}
 
     @property

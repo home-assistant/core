@@ -476,12 +476,9 @@ async def async_setup_entry(
     async_remove_unsupported_sense_entities(hass, Platform.SENSOR, data, SENSE_SENSORS)
 
     entities: list[Entity] = []
-    # The public bootstrap is primed only with an API key and supported NVR
-    # firmware; without it there are no fobs to expose.
     api = data.api
-    if api.has_public_bootstrap:
-        for fob in api.public_bootstrap.fobs.values():
-            entities.extend(_async_public_entities(data, fob))
+    for fob in api.public_bootstrap.fobs.values():
+        entities.extend(_async_public_entities(data, fob))
 
     if api.is_public_only:
         # The remaining sensors read the private bootstrap; the migrated ones

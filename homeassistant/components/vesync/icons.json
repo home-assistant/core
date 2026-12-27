@@ -101,6 +101,9 @@
       }
     },
     "sensor": {
+      "carbon_filter_life": {
+        "default": "mdi:air-filter"
+      },
       "cook_status": {
         "default": "mdi:pot-steam",
         "state": {
@@ -136,8 +139,14 @@
       "drying_end_time": {
         "default": "mdi:timer-sand"
       },
+      "filter_remaining_days": {
+        "default": "mdi:calendar-clock"
+      },
       "hepa_filter_life": {
         "default": "mdi:air-filter"
+      },
+      "pre_filter_life": {
+        "default": "mdi:filter"
       },
       "voc": {
         "default": "mdi:molecule"
