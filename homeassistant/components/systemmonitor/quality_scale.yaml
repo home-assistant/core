@@ -45,7 +45,7 @@ rules:
     comment: A fan speed sensor fails when the fan is removed.
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Integration does not require authentication.
