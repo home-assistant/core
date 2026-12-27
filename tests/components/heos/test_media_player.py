@@ -1145,7 +1145,7 @@ async def test_play_media_quick_select_error(
     ("enqueue", "criteria"),
     [
         (None, AddCriteriaType.REPLACE_AND_PLAY),
-        (True, AddCriteriaType.ADD_TO_END),
+        ("add", AddCriteriaType.ADD_TO_END),
         ("next", AddCriteriaType.PLAY_NEXT),
     ],
 )
