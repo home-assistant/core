@@ -46,6 +46,9 @@ SECRET_DATA = {
     "messages": '[{"token": "abc"}]',
     "payload": '{"state": "on"}',
     "text": "{not json",
+    "duplicate": '{"token": "abc", "token": null}',
+    "nested": "[" * 100000 + "]" * 100000,
+    "request": {"Authorization": "Token abc", "Proxy-Authorization": "Basic x"},
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -128,7 +131,7 @@ async def test_async_get_tools(
     assert [tool.name for tool in ha_tools.tools] == [TOOL_NAME]
     assert ha_tools.tools[0].integration == DOMAIN
     assert ha_tools.tools[0].annotations == llm.ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=True
+        read_only=False, destructive=False, idempotent=False, open_world=True
     )
     assert ha_tools.prompt is None
 
@@ -223,7 +226,7 @@ async def test_get_part_of_diagnostics_not_found(
                 },
                 "instructions": (
                     "This part of the diagnostics is too large. Get a part of it: "
-                    "add '/<key>' or '/<index>' to the pointer '/data'."
+                    "add '/<key>' or '/<index>' to the pointer you used."
                 ),
             },
         ),
@@ -238,7 +241,7 @@ async def test_get_part_of_diagnostics_not_found(
                 },
                 "instructions": (
                     "This part of the diagnostics is too large. Get a part of it: "
-                    "add '/<key>' or '/<index>' to the pointer '/data/nodes'."
+                    "add '/<key>' or '/<index>' to the pointer you used."
                 ),
             },
         ),
@@ -280,7 +283,7 @@ async def test_get_large_diagnostics_without_pointer(
     ]
     assert sizes["data"] == len(json_dumps(LARGE_DATA))
     assert sizes["issues"] == 2
-    assert result["instructions"].endswith("to the pointer ''.")
+    assert result["instructions"].endswith("to the pointer you used.")
 
 
 async def test_config_entry_not_found(
@@ -490,6 +493,9 @@ async def test_secrets_are_masked(
             "messages": f'[{{"token": "{REDACTED}"}}]',
             "payload": '{"state": "on"}',
             "text": "{not json",
+            "duplicate": '{"token": null}',
+            "nested": REDACTED,
+            "request": {"Authorization": REDACTED, "Proxy-Authorization": REDACTED},
         }
     }
 

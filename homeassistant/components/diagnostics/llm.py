@@ -31,7 +31,7 @@ from .const import DOMAIN, REDACTED
 _MAX_SIZE = 20000
 # Best effort on top of the redaction of the integration
 _SECRET_KEY = re.compile(
-    r"token|password|passwd|secret|api[_-]?key|latitude|longitude"
+    r"token|password|passwd|secret|api[_-]?key|authorization|latitude|longitude"
     r"|^(?:lat|lon|lng|location|coordinates)$",
     re.IGNORECASE,
 )
@@ -65,12 +65,15 @@ def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
         # Some integrations keep JSON payloads as text, such as MQTT messages
         if value.lstrip().startswith(("{", "[")):
             try:
-                decoded = json.loads(value)
+                masked = _mask_secrets(json.loads(value))
+            except RecursionError:
+                # Too deeply nested to check
+                return REDACTED
             except ValueError:
                 pass
             else:
-                if (masked := _mask_secrets(decoded)) != decoded:
-                    return json.dumps(masked)
+                # The original text can hold duplicate keys that decoding dropped
+                return json.dumps(masked)
         return _AUTHORIZATION.sub(rf"\1{REDACTED}", value)
     return value
 
@@ -118,11 +121,15 @@ def _resolve_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
 
 def _text_page(text: str, offset: int) -> JsonObjectType:
     """Return the part of a text from the offset that fits in the result."""
-    page: JsonObjectType = {"length": len(text), "text": text[offset:]}
+    # A page never holds more characters than the limit
+    end = min(len(text), offset + _MAX_SIZE)
+    page: JsonObjectType = {"length": len(text), "text": text[offset:end]}
+    if end < len(text):
+        page["next_offset"] = end
     if _size(page) <= _MAX_SIZE:
         return page
     # Escaped characters take more room, so search the longest part that fits
-    low, high = offset, len(text) - 1
+    low, high = offset, end - 1
     while low < high:
         end = (low + high + 1) // 2
         page = {"length": len(text), "text": text[offset:end], "next_offset": end}
@@ -201,7 +208,7 @@ class GetDiagnosticsTool(Tool):
         "rest of the outline or the text."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=True
+        read_only=False, destructive=False, idempotent=False, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
@@ -306,7 +313,7 @@ class GetDiagnosticsTool(Tool):
             return ToolResult(data=_text_page(part, offset))
         instructions = (
             "This part of the diagnostics is too large. Get a part of it: "
-            f"add '/<key>' or '/<index>' to the pointer '{pointer}'."
+            "add '/<key>' or '/<index>' to the pointer you used."
         )
         # The outline takes the place of the empty object
         room = (
