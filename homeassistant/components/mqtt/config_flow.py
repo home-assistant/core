@@ -8,11 +8,14 @@ from dataclasses import dataclass
 from enum import IntEnum
 import json
 import logging
+import os
+from pathlib import Path
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext, SSLError
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast, override
 from uuid import uuid4
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
@@ -85,7 +88,6 @@ from homeassistant.const import (
     CONF_PAYLOAD_ON,
     CONF_PLATFORM,
     CONF_PORT,
-    CONF_PROTOCOL,
     CONF_STATE_TEMPLATE,
     CONF_TEMPERATURE_UNIT,
     CONF_UNIQUE_ID,
@@ -157,8 +159,11 @@ from .const import (
     CONF_BRIGHTNESS_VALUE_TEMPLATE,
     CONF_BROKER,
     CONF_CERTIFICATE,
+    CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT,
+    CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY,
+    CONF_CLIENT_KEY_FILE,
     CONF_CODE_ARM_REQUIRED,
     CONF_CODE_DISARM_REQUIRED,
     CONF_CODE_FORMAT,
@@ -292,6 +297,7 @@ from .const import (
     CONF_SCHEMA,
     CONF_SET_POSITION_TEMPLATE,
     CONF_SET_POSITION_TOPIC,
+    CONF_SOCKET,
     CONF_SPEED_RANGE_MAX,
     CONF_SPEED_RANGE_MIN,
     CONF_STATE_CLOSED,
@@ -356,6 +362,7 @@ from .const import (
     CONF_TRANSPORT,
     CONF_URL_TEMPLATE,
     CONF_URL_TOPIC,
+    CONF_USE_UNIX_SOCKET,
     CONF_WHITE_COMMAND_TOPIC,
     CONF_WHITE_SCALE,
     CONF_WILL_MESSAGE,
@@ -396,7 +403,6 @@ from .const import (
     DEFAULT_POSITION_CLOSED,
     DEFAULT_POSITION_OPEN,
     DEFAULT_PREFIX,
-    DEFAULT_PROTOCOL,
     DEFAULT_QOS,
     DEFAULT_SPEED_RANGE_MAX,
     DEFAULT_SPEED_RANGE_MIN,
@@ -415,14 +421,15 @@ from .const import (
     DOMAIN,
     REMOTE_CODE,
     REMOTE_CODE_TEXT,
-    SUPPORTED_PROTOCOLS,
     TRANSPORT_TCP,
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
 )
-from .models import MqttAvailabilityData, MqttDeviceData, MqttSubentryData
+from .models import DATA_MQTT, MqttAvailabilityData, MqttDeviceData, MqttSubentryData
 from .util import (
     async_create_certificate_temp_files,
+    async_hassio_socket_available,
+    get_broker_address,
     get_file_path,
     learn_more_url,
     valid_birth_will,
@@ -557,12 +564,6 @@ KEEPALIVE_SELECTOR = probatio.All(
 PORT_SELECTOR = probatio.All(
     NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=1, max=65535)),
     probatio.Coerce(int),
-)
-PROTOCOL_SELECTOR = SelectSelector(
-    SelectSelectorConfig(
-        options=SUPPORTED_PROTOCOLS,
-        mode=SelectSelectorMode.DROPDOWN,
-    )
 )
 PUBLISH_TOPIC_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))
 SUPPORTED_TRANSPORTS = [
@@ -859,7 +860,7 @@ def default_alarm_control_panel_code(config: dict[str, Any]) -> str:
         # Remove magic value for remote code validation
         return ""
 
-    return code
+    return code  # type: ignore[no-any-return]
 
 
 @callback
@@ -3981,6 +3982,23 @@ def update_password_from_user_input(
         user_input[CONF_PASSWORD] = password
 
 
+def get_hassio_broker_config(
+    discovery: Mapping[str, Any], use_socket: bool
+) -> dict[str, Any]:
+    """Return the broker settings from the Mosquitto app discovery info."""
+    config: dict[str, Any] = {
+        CONF_PORT: discovery[CONF_PORT],
+        CONF_USERNAME: discovery.get(CONF_USERNAME),
+        CONF_PASSWORD: discovery.get(CONF_PASSWORD),
+        CONF_BROKER: discovery[CONF_HOST],
+    }
+    if socket_path := discovery.get(CONF_SOCKET):
+        config[CONF_SOCKET] = socket_path
+    if use_socket:
+        config[CONF_USE_UNIX_SOCKET] = True
+    return config
+
+
 REAUTH_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_USERNAME): TEXT_SELECTOR,
@@ -3994,10 +4012,13 @@ OTHER_SETTINGS_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_KEEPALIVE): KEEPALIVE_SELECTOR,
         probatio.Required(SET_CLIENT_CERT): BOOLEAN_SELECTOR,
         probatio.Optional(CONF_CLIENT_CERT): CERT_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CLIENT_CERT_FILE): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_CLIENT_KEY)): CERT_KEY_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CLIENT_KEY_FILE): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_CLIENT_KEY_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(SET_CA_CERT): BROKER_VERIFICATION_SELECTOR,
         probatio.Optional(CONF_CERTIFICATE): CA_CERT_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CERTIFICATE_FILE): TEXT_SELECTOR,
         probatio.Optional(CONF_TLS_INSECURE): BOOLEAN_SELECTOR,
         probatio.Required(
             CONF_TRANSPORT, default=DEFAULT_TRANSPORT
@@ -4009,12 +4030,27 @@ OTHER_SETTINGS_SCHEMA = probatio.Schema(
 CONFIG_DATAFLOW_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_BROKER): TEXT_SELECTOR,
-        probatio.Required(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
-        probatio.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): PROTOCOL_SELECTOR,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
         probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(OTHER_SETTINGS): section(
             OTHER_SETTINGS_SCHEMA, SectionConfig({"collapsed": True})
+        ),
+    }
+)
+SOCKET_OTHER_SETTINGS_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_CLIENT_ID): TEXT_SELECTOR,
+        probatio.Optional(CONF_KEEPALIVE): KEEPALIVE_SELECTOR,
+    }
+)
+SOCKET_DATAFLOW_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_SOCKET): TEXT_SELECTOR,
+        probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
+        probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
+        probatio.Required(OTHER_SETTINGS): section(
+            SOCKET_OTHER_SETTINGS_SCHEMA, SectionConfig({"collapsed": True})
         ),
     }
 )
@@ -4132,22 +4168,17 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             addon_discovery_config = (
                 await addon_manager.async_get_addon_discovery_info()
             )
-            config: dict[str, Any] = {
-                CONF_BROKER: addon_discovery_config[CONF_HOST],
-                CONF_PORT: addon_discovery_config[CONF_PORT],
-                CONF_PROTOCOL: DEFAULT_PROTOCOL,
-                CONF_USERNAME: addon_discovery_config.get(CONF_USERNAME),
-                CONF_PASSWORD: addon_discovery_config.get(CONF_PASSWORD),
-            }
         except AddonError:
             # We do not have discovery information yet
             return None
         if await self.hass.async_add_executor_job(
             try_connection,
-            config,
+            get_hassio_broker_config(addon_discovery_config, use_socket=False),
         ):
-            self._hassio_discovery = config
-            return config
+            self._hassio_discovery = addon_discovery_config | {
+                "addon": addon_manager.addon_name
+            }
+            return self._hassio_discovery
         return None
 
     async def _async_start_addon(self) -> None:
@@ -4178,26 +4209,35 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             self._addon_manager = get_addon_manager(self.hass)
             return self.async_show_menu(
                 step_id="user",
-                menu_options=["addon", "broker"],
+                menu_options=["addon", "connection"],
                 description_placeholders={"addon": self._addon_manager.addon_name},
             )
 
         # Start up a flow for manual setup
-        return await self.async_step_broker()
+        return await self.async_step_connection()
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask how to connect to the MQTT broker."""
+        return self.async_show_menu(
+            step_id="connection", menu_options=["broker", "socket"]
+        )
 
     async def async_step_setup_entry_from_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Set up mqtt entry from discovery info."""
-        if (config := await self._async_get_config_and_try()) is not None:
-            return self.async_create_entry(
-                title=self._addon_manager.addon_name,
-                data=config,
+        if (discovery := await self._async_get_config_and_try()) is None:
+            raise AbortFlow(
+                "addon_connection_failed",
+                description_placeholders={"addon": self._addon_manager.addon_name},
             )
-
-        raise AbortFlow(
-            "addon_connection_failed",
-            description_placeholders={"addon": self._addon_manager.addon_name},
+        if await async_hassio_socket_available(self.hass, discovery):
+            return await self.async_step_hassio_connection()
+        return self.async_create_entry(
+            title=self._addon_manager.addon_name,
+            data=get_hassio_broker_config(discovery, use_socket=False),
         )
 
     async def async_step_addon(
@@ -4243,7 +4283,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 # This will repair the config entry,
                 # in case the official Mosquitto Broker addon was re-installed.
                 if (
-                    entry_data[CONF_BROKER] == addon_discovery_config[CONF_HOST]
+                    entry_data.get(CONF_BROKER) == addon_discovery_config[CONF_HOST]
                     and entry_data[CONF_PORT] == addon_discovery_config[CONF_PORT]
                     and entry_data.get(CONF_USERNAME)
                     == (username := addon_discovery_config.get(CONF_USERNAME))
@@ -4273,13 +4313,25 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 reauth_entry.data.get(CONF_PASSWORD), substituted_used_data
             )
             new_entry_data = {**reauth_entry.data, **substituted_used_data}
-            if await self.hass.async_add_executor_job(
-                try_connection,
-                new_entry_data,
-            ):
-                return self.async_update_and_abort(reauth_entry, data=new_entry_data)
-
-            errors["base"] = "invalid_auth"
+            test_data = (
+                new_entry_data | {CONF_USE_UNIX_SOCKET: False}
+                if (mqtt_data := self.hass.data.get(DATA_MQTT))
+                and mqtt_data.socket_fallback
+                else new_entry_data
+            )
+            try:
+                can_connect = await self.hass.async_add_executor_job(
+                    try_connection,
+                    test_data,
+                )
+            except OSError:
+                errors["base"] = "cannot_load_certificates"
+            else:
+                if can_connect:
+                    return self.async_update_and_abort(
+                        reauth_entry, data=new_entry_data
+                    )
+                errors["base"] = "invalid_auth"
 
         schema = self.add_suggested_values_to_schema(
             REAUTH_SCHEMA,
@@ -4303,9 +4355,9 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             for key in OTHER_SETTINGS_SCHEMA.schema
             if key in data
         }
-        other_settings[SET_CLIENT_CERT] = (CONF_CLIENT_CERT in other_settings) and (
-            CONF_CLIENT_KEY in other_settings
-        )
+        other_settings[SET_CLIENT_CERT] = bool(
+            {CONF_CLIENT_CERT, CONF_CLIENT_CERT_FILE} & other_settings.keys()
+        ) and bool({CONF_CLIENT_KEY, CONF_CLIENT_KEY_FILE} & other_settings.keys())
         other_settings.pop(CONF_CLIENT_CERT, None)
         other_settings.pop(CONF_CLIENT_KEY, None)
         conf_cert = other_settings.pop(CONF_CERTIFICATE, None)
@@ -4313,7 +4365,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             "auto"
             if conf_cert == "auto"
             else "custom"
-            if conf_cert is not None
+            if conf_cert is not None or CONF_CERTIFICATE_FILE in other_settings
             else "off"
         )
         if CONF_WS_HEADERS in other_settings:
@@ -4343,6 +4395,8 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if is_reconfigure := (self.source == SOURCE_RECONFIGURE):
             reconfigure_entry = self._get_reconfigure_entry()
             entry_defaults = self.async_get_entry_defaults()
+            if CONF_SOCKET in reconfigure_entry.data:
+                entry_config_update[CONF_SOCKET] = reconfigure_entry.data[CONF_SOCKET]
         if await async_validate_broker_settings(
             self,
             reconfigure_entry.data if is_reconfigure else None,
@@ -4350,26 +4404,126 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             entry_config_update,
             errors,
         ):
-            if is_reconfigure:
-                return self.async_update_and_abort(
-                    reconfigure_entry,
-                    data=entry_config_update,
-                )
-            return self.async_create_entry(
-                title=entry_config_update[CONF_BROKER],
-                data=entry_config_update,
-            )
+            return self._async_save_entry(entry_config_update)
 
         schema = self.add_suggested_values_to_schema(
             schema, (entry_defaults or {}) | (user_input or {})
         )
         return self.async_show_form(step_id="broker", data_schema=schema, errors=errors)
 
+    async def async_step_socket(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up the connection through a unix socket."""
+        errors: dict[str, str] = {}
+        suggested_values: dict[str, Any] = {}
+        reconfigure_data: Mapping[str, Any] | None = (
+            self._get_reconfigure_entry().data
+            if self.source == SOURCE_RECONFIGURE
+            else None
+        )
+        if reconfigure_data is not None:
+            suggested_values = {
+                key: reconfigure_data[key]
+                for key in (CONF_USERNAME, CONF_PASSWORD)
+                if key in reconfigure_data
+            }
+            if CONF_PASSWORD in suggested_values:
+                suggested_values[CONF_PASSWORD] = PWD_NOT_CHANGED
+            suggested_values[OTHER_SETTINGS] = {
+                key.schema: reconfigure_data[key.schema]
+                for key in SOCKET_OTHER_SETTINGS_SCHEMA.schema
+                if key in reconfigure_data
+            }
+            if CONF_SOCKET in reconfigure_data:
+                suggested_values[CONF_SOCKET] = reconfigure_data[CONF_SOCKET]
+            elif is_hassio(self.hass):
+                try:
+                    discovery = await get_addon_manager(
+                        self.hass
+                    ).async_get_addon_discovery_info()
+                except AddonError:
+                    discovery = {}
+                if CONF_SOCKET in discovery and discovery[
+                    CONF_HOST
+                ] == reconfigure_data.get(CONF_BROKER):
+                    suggested_values[CONF_SOCKET] = discovery[CONF_SOCKET]
+
+        if user_input is not None:
+            entry_config_update: dict[str, Any] = {
+                CONF_PORT: DEFAULT_PORT,
+                **{
+                    key: value
+                    for key, value in (reconfigure_data or {}).items()
+                    if key
+                    not in (
+                        CONF_USERNAME,
+                        CONF_PASSWORD,
+                        CONF_CLIENT_ID,
+                        CONF_KEEPALIVE,
+                    )
+                },
+                **{
+                    key: value
+                    for key, value in user_input.items()
+                    if key != OTHER_SETTINGS
+                },
+                **user_input[OTHER_SETTINGS],
+                CONF_USE_UNIX_SOCKET: True,
+            }
+            if reconfigure_data is not None:
+                update_password_from_user_input(
+                    reconfigure_data.get(CONF_PASSWORD), entry_config_update
+                )
+            if await _async_test_connection(self.hass, entry_config_update, errors):
+                return self._async_save_entry(entry_config_update)
+            suggested_values = user_input
+
+        return self.async_show_form(
+            step_id="socket",
+            data_schema=self.add_suggested_values_to_schema(
+                SOCKET_DATAFLOW_SCHEMA, suggested_values
+            ),
+            errors=errors,
+        )
+
+    @callback
+    def _async_save_entry(
+        self, entry_config_update: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Create the config entry or update the entry that is reconfigured."""
+        if self.source != SOURCE_RECONFIGURE:
+            return self.async_create_entry(
+                title=get_broker_address(entry_config_update),
+                data=entry_config_update,
+            )
+        reconfigure_entry = self._get_reconfigure_entry()
+        # The update listener that reloads MQTT is only registered
+        # when the client was set up
+        if not reconfigure_entry.update_listeners:
+            return self.async_update_reload_and_abort(
+                reconfigure_entry,
+                data=entry_config_update,
+            )
+        return self.async_update_and_abort(
+            reconfigure_entry,
+            data=entry_config_update,
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a reconfiguration flow initialized by the user."""
-        return await self.async_step_broker()
+        data = self._get_reconfigure_entry().data
+        use_socket = data.get(CONF_USE_UNIX_SOCKET, False)
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["broker", "socket"],
+            description_placeholders={
+                "broker_marker": "" if use_socket else "✓ ",
+                "socket_marker": "✓ " if use_socket else "",
+            },
+        )
 
     @override
     async def async_step_hassio(
@@ -4391,9 +4545,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             assert self._hassio_discovery
 
         if user_input is not None:
-            data: dict[str, Any] = self._hassio_discovery.copy()
-            data[CONF_BROKER] = data.pop(CONF_HOST)
-            data[CONF_PROTOCOL] = DEFAULT_PROTOCOL
+            data = get_hassio_broker_config(self._hassio_discovery, use_socket=False)
             can_connect = await self.hass.async_add_executor_job(
                 try_connection,
                 data,
@@ -4401,22 +4553,57 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
 
             if can_connect:
                 return self.async_create_entry(
-                    title=data["addon"],
-                    data={
-                        CONF_BROKER: data[CONF_BROKER],
-                        CONF_PORT: data[CONF_PORT],
-                        CONF_PROTOCOL: DEFAULT_PROTOCOL,
-                        CONF_USERNAME: data.get(CONF_USERNAME),
-                        CONF_PASSWORD: data.get(CONF_PASSWORD),
-                    },
+                    title=self._hassio_discovery["addon"],
+                    data=data,
                 )
 
             errors["base"] = "cannot_connect"
+        elif await async_hassio_socket_available(self.hass, self._hassio_discovery):
+            return await self.async_step_hassio_connection()
 
         return self.async_show_form(
             step_id="hassio_confirm",
             description_placeholders={"addon": self._hassio_discovery["addon"]},
             errors=errors,
+        )
+
+    async def async_step_hassio_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask how to connect to the broker of the app."""
+        if TYPE_CHECKING:
+            assert self._hassio_discovery
+
+        return self.async_show_menu(
+            step_id="hassio_connection",
+            menu_options=["hassio_socket", "hassio_network"],
+            description_placeholders={"addon": self._hassio_discovery["addon"]},
+        )
+
+    async def async_step_hassio_network(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to the broker of the app over the network."""
+        return await self.async_step_hassio_confirm(user_input={})
+
+    async def async_step_hassio_socket(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to the broker of the app through its unix socket."""
+        if TYPE_CHECKING:
+            assert self._hassio_discovery
+
+        data = get_hassio_broker_config(self._hassio_discovery, use_socket=True)
+        if await self.hass.async_add_executor_job(try_connection, data):
+            return self.async_create_entry(
+                title=self._hassio_discovery["addon"],
+                data=data,
+            )
+
+        return self.async_show_form(
+            step_id="hassio_socket",
+            description_placeholders={"addon": self._hassio_discovery["addon"]},
+            errors={"base": "cannot_connect"},
         )
 
 
@@ -5236,6 +5423,52 @@ async def _get_uploaded_file(hass: HomeAssistant, id: str) -> bytes:
     return await hass.async_add_executor_job(_proces_uploaded_file)
 
 
+def _validate_certificate_settings(
+    other_settings: dict[str, Any], file_paths: dict[str, str]
+) -> str | None:
+    """Validate the uploaded certificates and certificate file paths."""
+    if any(
+        other_settings.get(upload) and file_path in file_paths
+        for upload, file_path in (
+            (CONF_CERTIFICATE, CONF_CERTIFICATE_FILE),
+            (CONF_CLIENT_CERT, CONF_CLIENT_CERT_FILE),
+            (CONF_CLIENT_KEY, CONF_CLIENT_KEY_FILE),
+        )
+    ):
+        return "upload_and_file_path"
+    # A relative path would resolve against the working directory of the process
+    if not all(os.path.isabs(file_path) for file_path in file_paths.values()):
+        return "file_path_not_absolute"
+    if CONF_CLIENT_KEY_FILE in file_paths and other_settings.get(
+        CONF_CLIENT_KEY_PASSWORD
+    ):
+        return "client_key_password_with_file"
+    # The client certificate and key must both be uploaded, or both be files
+    if bool(other_settings.get(CONF_CLIENT_CERT)) != bool(
+        other_settings.get(CONF_CLIENT_KEY)
+    ) or (CONF_CLIENT_CERT_FILE in file_paths) != (CONF_CLIENT_KEY_FILE in file_paths):
+        return "invalid_inclusion"
+    return None
+
+
+def _missing_certificate_error(
+    entry_config_update: dict[str, Any], set_ca_cert: str, set_client_cert: bool
+) -> str | None:
+    """Return an error when a selected certificate is not configured."""
+    # Without a certificate TLS or client authentication would be disabled silently
+    if set_ca_cert == "custom" and not (
+        CONF_CERTIFICATE in entry_config_update
+        or CONF_CERTIFICATE_FILE in entry_config_update
+    ):
+        return "ca_certificate_missing"
+    if set_client_cert and not (
+        CONF_CLIENT_CERT in entry_config_update
+        or CONF_CLIENT_CERT_FILE in entry_config_update
+    ):
+        return "client_certificate_missing"
+    return None
+
+
 async def async_validate_broker_settings(
     flow: FlowHandler,
     entry_config: MappingProxyType[str, Any] | None,
@@ -5292,14 +5525,41 @@ async def async_validate_broker_settings(
         CONF_CLIENT_CERT,
         CONF_CLIENT_KEY,
         CONF_CLIENT_KEY_PASSWORD,
+        CONF_CERTIFICATE_FILE,
+        CONF_CLIENT_CERT_FILE,
+        CONF_CLIENT_KEY_FILE,
     ):
         entry_config_update.pop(key, None)
 
-    # Get current CA certificate settings from config entry
-    if (set_ca_cert := user_input[OTHER_SETTINGS][SET_CA_CERT]) == "auto":
+    other_settings: dict[str, Any] = user_input[OTHER_SETTINGS]
+    set_ca_cert = other_settings[SET_CA_CERT]
+    set_client_cert = other_settings[SET_CLIENT_CERT]
+    # The form is pre-filled with the file paths, so ignore them when disabled
+    file_paths: dict[str, str] = {
+        key: file_path
+        for key, enabled in (
+            (CONF_CERTIFICATE_FILE, set_ca_cert == "custom"),
+            (CONF_CLIENT_CERT_FILE, set_client_cert),
+            (CONF_CLIENT_KEY_FILE, set_client_cert),
+        )
+        if enabled and (file_path := other_settings.get(key))
+    }
+    if error := _validate_certificate_settings(other_settings, file_paths):
+        errors["base"] = error
+        return False
+
+    entry_config_update |= file_paths
+    certificate_file = file_paths.get(CONF_CERTIFICATE_FILE)
+    client_cert_file = file_paths.get(CONF_CLIENT_CERT_FILE)
+    client_key_file = file_paths.get(CONF_CLIENT_KEY_FILE)
+
+    # Get current CA certificate settings from config entry,
+    # a CA certificate file takes precedence
+    if set_ca_cert == "auto":
         entry_config_update[CONF_CERTIFICATE] = "auto"
     elif (
-        entry_config is not None
+        not certificate_file
+        and entry_config is not None
         and set_ca_cert == "custom"
         and (current_cert := entry_config.get(CONF_CERTIFICATE))
     ):
@@ -5307,19 +5567,10 @@ async def async_validate_broker_settings(
 
     # Prepare entry update with uploaded certificate files
     # converted to PEM format
-    new_client_certificate: str | None = user_input[OTHER_SETTINGS].get(
-        CONF_CLIENT_CERT
-    )
-    new_client_key: str | None = user_input[OTHER_SETTINGS].get(CONF_CLIENT_KEY)
-    set_client_cert = user_input[OTHER_SETTINGS][SET_CLIENT_CERT]
+    new_client_certificate: str | None = other_settings.get(CONF_CLIENT_CERT)
+    new_client_key: str | None = other_settings.get(CONF_CLIENT_KEY)
 
-    if (new_client_certificate and not new_client_key) or (
-        not new_client_certificate and new_client_key
-    ):
-        errors["base"] = "invalid_inclusion"
-        return False
-
-    if new_certificate := user_input[OTHER_SETTINGS].get(CONF_CERTIFICATE):
+    if new_certificate := other_settings.get(CONF_CERTIFICATE):
         if not await _async_process_file_upload(
             new_certificate, CONF_CERTIFICATE, PEMType.CERTIFICATE, "bad_certificate"
         ):
@@ -5334,7 +5585,8 @@ async def async_validate_broker_settings(
         ):
             return False
     elif (
-        entry_config is not None
+        not client_cert_file
+        and entry_config is not None
         and set_client_cert
         and (client_cert := entry_config.get(CONF_CLIENT_CERT))
     ):
@@ -5350,17 +5602,24 @@ async def async_validate_broker_settings(
         ):
             return False
     elif (
-        entry_config is not None
+        not client_key_file
+        and entry_config is not None
         and set_client_cert
         and (client_key := entry_config.get(CONF_CLIENT_KEY))
     ):
         entry_config_update[CONF_CLIENT_KEY] = client_key
 
+    if error := _missing_certificate_error(
+        entry_config_update, set_ca_cert, set_client_cert
+    ):
+        errors["base"] = error
+        return False
+
     # We temporarily create the current and new uploaded certificate files
     # and we check the certificate chain.
     await async_create_certificate_temp_files(hass, entry_config_update)
     if error := await hass.async_add_executor_job(
-        check_certicate_chain,
+        check_certicate_chain, entry_config_update
     ):
         errors["base"] = error
         return False
@@ -5385,44 +5644,80 @@ async def async_validate_broker_settings(
         update_password_from_user_input(
             entry_config.get(CONF_PASSWORD), entry_config_update
         )
-    if await hass.async_add_executor_job(
-        try_connection,
-        entry_config_update,
+    return await _async_test_connection(hass, entry_config_update, errors)
+
+
+async def _async_test_connection(
+    hass: HomeAssistant, entry_config_update: dict[str, Any], errors: dict[str, str]
+) -> bool:
+    """Test the connection to the MQTT broker."""
+    if entry_config_update.get(CONF_USE_UNIX_SOCKET) and not (
+        await hass.async_add_executor_job(
+            Path(entry_config_update[CONF_SOCKET]).is_socket
+        )
     ):
+        errors["base"] = "unix_socket_not_found"
+        return False
+    try:
+        can_connect = await hass.async_add_executor_job(
+            try_connection,
+            entry_config_update,
+        )
+    except OSError:
+        # The certificate files can be replaced after they were checked
+        errors["base"] = "cannot_load_certificates"
+        return False
+    if can_connect:
         return True
 
     errors["base"] = "cannot_connect"
     return False
 
 
-def check_certicate_chain() -> str | None:
+def check_certicate_chain(config: dict[str, Any]) -> str | None:
     """Check the MQTT certificates."""
-    if client_certificate := get_file_path(CONF_CLIENT_CERT):
+    client_certificate = config.get(CONF_CLIENT_CERT_FILE) or get_file_path(
+        CONF_CLIENT_CERT
+    )
+    private_key = config.get(CONF_CLIENT_KEY_FILE) or get_file_path(CONF_CLIENT_KEY)
+    ca_cert = config.get(CONF_CERTIFICATE_FILE) or get_file_path(CONF_CERTIFICATE)
+    if ca_cert and not (os.path.isfile(ca_cert) and os.access(ca_cert, os.R_OK)):
+        return "cannot_read_certificate_file"
+
+    if client_certificate:
         try:
             with open(client_certificate, "rb") as client_certificate_file:
-                load_pem_x509_certificate(client_certificate_file.read())
+                data = client_certificate_file.read()
+        except OSError:
+            return "cannot_read_client_cert_file"
+        try:
+            load_pem_x509_certificate(data)
         except ValueError:
             return "bad_client_cert"
     # Check we can serialize the private key file
-    if private_key := get_file_path(CONF_CLIENT_KEY):
+    if private_key:
         try:
             with open(private_key, "rb") as client_key_file:
-                load_pem_private_key(client_key_file.read(), password=None)
-        except TypeError, ValueError:
+                data = client_key_file.read()
+        except OSError:
+            return "cannot_read_client_key_file"
+        try:
+            load_pem_private_key(data, password=None)
+        except TypeError, ValueError, UnsupportedAlgorithm:
             return "client_key_error"
     # Check the certificate chain
     context = SSLContext(PROTOCOL_TLS_CLIENT)
     if client_certificate and private_key:
         try:
             context.load_cert_chain(client_certificate, private_key)
-        except SSLError:
+        except OSError:
             return "bad_client_cert_key"
     # try to load the custom CA file
-    if (ca_cert := get_file_path(CONF_CERTIFICATE)) is None:
+    if ca_cert is None:
         return None
 
     try:
         context.load_verify_locations(ca_cert)
-    except SSLError:
+    except OSError:
         return "bad_certificate"
     return None

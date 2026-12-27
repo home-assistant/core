@@ -2347,7 +2347,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('deconz', '01:23:4E:FF:FF:56:78:9A')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.daylight',

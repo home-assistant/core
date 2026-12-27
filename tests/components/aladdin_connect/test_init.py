@@ -10,7 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.aladdin_connect import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     OAuth2TokenRequestConnectionError,
@@ -48,6 +48,27 @@ async def test_setup_entry(
     """Test a successful setup entry."""
     await init_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_setup_entry_without_oauth_token(hass: HomeAssistant) -> None:
+    """Test an entry from before the move to OAuth starts a reauth flow."""
+    entry = MockConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Aladdin Connect",
+        data={"username": "test-user", "password": "test-password"},
+        unique_id="test-user",
+    )
+    await init_integration(hass, entry)
+
+    assert entry.version == 2
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.error_reason_translation_key == "oauth_token_missing"
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entry.entry_id
 
 
 async def test_unload_entry(

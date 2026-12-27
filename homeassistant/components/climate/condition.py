@@ -18,9 +18,14 @@ from homeassistant.helpers.condition import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, ClimateEntityStateAttribute, HVACAction, HVACMode
-
-CONF_HVAC_MODE = "hvac_mode"
+from .const import (
+    CONF_HVAC_MODE,
+    DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    HVACAction,
+    HVACMode,
+)
 
 _HVAC_MODE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.extend(
     {
@@ -75,8 +80,9 @@ class ClimateTargetTemperatureCondition(EntityNumericalConditionWithUnitBase):
     @override
     def _get_entity_unit(self, entity_state: State) -> str | None:
         """Get the temperature unit of a climate entity from its state."""
-        # Climate entities convert temperatures to the system unit via show_temp
-        return self._hass.config.units.temperature_unit
+        return entity_state.attributes.get(
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT
+        )
 
 
 class ClimateTargetHumidityCondition(EntityNumericalConditionBase):

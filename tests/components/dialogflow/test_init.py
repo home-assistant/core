@@ -41,7 +41,7 @@ async def calls(hass: HomeAssistant, fixture) -> list[ServiceCall]:
 @pytest.fixture
 async def fixture(hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator):
     """Initialize a Home Assistant server for testing this module."""
-    await async_setup_component(hass, dialogflow.DOMAIN, {"dialogflow": {}})
+    await async_setup_component(hass, "webhook", {})
     await async_setup_component(
         hass,
         intent_script.DOMAIN,

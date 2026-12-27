@@ -19,11 +19,15 @@ from homeassistant.components.openai_conversation.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
     CONF_IMAGE_MODEL,
+    CONF_REASONING_EFFORT,
     CONF_STORE_RESPONSES,
     CONF_VERBOSITY,
     CONF_WEB_SEARCH,
+    RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_DECISION_MODEL,
 )
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.const import ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -190,8 +194,8 @@ async def test_generate_data(
     ("model", "verbosity", "expected_verbosity"),
     [
         pytest.param("gpt-4o-mini", "low", None, id="without-verbosity"),
-        pytest.param("gpt-5-mini", "low", "low", id="low-verbosity"),
-        pytest.param("gpt-5-mini", "high", "high", id="high-verbosity"),
+        pytest.param("gpt-5.4-mini", "low", "low", id="low-verbosity"),
+        pytest.param("gpt-5.4-mini", "high", "high", id="high-verbosity"),
     ],
 )
 async def test_generate_structured_data(
@@ -418,34 +422,62 @@ async def test_generate_data_with_attachments(
 
 
 @pytest.mark.usefixtures("mock_init_component")
+async def test_codex_image_generation_unsupported(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that the Codex AI Task entity only advertises data and attachment support."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == "ai_task_data"
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data={CONF_CHAT_MODEL: "gpt-5.3-codex"}
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("ai_task.openai_ai_task")
+    assert state is not None
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        ai_task.AITaskEntityFeature.GENERATE_DATA
+        | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
+    )
+
+
+@pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.freeze_time("2025-06-14 22:59:00")
-@pytest.mark.parametrize("configured_store", [False, True])
 @pytest.mark.parametrize(
-    ("image_options", "image_model", "input_fidelity_options"),
+    ("subentry_options", "extra_tool_options"),
     [
-        ({}, "gpt-image-2.5-flare", {}),
-        (
-            {CONF_IMAGE_MODEL: "gpt-image-2.5-sunburst"},
-            "gpt-image-2.5-sunburst",
+        pytest.param({CONF_STORE_RESPONSES: False}, {}, id="default-image-model"),
+        pytest.param(
+            {CONF_REASONING_EFFORT: "none"}, {"complexity": "low"}, id="none-effort"
+        ),
+        pytest.param(
+            {
+                CONF_IMAGE_MODEL: "gpt-image-2.6-sunburst",
+                CONF_REASONING_EFFORT: "xhigh",
+            },
+            {"complexity": "high"},
+            id="xhigh-effort",
+        ),
+        pytest.param(
+            {CONF_REASONING_EFFORT: "max"}, {"complexity": "high"}, id="max-effort"
+        ),
+        pytest.param(
+            {
+                CONF_IMAGE_MODEL: "gpt-image-2.5-flare",
+                CONF_REASONING_EFFORT: "medium",
+                CONF_STORE_RESPONSES: True,
+            },
             {},
+            id="gpt-image-2.5-flare",
         ),
-        (
-            {CONF_IMAGE_MODEL: "gpt-image-2.5-flare"},
-            "gpt-image-2.5-flare",
+        pytest.param(
+            {CONF_IMAGE_MODEL: "gpt-image-2", CONF_REASONING_EFFORT: "xhigh"},
             {},
+            id="gpt-image-2",
         ),
-        ({CONF_IMAGE_MODEL: "gpt-image-2"}, "gpt-image-2", {}),
-        (
-            {CONF_IMAGE_MODEL: "gpt-image-1.5"},
-            "gpt-image-1.5",
-            {"input_fidelity": "high"},
-        ),
-        (
-            {CONF_IMAGE_MODEL: "gpt-image-1"},
-            "gpt-image-1",
-            {"input_fidelity": "high"},
-        ),
-        ({CONF_IMAGE_MODEL: "gpt-image-1-mini"}, "gpt-image-1-mini", {}),
     ],
 )
 async def test_generate_image(
@@ -454,10 +486,8 @@ async def test_generate_image(
     mock_create_stream: AsyncMock,
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
-    image_options: dict[str, str],
-    image_model: str,
-    input_fidelity_options: dict[str, str],
-    configured_store: bool,
+    subentry_options: dict[str, str | bool],
+    extra_tool_options: dict[str, str],
 ) -> None:
     """Test AI Task image generation."""
     entity_id = "ai_task.openai_ai_task"
@@ -474,11 +504,7 @@ async def test_generate_image(
     hass.config_entries.async_update_subentry(
         mock_config_entry,
         ai_task_entry,
-        data={
-            **ai_task_entry.data,
-            **image_options,
-            CONF_STORE_RESPONSES: configured_store,
-        },
+        data={**ai_task_entry.data, **subentry_options},
     )
     await hass.async_block_till_done()
     assert entity_entry is not None
@@ -514,23 +540,24 @@ async def test_generate_image(
     assert result["width"] == 1536
     assert result["revised_prompt"] == "Mock revised prompt."
     assert result["mime_type"] == "image/png"
+    image_model = subentry_options.get(CONF_IMAGE_MODEL, "gpt-image-2.6-flare")
     assert result["model"] == image_model
 
     mock_upload_media.assert_called_once()
     assert mock_create_stream.call_args is not None
-    assert mock_create_stream.call_args.kwargs["store"] is True
+    request = mock_create_stream.call_args.kwargs
+    assert request["store"] is True
+    assert request["reasoning"]["effort"] == subentry_options.get(
+        CONF_REASONING_EFFORT, "low"
+    )
     image_tool = next(
-        iter(
-            tool
-            for tool in mock_create_stream.call_args.kwargs["tools"]
-            if tool["type"] == "image_generation"
-        ),
+        iter(tool for tool in request["tools"] if tool["type"] == "image_generation"),
     )
     assert image_tool == {
         "type": "image_generation",
         "model": image_model,
         "output_format": "png",
-        **input_fidelity_options,
+        **extra_tool_options,
     }
     image_data = mock_upload_media.call_args[0][1]
     assert image_data.file.getvalue() == b"A"
@@ -538,7 +565,9 @@ async def test_generate_image(
     assert image_data.filename == "2025-06-14_155900_test_task.png"
 
     assert (
-        issue_registry.async_get_issue(DOMAIN, "organization_verification_required")
+        issue_registry.async_get_issue(
+            DOMAIN, f"organization_verification_required_{mock_config_entry.entry_id}"
+        )
         is None
     )
 
@@ -550,28 +579,63 @@ async def test_repair_issue(
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test that repair issue is raised when verification is required."""
-    with (
-        patch(
-            "openai.resources.responses.AsyncResponses.create",
-            side_effect=PermissionDeniedError(
-                response=httpx2.Response(
-                    status_code=403, request=httpx2.Request(method="GET", url="")
-                ),
-                body=None,
-                message="Please click on Verify Organization.",
+    """Test the verification repair issue is raised and linked per entry."""
+    other_entry = MockConfigEntry(
+        title="OpenAI 2",
+        domain=DOMAIN,
+        data={"api_key": "other"},
+        version=mock_config_entry.version,
+        minor_version=mock_config_entry.minor_version,
+        subentries_data=[
+            ConfigSubentryData(
+                data=RECOMMENDED_AI_TASK_OPTIONS,
+                subentry_type="ai_task_data",
+                title="Other AI Task",
+                unique_id=None,
             ),
-        ),
-        pytest.raises(HomeAssistantError, match="Error talking to OpenAI"),
-    ):
-        await ai_task.async_generate_image(
-            hass,
-            task_name="Test Task",
-            entity_id="ai_task.openai_ai_task",
-            instructions="Generate test image",
-        )
+        ],
+    )
+    other_entry.add_to_hass(hass)
+    with patch("openai.resources.models.AsyncModels.list", new_callable=AsyncMock):
+        assert await hass.config_entries.async_setup(other_entry.entry_id)
+    await hass.async_block_till_done()
 
-    assert issue_registry.async_get_issue(DOMAIN, "organization_verification_required")
+    with patch(
+        "openai.resources.responses.AsyncResponses.create",
+        side_effect=PermissionDeniedError(
+            response=httpx2.Response(
+                status_code=403, request=httpx2.Request(method="GET", url="")
+            ),
+            body=None,
+            message="Please click on Verify Organization.",
+        ),
+    ):
+        for entity_id in ("ai_task.openai_ai_task", "ai_task.other_ai_task"):
+            with pytest.raises(HomeAssistantError, match="Error talking to OpenAI"):
+                await ai_task.async_generate_image(
+                    hass,
+                    task_name="Test Task",
+                    entity_id=entity_id,
+                    instructions="Generate test image",
+                )
+
+    for entry in (mock_config_entry, other_entry):
+        issue = issue_registry.async_get_issue(
+            DOMAIN, f"organization_verification_required_{entry.entry_id}"
+        )
+        assert issue is not None
+        assert issue.config_entry_id == entry.entry_id
+        assert issue.translation_key == "organization_verification_required"
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"organization_verification_required_{mock_config_entry.entry_id}"
+    )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"organization_verification_required_{other_entry.entry_id}"
+    )
 
 
 @pytest.mark.parametrize(

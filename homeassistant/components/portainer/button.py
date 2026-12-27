@@ -1,25 +1,37 @@
 """Support for Portainer buttons."""
 
 from abc import abstractmethod
+import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
-from pyportainer import DockerContainerState, Portainer
+from pyportainer import (
+    DockerContainerState,
+    Portainer,
+    PortainerAuthenticationError,
+    PortainerConnectionError,
+    PortainerError,
+    PortainerTimeoutError,
+)
 from pyportainer.models.docker import DockerContainer
 from pyportainer.models.stacks import Stack, StackType
+from yarl import URL
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
     ButtonEntity,
     ButtonEntityDescription,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import CONF_URL, EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PortainerConfigEntry
+from .const import DEFAULT_NAME, DOMAIN
 from .coordinator import (
     PortainerContainerData,
     PortainerCoordinator,
@@ -28,12 +40,66 @@ from .coordinator import (
 )
 from .entity import (
     PortainerContainerEntity,
+    PortainerCoordinatorEntity,
     PortainerEndpointEntity,
     PortainerStackEntity,
 )
-from .util import async_add_entities_by_subentry
+from .util import async_add_entities_by_subentry, is_portainer_container
 
 PARALLEL_UPDATES = 1
+# Library streams have no total timeout
+PULL_IMAGE_TIMEOUT = timedelta(minutes=10)
+
+
+async def _async_pull_image(
+    portainer: Portainer, endpoint_id: int, container: PortainerContainerData
+) -> None:
+    """Pull the newest version of the container's image without recreating it."""
+    config = container.container_inspect.config
+    if TYPE_CHECKING:
+        assert config is not None
+        assert config.image is not None
+    image = config.image
+    try:
+        async with asyncio.timeout(PULL_IMAGE_TIMEOUT.total_seconds()):
+            async for _ in portainer.image_pull(endpoint_id, image):
+                pass
+    except TimeoutError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="image_pull_timeout",
+        ) from err
+    except (
+        PortainerAuthenticationError,
+        PortainerConnectionError,
+        PortainerTimeoutError,
+    ):
+        raise
+    except PortainerError as err:
+        # Portainer only adds stored registry credentials to its own pulls
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="image_pull_failed",
+            translation_placeholders={"image": image},
+        ) from err
+
+
+async def _async_recreate_container(
+    portainer: Portainer, endpoint_id: int, container: PortainerContainerData
+) -> DockerContainer:
+    """Recreate the container with a freshly pulled image."""
+    # The button stays when Portainer replaces the container under the same name
+    if is_portainer_container(container):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recreate_portainer_container",
+        )
+    return await portainer.container_recreate(
+        endpoint_id=endpoint_id,
+        container_id=container.container.id,
+        timeout=timedelta(minutes=10),
+        pull_image=True,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,10 +114,11 @@ class PortainerContainerButtonDescription(ButtonEntityDescription):
     """Class to describe a Portainer container button entity."""
 
     press_action: Callable[
-        [Portainer, int, str],
+        [Portainer, int, PortainerContainerData],
         Coroutine[Any, Any, DockerContainer | None],
     ]
     available_fn: Callable[[PortainerContainerData], bool]
+    supported_fn: Callable[[PortainerContainerData], bool] = lambda _: True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +127,12 @@ class PortainerStackButtonDescription(ButtonEntityDescription):
 
     press_action: Callable[[Portainer, int, int], Coroutine[Any, Any, Stack]]
 
+
+CHECK_IMAGE_UPDATES_BUTTON = ButtonEntityDescription(
+    key="check_image_updates",
+    translation_key="check_image_updates",
+    entity_category=EntityCategory.CONFIG,
+)
 
 ENDPOINT_BUTTONS: tuple[PortainerEndpointButtonDescription, ...] = (
     PortainerEndpointButtonDescription(
@@ -108,8 +181,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.restart_container(
-                endpoint_id, container_id
+            lambda portainer, endpoint_id, container: portainer.restart_container(
+                endpoint_id, container.container.id
             )
         ),
         available_fn=lambda container: (
@@ -121,8 +194,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="pause_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.pause_container(
-                endpoint_id, container_id
+            lambda portainer, endpoint_id, container: portainer.pause_container(
+                endpoint_id, container.container.id
             )
         ),
         available_fn=lambda container: (
@@ -134,8 +207,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="resume_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.unpause_container(
-                endpoint_id, container_id
+            lambda portainer, endpoint_id, container: portainer.unpause_container(
+                endpoint_id, container.container.id
             )
         ),
         available_fn=lambda container: (
@@ -146,17 +219,22 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         key="recreate",
         translation_key="recreate_container",
         entity_category=EntityCategory.CONFIG,
-        press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.container_recreate(
-                endpoint_id=endpoint_id,
-                container_id=container_id,
-                timeout=timedelta(minutes=10),
-                pull_image=True,
-            )
-        ),
+        press_action=_async_recreate_container,
         available_fn=lambda container: (
             container.container.state
             not in (DockerContainerState.REMOVING, DockerContainerState.DEAD)
+        ),
+        supported_fn=lambda container: not is_portainer_container(container),
+    ),
+    PortainerContainerButtonDescription(
+        key="pull_image",
+        translation_key="pull_image",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        press_action=_async_pull_image,
+        available_fn=lambda container: bool(
+            container.container_inspect.config
+            and container.container_inspect.config.image
         ),
     ),
     PortainerContainerButtonDescription(
@@ -164,8 +242,8 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         translation_key="kill_container",
         entity_category=EntityCategory.CONFIG,
         press_action=(
-            lambda portainer, endpoint_id, container_id: portainer.kill_container(
-                endpoint_id, container_id
+            lambda portainer, endpoint_id, container: portainer.kill_container(
+                endpoint_id, container.container.id
             )
         ),
         available_fn=lambda container: (
@@ -197,6 +275,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up Portainer buttons."""
     coordinator = entry.runtime_data
+    async_add_entities(
+        [PortainerCheckImageUpdatesButton(coordinator, CHECK_IMAGE_UPDATES_BUTTON)]
+    )
 
     def _async_add_new_endpoints(endpoints: list[PortainerCoordinatorData]) -> None:
         """Add new endpoint binary sensors."""
@@ -236,6 +317,7 @@ async def async_setup_entry(
                 )
                 for (endpoint, container) in containers
                 for entity_description in CONTAINER_BUTTONS
+                if entity_description.supported_fn(container)
             ),
         )
 
@@ -309,6 +391,36 @@ class PortainerBaseButton(ButtonEntity):
         await self.coordinator.async_request_refresh()
 
 
+class PortainerCheckImageUpdatesButton(PortainerCoordinatorEntity, PortainerBaseButton):
+    """Defines the button that checks all containers for image updates now."""
+
+    def __init__(
+        self,
+        coordinator: PortainerCoordinator,
+        entity_description: ButtonEntityDescription,
+    ) -> None:
+        """Initialize the check for image updates button."""
+        super().__init__(coordinator)
+        self.entity_description = entity_description
+        entry = coordinator.config_entry
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            configuration_url=URL(entry.data[CONF_URL]),
+            manufacturer=DEFAULT_NAME,
+            model="Server",
+            name=entry.title,
+            entry_type=DeviceEntryType.SERVICE,
+        )
+        self._attr_unique_id = f"{entry.entry_id}_{entity_description.key}"
+
+    @override
+    async def _async_press_call(self) -> None:
+        """Check all containers for image updates."""
+        if TYPE_CHECKING:
+            assert self.coordinator.watcher is not None
+        await self.coordinator.watcher.check_now()
+
+
 class PortainerEndpointButton(PortainerEndpointEntity, PortainerBaseButton):
     """Defines a Portainer endpoint button."""
 
@@ -341,7 +453,7 @@ class PortainerContainerButton(PortainerContainerEntity, PortainerBaseButton):
         await self.entity_description.press_action(
             self.coordinator.portainer,
             self.endpoint_id,
-            self.container_data.container.id,
+            self.container_data,
         )
 
 

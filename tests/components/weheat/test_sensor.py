@@ -10,7 +10,7 @@ from weheat.abstractions.heat_pump import HeatPump
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.weheat.sensor import COOLING_CONDITIONS_NOT_COUNTED
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -150,7 +150,10 @@ async def test_cooling_conditions_met(
     state = hass.states.get("sensor.test_model_cooling_conditions_met")
 
     assert state.state == expected
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == f"of {CONDITIONS_COUNTED}"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == f"of {CONDITIONS_COUNTED}"
+    )
 
 
 @pytest.mark.parametrize(

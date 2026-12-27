@@ -43,11 +43,12 @@ async def test_empty_calendar(
         return_value=Response(
             status_code=200,
             text=textwrap.dedent(
-                """BEGIN:VCALENDAR
+                """\
+                BEGIN:VCALENDAR
                 VERSION:2.0
                 PRODID:-//hacksw/handcal//NONSGML v1.0//EN
                 END:VCALENDAR
-            """
+                """
             ),
         )
     )

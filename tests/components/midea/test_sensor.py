@@ -6,16 +6,20 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 from midealocal.const import DeviceType
 from midealocal.devices.ac import DeviceAttributes as ACAttributes
+from midealocal.devices.ad import DeviceAttributes as ADAttributes
+from midealocal.devices.b0 import DeviceAttributes as B0Attributes
 from midealocal.devices.b1 import DeviceAttributes as B1Attributes
 from midealocal.devices.c3 import DeviceAttributes as C3Attributes
 from midealocal.devices.ca import DeviceAttributes as CAAttributes, MideaCADevice
 from midealocal.devices.da import DeviceAttributes as DAAttributes
 from midealocal.devices.db import DeviceAttributes as DBAttributes, MideaDBDevice
 from midealocal.devices.dc import DeviceAttributes as DCAttributes
+from midealocal.devices.e1 import DeviceAttributes as E1Attributes
 from midealocal.devices.e8 import DeviceAttributes as E8Attributes
 from midealocal.devices.ea import DeviceAttributes as EAAttributes, MideaEADevice
 from midealocal.devices.ec import DeviceAttributes as ECAttributes, MideaECDevice
 from midealocal.devices.ed import DeviceAttributes as EDAttributes
+from midealocal.devices.x34 import DeviceAttributes as X34Attributes
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -50,9 +54,56 @@ from .const import TEST_DEVICE_ID
                     ACAttributes.swing_vertical: True,
                     ACAttributes.swing_horizontal: True,
                     ACAttributes.indoor_humidity: 50,
+                    ACAttributes.error_code: 0,
                 },
             ),
             id="ac",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.AD,
+                attributes={
+                    ADAttributes.temperature: 23.5,
+                    ADAttributes.humidity: 55.0,
+                    ADAttributes.tvoc: 120,
+                    ADAttributes.co2: 450,
+                    ADAttributes.pm25: 12,
+                    ADAttributes.hcho: 20,
+                    ADAttributes.temperature_raw: 24.0,
+                    ADAttributes.humidity_raw: 54.0,
+                    ADAttributes.temperature_compensate: -0.5,
+                    ADAttributes.humidity_compensate: 1.0,
+                },
+            ),
+            id="ad",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.B0,
+                attributes={
+                    B0Attributes.door: False,
+                    B0Attributes.status: "working",
+                    B0Attributes.time_remaining: 1.5,
+                    B0Attributes.mode: "microwave",
+                    B0Attributes.fire_power: "medium_high",
+                    B0Attributes.child_lock: False,
+                },
+            ),
+            id="b0",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.B0,
+                attributes={
+                    B0Attributes.door: False,
+                    B0Attributes.status: "default",
+                    B0Attributes.time_remaining: 0,
+                    B0Attributes.mode: "none",
+                    B0Attributes.fire_power: None,
+                    B0Attributes.child_lock: False,
+                },
+            ),
+            id="b0_idle",
         ),
         pytest.param(
             DummyDevice(
@@ -91,9 +142,21 @@ from .const import TEST_DEVICE_ID
                     CAAttributes.freezer_actual_temp: 1,
                     CAAttributes.flex_zone_actual_temp: 4,
                     CAAttributes.right_flex_zone_actual_temp: 3,
+                    CAAttributes.humidity: "high",
                 },
             ),
             id="ca",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.E1,
+                attributes={
+                    E1Attributes.temperature: 55,
+                    E1Attributes.humidity: 60,
+                    E1Attributes.time_remaining: 45,
+                },
+            ),
+            id="e1",
         ),
         pytest.param(
             DummyDevice(
@@ -232,8 +295,20 @@ from .const import TEST_DEVICE_ID
             ),
             id="ed",
         ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.X34,
+                attributes={
+                    X34Attributes.temperature: 50,
+                    X34Attributes.humidity: 65,
+                    X34Attributes.time_remaining: 30,
+                },
+            ),
+            id="x34",
+        ),
     ],
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

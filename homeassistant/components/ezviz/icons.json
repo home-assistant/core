@@ -25,9 +25,6 @@
       }
     },
     "sensor": {
-      "alarm_sound_mode": {
-        "default": "mdi:alarm"
-      },
       "last_alarm_type_code": {
         "default": "mdi:alarm"
       },
@@ -43,9 +40,6 @@
     }
   },
   "services": {
-    "set_alarm_detection_sensibility": {
-      "service": "mdi:motion-sensor"
-    },
     "wake_device": {
       "service": "mdi:sleep-off"
     }

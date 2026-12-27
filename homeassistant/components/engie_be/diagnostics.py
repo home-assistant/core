@@ -4,17 +4,27 @@ from datetime import timedelta
 import hashlib
 from typing import TYPE_CHECKING, Any
 
-from aioengiebelgium import EpexGranularity, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    MonthlyPeaks,
+    Peak,
+    TouDirectionSchedule,
+    TouGridMeterSchedule,
+    TouSchedule,
+    bare_ean,
+)
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_REFRESH_TOKEN
+from .const import BRUSSELS_TIME_ZONE, CONF_REFRESH_TOKEN
 from .coordinator import (
-    BRUSSELS_TIME_ZONE,
     EngieBeEpexCoordinator,
+    EngieBePeaksCoordinator,
+    EngieBePricesData,
+    EngieBeTouCoordinator,
     epex_day_available,
     epex_slots_for_day,
 )
@@ -32,8 +42,106 @@ TO_REDACT = {
 
 
 def _hashed_identifier(identifier: str) -> str:
-    """Return a stable fingerprint that keeps households and meters apart."""
+    """Return a short hash that hides an identifier but keeps households and meters apart."""
     return f"**REDACTED_{hashlib.sha256(identifier.encode()).hexdigest()[:16]}"
+
+
+def _peak_diagnostics(peak: Peak) -> dict[str, float | str | None]:
+    """Return the diagnostics of one capacity tariff peak."""
+    return {
+        "power_kw": peak.peak_kw,
+        "energy_kwh": peak.peak_kwh,
+        "start": peak.start.isoformat(),
+        "end": peak.end.isoformat(),
+    }
+
+
+def _monthly_peaks_diagnostics(monthly: MonthlyPeaks) -> dict[str, Any]:
+    """Return the diagnostics of one month of capacity tariff peaks."""
+    return {
+        "year": monthly.year,
+        "month": monthly.month,
+        "peak_of_the_month": (
+            _peak_diagnostics(monthly.peak_of_the_month)
+            if monthly.peak_of_the_month is not None
+            else None
+        ),
+        "daily_peaks": [_peak_diagnostics(peak) for peak in monthly.daily_peaks],
+        "skipped_entries": monthly.skipped_entries,
+        "previous_peak_of_the_month": (
+            _peak_diagnostics(monthly.previous_peak_of_the_month)
+            if monthly.previous_peak_of_the_month is not None
+            else None
+        ),
+    }
+
+
+def _peaks_diagnostics(peaks: EngieBePeaksCoordinator) -> dict[str, Any]:
+    """Return the diagnostics of the capacity tariff peaks coordinator."""
+    data = peaks.data
+    return {
+        "last_update_success": peaks.last_update_success,
+        "update_interval": str(peaks.update_interval),
+        "monthly": (
+            _monthly_peaks_diagnostics(data.monthly) if data is not None else None
+        ),
+        "previous_month": (
+            _monthly_peaks_diagnostics(data.previous_month)
+            if data is not None and data.previous_month is not None
+            else None
+        ),
+        "peak_month": data.peak_month if data is not None else None,
+        "is_fallback": data.is_fallback if data is not None else None,
+    }
+
+
+def _tou_slot_codes(direction: TouDirectionSchedule | None) -> list[str] | None:
+    """Return the distinct slot codes of one direction, or None without a schedule."""
+    if direction is None:
+        return None
+    return sorted(
+        {
+            slot.slot_code
+            for weekday in range(7)
+            for slot in direction.slots_for_weekday(weekday)
+        }
+    )
+
+
+def _tou_schedule_diagnostics(schedule: TouSchedule | None) -> dict[str, Any] | None:
+    """Return the diagnostics of one time-of-use schedule, or None without one."""
+    if schedule is None:
+        return None
+    return {
+        "active_configuration_id": schedule.active_configuration_id,
+        "offtake_slot_codes": _tou_slot_codes(schedule.offtake),
+        "injection_slot_codes": _tou_slot_codes(schedule.injection),
+    }
+
+
+def _tou_meter_diagnostics(meter: TouGridMeterSchedule) -> dict[str, Any]:
+    """Return the diagnostics of one grid meter's supplier and network schedules."""
+    return {
+        "supplier": _tou_schedule_diagnostics(meter.supplier),
+        "dgo_tgo": _tou_schedule_diagnostics(meter.dgo_tgo),
+    }
+
+
+def _tou_diagnostics(tou: EngieBeTouCoordinator) -> dict[str, Any]:
+    """Return the diagnostics of the time-of-use schedules coordinator."""
+    data = tou.data
+    return {
+        "last_update_success": tou.last_update_success,
+        "update_interval": str(tou.update_interval),
+        "meters": (
+            {
+                _hashed_identifier(bare_ean(ean)): _tou_meter_diagnostics(meter)
+                for ean, meter in data.meters.items()
+            }
+            if data is not None
+            else None
+        ),
+    }
 
 
 def _household_diagnostics(
@@ -41,9 +149,10 @@ def _household_diagnostics(
 ) -> dict[str, Any]:
     """Return the diagnostics of one business agreement."""
     prices = household.prices
-    slots: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    prices_data: EngieBePricesData | None = prices.data
+    slots: dict[str, dict[str, dict[str, dict[str, float | None]]]] = {}
     for (ean, direction, slot_code), price_slot in (
-        prices.data.slots.items() if prices.data is not None else ()
+        prices_data.slots.items() if prices_data is not None else ()
     ):
         per_ean = slots.setdefault(_hashed_identifier(bare_ean(ean)), {})
         per_direction = per_ean.setdefault(direction, {})
@@ -52,7 +161,7 @@ def _household_diagnostics(
             "price_value_excl_vat": price_slot.price_value_excl_vat,
         }
     return {
-        "ean_count": len(prices.data.eans) if prices.data is not None else None,
+        "ean_count": len(prices_data.eans) if prices_data is not None else None,
         "is_dynamic": household.is_dynamic,
         "last_update_success": prices.last_update_success,
         "update_interval": str(prices.update_interval),
@@ -61,6 +170,8 @@ def _household_diagnostics(
             for ean, energy_type in prices.ean_energy_types.items()
         },
         "slots": slots,
+        "peaks": _peaks_diagnostics(household.peaks),
+        "tou": (_tou_diagnostics(household.tou) if household.tou is not None else None),
     }
 
 
@@ -115,14 +226,8 @@ async def async_get_config_entry_diagnostics(
             "entry": entry.as_dict(),
             "relations": {
                 "last_update_success": relations.last_update_success,
-                "update_interval": (
-                    str(relations.update_interval)
-                    if relations.update_interval is not None
-                    else None
-                ),
-                "agreement_count": (
-                    len(relations.data) if relations.data is not None else None
-                ),
+                "agreement_count": len(relations.data),
+                "any_agreements": relations.any_agreements,
             },
             "households": {
                 _hashed_identifier(ban): _household_diagnostics(household)

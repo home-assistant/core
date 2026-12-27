@@ -1,5 +1,8 @@
 """Services for Fritz integration."""
 
+from enum import StrEnum
+from typing import cast
+
 from fritzconnection.core.exceptions import (
     FritzActionError,
     FritzActionFailedError,
@@ -9,30 +12,76 @@ from fritzconnection.core.exceptions import (
 from fritzconnection.lib.fritzwlan import DEFAULT_PASSWORD_LENGTH
 import probatio
 
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.const import CommonServiceArgument
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers.service import (
     async_extract_config_entry_ids,
+    async_get_device_and_config_entry,
     async_register_admin_service,
 )
+from homeassistant.util.json import JsonArrayType, JsonObjectType
 
-from .const import DOMAIN, LOGGER
+from .const import (
+    CONF_ALLOW_MESH_INFO_NON_ADMIN,
+    DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
+    DOMAIN,
+    FRITZ_EXCEPTIONS,
+    LOGGER,
+)
 from .coordinator import FritzConfigEntry
 
-SERVICE_SET_GUEST_WIFI_PW = "set_guest_wifi_password"
+
+class FritzService(StrEnum):
+    """Store keys for FRITZ!Box Tools services."""
+
+    SET_GUEST_WIFI_PASSWORD = "set_guest_wifi_password"
+    DIAL = "dial"
+    GET_MESH_INFO = "get_mesh_info"
+
+
+class FritzServiceArgument(StrEnum):
+    """Store keys for FRITZ!Box Tools service arguments."""
+
+    PASSWORD = "password"
+    LENGTH = "length"
+    NUMBER = "number"
+    MAX_RING_SECONDS = "max_ring_seconds"
+
+
 SERVICE_SCHEMA_SET_GUEST_WIFI_PW = probatio.Schema(
     {
-        probatio.Required("device_id"): str,
-        probatio.Optional("password"): probatio.Length(min=8, max=63),
-        probatio.Optional("length"): probatio.Range(min=8, max=63),
+        probatio.Required(CommonServiceArgument.DEVICE_ID): str,
+        probatio.Optional(FritzServiceArgument.PASSWORD): probatio.Length(
+            min=8, max=63
+        ),
+        probatio.Optional(FritzServiceArgument.LENGTH): probatio.Range(min=8, max=63),
     }
 )
-SERVICE_DIAL = "dial"
 SERVICE_SCHEMA_DIAL = probatio.Schema(
     {
-        probatio.Required("device_id"): str,
-        probatio.Required("number"): str,
-        probatio.Required("max_ring_seconds"): probatio.Range(min=1, max=300),
+        probatio.Required(CommonServiceArgument.DEVICE_ID): str,
+        probatio.Required(FritzServiceArgument.NUMBER): str,
+        probatio.Required(FritzServiceArgument.MAX_RING_SECONDS): probatio.Range(
+            min=1, max=300
+        ),
+    }
+)
+
+SERVICE_SCHEMA_GET_MESH_INFO = probatio.Schema(
+    {
+        probatio.Required(CommonServiceArgument.DEVICE_ID): str,
     }
 )
 
@@ -60,8 +109,10 @@ async def _async_set_guest_wifi_password(service_call: ServiceCall) -> None:
         avm_wrapper = target_entry.runtime_data
         try:
             await avm_wrapper.async_trigger_set_guest_password(
-                service_call.data.get("password"),
-                service_call.data.get("length", DEFAULT_PASSWORD_LENGTH),
+                service_call.data.get(FritzServiceArgument.PASSWORD),
+                service_call.data.get(
+                    FritzServiceArgument.LENGTH, DEFAULT_PASSWORD_LENGTH
+                ),
             )
         except (FritzServiceError, FritzActionError) as ex:
             raise HomeAssistantError(
@@ -96,8 +147,10 @@ async def _async_dial(service_call: ServiceCall) -> None:
         avm_wrapper = target_entry.runtime_data
         try:
             await avm_wrapper.async_trigger_dial(
-                service_call.data["number"],
-                max_ring_seconds=service_call.data["max_ring_seconds"],
+                service_call.data[FritzServiceArgument.NUMBER],
+                max_ring_seconds=service_call.data[
+                    FritzServiceArgument.MAX_RING_SECONDS
+                ],
             )
         except (FritzServiceError, FritzActionError) as ex:
             raise HomeAssistantError(
@@ -113,6 +166,78 @@ async def _async_dial(service_call: ServiceCall) -> None:
             ) from ex
 
 
+async def _async_get_mesh_info(service_call: ServiceCall) -> ServiceResponse:
+    """Return the most recent mesh info for targeted config entry."""
+    hass = service_call.hass
+    _, target_entry = async_get_device_and_config_entry(
+        hass, DOMAIN, service_call.data[CommonServiceArgument.DEVICE_ID]
+    )
+
+    is_admin = True
+    if (user_id := service_call.context.user_id) is not None:
+        if (user := await hass.auth.async_get_user(user_id)) is None:
+            raise UnknownUser(context=service_call.context)  # pylint: disable=home-assistant-exception-not-translated
+        is_admin = user.is_admin
+    allow_non_admin = target_entry.options.get(
+        CONF_ALLOW_MESH_INFO_NON_ADMIN, DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN
+    )
+
+    if not is_admin and not allow_non_admin:
+        raise Unauthorized(
+            context=service_call.context,
+            permission="call_service",
+        )
+
+    avm_wrapper = target_entry.runtime_data
+
+    # Not cached by the coordinator if device tracking or mesh discovery is disabled
+    if (mesh_topology := avm_wrapper.mesh_topology_raw) is None:
+        if not avm_wrapper.fritz_status.device_has_mesh_support:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="service_mesh_info_no_mesh_support",
+            )
+        try:
+            topology = await hass.async_add_executor_job(
+                avm_wrapper.fritz_hosts.get_mesh_topology
+            )
+        except FritzActionError as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="service_mesh_info_slave_node",
+            ) from ex
+        except FRITZ_EXCEPTIONS as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="service_mesh_info_fetch_failed",
+            ) from ex
+        if not topology or not isinstance(topology, dict):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="service_mesh_info_fetch_failed",
+            )
+        mesh_topology = cast(JsonObjectType, topology)
+
+    if (hosts_attributes := avm_wrapper.hosts_attributes_raw) is None:
+        try:
+            hosts_attributes = cast(
+                JsonArrayType,
+                await hass.async_add_executor_job(
+                    avm_wrapper.fritz_hosts.get_hosts_attributes
+                ),
+            )
+        except FRITZ_EXCEPTIONS as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="service_hosts_info_fetch_failed",
+            ) from ex
+
+    return {
+        "mesh_topology": mesh_topology,
+        "hosts_attributes": hosts_attributes,
+    }
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up services for Fritz integration."""
@@ -120,8 +245,17 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async_register_admin_service(
         hass,
         DOMAIN,
-        SERVICE_SET_GUEST_WIFI_PW,
+        FritzService.SET_GUEST_WIFI_PASSWORD,
         _async_set_guest_wifi_password,
         SERVICE_SCHEMA_SET_GUEST_WIFI_PW,
     )
-    hass.services.async_register(DOMAIN, SERVICE_DIAL, _async_dial, SERVICE_SCHEMA_DIAL)
+    hass.services.async_register(
+        DOMAIN, FritzService.DIAL, _async_dial, SERVICE_SCHEMA_DIAL
+    )
+    hass.services.async_register(
+        DOMAIN,
+        FritzService.GET_MESH_INFO,
+        _async_get_mesh_info,
+        SERVICE_SCHEMA_GET_MESH_INFO,
+        supports_response=SupportsResponse.ONLY,
+    )

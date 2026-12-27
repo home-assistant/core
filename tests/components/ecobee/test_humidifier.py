@@ -3,62 +3,34 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.ecobee.humidifier import MODE_MANUAL, MODE_OFF
+from homeassistant.components.ecobee.humidifier import MODE_MANUAL
 from homeassistant.components.humidifier import (
-    ATTR_ACTION,
-    ATTR_AVAILABLE_MODES,
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_HUMIDITY,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MIN_HUMIDITY,
-    DEFAULT_MAX_HUMIDITY,
-    DEFAULT_MIN_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
     MODE_AUTO,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_MODE,
-    HumidifierAction,
-    HumidifierDeviceClass,
-    HumidifierEntityFeature,
+    HumidifierService,
+    HumidifierServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_MODE,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .common import setup_platform
 
 DEVICE_ID = "humidifier.ecobee"
 
 
-async def test_attributes(hass: HomeAssistant) -> None:
+async def test_attributes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test the humidifier attributes are correct."""
-    await setup_platform(hass, HUMIDIFIER_DOMAIN)
+    config_entry = await setup_platform(hass, HUMIDIFIER_DOMAIN)
 
-    state = hass.states.get(DEVICE_ID)
-    assert state.state == STATE_ON
-    assert state.attributes[ATTR_ACTION] == HumidifierAction.HUMIDIFYING
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 15
-    assert state.attributes[ATTR_MIN_HUMIDITY] == DEFAULT_MIN_HUMIDITY
-    assert state.attributes[ATTR_MAX_HUMIDITY] == DEFAULT_MAX_HUMIDITY
-    assert state.attributes[ATTR_HUMIDITY] == 40
-    assert state.attributes[ATTR_AVAILABLE_MODES] == [
-        MODE_OFF,
-        MODE_AUTO,
-        MODE_MANUAL,
-    ]
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "ecobee"
-    assert state.attributes[ATTR_DEVICE_CLASS] == HumidifierDeviceClass.HUMIDIFIER
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == HumidifierEntityFeature.MODES
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_turn_on(hass: HomeAssistant) -> None:
@@ -68,8 +40,8 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             HUMIDIFIER_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: DEVICE_ID},
+            HumidifierService.TURN_ON,
+            {TargetKey.ENTITY_ID: DEVICE_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -83,8 +55,8 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             HUMIDIFIER_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: DEVICE_ID},
+            HumidifierService.TURN_OFF,
+            {TargetKey.ENTITY_ID: DEVICE_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -98,8 +70,8 @@ async def test_set_mode(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             HUMIDIFIER_DOMAIN,
-            SERVICE_SET_MODE,
-            {ATTR_ENTITY_ID: DEVICE_ID, ATTR_MODE: MODE_AUTO},
+            HumidifierService.SET_MODE,
+            {TargetKey.ENTITY_ID: DEVICE_ID, HumidifierServiceArgument.MODE: MODE_AUTO},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -107,8 +79,11 @@ async def test_set_mode(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             HUMIDIFIER_DOMAIN,
-            SERVICE_SET_MODE,
-            {ATTR_ENTITY_ID: DEVICE_ID, ATTR_MODE: MODE_MANUAL},
+            HumidifierService.SET_MODE,
+            {
+                TargetKey.ENTITY_ID: DEVICE_ID,
+                HumidifierServiceArgument.MODE: MODE_MANUAL,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -117,8 +92,11 @@ async def test_set_mode(hass: HomeAssistant) -> None:
         with pytest.raises(ValueError):
             await hass.services.async_call(
                 HUMIDIFIER_DOMAIN,
-                SERVICE_SET_MODE,
-                {ATTR_ENTITY_ID: DEVICE_ID, ATTR_MODE: "ModeThatDoesntExist"},
+                HumidifierService.SET_MODE,
+                {
+                    TargetKey.ENTITY_ID: DEVICE_ID,
+                    HumidifierServiceArgument.MODE: "ModeThatDoesntExist",
+                },
                 blocking=True,
             )
 
@@ -130,8 +108,8 @@ async def test_set_humidity(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             HUMIDIFIER_DOMAIN,
-            SERVICE_SET_HUMIDITY,
-            {ATTR_ENTITY_ID: DEVICE_ID, ATTR_HUMIDITY: 60},
+            HumidifierService.SET_HUMIDITY,
+            {TargetKey.ENTITY_ID: DEVICE_ID, HumidifierServiceArgument.HUMIDITY: 60},
             blocking=True,
         )
         await hass.async_block_till_done()

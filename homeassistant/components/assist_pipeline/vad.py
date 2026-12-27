@@ -1,11 +1,9 @@
 """Voice activity detection."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
-
-from .const import SAMPLE_CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -195,41 +193,6 @@ class VoiceCommandSegmenter:
                 if self._reset_seconds_left <= 0:
                     self._silence_seconds_left = self.silence_seconds
                     self._reset_seconds_left = self.reset_seconds
-
-        return True
-
-    def process_with_vad(
-        self,
-        chunk: bytes,
-        vad_samples_per_chunk: int | None,
-        vad_is_speech: Callable[[bytes], bool],
-        leftover_chunk_buffer: AudioBuffer | None,
-    ) -> bool:
-        """Process an audio chunk using an external VAD.
-
-        A buffer is required if the VAD requires fixed-sized audio
-        chunks (usually the case).
-
-        Returns False when voice command is finished.
-        """
-        if vad_samples_per_chunk is None:
-            # No chunking
-            chunk_seconds = (
-                len(chunk) // (SAMPLE_WIDTH * SAMPLE_CHANNELS)
-            ) / SAMPLE_RATE
-            is_speech = vad_is_speech(chunk)
-            return self.process(chunk_seconds, is_speech)
-
-        if leftover_chunk_buffer is None:
-            raise ValueError("leftover_chunk_buffer is required when vad uses chunking")
-
-        # With chunking
-        seconds_per_chunk = vad_samples_per_chunk / SAMPLE_RATE
-        bytes_per_chunk = vad_samples_per_chunk * (SAMPLE_WIDTH * SAMPLE_CHANNELS)
-        for vad_chunk in chunk_samples(chunk, bytes_per_chunk, leftover_chunk_buffer):
-            is_speech = vad_is_speech(vad_chunk)
-            if not self.process(seconds_per_chunk, is_speech):
-                return False
 
         return True
 
