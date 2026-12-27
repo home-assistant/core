@@ -853,6 +853,7 @@ async def test_devices(
     mock_config_entry: MockConfigEntry,
     mock_init_component,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test devices are correctly created for subentries."""
@@ -873,6 +874,18 @@ async def test_devices(
     )
     assert device is not None
     assert device == snapshot(exclude=props("identifiers"))
+
+    # The token usage sensors share the device of the agent or task they belong to
+    for entity_id, sensor_entity_id in (
+        ("conversation.openai_conversation", "sensor.openai_conversation_input_tokens"),
+        ("ai_task.openai_ai_task", "sensor.openai_ai_task_input_tokens"),
+    ):
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.device_id is not None
+        sensor_entry = entity_registry.async_get(sensor_entity_id)
+        assert sensor_entry is not None
+        assert sensor_entry.device_id == entry.device_id
 
 
 async def test_migration_from_v2_2(
