@@ -162,7 +162,8 @@ async def grouped_roonapi(hass: HomeAssistant) -> AsyncGenerator[MagicMock]:
     config_entry.add_to_hass(hass)
     with patch("homeassistant.components.roon.server.RoonApi", return_value=roonapi):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await config_entry.runtime_data.async_update_players()
+        zones_callback = roonapi.register_state_callback.call_args.args[0]
+        zones_callback("zones_changed", list(roonapi.zones))
         await hass.async_block_till_done()
 
     yield roonapi
