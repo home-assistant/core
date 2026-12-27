@@ -47,7 +47,7 @@ rules:
   log-when-unavailable:
     status: todo
     comment: Disk errors are logged on every update.
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Integration does not require authentication.
