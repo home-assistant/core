@@ -276,14 +276,23 @@ async def test_old_entries_of_same_unit(
 @pytest.mark.usefixtures("mock_vallox_client")
 @pytest.mark.parametrize("metrics", [METRICS_OTHER_UNIT])
 @pytest.mark.parametrize(
-    ("config_entry_fixture", "uuids", "unique_id"),
+    ("config_entry_fixture", "uuids", "unique_id", "translation_key"),
     [
-        pytest.param("mock_config_entry", [TEST_UUID], TEST_UUID, id="entry"),
-        pytest.param("mock_old_config_entry", [TEST_UUID], TEST_UUID, id="old_entry"),
+        pytest.param(
+            "mock_config_entry", [TEST_UUID], TEST_UUID, "different_unit", id="entry"
+        ),
+        pytest.param(
+            "mock_old_config_entry",
+            [TEST_UUID],
+            TEST_UUID,
+            "different_unit",
+            id="old_entry",
+        ),
         pytest.param(
             "mock_old_config_entry",
             ["replaced", TEST_UUID],
             None,
+            "unknown_unit",
             id="old_entry_with_replaced_unit",
         ),
     ],
@@ -295,6 +304,7 @@ async def test_setup_different_unit(
     config_entry_fixture: str,
     uuids: list[str],
     unique_id: str | None,
+    translation_key: str,
 ) -> None:
     """Test that an entry is not set up with a different unit, and keeps its devices."""
     config_entry: MockConfigEntry = request.getfixturevalue(config_entry_fixture)
@@ -304,7 +314,7 @@ async def test_setup_different_unit(
     await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert config_entry.error_reason_translation_key == "different_unit"
+    assert config_entry.error_reason_translation_key == translation_key
     assert config_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
     assert config_entry.unique_id == unique_id
     assert get_device_uuids(device_registry, config_entry) == set(uuids)

@@ -48,7 +48,7 @@ class ValloxDataUpdateCoordinator(DataUpdateCoordinator[MetricData]):
         except ValloxApiException as err:
             raise UpdateFailed("Error during state cache update") from err
 
-        # Legacy entries have no unique ID until they are set up.
+        # A legacy entry may not have a unique ID yet.
         unique_id = self.config_entry.unique_id
         if unique_id and str(data.uuid) != unique_id:
             raise UpdateFailed(

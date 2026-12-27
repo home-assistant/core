@@ -86,7 +86,7 @@ def _async_set_unique_id_from_unit(
     if devices and not any((DOMAIN, uuid) in device.identifiers for device in devices):
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
-            translation_key="different_unit",
+            translation_key="unknown_unit",
             translation_placeholders={"host": entry.data[CONF_HOST]},
         )
 
