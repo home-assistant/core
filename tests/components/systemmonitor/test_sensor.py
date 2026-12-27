@@ -5,7 +5,7 @@ import socket
 from unittest.mock import Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from psutil._ntuples import sdiskpart, sdiskusage, shwtemp, snetio, snicaddr
+from psutil._ntuples import sdiskpart, sdiskusage, sfan, shwtemp, snetio, snicaddr
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
@@ -860,6 +860,37 @@ async def test_sensor_with_param_exception(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_fan_speed_sensor_unavailable_when_fan_removed(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_added_config_entry: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the fan speed sensor is unavailable while the fan is removed."""
+    entity_id = "sensor.system_monitor_cpu_fan_fan_speed"
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "1200"
+
+    mock_psutil.sensors_fans.return_value = {"asus": [sfan("another-fan", 1300)]}
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_psutil.sensors_fans.return_value = {
+        "asus": [sfan("cpu-fan", 1250), sfan("another-fan", 1300)]
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "1250"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

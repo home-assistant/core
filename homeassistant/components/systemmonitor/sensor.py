@@ -262,7 +262,7 @@ SENSOR_TYPES: dict[str, SysMonitorSensorEntityDescription] = {
         placeholder="fan_name",
         native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda entity: entity.coordinator.data.fan_speed[entity.argument],
+        value_fn=lambda entity: entity.coordinator.data.fan_speed.get(entity.argument),
         none_is_unavailable=True,
         add_to_update=lambda entity: ("fan_speed", ""),
     ),
