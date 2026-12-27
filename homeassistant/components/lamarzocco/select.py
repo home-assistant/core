@@ -108,6 +108,9 @@ ENTITIES: tuple[LaMarzoccoSelectEntityDescription, ...] = (
         current_option_fn=lambda machine: PREBREW_MODE_LM_TO_HA[
             cast(PreBrewing, machine.dashboard.config[WidgetType.CM_PRE_BREWING]).mode
         ],
+        available_fn=lambda coordinator: (
+            WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+        ),
         supported_fn=(
             lambda coordinator: (
                 coordinator.device.dashboard.model_name

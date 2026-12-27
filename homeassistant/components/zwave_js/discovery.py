@@ -56,6 +56,8 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 # schema consumes it.
 # COVER must come after FAN and SELECT: their device specific Multilevel Switch CC
 # schemas must win over the generic cover schema.
+# LIGHT must come before SWITCH: the ZWA-2 on/off LED light must consume its
+# Binary Switch CC value before the generic Binary Switch CC switch schema.
 # BUTTON must come last: notification schemas without allow_multi and the event
 # schema consume values that must not get a Notification CC idle button.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
@@ -149,7 +151,7 @@ DISCOVERY_SCHEMAS = [
     ),
     # Handle the different combinations of Binary Switch,
     # Multilevel Switch and Color Switch
-    # to create switches and/or (colored) lights. The goal is to:
+    # to create switches (see switch.py) and/or (colored) lights. The goal is to:
     # - couple Color Switch CC with Multilevel Switch CC if possible
     # - couple Color Switch CC with Binary Switch CC as the first fallback
     # - use Color Switch CC standalone as the last fallback
@@ -160,16 +162,6 @@ DISCOVERY_SCHEMAS = [
         platform=Platform.LIGHT,
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
-    # Binary Switch CC when Multilevel Switch and Color Switch CC exist ->
-    # On/Off switch, assign color to light entity instead
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
     # Binary Switch CC and Color Switch CC ->
     # Colored light that uses Binary Switch CC for turning on/off.
     ZWaveDiscoverySchema(
@@ -177,12 +169,6 @@ DISCOVERY_SCHEMAS = [
         hint="color_onoff",
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         required_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
-    ),
-    # Binary Switch CC without Color Switch CC -> On/Off switch
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        absent_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
     ),
     # Colored light (legacy device) that can only be controlled through Color Switch CC.
     ZWaveDiscoverySchema(
@@ -343,6 +329,14 @@ def async_discover_single_value(
 
         # check primary value
         if not check_value(value, schema.primary_value):
+            continue
+
+        # check primary value filter
+        if (
+            isinstance(schema, NewZWaveDiscoverySchema)
+            and schema.primary_value_filter is not None
+            and not schema.primary_value_filter(value)
+        ):
             continue
 
         # check additional required values

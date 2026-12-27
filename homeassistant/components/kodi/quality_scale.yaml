@@ -62,9 +62,7 @@ rules:
     comment: The tests cover browse_media.py, media_player.py and notify.py for less than 95 percent.
 
   # Gold
-  devices:
-    status: todo
-    comment: The software version is only set when the WebSocket connects.
+  devices: done
   diagnostics: done
   discovery-update-info:
     status: todo
