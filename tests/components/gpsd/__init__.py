@@ -13,7 +13,7 @@ class FakeGPSDClient(aiogps):
     def __init__(self, *args, **kwargs) -> None:
         """Initialize the fake client."""
         super().__init__(*args, **kwargs)
-        self.queue: asyncio.Queue[str] = asyncio.Queue()
+        self.queue: asyncio.Queue[str | Exception] = asyncio.Queue()
         self.exited = False
 
     async def __aenter__(self) -> Self:
@@ -31,6 +31,8 @@ class FakeGPSDClient(aiogps):
     async def __anext__(self) -> dictwrapper:
         """Return the next message."""
         response = await self.queue.get()
+        if isinstance(response, Exception):
+            raise response
         self.unpack(response)
         self._oldstyle_shim()
         return self.data

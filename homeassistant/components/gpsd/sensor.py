@@ -22,7 +22,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from . import GPSDConfigEntry, GPSDData
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import DOMAIN, SIGNAL_CONNECTION_STATE, SIGNAL_UPDATE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +79,7 @@ class GpsdSensorDescription(SensorEntityDescription):
     """Class describing GPSD sensor entities."""
 
     value_fn: Callable[[GPSDData], StateType | datetime]
+    message_class: str
 
 
 SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
@@ -90,12 +91,14 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=list(_MODE_VALUES.values()),
         value_fn=lambda data: _MODE_VALUES.get(data.client.fix.mode),
+        message_class="TPV",
     ),
     GpsdSensorDescription(
         key="latitude",
         translation_key="latitude",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=latitude_fn,
+        message_class="TPV",
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
@@ -103,6 +106,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         translation_key="longitude",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=longitude_fn,
+        message_class="TPV",
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
@@ -112,6 +116,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.METERS,
         value_fn=elevation_fn,
+        message_class="TPV",
         suggested_display_precision=2,
         entity_registry_enabled_default=False,
     ),
@@ -121,6 +126,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=time_fn,
+        message_class="TPV",
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
@@ -130,6 +136,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
         value_fn=lambda data: data.client.fix.speed,
+        message_class="TPV",
         suggested_display_precision=2,
         entity_registry_enabled_default=False,
     ),
@@ -140,6 +147,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
         value_fn=lambda data: data.client.fix.climb,
+        message_class="TPV",
         suggested_display_precision=2,
         entity_registry_enabled_default=False,
     ),
@@ -149,6 +157,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=count_total_satellites_fn,
+        message_class="SKY",
         entity_registry_enabled_default=False,
     ),
     GpsdSensorDescription(
@@ -157,6 +166,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=count_used_satellites_fn,
+        message_class="SKY",
         entity_registry_enabled_default=False,
     ),
 )
@@ -204,27 +214,45 @@ class GpsdSensor(SensorEntity):
 
         self._data = data
         self._entry_id = entry_id
+        self._last_state: tuple[StateType | datetime, bool] | None = None
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the GPSD connection is available."""
+        return self._data.available
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to GPSD updates."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, f"{SIGNAL_UPDATE}-{self._entry_id}", self._handle_update
+        entry_id = self._entry_id
+        for signal in (
+            f"{SIGNAL_UPDATE}-{entry_id}-{self.entity_description.message_class}",
+            f"{SIGNAL_CONNECTION_STATE}-{entry_id}",
+        ):
+            self.async_on_remove(
+                async_dispatcher_connect(self.hass, signal, self._handle_update)
             )
-        )
+
+    def _get_state(self) -> tuple[StateType | datetime, bool]:
+        """Return the native value and availability."""
+        value = self.entity_description.value_fn(self._data)
+        if isinstance(value, float) and math.isnan(value):
+            value = None
+        return value, self.available
 
     @callback
     def _handle_update(self) -> None:
-        """Write the updated state."""
+        """Write the state if the value or availability changed."""
+        state = self._get_state()
+        if state == self._last_state:
+            return
+        self._last_state = state
         self.async_write_ha_state()
 
     @property
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of GPSD."""
-        value = self.entity_description.value_fn(self._data)
-        if isinstance(value, float) and math.isnan(value):
-            return None
-        return value
+        return self._get_state()[0]

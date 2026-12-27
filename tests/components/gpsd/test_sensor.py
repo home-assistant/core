@@ -1,13 +1,30 @@
 """Test the GPSD sensor platform."""
 
+from datetime import timedelta
 import json
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
-from homeassistant.components.gpsd.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, State
+from homeassistant.components.gpsd.const import DOMAIN, RECONNECT_MIN_DELAY
+from homeassistant.const import (
+    EVENT_STATE_CHANGED,
+    EVENT_STATE_REPORTED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import (
+    Event,
+    EventStateReportedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.helpers import entity_registry as er
 
 from . import FakeGPSDClient
@@ -23,6 +40,18 @@ TPV_FIX = {
     "climb": 0.25,
 }
 
+SENSOR_KEYS = (
+    "mode",
+    "latitude",
+    "longitude",
+    "elevation",
+    "time",
+    "speed",
+    "climb",
+    "total_satellites",
+    "used_satellites",
+)
+
 
 async def _send_message(
     hass: HomeAssistant, client: FakeGPSDClient, message: dict
@@ -33,15 +62,45 @@ async def _send_message(
     await hass.async_block_till_done()
 
 
-def _state(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, entry_id: str, key: str
-) -> State:
-    """Return the state of the sensor with the given key."""
+async def _send_error(
+    hass: HomeAssistant, client: FakeGPSDClient, error: Exception
+) -> None:
+    """Raise an error from the fake GPSD client."""
+    await client.queue.put(error)
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+
+def _entity_id(entity_registry: er.EntityRegistry, entry_id: str, key: str) -> str:
+    """Return the entity ID of the sensor with the given key."""
     entity_id = entity_registry.async_get_entity_id(
         "sensor", DOMAIN, f"{entry_id}-{key}"
     )
     assert entity_id is not None
-    state = hass.states.get(entity_id)
+    return entity_id
+
+
+def _capture_state_reported(hass: HomeAssistant, entity_ids: set[str]) -> list[str]:
+    """Capture state_reported events for the given entities."""
+    reported: list[str] = []
+
+    @callback
+    def _filter(data: EventStateReportedData) -> bool:
+        return data["entity_id"] in entity_ids
+
+    @callback
+    def _capture(event: Event[EventStateReportedData]) -> None:
+        reported.append(event.data["entity_id"])
+
+    hass.bus.async_listen(EVENT_STATE_REPORTED, _capture, event_filter=_filter)
+    return reported
+
+
+def _state(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, entry_id: str, key: str
+) -> State:
+    """Return the state of the sensor with the given key."""
+    state = hass.states.get(_entity_id(entity_registry, entry_id, key))
     assert state is not None
     return state
 
@@ -161,3 +220,100 @@ async def test_fix_lost(
         _state(hass, entity_registry, entry_id, "time").state
         == "2026-12-23T12:00:05+00:00"
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unchanged_values_not_written(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_entry: MockConfigEntry,
+    mock_gpsd_client: FakeGPSDClient,
+) -> None:
+    """Test repeated identical reports do not write state again."""
+    entry_id = setup_entry.entry_id
+    await _send_message(hass, mock_gpsd_client, TPV_FIX)
+
+    gpsd_entity_ids = {
+        _entity_id(entity_registry, entry_id, key) for key in SENSOR_KEYS
+    }
+    reported = _capture_state_reported(hass, gpsd_entity_ids)
+    changed = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    await _send_message(hass, mock_gpsd_client, TPV_FIX)
+
+    assert not reported
+    assert not [
+        event for event in changed if event.data["entity_id"] in gpsd_entity_ids
+    ]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sky_only_updates_satellite_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_entry: MockConfigEntry,
+    mock_gpsd_client: FakeGPSDClient,
+) -> None:
+    """Test a SKY report does not rewrite the fix sensors."""
+    entry_id = setup_entry.entry_id
+    await _send_message(hass, mock_gpsd_client, TPV_FIX)
+
+    fix_entity_ids = {
+        _entity_id(entity_registry, entry_id, key)
+        for key in (
+            "mode",
+            "latitude",
+            "longitude",
+            "elevation",
+            "time",
+            "speed",
+            "climb",
+        )
+    }
+    reported = _capture_state_reported(hass, fix_entity_ids)
+    changed = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    await _send_message(
+        hass,
+        mock_gpsd_client,
+        {"class": "SKY", "satellites": [{"PRN": 1, "used": True}]},
+    )
+
+    assert not reported
+    assert not [event for event in changed if event.data["entity_id"] in fix_entity_ids]
+    assert _state(hass, entity_registry, entry_id, "total_satellites").state == "1"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_connection_lost(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_entry: MockConfigEntry,
+    mock_gpsd_client: FakeGPSDClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors become unavailable on disconnect and recover."""
+    entry_id = setup_entry.entry_id
+
+    await _send_message(hass, mock_gpsd_client, TPV_FIX)
+    assert _state(hass, entity_registry, entry_id, "mode").state == "3d_fix"
+
+    await _send_error(hass, mock_gpsd_client, ConnectionError("connection lost"))
+
+    assert _state(hass, entity_registry, entry_id, "mode").state == STATE_UNAVAILABLE
+    assert (
+        _state(hass, entity_registry, entry_id, "latitude").state == STATE_UNAVAILABLE
+    )
+    assert (
+        _state(hass, entity_registry, entry_id, "total_satellites").state
+        == STATE_UNAVAILABLE
+    )
+
+    await mock_gpsd_client.queue.put(json.dumps(TPV_FIX) + "\r\n")
+    freezer.tick(timedelta(seconds=RECONNECT_MIN_DELAY))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+    assert _state(hass, entity_registry, entry_id, "mode").state == "3d_fix"
+    assert float(_state(hass, entity_registry, entry_id, "latitude").state) == 53.44
