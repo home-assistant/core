@@ -347,7 +347,14 @@ async def test_set_item_label(
     flags = updated["items"]["purchase"][0]["attributes"][0]["content"]
     flags[label] = False
     saved = BringItemsResponse.from_dict(updated)
-    mock_bring_client.get_list.side_effect = [original, saved, saved]
+    other_list = original.to_dict()
+    other_list["uuid"] = mock_bring_client.load_lists.return_value.lists[1].listUuid
+    mock_bring_client.get_list.side_effect = [
+        original,
+        saved,
+        saved,
+        BringItemsResponse.from_dict(other_list),
+    ]
 
     await hass.services.async_call(
         DOMAIN,
@@ -369,6 +376,9 @@ async def test_set_item_label(
         },
     }
     assert "spec" not in changes[0]
+    assert (einkauf := hass.states.get("todo.einkauf")) is not None
+    assert (baumarkt := hass.states.get("todo.baumarkt")) is not None
+    assert einkauf.state == baumarkt.state == "2"
 
 
 @pytest.mark.parametrize("item", ["Missing item", "Paprika"])
@@ -419,3 +429,43 @@ async def test_set_item_label_not_persisted(
         )
 
     mock_bring_client.batch_update_list.assert_awaited_once()
+
+
+@pytest.mark.parametrize("item_exists", [True, False])
+async def test_clear_label_without_purchase_conditions(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+    item_exists: bool,
+) -> None:
+    """A missing attribute is cleared, but a missing item is an error."""
+    bring_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    original = mock_bring_client.get_list.return_value
+    response = original.to_dict()
+    response["items"]["purchase"][0]["attributes"] = []
+    if not item_exists:
+        response["items"]["purchase"].pop(0)
+    saved = BringItemsResponse.from_dict(response)
+    other_list = original.to_dict()
+    other_list["uuid"] = mock_bring_client.load_lists.return_value.lists[1].listUuid
+    mock_bring_client.get_list.side_effect = [
+        original,
+        saved,
+        saved,
+        BringItemsResponse.from_dict(other_list),
+    ]
+    call = hass.services.async_call(
+        DOMAIN,
+        "set_item_label",
+        service_data={"item": "Paprika", "label": "urgent", "enabled": False},
+        target={TargetKey.ENTITY_ID: "todo.einkauf"},
+        blocking=True,
+    )
+    if item_exists:
+        await call
+    else:
+        with pytest.raises(HomeAssistantError, match="Could not verify"):
+            await call

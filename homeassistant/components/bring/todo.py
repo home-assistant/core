@@ -284,13 +284,26 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                     self._list_uuid, [cast("dict[str, str]", change)]
                 )
                 updated = await self.coordinator.bring.get_list(self._list_uuid)
-                if not any(
-                    attribute.to_dict()["type"] == "PURCHASE_CONDITIONS"
-                    and bool(attribute.to_dict()["content"].get(label)) == enabled
-                    for candidate in updated.items.purchase
-                    if candidate.uuid == entry.uuid
-                    for attribute in candidate.attributes or []
-                ):
+                saved_item = next(
+                    (
+                        candidate
+                        for candidate in updated.items.purchase
+                        if candidate.uuid == entry.uuid
+                    ),
+                    None,
+                )
+                saved_label = next(
+                    (
+                        bool(data["content"].get(label))
+                        for attribute in (
+                            saved_item.attributes or [] if saved_item else []
+                        )
+                        if (data := attribute.to_dict())["type"]
+                        == "PURCHASE_CONDITIONS"
+                    ),
+                    False,
+                )
+                if saved_item is None or saved_label != enabled:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN, translation_key="item_label_failed"
                     )
