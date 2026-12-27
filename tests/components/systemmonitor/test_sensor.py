@@ -650,6 +650,29 @@ async def test_exception_handling_battery_sensor(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_recovery_not_logged_without_battery(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test no recovery is logged when the battery is gone after an error."""
+    mock_psutil.sensors_battery.side_effect = PermissionError("No access")
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_psutil.sensors_battery.side_effect = None
+    mock_psutil.sensors_battery.return_value = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Battery sensors are available again" not in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_cpu_percentage_is_zero_returns_unknown(
     hass: HomeAssistant,
     mock_psutil: Mock,

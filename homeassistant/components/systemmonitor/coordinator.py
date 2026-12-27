@@ -368,7 +368,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 _LOGGER.debug("OS does not provide battery sensors: %s", err)
                 self.battery_missing = True
             else:
-                if self._battery_unavailable:
+                if self._battery_unavailable and battery is not None:
                     _LOGGER.info("Battery sensors are available again")
                     self._battery_unavailable = False
 
