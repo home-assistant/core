@@ -225,7 +225,13 @@ class LoggerSettings:
 
         runtime_levels = hass.data[DATA_LOGGER].runtime_levels
         if settings.level == LOGSEVERITY_NOTSET and removed is None:
-            # Nothing was stored, so turn off the level from the action or YAML
+            # Nothing was stored, so turn off the level from the action, YAML
+            # or a stored module setting
+            for logger in loggers:
+                if (
+                    stored := stored_log_config.get(logger)
+                ) and stored.type == LogSettingsType.MODULE:
+                    del stored_log_config[logger]
             combined_logs = dict.fromkeys(loggers, logging.NOTSET)
             runtime_levels.update(combined_logs)
         elif settings.level == LOGSEVERITY_NOTSET:

@@ -392,23 +392,43 @@ async def test_integration_log_level_notset_restores_newest_shared_level(
     assert hass.data[DATA_LOGGER].overrides["shared_lib"] == logging.DEBUG
 
 
+@pytest.mark.parametrize(
+    ("yaml_logs", "module_levels"),
+    [
+        pytest.param(
+            {"homeassistant.components.websocket_api": "debug"}, (), id="yaml"
+        ),
+        pytest.param({}, ("DEBUG",), id="module"),
+    ],
+)
 async def test_integration_log_level_reset_survives_debug_session(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    yaml_logs: dict[str, str],
+    module_levels: tuple[str, ...],
 ) -> None:
-    """Test a reset of a YAML level stays after a later debug session."""
+    """Test a reset of a YAML or module level stays after a later debug session."""
     websocket_client = await hass_ws_client()
-    assert await async_setup_component(
-        hass,
-        DOMAIN,
-        {"logger": {"logs": {"homeassistant.components.websocket_api": "debug"}}},
-    )
+    assert await async_setup_component(hass, DOMAIN, {"logger": {"logs": yaml_logs}})
 
-    for msg_id, level in enumerate(("NOTSET", "DEBUG", "NOTSET"), start=7):
+    messages = [
+        (
+            "logger/log_level",
+            {"module": "homeassistant.components.websocket_api"},
+            level,
+        )
+        for level in module_levels
+    ] + [
+        ("logger/integration_log_level", {"integration": "websocket_api"}, level)
+        for level in ("NOTSET", "DEBUG", "NOTSET")
+    ]
+    for msg_id, (msg_type, target, level) in enumerate(messages, start=7):
         await websocket_client.send_json(
             {
                 "id": msg_id,
-                "type": "logger/integration_log_level",
-                "integration": "websocket_api",
+                "type": msg_type,
+                **target,
                 "level": level,
                 "persistence": "none",
             }
