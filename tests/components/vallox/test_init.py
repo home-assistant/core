@@ -1,23 +1,54 @@
 """Tests for the Vallox integration setup."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
-from vallox_websocket_api import ValloxApiException
+from vallox_websocket_api import MetricData, ValloxApiException
 
 from homeassistant.components.vallox.const import DOMAIN, STATE_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
-from . import setup_integration
+from . import (
+    METRICS_OTHER_UNIT,
+    OTHER_HOST,
+    OTHER_UUID,
+    TEST_HOST,
+    TEST_NAME,
+    TEST_UUID,
+    setup_integration,
+)
 
-# Built by the library from the A_CYC_UUID registers in metrics.json.
-DEVICE_UUID = "00050006-0007-0008-0009-000a000b000c"
+
+def add_devices(
+    device_registry: dr.DeviceRegistry, config_entry: MockConfigEntry, uuids: list[str]
+) -> None:
+    """Add the devices of units that the config entry was set up with before."""
+    for uuid in uuids:
+        device_registry.async_get_or_create(
+            config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, uuid)}
+        )
+
+
+def get_device_uuids(
+    device_registry: dr.DeviceRegistry, config_entry: MockConfigEntry
+) -> set[str]:
+    """Return the UUIDs of the devices of a config entry."""
+    return {
+        uuid
+        for device in dr.async_entries_for_config_entry(
+            device_registry, config_entry.entry_id
+        )
+        for _, uuid in device.identifiers
+    }
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -28,7 +59,7 @@ async def test_device(
 ) -> None:
     """Test the device of the unit."""
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, DEVICE_UUID), mock_config_entry.entry_id
+        (DOMAIN, TEST_UUID), mock_config_entry.entry_id
     )
 
     assert device == snapshot
@@ -60,6 +91,208 @@ async def test_setup_unit_offline(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_old_entry_takes_unique_id_from_device(
+    hass: HomeAssistant,
+    mock_old_config_entry: MockConfigEntry,
+    mock_vallox_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that an old entry can be reconfigured if its unit has a new address."""
+    mock_old_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_old_config_entry, [TEST_UUID])
+    # A device of another integration does not make the unit of the entry unclear.
+    helper_entry = MockConfigEntry(domain="other_domain")
+    helper_entry.add_to_hass(hass)
+    add_devices(device_registry, helper_entry, [TEST_UUID])
+    mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
+        "Unit offline"
+    )
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_old_config_entry.unique_id == TEST_UUID
+
+    mock_vallox_client.fetch_metric_data.side_effect = None
+    result = await mock_old_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: OTHER_HOST}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_old_config_entry.state is ConfigEntryState.LOADED
+    assert mock_old_config_entry.data[CONF_HOST] == OTHER_HOST
+
+
+@pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize(
+    "uuids",
+    [
+        pytest.param([TEST_UUID], id="same_unit"),
+        pytest.param([], id="no_device"),
+        pytest.param([OTHER_UUID, TEST_UUID], id="replaced_unit"),
+        pytest.param([OTHER_UUID, "other"], id="only_other_units"),
+    ],
+)
+async def test_old_entry_gets_unique_id(
+    hass: HomeAssistant,
+    mock_old_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    uuids: list[str],
+) -> None:
+    """Test that an old entry gets the unique ID and only keeps the device of its unit."""
+    mock_old_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_old_config_entry, uuids)
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+
+    assert mock_old_config_entry.state is ConfigEntryState.LOADED
+    assert mock_old_config_entry.unique_id == TEST_UUID
+    assert get_device_uuids(device_registry, mock_old_config_entry) == {TEST_UUID}
+
+
+@pytest.mark.parametrize(
+    "uuids",
+    [
+        pytest.param([], id="no_device"),
+        pytest.param([OTHER_UUID, TEST_UUID], id="replaced_unit"),
+    ],
+)
+async def test_old_entry_unit_offline(
+    hass: HomeAssistant,
+    mock_old_config_entry: MockConfigEntry,
+    mock_vallox_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    uuids: list[str],
+) -> None:
+    """Test that an old entry without a clear device waits for the unit."""
+    mock_old_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_old_config_entry, uuids)
+    mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
+        "Unit offline"
+    )
+
+    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_old_config_entry.unique_id is None
+    assert get_device_uuids(device_registry, mock_old_config_entry) == set(uuids)
+
+
+async def test_old_entries_of_moved_unit(
+    hass: HomeAssistant,
+    mock_old_config_entry: MockConfigEntry,
+    mock_vallox_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that the entry with the current address gets the unique ID.
+
+    The unit got a new address, and the user added it again.
+    """
+    mock_old_config_entry.add_to_hass(hass)
+    new_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
+    )
+    new_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_old_config_entry, [TEST_UUID])
+    add_devices(device_registry, new_entry, [TEST_UUID])
+
+    mock_vallox_client.fetch_metric_data.side_effect = [
+        ValloxApiException("Unit offline"),
+        mock_vallox_client.fetch_metric_data.return_value,
+    ]
+    await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_old_config_entry.unique_id is None
+    assert new_entry.state is ConfigEntryState.LOADED
+    assert new_entry.unique_id == TEST_UUID
+
+
+async def test_old_entry_unit_already_configured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_vallox_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that an old entry does not take the unique ID of another entry.
+
+    The unit was added again while the old entry was disabled, but never set up.
+    """
+    mock_config_entry.add_to_hass(hass)
+    old_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
+    )
+    old_entry.add_to_hass(hass)
+    add_devices(device_registry, old_entry, [TEST_UUID])
+    mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
+        "Unit offline"
+    )
+
+    await hass.config_entries.async_setup(old_entry.entry_id)
+
+    assert old_entry.state is ConfigEntryState.SETUP_RETRY
+    assert old_entry.unique_id is None
+
+
+async def test_old_entries_of_same_unit(
+    hass: HomeAssistant,
+    mock_old_config_entry: MockConfigEntry,
+    mock_vallox_client: AsyncMock,
+) -> None:
+    """Test that only one of two entries that reach the same unit is set up."""
+    mock_old_config_entry.add_to_hass(hass)
+    duplicate_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
+    )
+    duplicate_entry.add_to_hass(hass)
+    metric_data = mock_vallox_client.fetch_metric_data.return_value
+
+    async def fetch_metric_data() -> MetricData:
+        # Let both entries wait for the unit at the same time.
+        await asyncio.sleep(0)
+        return metric_data
+
+    mock_vallox_client.fetch_metric_data.side_effect = fetch_metric_data
+    await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert mock_old_config_entry.state is ConfigEntryState.LOADED
+    assert mock_old_config_entry.unique_id == TEST_UUID
+    assert duplicate_entry.state is ConfigEntryState.SETUP_ERROR
+    assert duplicate_entry.error_reason_translation_key == "duplicate_entry"
+    assert duplicate_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
+    assert duplicate_entry.unique_id is None
+
+
+@pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize("metrics", [METRICS_OTHER_UNIT])
+@pytest.mark.parametrize(
+    "config_entry_fixture", ["mock_config_entry", "mock_old_config_entry"]
+)
+async def test_setup_different_unit(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    request: pytest.FixtureRequest,
+    config_entry_fixture: str,
+) -> None:
+    """Test that an entry is not set up with a different unit."""
+    config_entry: MockConfigEntry = request.getfixturevalue(config_entry_fixture)
+    config_entry.add_to_hass(hass)
+    add_devices(device_registry, config_entry, [TEST_UUID])
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.error_reason_translation_key == "different_unit"
+    assert config_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
+    assert config_entry.unique_id == TEST_UUID
+    assert get_device_uuids(device_registry, config_entry) == {TEST_UUID}
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
