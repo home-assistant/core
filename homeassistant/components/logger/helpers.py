@@ -209,10 +209,10 @@ class LoggerSettings:
     ) -> None:
         """Update settings."""
         stored_log_config = self._stored_config[STORAGE_LOG_KEY]
-        removed: LoggerSetting | None = None
-        if settings.level == LOGSEVERITY_NOTSET:
-            removed = stored_log_config.pop(domain, None)
-        else:
+        # Keep the settings in the order they were applied, so the newest one
+        # wins for a logger that several integrations share
+        removed = stored_log_config.pop(domain, None)
+        if settings.level != LOGSEVERITY_NOTSET:
             stored_log_config[domain] = settings
 
         self.async_save()

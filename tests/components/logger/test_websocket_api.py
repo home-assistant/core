@@ -354,6 +354,42 @@ async def test_integration_log_level_notset_keeps_stored_module_level(
     }
 
 
+async def test_integration_log_level_notset_restores_newest_shared_level(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test removing a level restores the newest level of a shared logger."""
+    for domain in ("first", "second", "third"):
+        mock_integration(
+            hass, MockModule(domain, partial_manifest={"loggers": ["shared_lib"]})
+        )
+    websocket_client = await hass_ws_client()
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    for msg_id, (integration, level) in enumerate(
+        (
+            ("first", "WARNING"),
+            ("second", "ERROR"),
+            ("first", "DEBUG"),
+            ("third", "INFO"),
+            ("third", "NOTSET"),
+        ),
+        start=7,
+    ):
+        await websocket_client.send_json(
+            {
+                "id": msg_id,
+                "type": "logger/integration_log_level",
+                "integration": integration,
+                "level": level,
+                "persistence": "none",
+            }
+        )
+        msg = await websocket_client.receive_json()
+        assert msg["success"]
+
+    assert hass.data[DATA_LOGGER].overrides["shared_lib"] == logging.DEBUG
+
+
 async def test_custom_integration_log_level(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:
