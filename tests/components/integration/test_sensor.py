@@ -212,7 +212,52 @@ async def test_state(hass: HomeAssistant, method) -> None:
     )
 
 
-async def test_restore_state(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("precision", "first", "second", "display_precision"),
+    [(0.0, "1", "1", 0), (2.0, "0.62", "1.25", 2), (None, "0.624", "1.248", 2)],
+)
+async def test_rounding_precision(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    precision: float | None,
+    first: str,
+    second: str,
+    display_precision: int,
+) -> None:
+    """Test that rounding the reported value preserves the accumulated integral."""
+    options: dict[str, Any] = {
+        "source": "sensor.power",
+        "method": "left",
+        "unit_time": "h",
+    }
+    if precision is not None:
+        options["round"] = precision
+    entry = MockConfigEntry(domain=DOMAIN, title="Integration", options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    with freeze_time(dt_util.utcnow()) as freezer:
+        await _update_source_sensor(hass, "0.624")
+        freezer.tick(3600)
+        await _update_source_sensor(hass, "0.624")
+        assert hass.states.is_state("sensor.integration", first)
+
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        freezer.tick(3600)
+        await _update_source_sensor(hass, "0.624")
+        assert hass.states.is_state("sensor.integration", second)
+
+    sensor = entity_registry.async_get("sensor.integration")
+    assert sensor is not None
+    assert sensor.options["sensor"]["suggested_display_precision"] == display_precision
+
+
+@pytest.mark.parametrize(("precision", "expected"), [(2, "100.62"), (0, "101")])
+async def test_restore_state(
+    hass: HomeAssistant, precision: int, expected: str
+) -> None:
     """Test integration sensor state is restored correctly."""
     mock_restore_cache_with_extra_data(
         hass,
@@ -230,7 +275,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
                     "native_value": None,
                     "native_unit_of_measurement": "kWh",
                     "source_entity": "sensor.power",
-                    "last_valid_state": "100.00",
+                    "last_valid_state": "100.62",
                 },
             ),
         ],
@@ -240,7 +285,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
             "platform": "integration",
             "name": "integration",
             "source": "sensor.power",
-            "round": 2,
+            "round": precision,
         }
     }
 
@@ -249,7 +294,7 @@ async def test_restore_state(hass: HomeAssistant) -> None:
 
     state = hass.states.get("sensor.integration")
     assert state
-    assert state.state == "100.00"
+    assert state.state == expected
 
 
 @pytest.mark.parametrize(
