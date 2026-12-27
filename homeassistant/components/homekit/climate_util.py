@@ -237,12 +237,14 @@ def resolve_target_temp_range(
         if inner_high - inner_low < HEAT_COOL_DEADBAND:
             if high >= max_temp - margin:
                 low = max(min_temp, inner_high - HEAT_COOL_DEADBAND)
-                # If the margin leaves no room below, move the high setpoint up
+                # If the margin leaves no room below, move the high setpoint up,
+                # with the margin when it fits, since the low one may be clamped
                 if high - low < HEAT_COOL_DEADBAND:
-                    high = min(max_temp, low + HEAT_COOL_DEADBAND)
+                    high = min(max_temp, low + HEAT_COOL_DEADBAND + margin)
             else:
                 high = min(max_temp, inner_low + HEAT_COOL_DEADBAND)
-                # If the margin leaves no room above, move the low setpoint down
+                # If the margin leaves no room above, move the low setpoint down,
+                # with the margin when it fits, since the high one may be clamped
                 if high - low < HEAT_COOL_DEADBAND:
-                    low = max(min_temp, high - HEAT_COOL_DEADBAND)
+                    low = max(min_temp, high - HEAT_COOL_DEADBAND - margin)
     return high, low

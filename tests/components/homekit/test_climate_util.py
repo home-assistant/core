@@ -79,13 +79,25 @@ def test_resolve_target_temp_range_margin(
 
 
 @pytest.mark.parametrize(
-    ("current_high", "current_low", "new_high", "new_low", "max_temp", "expected"),
+    (
+        "current_high",
+        "current_low",
+        "new_high",
+        "new_low",
+        "min_temp",
+        "max_temp",
+        "expected",
+    ),
     [
-        # High lowered past the low with little room: the high moves back up.
-        (25.2, 25.0, 24.8, None, 25.2, (25.0, 20.0)),
+        # High lowered past the low with little room: the high moves back up,
+        # as far as the maximum allows.
+        (25.2, 25.0, 24.8, None, 20.0, 25.2, (25.2, 20.0)),
         # Low raised past the high: the low stays on the minimum and the high
         # stays on the maximum, so the gap holds when the maximum is clamped.
-        (24.0, 22.0, None, 26.0, 25.0 + 1 / 18, (25.0 + 1 / 18, 20.0)),
+        (24.0, 22.0, None, 26.0, 20.0, 25.0 + 1 / 18, (25.0 + 1 / 18, 20.0)),
+        # 67.0-76.2 °F, cooling lowered past heating: the high keeps the
+        # headroom above the deadband, so the gap holds when the low is clamped.
+        (24.6, 24.5, 24.4, None, 175 / 9, 24.5 + 1 / 18, (24.5 + 1 / 18, 175 / 9)),
     ],
 )
 def test_resolve_target_temp_range_margin_narrow_bounds(
@@ -93,12 +105,13 @@ def test_resolve_target_temp_range_margin_narrow_bounds(
     current_low: float,
     new_high: float | None,
     new_low: float | None,
+    min_temp: float,
     max_temp: float,
     expected: tuple[float, float],
 ) -> None:
     """Test the deadband holds when the margin leaves little room."""
     assert resolve_target_temp_range(
-        current_high, current_low, new_high, new_low, 20.0, max_temp, 0.5
+        current_high, current_low, new_high, new_low, min_temp, max_temp, 0.5
     ) == pytest.approx(expected)
 
 
