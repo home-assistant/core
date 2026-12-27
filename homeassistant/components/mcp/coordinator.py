@@ -22,7 +22,11 @@ import probatio
 # Imported by name because the tests patch it on this module.
 from probatio import from_openapi
 
-from homeassistant.config_entries import SOURCE_HASSIO, ConfigEntry
+from homeassistant.config_entries import (
+    SOURCE_HASSIO,
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigEntry,
+)
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -214,7 +218,7 @@ class ModelContextProtocolTool(llm.Tool):
         meta: RequestParamsMeta | None = None
         # Remote servers added by the user must not get a stable user identifier
         if (
-            self.config_entry.source == SOURCE_HASSIO
+            self.config_entry.source in (SOURCE_HASSIO, SOURCE_INTEGRATION_DISCOVERY)
             and llm_context.context
             and (user_id := llm_context.context.user_id)
         ):

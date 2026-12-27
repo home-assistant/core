@@ -26,6 +26,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_implementations,
 )
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.typing import DiscoveryInfoType
 
 from . import async_get_config_entry_implementation
 from .application_credentials import authorization_server_context
@@ -38,6 +39,7 @@ from .coordinator import (
     mcp_client,
     static_token_manager,
 )
+from .models import MCPServerDiscoveryInfo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -168,7 +170,7 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self.data: dict[str, Any] = {}
         self.oauth_config: OAuthConfig | None = None
         self.auth_header: AuthenticateHeader | None = None
-        self.addon_name: str = ""
+        self.discovery_name: str = ""
 
     @override
     async def async_step_user(
@@ -210,30 +212,58 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self, discovery_info: HassioServiceInfo
     ) -> ConfigFlowResult:
         """Handle discovery of an MCP server provided by an app."""
-        url = discovery_info.config.get(CONF_URL)
+        return await self._async_handle_discovery(
+            name=discovery_info.name,
+            unique_id=discovery_info.uuid,
+            url=discovery_info.config.get(CONF_URL),
+            token=discovery_info.config.get(CONF_TOKEN),
+            slug=discovery_info.slug,
+        )
+
+    @override
+    async def async_step_integration_discovery(
+        self, discovery_info: DiscoveryInfoType
+    ) -> ConfigFlowResult:
+        """Handle discovery of an MCP server provided by another integration."""
+        server = cast(MCPServerDiscoveryInfo, discovery_info)
+        return await self._async_handle_discovery(
+            name=server["name"],
+            unique_id=server["unique_id"],
+            url=server["url"],
+            token=server.get("token"),
+        )
+
+    async def _async_handle_discovery(
+        self,
+        *,
+        name: str,
+        unique_id: str,
+        url: str | None,
+        token: str | None,
+        slug: str | None = None,
+    ) -> ConfigFlowResult:
+        """Update the entry of a discovered MCP server or ask to add it."""
         try:
             # An unparsable URL, such as an unmatched IPv6 bracket, raises ValueError
             url = cv.url(url)
         except probatio.Invalid, ValueError:
             _LOGGER.debug(
-                "Ignoring discovery from app %s with invalid URL: %s",
-                discovery_info.slug,
-                url,
+                "Ignoring discovery from %s with invalid URL: %s", slug or name, url
             )
             return self.async_abort(reason="invalid_discovery_info")
 
         updates = {CONF_URL: url}
         # Stored apart from the OAuth token dict, which uses CONF_TOKEN
-        if token := discovery_info.config.get(CONF_TOKEN):
+        if token:
             updates[CONF_API_TOKEN] = token
 
-        entry = await self.async_set_unique_id(discovery_info.uuid)
-        if entry is None:
+        entry = await self.async_set_unique_id(unique_id)
+        if entry is None and slug is not None:
             # A discovery gets a new uuid when its app removes and sends it again
             for app_entry in self._async_current_entries(include_ignore=False):
-                if app_entry.data.get(CONF_SLUG) == discovery_info.slug:
+                if app_entry.data.get(CONF_SLUG) == slug:
                     self.hass.config_entries.async_update_entry(
-                        app_entry, unique_id=discovery_info.uuid
+                        app_entry, unique_id=unique_id
                     )
                     entry = app_entry
                     break
@@ -251,10 +281,12 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self._abort_if_unique_id_configured(updates=updates)
         self._async_abort_entries_match({CONF_URL: url})
         self.data.update(updates)
-        self.data[CONF_SLUG] = discovery_info.slug
-        self.addon_name = discovery_info.name
-        self.context["title_placeholders"] = {"name": self.addon_name}
-        return await self.async_step_hassio_confirm()
+        self.discovery_name = name
+        self.context["title_placeholders"] = {"name": name}
+        if slug is not None:
+            self.data[CONF_SLUG] = slug
+            return await self.async_step_hassio_confirm()
+        return await self.async_step_integration_discovery_confirm()
 
     async def async_step_hassio_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -263,9 +295,23 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(
                 step_id="hassio_confirm",
-                description_placeholders={"addon": self.addon_name},
+                description_placeholders={"addon": self.discovery_name},
             )
+        return await self._async_create_discovered_entry()
 
+    async def async_step_integration_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm the MCP server provided by another integration."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="integration_discovery_confirm",
+                description_placeholders={"name": self.discovery_name},
+            )
+        return await self._async_create_discovered_entry()
+
+    async def _async_create_discovered_entry(self) -> ConfigFlowResult:
+        """Connect to the discovered MCP server and create its entry."""
         token_manager = None
         if CONF_API_TOKEN in self.data:
             token_manager = static_token_manager(self.data[CONF_API_TOKEN])

@@ -25,9 +25,11 @@ from .coordinator import (
     ModelContextProtocolCoordinator,
     TokenManager,
 )
+from .models import MCPServerDiscoveryInfo
 
 __all__ = [
     "DOMAIN",
+    "MCPServerDiscoveryInfo",
 ]
 
 API_PROMPT = "The following tools are available from a remote server named {name}."
@@ -67,7 +69,7 @@ async def _create_token_manager(
 ) -> TokenManager | None:
     """Create a token manager for the config entry.
 
-    OAuth takes precedence over a token provided by the app discovery.
+    OAuth takes precedence over a token provided by the discovery.
     Returns None if the server does not require authentication.
     """
     implementation = await async_get_config_entry_implementation(hass, entry)

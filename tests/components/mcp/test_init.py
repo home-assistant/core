@@ -33,7 +33,12 @@ from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
     create_mcp_httpx_client,
 )
-from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_HASSIO,
+    SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -785,6 +790,12 @@ async def test_call_tool(
         pytest.param(SOURCE_HASSIO, Context(), None, id="app_no_user"),
         pytest.param(SOURCE_HASSIO, None, None, id="app_no_context"),
         pytest.param(
+            SOURCE_INTEGRATION_DISCOVERY,
+            Context(user_id="test-user-id"),
+            {META_USER_ID: "test-user-id"},
+            id="integration_user",
+        ),
+        pytest.param(
             SOURCE_USER, Context(user_id="test-user-id"), None, id="remote_server"
         ),
     ],
@@ -796,7 +807,7 @@ async def test_call_tool_user_meta(
     context: Context | None,
     expected_meta: dict[str, str] | None,
 ) -> None:
-    """Test the Home Assistant user is only passed to MCP servers from apps."""
+    """Test the Home Assistant user is not passed to servers added by the user."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         source=source,
