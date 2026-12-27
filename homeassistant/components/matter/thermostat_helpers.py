@@ -152,6 +152,8 @@ def get_thermostat_schedules(endpoint: MatterEndpoint) -> GetThermostatSchedules
         or thermostat.scheduleTypes is None
         or thermostat.numberOfSchedules is None
         or thermostat.numberOfScheduleTransitions is None
+        # The client also decodes an explicitly null handle as None.
+        or not endpoint.has_attribute(None, Thermostat.Attributes.ActiveScheduleHandle)
     ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,

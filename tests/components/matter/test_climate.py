@@ -1431,19 +1431,28 @@ async def test_get_thermostat_schedules(
 
 
 @pytest.mark.parametrize(
-    ("node_fixture", "entity_id", "translation_key"),
+    ("node_fixture", "attributes", "entity_id", "translation_key"),
     [
         pytest.param(
             "eve_thermo_v5",
+            {},
             EVE_THERMO_ENTITY_ID,
             "thermostat_schedules_not_supported",
             id="unsupported",
         ),
         pytest.param(
             "mock_thermostat",
+            {},
             MOCK_THERMOSTAT_ENTITY_ID,
             "thermostat_schedule_data_missing",
             id="missing-attributes",
+        ),
+        pytest.param(
+            "mock_thermostat",
+            {"1/513/75": 1, "1/513/76": 56, "1/513/77": 8, "1/513/81": []},
+            MOCK_THERMOSTAT_ENTITY_ID,
+            "thermostat_schedule_data_missing",
+            id="missing-active-schedule-handle",
         ),
     ],
 )
