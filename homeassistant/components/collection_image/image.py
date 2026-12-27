@@ -87,11 +87,7 @@ class CollectionImageImageEntity(ImageEntity, RestoreEntity):
     async def get_random_image(self) -> None:
         """Update the image entity with a random image from the source media."""
 
-        await self._select_random_image(await self.get_valid_images())
-
-    async def _select_random_image(
-        self, filtered: list[tuple[int, BrowseMedia]]
-    ) -> None:
+        filtered = await self.get_valid_images()
         if not filtered:
             self.set_unavailable()
 
@@ -182,9 +178,7 @@ class CollectionImageImageEntity(ImageEntity, RestoreEntity):
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
 
-    async def update_image(
-        self, image_id: str, source: int | None, *, restoring: bool = False
-    ) -> None:
+    async def update_image(self, image_id: str, source: int | None) -> None:
         """Update the entity from the image_id of the configured media at source."""
 
         self._cached_image = None
@@ -196,10 +190,7 @@ class CollectionImageImageEntity(ImageEntity, RestoreEntity):
                 resolved = await async_resolve_media(
                     self.hass, image_id, self.entity_id
                 )
-                # Local media URLs resolve even if the file has been deleted.
-                if restoring and resolved.path is not None:
-                    await self.hass.async_add_executor_job(resolved.path.stat)
-        except (HomeAssistantError, OSError) as err:
+        except HomeAssistantError as err:
             # Store the source together with the ID after the await, so
             # overlapping actions cannot mix up the two.
             self._current_image_id = image_id
@@ -263,28 +254,18 @@ class CollectionImageImageEntity(ImageEntity, RestoreEntity):
         """Keep the source index to distinguish duplicate images."""
         return RestoredExtraData({"source": self._current_source})
 
-    async def _restore_image(self, images: list[tuple[int, BrowseMedia]]) -> bool:
-        """Restore the selection if it is still available."""
+    async def _restore_image(self) -> bool:
+        """Restore the last selected image."""
         if (state := await self.async_get_last_state()) is None or not (
             image_id := state.attributes.get("current_media_id")
         ):
             return False
 
         extra = await self.async_get_last_extra_data()
-        # An explicit select_image can be outside the collection.
-        source = extra.as_dict()["source"] if extra else Undefined
-        if source is not None:
-            sources = [i for i, item in images if item.media_content_id == image_id]
-            if not sources:
-                return False
-            if source not in sources:
-                source = sources[0]
-
+        source = extra.as_dict()["source"] if extra else None
         try:
-            await self.update_image(image_id, source, restoring=True)
+            await self.update_image(image_id, source)
         except HomeAssistantError:
-            if not any(item.media_content_id != image_id for _, item in images):
-                raise
             return False
         return True
 
@@ -295,9 +276,8 @@ class CollectionImageImageEntity(ImageEntity, RestoreEntity):
 
         async def load_initial_image(_hass: HomeAssistant) -> None:
             try:
-                images = await self.get_valid_images()
-                if not await self._restore_image(images):
-                    await self._select_random_image(images)
+                if not await self._restore_image():
+                    await self.get_random_image()
             except HomeAssistantError:
                 _LOGGER.exception("Unable to get an initial image")
 
