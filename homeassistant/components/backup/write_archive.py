@@ -4,10 +4,12 @@ This file is run in a separate process, see async_write_archive in util.py. It i
 nothing from Home Assistant, so the process starts fast and needs little memory.
 """
 
+from contextlib import suppress
 import io
 import json
 import os
 from pathlib import Path, PurePath
+import select
 import signal
 import sys
 import tarfile
@@ -60,10 +62,17 @@ def write_archive(
             )
 
 
-def exit_with_home_assistant() -> None:
-    """Exit when Home Assistant is gone, nothing would use the archive."""
+def exit_with_home_assistant(tar_file_path: str) -> None:
+    """Exit when Home Assistant is gone, nothing would use the archive.
+
+    Until then, renew its time every minute, see _remove_partial_archives in util.py.
+    """
     # Home Assistant sends nothing more, so this waits until its end of stdin is closed.
-    os.read(sys.stdin.fileno(), 1)
+    while not select.select([sys.stdin], [], [], 60)[0]:
+        # Writing isn't enough, a network share may only show other computers that the
+        # file changed when it's closed.
+        with suppress(OSError):
+            os.utime(tar_file_path)
     os._exit(1)
 
 
@@ -72,7 +81,9 @@ if __name__ == "__main__":
     for signal_number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(signal_number, signal.SIG_IGN)
     arguments = json.loads(sys.stdin.buffer.readline())
-    threading.Thread(target=exit_with_home_assistant, daemon=True).start()
+    threading.Thread(
+        target=exit_with_home_assistant, args=(arguments["tar_file_path"],), daemon=True
+    ).start()
     try:
         write_archive(**arguments)
     except (OSError, SecureTarError, tarfile.TarError) as err:

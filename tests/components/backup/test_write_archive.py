@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractContextManager
 import json
+import os
 from pathlib import Path, PurePath
 import runpy
 import signal
@@ -12,7 +13,7 @@ import tarfile
 import threading
 import time
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from securetar import SecureTarFile
@@ -24,7 +25,7 @@ from homeassistant.core import HomeAssistant
 
 ARGUMENTS: dict[str, Any] = {
     "backup_json": '{"name": "Zoë"}',
-    "excludes": ["*.log", "big_file"],
+    "excludes": ["*.log", "big_file", "*backups"],
     "password": "hunter2",
 }
 
@@ -34,6 +35,8 @@ def hass_config_dir(tmp_path: Path) -> str:
     """Create a config dir."""
     config_dir = tmp_path / "config"
     config_dir.mkdir()
+    (config_dir / "backups").mkdir()
+    (config_dir / "tmp_backups").mkdir()
     (config_dir / "configuration.yaml").write_text("test")
     (config_dir / "home-assistant.log").write_text("test")
     # An archive with this file is never complete.
@@ -68,16 +71,14 @@ async def _async_wait_for_partial_archive(directory: Path) -> None:
 
 
 @pytest.fixture
-async def process(
-    tmp_path: Path, hass_config_dir: str
-) -> AsyncGenerator[asyncio.subprocess.Process]:
+async def process(hass_config_dir: str) -> AsyncGenerator[asyncio.subprocess.Process]:
     """Start a process which writes an archive until it is stopped."""
     arguments = ARGUMENTS | {
         "bufsize": 4194304,
         "config_dir": hass_config_dir,
         "create_version": 3,
-        "excludes": [],
-        "tar_file_path": str(tmp_path / "ha_backup_our_uuid_1.partial"),
+        "excludes": ["*backups"],
+        "tar_file_path": f"{hass_config_dir}/backups/ha_backup_our_uuid_1.partial",
     }
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-P", write_archive.__file__, stdin=asyncio.subprocess.PIPE
@@ -85,7 +86,7 @@ async def process(
     try:
         assert process.stdin is not None
         process.stdin.write(json.dumps(arguments).encode() + b"\n")
-        await _async_wait_for_partial_archive(tmp_path)
+        await _async_wait_for_partial_archive(Path(hass_config_dir) / "backups")
         yield process
     finally:
         if process.returncode is None:
@@ -121,6 +122,11 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
         patch("sys.stdin", stdin),
         patch("signal.signal"),
         patch("os._exit", side_effect=lambda _: exited.set()),
+        patch(
+            "select.select",
+            side_effect=[([], [], []), ([], [], []), ([stdin], [], [])],
+        ) as mock_select,
+        patch("os.utime", side_effect=[OSError, None]) as mock_utime,
         patch("securetar.SecureTarArchive") as mock_archive,
         patch(
             "securetar.atomic_contents_add", side_effect=tarfile.TarError
@@ -128,8 +134,10 @@ def test_write_archive_in_this_process(tmp_path: Path) -> None:
     ):
         with pytest.raises(SystemExit, match=r"\(TarError\)$"):
             runpy.run_path(write_archive.__file__, run_name="__main__")
-        # The end of the file is the same as when Home Assistant is gone.
         assert exited.wait(5)
+    # Other computers see that the archive is still written.
+    assert mock_select.mock_calls == [call([stdin], [], [], 60)] * 3
+    assert mock_utime.mock_calls == [call(arguments["tar_file_path"])] * 2
     assert mock_archive.call_args.kwargs["bufsize"] == 4194304
     assert mock_add.call_args.kwargs["file_filter"](PurePath("data/test.log"))
 
@@ -214,21 +222,35 @@ async def test_async_write_archive_stopped(
 
 
 async def test_async_write_archive_left_behind(
-    hass: HomeAssistant, tmp_path: Path, process: asyncio.subprocess.Process
+    hass: HomeAssistant, process: asyncio.subprocess.Process
 ) -> None:
-    """Test an archive is complete when a process still writes to an earlier one."""
-    assert (tmp_path / "ha_backup_our_uuid_1.partial").exists()
-    (tmp_path / "ha_backup_our_uuid_2.partial").mkdir()
-    # Another installation can write to the same directory.
-    (tmp_path / "ha_backup_other_uuid_1.partial").touch()
+    """Test only archives which were left behind are removed."""
+    config_dir = Path(hass.config.path())
+    # The process still writes to backups/ha_backup_our_uuid_1.partial.
+    for name, minutes in (
+        ("backups/ha_backup_our_uuid_2.partial", 15),
+        ("tmp_backups/ha_backup_our_uuid_2.partial", 15),
+        ("tmp_backups/ha_backup_our_uuid_3.partial", 5),
+        # The clock of a network share can be ahead.
+        ("backups/ha_backup_our_uuid_4.partial", -15),
+        ("backups/ha_backup_other_uuid_1.partial", 15),
+    ):
+        (config_dir / name).touch()
+        os.utime(config_dir / name, (time.time() - minutes * 60,) * 2)
+    # This can't be removed, and doesn't stop the backup.
+    (config_dir / "backups/ha_backup_our_uuid_5.partial").mkdir()
+    os.utime(config_dir / "backups/ha_backup_our_uuid_5.partial", (0, 0))
 
-    await async_write_archive(hass, tmp_path / "test.tar", **ARGUMENTS)
+    await async_write_archive(hass, config_dir / "backups/test.tar", **ARGUMENTS)
 
     assert process.returncode is None
-    _assert_archive(tmp_path / "test.tar")
-    assert {path.name for path in tmp_path.glob("*.partial")} == {
-        "ha_backup_other_uuid_1.partial",
-        "ha_backup_our_uuid_2.partial",
+    _assert_archive(config_dir / "backups/test.tar")
+    assert {str(path.relative_to(config_dir)) for path in config_dir.glob("*/*")} == {
+        "backups/ha_backup_other_uuid_1.partial",
+        "backups/ha_backup_our_uuid_1.partial",
+        "backups/ha_backup_our_uuid_5.partial",
+        "backups/test.tar",
+        "tmp_backups/ha_backup_our_uuid_3.partial",
     }
 
 

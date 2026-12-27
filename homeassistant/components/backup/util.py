@@ -12,6 +12,7 @@ from queue import SimpleQueue
 import sys
 import tarfile
 import threading
+import time
 from typing import IO, TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
@@ -93,7 +94,7 @@ async def async_write_archive(
     """Write the archive of a backup.
 
     Only a complete archive gets the name of a backup, whatever is killed. If an
-    incomplete one is left behind, the next backup in this directory removes it.
+    incomplete one is left behind, a later backup removes it.
     """
     # Other installations may write to this directory as well.
     pattern = PARTIAL_ARCHIVE.replace("*", f"{await instance_id.async_get(hass)}_*")
@@ -109,7 +110,7 @@ async def async_write_archive(
         "tar_file_path": str(partial_path),
     }
     await hass.async_add_executor_job(
-        _remove_partial_archives, tar_file_path.parent, pattern
+        _remove_partial_archives, Path(hass.config.path()), pattern
     )
     try:
         await _async_run_write_archive(arguments)
@@ -120,11 +121,17 @@ async def async_write_archive(
         raise
 
 
-def _remove_partial_archives(directory: Path, pattern: str) -> None:
+def _remove_partial_archives(config_dir: Path, pattern: str) -> None:
     """Remove incomplete archives which were left behind."""
-    for path in directory.glob(pattern):
+    for path in (
+        *config_dir.glob(f"backups/{pattern}"),
+        *config_dir.glob(f"tmp_backups/{pattern}"),
+    ):
         with suppress(OSError):
-            path.unlink()
+            # A copy of this installation may still write to one which changed recently.
+            # The clock of a network share can be ahead or behind.
+            if abs(time.time() - path.stat().st_mtime) > 600:
+                path.unlink()
 
 
 async def _async_run_write_archive(arguments: dict[str, Any]) -> None:

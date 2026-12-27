@@ -19,14 +19,15 @@ PARTIAL_ARCHIVE = "ha_backup_*.partial"
 EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
     "**/.DS_Store",
-    f"**/{PARTIAL_ARCHIVE}",
     ".HA_RESTORE",
     # SQLite creates this file again when the database is opened.
     "**/*.db-shm",
     "*.log.*",
     "*.log",
     "backups/*.tar",
+    f"backups/{PARTIAL_ARCHIVE}",
     "tmp_backups/*.tar",
+    f"tmp_backups/{PARTIAL_ARCHIVE}",
     "OZW_Log.txt",
     "tts/*",
     ".cache/*",
