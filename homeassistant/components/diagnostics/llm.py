@@ -160,6 +160,28 @@ def _object_outline(
     return outline
 
 
+def _array_outline(
+    value: list[JsonValueType], offset: int, room: int
+) -> JsonObjectType:
+    """Return the sizes of the items from the offset that fit in the room."""
+    sizes: list[JsonValueType] = []
+    outline: JsonObjectType = {
+        "type": "array",
+        "length": len(value),
+        "offset": offset,
+        "sizes": sizes,
+    }
+    budget = room - _size({**outline, "next_offset": len(value)})
+    for index in range(offset, len(value)):
+        size = _size(value[index])
+        budget -= len(str(size)) + 1
+        if budget < 0:
+            outline["next_offset"] = index
+            break
+        sizes.append(size)
+    return outline
+
+
 class GetDiagnosticsTool(Tool):
     """LLM Tool to get the diagnostics of a config entry or a device."""
 
@@ -174,9 +196,9 @@ class GetDiagnosticsTool(Tool):
         "credentials are also masked. Get the entry_id with "
         "config__get_config_entries and a device_id with search__search. "
         "A part that is too large is returned as an outline with the size of "
-        "each key: get a smaller part with the pointer. If 'next_offset' is "
-        "set, call the tool again with it as offset to get the rest of the "
-        "outline or the text."
+        "each key or array item: get a smaller part with the pointer. If "
+        "'next_offset' is set, call the tool again with it as offset to get the "
+        "rest of the outline or the text."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=True, open_world=True
@@ -286,15 +308,17 @@ class GetDiagnosticsTool(Tool):
             "This part of the diagnostics is too large. Get a part of it: "
             f"add '/<key>' or '/<index>' to the pointer '{pointer}'."
         )
+        # The outline takes the place of the empty object
+        room = (
+            _MAX_SIZE - _size({"instructions": instructions, "outline": {}}) + len("{}")
+        )
         if isinstance(part, dict):
-            # The outline takes the place of the empty object
-            room = _MAX_SIZE - _size({"instructions": instructions, "outline": {}})
-            outline = _object_outline(part, offset, room + len("{}"))
+            outline = _object_outline(part, offset, room)
         else:
             # Only text, objects and arrays can be too large
             if TYPE_CHECKING:
                 assert isinstance(part, list)
-            outline = {"type": "array", "length": len(part)}
+            outline = _array_outline(part, offset, room)
         return ToolResult(data={"outline": outline, "instructions": instructions})
 
 

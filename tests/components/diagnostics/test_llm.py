@@ -230,7 +230,12 @@ async def test_get_part_of_diagnostics_not_found(
         (
             "/data/nodes",
             {
-                "outline": {"type": "array", "length": 300},
+                "outline": {
+                    "type": "array",
+                    "length": 300,
+                    "offset": 0,
+                    "sizes": [len(json_dumps(node)) for node in LARGE_DATA["nodes"]],
+                },
                 "instructions": (
                     "This part of the diagnostics is too large. Get a part of it: "
                     "add '/<key>' or '/<index>' to the pointer '/data/nodes'."
@@ -437,6 +442,26 @@ async def test_get_outline_with_long_key(
     )
     assert result["outline"] == expected
     assert len(json_dumps(result)) <= 20000
+
+
+@pytest.mark.parametrize(
+    "handler", [AsyncMock(return_value={"items": ["x" * 10] * 8000})]
+)
+async def test_get_array_outline_pages(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test the outline of a large array gives the item sizes in pages."""
+    args = {"entry_id": config_entry.entry_id, "pointer": "/data/items"}
+    first = await _call(hass, llm_context, args)
+    next_offset = first["outline"]["next_offset"]
+    second = await _call(hass, llm_context, {**args, "offset": next_offset})
+
+    assert first["outline"]["offset"] == 0
+    assert first["outline"]["sizes"] == [12] * next_offset
+    assert second["outline"]["offset"] == next_offset
+    assert second["outline"]["sizes"] == [12] * (8000 - next_offset)
+    assert "next_offset" not in second["outline"]
+    assert len(json_dumps(first)) <= 20000
 
 
 @pytest.mark.parametrize("handler", [AsyncMock(return_value=SECRET_DATA)])
