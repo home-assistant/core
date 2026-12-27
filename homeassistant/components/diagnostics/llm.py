@@ -38,17 +38,18 @@ def _size(value: JsonValueType) -> int:
     return len(json_dumps(value))
 
 
-def _mask_secrets(value: JsonValueType) -> JsonValueType:
-    """Mask text values of keys that name a secret, and authorization headers."""
+def _mask_secrets(value: JsonValueType, secret: bool = False) -> JsonValueType:
+    """Mask the values under keys that name a secret, and authorization headers."""
     if isinstance(value, dict):
         return {
-            key: REDACTED
-            if isinstance(item, str) and item and _SECRET_KEY.search(key)
-            else _mask_secrets(item)
+            key: _mask_secrets(item, secret or bool(_SECRET_KEY.search(key)))
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_mask_secrets(item) for item in value]
+        return [_mask_secrets(item, secret) for item in value]
+    # Keep flags such as token_expired
+    if secret and value not in ("", None) and not isinstance(value, bool):
+        return REDACTED
     if isinstance(value, str):
         return _AUTHORIZATION.sub(rf"\1{REDACTED}", value)
     return value

@@ -34,6 +34,9 @@ SECRET_DATA = {
     "token_expired": True,
     "headers": ["Authorization: Bearer abc.def", "Accept: text/plain"],
     "refresh_token": REDACTED,
+    "api_keys": ["abc", 123],
+    "password": {"value": "hunter2", "enabled": True, "hint": None, "old": ""},
+    "secret": 1234,
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -379,6 +382,9 @@ async def test_secrets_are_masked(
             "token_expired": True,
             "headers": [f"Authorization: Bearer {REDACTED}", "Accept: text/plain"],
             "refresh_token": REDACTED,
+            "api_keys": [REDACTED, REDACTED],
+            "password": {"value": REDACTED, "enabled": True, "hint": None, "old": ""},
+            "secret": REDACTED,
         }
     }
 
