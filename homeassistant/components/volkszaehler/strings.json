@@ -44,7 +44,15 @@
   },
   "config_subentries": {
     "channel": {
+      "abort": {
+        "already_configured": "This channel is already configured"
+      },
       "entry_type": "Channel",
+      "error": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "no_data": "[%key:component::volkszaehler::config::error::no_data%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
       "initiate_flow": {
         "user": "Add Channel"
       },

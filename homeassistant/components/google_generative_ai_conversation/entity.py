@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import codecs
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
 import datetime as dt
@@ -368,17 +367,6 @@ def _format_tool(
     )
 
 
-def _escape_decode(value: Any) -> Any:
-    """Recursively call codecs.escape_decode on all values."""
-    if isinstance(value, str):
-        return codecs.escape_decode(bytes(value, "utf-8"))[0].decode("utf-8")
-    if isinstance(value, list):
-        return [_escape_decode(item) for item in value]
-    if isinstance(value, dict):
-        return {k: _escape_decode(v) for k, v in value.items()}
-    return value
-
-
 def _validate_tool_results(value: Any) -> Any:
     """Recursively convert non-json-serializable types."""
     if isinstance(value, (dt.time, dt.date)):
@@ -520,7 +508,7 @@ def _convert_content(
             parts.append(
                 Part.from_function_call(
                     name=tool_call.tool_name,
-                    args=_escape_decode(tool_call.tool_args),
+                    args=tool_call.tool_args,
                 )
             )
             if details := next(
@@ -637,7 +625,7 @@ async def _transform_stream(
                 if part.function_call:
                     tool_call = part.function_call
                     tool_name = tool_call.name or ""
-                    tool_args = _escape_decode(tool_call.args)
+                    tool_args = tool_call.args or {}
                     chunk["tool_calls"] = [
                         llm.ToolInput(tool_name=tool_name, tool_args=tool_args)
                     ]

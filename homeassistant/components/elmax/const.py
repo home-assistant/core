@@ -6,8 +6,6 @@ DOMAIN = "elmax"
 CONF_ELMAX_USERNAME = "username"
 CONF_ELMAX_PASSWORD = "password"
 CONF_ELMAX_PANEL_ID = "panel_id"
-CONF_ELMAX_PANEL_LOCAL_ID = "panel_local_id"
-CONF_ELMAX_PANEL_REMOTE_ID = "panel_remote_id"
 CONF_ELMAX_PANEL_PIN = "panel_pin"
 CONF_ELMAX_PANEL_NAME = "panel_name"
 
@@ -20,9 +18,6 @@ CONF_ELMAX_MODE_DIRECT_SSL = "use_ssl"
 CONF_ELMAX_MODE_DIRECT_SSL_CERT = "ssl_cert"
 
 ELMAX_LOCAL_API_PATH = "api/v2"
-
-CONF_CONFIG_ENTRY_ID = "config_entry_id"
-CONF_ENDPOINT_ID = "endpoint_id"
 
 ELMAX_PLATFORMS = [
     Platform.SWITCH,
