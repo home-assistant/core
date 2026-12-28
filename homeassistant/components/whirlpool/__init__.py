@@ -85,7 +85,8 @@ def _async_migrate_single_oven_unique_ids(
         cavities = [
             cavity for cavity in OvenCavity if oven.get_oven_cavity_exists(cavity)
         ]
-        # With two cavities, an ID without a suffix could belong to either of them
+        # Old IDs have no suffix when only one cavity was detected, whichever it was.
+        # If both are detected now, we can't tell which one an old ID was for.
         if len(cavities) != 1:
             continue
         suffix = WhirlpoolOvenEntity.unique_id_cavity_suffix(cavities[0])
@@ -96,7 +97,8 @@ def _async_migrate_single_oven_unique_ids(
             ):
                 continue
             new_unique_id = f"{unique_id}{suffix}"
-            # Both can exist if the oven was reported as dual-cavity in the past
+            # If both cavities were detected in the past, an entity with the right ID
+            # already exists, so there is nothing to migrate.
             if entity_registry.async_get_entity_id(
                 entity_entry.domain, DOMAIN, new_unique_id
             ):
