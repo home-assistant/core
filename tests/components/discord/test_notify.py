@@ -260,6 +260,26 @@ async def test_send_message_with_url_credentials(
 
 
 @pytest.mark.usefixtures("legacy_service")
+async def test_send_message_with_url_credentials_redirect(
+    hass: HomeAssistant,
+    discord_client: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the deprecation period also applies to a URL with credentials."""
+    aioclient_mock.get(
+        f"{ALLOWED_URL}/image.jpg",
+        status=HTTPStatus.FOUND,
+        headers={"Location": f"{OTHER_URL}/image.jpg"},
+    )
+    aioclient_mock.get(f"{OTHER_URL}/image.jpg", content=CONTENT)
+    await _send_message(hass, {"urls": ["https://user:pass@allowed.example/image.jpg"]})
+
+    assert discord_client.sent_files == [[("image.jpg", CONTENT)]]
+    assert issue_registry.async_get_issue(DOMAIN, "url_not_allowed") is not None
+
+
+@pytest.mark.usefixtures("legacy_service")
 async def test_send_message_with_url_not_allowed(
     hass: HomeAssistant,
     discord_client: MagicMock,

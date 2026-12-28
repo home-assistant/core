@@ -143,7 +143,11 @@ class DiscordNotificationService(BaseNotificationService):
         not_allowed_origins: dict[str, None] = {}
         for url in urls:
             try:
-                is_allowed = self.hass.config.is_allowed_external_url(url)
+                # The helper matches the allowlist without the credentials in the URL
+                is_allowed = any(
+                    self.hass.config.is_allowed_external_url(allowlist_url)
+                    for allowlist_url in (url, str(URL(url).with_user(None)))
+                )
             except ValueError:
                 # The helper rejects a malformed URL with a translated error
                 is_allowed = False
