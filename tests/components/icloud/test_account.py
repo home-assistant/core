@@ -2778,6 +2778,7 @@ async def test_unreachable_icloud_on_first_device_refresh_retries_the_setup(
     assert not hass.config_entries.flow.async_progress()
 
 
+@pytest.mark.usefixtures("polling_service")
 @pytest.mark.parametrize(
     ("error", "reauth"),
     [
@@ -2798,7 +2799,6 @@ async def test_unreachable_icloud_on_first_device_refresh_retries_the_setup(
 )
 async def test_devices_rejected_after_the_first_read_are_left_to_the_user(
     hass: HomeAssistant,
-    polling_service: tuple[MagicMock, dict],
     error: Exception,
     reauth: bool,
 ) -> None:
