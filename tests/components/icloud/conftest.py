@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterator
 from typing import Any
 from unittest.mock import patch
 
+from pyicloud.services.account import AccountStorage
 from pyicloud.services.photos import AlbumContainer, PhotoAlbumFolder, PhotoAsset
 import pytest
 from pytest_homeassistant.common import AsyncMock, MockConfigEntry
@@ -18,7 +19,7 @@ from homeassistant.components.icloud.const import (
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DEVICE, USER_INFO
+from .const import DEVICE, STORAGE, USER_INFO
 
 
 class MockAppleDevice:
@@ -127,6 +128,7 @@ def mock_icloud_client() -> Generator[AsyncMock]:
     ):
         client = mock_client.return_value
         client.api = MagicMock()
+        client.api.account.refresh_storage.return_value = AccountStorage(STORAGE)
         client.photo_cache = None
 
         albums = [
@@ -250,6 +252,7 @@ def mock_icloud_service(
         service_instance = MagicMock()
         service_instance.requires_2fa = False
         service_instance.devices = MockDevicesContainer(USER_INFO, icloud_devices)
+        service_instance.account.refresh_storage.return_value = AccountStorage(STORAGE)
 
         service_mock.return_value = service_instance
         yield service_mock
@@ -279,6 +282,7 @@ def icloud_service_fixture() -> Generator[MagicMock]:
         "homeassistant.components.icloud.account.PyiCloudService"
     ) as service_mock:
         service = service_mock.return_value
+        service.account.refresh_storage.return_value = AccountStorage(STORAGE)
         service.requires_2fa = False
         service.devices = MockDevicesContainer()
         yield service

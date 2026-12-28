@@ -10,11 +10,10 @@ from switchbot import SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -28,7 +27,7 @@ from homeassistant.components.switchbot.const import (
     ROLLER_SHADE_SPEED_PERFORMANCE,
     ROLLER_SHADE_SPEED_QUIET,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 
@@ -59,7 +58,7 @@ async def test_curtain3_setup(
             State(
                 entity_id,
                 CoverState.OPEN,
-                {ATTR_CURRENT_POSITION: 50},
+                {CoverEntityStateAttribute.CURRENT_POSITION: 50},
             )
         ],
     )
@@ -70,7 +69,7 @@ async def test_curtain3_setup(
 
     state = hass.states.get(entity_id)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 async def test_curtain3_controlling(
@@ -123,7 +122,7 @@ async def test_curtain3_controlling(
         mock_open.assert_awaited_once_with(255)  # Default speed
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_POSITION] == 95
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 95
 
         # Test close
         manufacturer_data = b"\xcf;Zwu\x0c\x19\x0b\x58\x11D\x006"
@@ -141,7 +140,7 @@ async def test_curtain3_controlling(
         mock_close.assert_awaited_once_with(255)  # Default speed
         state = hass.states.get(entity_id)
         assert state.state == CoverState.CLOSED
-        assert state.attributes[ATTR_CURRENT_POSITION] == 12
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 12
 
         # Test stop
         manufacturer_data = b"\xcf;Zwu\x0c\x19\x0b\x3c\x11D\x006"
@@ -159,7 +158,7 @@ async def test_curtain3_controlling(
         mock_stop.assert_awaited_once()
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_POSITION] == 40
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 40
 
         # Test set position
         manufacturer_data = b"\xcf;Zwu\x0c\x19\x0b(\x11D\x006"
@@ -177,7 +176,7 @@ async def test_curtain3_controlling(
         mock_set_position.assert_awaited_once_with(50, 255)  # Default speed
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_POSITION] == 60
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
 
 
 async def test_curtain3_custom_speed_controlling(
@@ -332,7 +331,10 @@ async def test_curtain_speed_not_supported(
         entity_id = "cover.test_name"
 
         state = hass.states.get(entity_id)
-        assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+        assert (
+            not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & CoverEntityFeature.SPEED
+        )
         assert CoverEntityCapabilityAttribute.SUPPORTED_SPEEDS not in state.attributes
 
         # A speed passed to a model that does not support it is ignored and the
@@ -370,14 +372,20 @@ async def test_curtain3_speed_detected_from_later_advertisement(
         entity_id = "cover.test_name"
 
         state = hass.states.get(entity_id)
-        assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+        assert (
+            not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & CoverEntityFeature.SPEED
+        )
         assert CoverEntityCapabilityAttribute.SUPPORTED_SPEEDS not in state.attributes
 
         inject_bluetooth_service_info(hass, WOCURTAIN3_SERVICE_INFO)
         await hass.async_block_till_done()
 
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+        assert (
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & CoverEntityFeature.SPEED
+        )
         assert state.attributes[CoverEntityCapabilityAttribute.SUPPORTED_SPEEDS] == [
             CURTAIN_SPEED_NORMAL,
             CURTAIN_SPEED_SILENT,
@@ -399,7 +407,10 @@ async def test_curtain3_speed_detected_from_later_advertisement(
         await hass.async_block_till_done()
 
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+        assert (
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & CoverEntityFeature.SPEED
+        )
 
 
 async def test_blindtilt_setup(
@@ -416,7 +427,7 @@ async def test_blindtilt_setup(
             State(
                 entity_id,
                 CoverState.OPEN,
-                {ATTR_CURRENT_TILT_POSITION: 40},
+                {CoverEntityStateAttribute.CURRENT_TILT_POSITION: 40},
             )
         ],
     )
@@ -431,7 +442,7 @@ async def test_blindtilt_setup(
 
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 40
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 40
         assert state.attributes[CoverEntityCapabilityAttribute.OPEN_TILT_POSITION] == 50
         assert state.attributes[
             CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS
@@ -464,7 +475,7 @@ async def test_blindtilt_toggle(
             State(
                 entity_id,
                 CoverState.CLOSED,
-                {ATTR_CURRENT_TILT_POSITION: tilt_position},
+                {CoverEntityStateAttribute.CURRENT_TILT_POSITION: tilt_position},
             )
         ],
     )
@@ -563,7 +574,9 @@ async def test_blindtilt_controlling(
 
             state = hass.states.get(entity_id)
             assert state.state == CoverState.OPEN
-            assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 70
+            assert (
+                state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 70
+            )
 
         # Test close
         manufacturer_data = b"\xfbgA`\x98\xe8\x1d%\x0f\x12\x85"
@@ -585,7 +598,9 @@ async def test_blindtilt_controlling(
             mock_close.assert_awaited_once()
             state = hass.states.get(entity_id)
             assert state.state == CoverState.CLOSED
-            assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 15
+            assert (
+                state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 15
+            )
 
         # Test stop
         manufacturer_data = b"\xfbgA`\x98\xe8\x1d%\n\x12\x85"
@@ -607,7 +622,9 @@ async def test_blindtilt_controlling(
             mock_stop.assert_awaited_once()
             state = hass.states.get(entity_id)
             assert state.state == CoverState.CLOSED
-            assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 10
+            assert (
+                state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 10
+            )
 
         # Test set position
         manufacturer_data = b"\xfbgA`\x98\xe8\x1d%2\x12\x85"
@@ -629,7 +646,9 @@ async def test_blindtilt_controlling(
             mock_set_position.assert_awaited_once()
             state = hass.states.get(entity_id)
             assert state.state == CoverState.OPEN
-            assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+            assert (
+                state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
+            )
 
 
 async def test_blindtilt_idle_advertisement(
@@ -678,7 +697,7 @@ async def test_roller_shade_setup(
             State(
                 entity_id,
                 CoverState.OPEN,
-                {ATTR_CURRENT_POSITION: 60},
+                {CoverEntityStateAttribute.CURRENT_POSITION: 60},
             )
         ],
     )
@@ -693,7 +712,7 @@ async def test_roller_shade_setup(
 
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_POSITION] == 60
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
 
 
 async def test_roller_shade_controlling(
@@ -754,7 +773,7 @@ async def test_roller_shade_controlling(
             mock_open.assert_awaited_once_with(0)
             state = hass.states.get(entity_id)
             assert state.state == CoverState.OPEN
-            assert state.attributes[ATTR_CURRENT_POSITION] == 68
+            assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 68
 
         # Test close
         manufacturer_data = b"\xb0\xe9\xfeT\x90\x1b,\x08\x5a\x11\x04'\x00"
@@ -776,7 +795,7 @@ async def test_roller_shade_controlling(
             mock_close.assert_awaited_once_with(0)
             state = hass.states.get(entity_id)
             assert state.state == CoverState.CLOSED
-            assert state.attributes[ATTR_CURRENT_POSITION] == 10
+            assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 10
 
         # Test stop
         manufacturer_data = b"\xb0\xe9\xfeT\x90\x1b,\x08\x5f\x11\x04'\x00"
@@ -798,7 +817,7 @@ async def test_roller_shade_controlling(
             mock_stop.assert_awaited_once()
             state = hass.states.get(entity_id)
             assert state.state == CoverState.CLOSED
-            assert state.attributes[ATTR_CURRENT_POSITION] == 5
+            assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 5
 
         # Test set position
         manufacturer_data = b"\xb0\xe9\xfeT\x90\x1b,\x08\x32\x11\x04'\x00"
@@ -820,7 +839,7 @@ async def test_roller_shade_controlling(
             mock_set_position.assert_awaited_once_with(50, 0)
             state = hass.states.get(entity_id)
             assert state.state == CoverState.OPEN
-            assert state.attributes[ATTR_CURRENT_POSITION] == 50
+            assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 @pytest.mark.parametrize(

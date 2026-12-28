@@ -18,11 +18,15 @@ def current_quarter_hour_cet(current_time: dt.datetime) -> dt.datetime:
     ).astimezone(CET)
 
 
-def pick_series_cet(
+def pick_series_utc(
     res: OMIEResults[SpotData] | None,
     series_name: str,
 ) -> dict[dt.datetime, float]:
-    """Pick values for this series from market data, keyed by CET."""
+    """Pick values for this series from market data, keyed by UTC.
+
+    CET keys would collide on DST fall-back days, as datetimes sharing a
+    tzinfo compare by wall time and ignore fold.
+    """
     if res is None:
         return {}
 
@@ -30,7 +34,7 @@ def pick_series_cet(
     series_data = getattr(res.contents, series_name, [])
 
     return {
-        dt.datetime.fromisoformat(dt_str).astimezone(CET): series_values
+        dt.datetime.fromisoformat(dt_str).astimezone(dt.UTC): series_values
         for dt_str, series_values in localize_quarter_hourly_data(
             market_date, series_data
         ).items()

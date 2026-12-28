@@ -6,16 +6,17 @@ from dataclasses import replace
 from io import StringIO
 from json import dumps
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
-from onedrive_personal_sdk.exceptions import (
+from aioonedrive.exceptions import (
     AuthenticationError,
     HashMismatchError,
     OneDriveException,
+    TimeoutException,
     UploadSessionExpired,
 )
-from onedrive_personal_sdk.models.items import File
-from onedrive_personal_sdk.models.upload import FileInfo
+from aioonedrive.models.items import File
+from aioonedrive.models.upload import FileInfo
 import pytest
 from pytest_homeassistant.common import AsyncMock, MockConfigEntry
 from pytest_homeassistant.typing import (
@@ -31,6 +32,7 @@ from homeassistant.components.backup import (
 )
 from homeassistant.components.onedrive_for_business.backup import (
     METADATA_DOWNLOAD_CONCURRENCY,
+    TIMEOUT,
     async_register_backup_agents_listener,
 )
 from homeassistant.components.onedrive_for_business.const import (
@@ -273,7 +275,10 @@ async def test_agents_delete(
 
     assert response["success"]
     assert response["result"] == {"agent_error_translations": {}, "agent_errors": {}}
-    assert mock_onedrive_client.delete_drive_item.call_count == 2
+    assert mock_onedrive_client.delete_drive_item.call_args_list == [
+        call("id"),
+        call("metadata_id"),
+    ]
 
 
 async def test_agents_upload(
@@ -477,7 +482,7 @@ async def test_agents_upload_metadata_upload_failed(
         mock_large_file_upload_client.call_args.kwargs.get("progress_callback")
         is not None
     )
-    mock_onedrive_client.delete_drive_item.assert_called_once()
+    mock_onedrive_client.delete_drive_item.assert_called_once_with("id")
     assert mock_onedrive_client.update_drive_item.call_count == 0
 
 
@@ -495,6 +500,7 @@ async def test_agents_download(
     )
     assert resp.status == 200
     assert await resp.content.read() == b"backup data"
+    mock_onedrive_client.download_drive_item.assert_called_with("id", timeout=TIMEOUT)
 
 
 async def test_error_on_agents_download(
@@ -528,6 +534,7 @@ async def test_error_on_agents_download(
             "agent_operation_failed",
         ),
         (TimeoutError(), "Backup operation timed out", "agent_operation_timed_out"),
+        (TimeoutException(), "Backup operation timed out", "agent_operation_timed_out"),
     ],
 )
 async def test_delete_error(

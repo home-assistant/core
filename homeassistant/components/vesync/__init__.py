@@ -6,9 +6,12 @@ import logging
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncAPIStatusCodeError,
     VeSyncError,
     VeSyncLoginError,
+    VeSyncRateLimitError,
     VeSyncServerError,
+    VeSyncTokenError,
 )
 
 from homeassistant.config_entries import ConfigEntryState
@@ -21,6 +24,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
+from .common import device_id
 from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
 from .services import async_setup_services
@@ -68,11 +72,18 @@ async def async_setup_entry(
     )
     try:
         await manager.login()
+        await manager.update()
+        await manager.check_firmware()
     except VeSyncLoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
-    except VeSyncServerError as err:
+    except (
+        VeSyncAPIStatusCodeError,
+        VeSyncRateLimitError,
+        VeSyncServerError,
+        VeSyncTokenError,
+    ) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="server_error"
         ) from err
@@ -80,9 +91,6 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="api_response_error"
         ) from err
-
-    await manager.update()
-    await manager.check_firmware()
 
     config_entry.runtime_data = VeSyncDataCoordinator(hass, config_entry, manager)
 
@@ -173,12 +181,8 @@ async def async_remove_config_entry_device(
     manager = config_entry.runtime_data.manager
     await manager.get_devices()
     for dev in manager.devices:
-        if isinstance(dev.sub_device_no, int):
-            device_id = f"{dev.cid}{dev.sub_device_no!s}"
-        else:
-            device_id = dev.cid
         identifier = next(iter(device_entry.identifiers), None)
-        if identifier and device_id == identifier[1]:
+        if identifier and device_id(dev) == identifier[1]:
             return False
 
     return True

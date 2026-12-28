@@ -89,6 +89,7 @@ OSI_APPROVED_LICENSES_SPDX = {
     "MPL-2.0",
     "PSF-2.0",
     "Python-2.0",
+    "Python-2.0.1",
     "Unlicense",
     "UPL-1.0",
     "Zlib",
@@ -202,6 +203,7 @@ EXCEPTIONS = {
 
 # fmt: off
 TODO: dict[str, AwesomeVersion] = {
+    "pysnmp": AwesomeVersion("7.1.38"),  # BSD-2-Clause, license metadata missing since 7.1.29
 }
 # fmt: on
 
