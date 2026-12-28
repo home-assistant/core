@@ -115,7 +115,7 @@ async def async_setup_entry(
     async def _async_check_devices() -> None:
         """Add devices that are new in the VeSync account and remove gone ones."""
         try:
-            await async_add_new_devices(hass, config_entry)
+            await async_add_new_devices(hass, config_entry, remove_stale=True)
         except VeSyncLoginError:
             if config_entry.state is ConfigEntryState.LOADED:
                 config_entry.async_start_reauth(hass)
@@ -191,7 +191,7 @@ async def async_remove_config_entry_device(
     async with coordinator.device_list_lock:
         known_devices = list(manager.devices)
         await manager.get_devices()
-        if async_reload_if_list_emptied(hass, config_entry, known_devices):
+        if async_reload_if_list_emptied(hass, coordinator, known_devices):
             # Without a device list it's unclear whether the device is gone
             return False
     known_ids = {device_id(dev) for dev in manager.devices}

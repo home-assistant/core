@@ -153,6 +153,8 @@ async def test_devices_come_back_after_an_empty_device_list(
     assert config_entry.state is ConfigEntryState.LOADED
     assert dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert "reloading the entry" in caplog.text
+    assert "no longer empty" not in caplog.text
 
     # The device is back on the next check and its entity works again
     aioclient_mock.clear_requests()
@@ -164,4 +166,4 @@ async def test_devices_come_back_after_an_empty_device_list(
     assert hass.states.get(entity_id).state == STATE_ON
     # The entity runs on the new device object, no duplicate was rejected
     assert "does not generate unique IDs" not in caplog.text
-    assert "reloading the entry" in caplog.text
+    assert "no longer empty" in caplog.text

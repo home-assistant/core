@@ -585,7 +585,10 @@ async def test_nothing_removed_when_device_list_fails(
     await hass.async_block_till_done()
 
     def fail() -> None:
-        manager._dev_list["fans"].remove(fan)
+        # Not empty, an empty list would keep the devices anyway
+        manager._dev_list["fans"][:] = [
+            Mock(VeSyncFanBase, cid="other-fan", sub_device_no=None)
+        ]
         raise error
 
     manager.get_devices = AsyncMock(side_effect=fail)
@@ -664,28 +667,32 @@ async def test_removed_device_is_deleted_when_new_device_fails(
     assert _fan_entity(entity_registry, new_fan)
 
 
-async def test_update_devices_action_removes_gone_device(
+async def test_update_devices_action_keeps_gone_device(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     manager: VeSync,
     fan: Mock,
     outlet: Mock,
     device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the update_devices action also removes a device gone from the account."""
+    """Test only the hourly check removes a gone device, not the action."""
     manager._dev_list["fans"].append(fan)
     manager._dev_list["outlets"].append(outlet)
-    device_registry.async_get_or_create(
-        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, outlet.cid)}
-    )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    manager.get_devices = AsyncMock(
-        side_effect=lambda: manager._dev_list["fans"].remove(fan)
-    )
+    manager._dev_list["fans"].remove(fan)
     await hass.services.async_call(DOMAIN, "update_devices", {}, blocking=True)
     await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, fan.cid), config_entry.entry_id
+    )
+
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (
         device_registry.async_get_device_by_identifier(
@@ -693,9 +700,64 @@ async def test_update_devices_action_removes_gone_device(
         )
         is None
     )
-    assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, outlet.cid), config_entry.entry_id
-    )
+
+
+@pytest.mark.parametrize("reload", [False, True])
+async def test_update_devices_action_while_entry_unloads(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    reload: bool,
+) -> None:
+    """Test a device list that arrives after an unload or reload is ignored."""
+    manager._dev_list["fans"].append(fan)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def unload_and_empty() -> None:
+        manager.get_devices = AsyncMock()
+        if reload:
+            assert await hass.config_entries.async_reload(config_entry.entry_id)
+        else:
+            assert await hass.config_entries.async_unload(config_entry.entry_id)
+        manager._dev_list["fans"].clear()
+
+    manager.get_devices = AsyncMock(side_effect=unload_and_empty)
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        await hass.services.async_call(DOMAIN, "update_devices", {}, blocking=True)
+
+    schedule_reload.assert_not_called()
+
+
+async def test_reload_while_a_new_device_updates(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a new device is not added twice when the entry reloads meanwhile."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def reload_entry() -> None:
+        fan.update = AsyncMock()
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+
+    fan.update = AsyncMock(side_effect=reload_entry)
+
+    def add_fan() -> None:
+        manager.get_devices = AsyncMock()
+        manager._dev_list["fans"].append(fan)
+
+    manager.get_devices = AsyncMock(side_effect=add_fan)
+    await hass.services.async_call(DOMAIN, "update_devices", {}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert _fan_entity(entity_registry, fan)
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_empty_device_list_removes_nothing(
