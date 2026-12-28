@@ -156,7 +156,7 @@ class GoogleGenerativeAILiveConversationEntity(
         self, entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
     ) -> None:
         """Initialize the agent."""
-        super().__init__(entry, subentry, LIVE_MODEL)
+        super().__init__(entry, subentry)
         self._attr_supported_features = (
             conversation.ConversationEntityFeature.AUDIO_INPUT
             | conversation.ConversationEntityFeature.AUDIO_OUTPUT

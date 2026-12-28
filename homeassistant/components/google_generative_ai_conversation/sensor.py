@@ -115,6 +115,6 @@ class GoogleGenerativeAIUsageSensor(RestoreSensor):
     @callback
     def _async_handle_usage(self, usage: TokenUsage) -> None:
         """Add the tokens from a response to the running total."""
-        if delta := self.entity_description.value_fn(usage):
+        if (delta := self.entity_description.value_fn(usage)) > 0:
             self._attr_native_value += delta
             self.async_write_ha_state()

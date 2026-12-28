@@ -562,7 +562,10 @@ class TokenUsage:
     ) -> TokenUsage:
         """Create TokenUsage from generate_content response usage metadata."""
         return cls(
-            input_tokens=usage.prompt_token_count or 0,
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
             cached_input_tokens=usage.cached_content_token_count or 0,
             output_tokens=usage.candidates_token_count or 0,
             thought_tokens=usage.thoughts_token_count or 0,
@@ -572,7 +575,10 @@ class TokenUsage:
     def from_live_usage(cls, usage: UsageMetadata) -> TokenUsage:
         """Create TokenUsage from Live API usage metadata."""
         return cls(
-            input_tokens=usage.prompt_token_count or 0,
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
             cached_input_tokens=usage.cached_content_token_count or 0,
             output_tokens=usage.response_token_count or 0,
             thought_tokens=usage.thoughts_token_count or 0,
@@ -582,7 +588,9 @@ class TokenUsage:
     def from_interaction_usage(cls, usage: InteractionUsage) -> TokenUsage:
         """Create TokenUsage from Interactions API usage metadata."""
         return cls(
-            input_tokens=usage.total_input_tokens or 0,
+            input_tokens=(
+                (usage.total_input_tokens or 0) + (usage.total_tool_use_tokens or 0)
+            ),
             cached_input_tokens=usage.total_cached_tokens or 0,
             output_tokens=usage.total_output_tokens or 0,
             thought_tokens=usage.total_thought_tokens or 0,
@@ -596,20 +604,20 @@ _DEFAULT_MODELS: dict[str, str] = {
 }
 
 
-def get_device_info(
-    subentry: ConfigSubentry, default_model: str | None = None
-) -> dr.DeviceInfo:
+def get_default_model(subentry_type: str) -> str:
+    """Return the default model for a subentry type."""
+    return _DEFAULT_MODELS.get(subentry_type, RECOMMENDED_CHAT_MODEL)
+
+
+def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
     """Return the device info for a subentry."""
-    fallback_model = (
-        default_model
-        if default_model is not None
-        else _DEFAULT_MODELS.get(subentry.subentry_type, RECOMMENDED_CHAT_MODEL)
-    )
     return dr.DeviceInfo(
         identifiers={(DOMAIN, subentry.subentry_id)},
         name=subentry.title,
         manufacturer="Google",
-        model=subentry.data.get(CONF_CHAT_MODEL, fallback_model).split("/")[-1],
+        model=subentry.data.get(
+            CONF_CHAT_MODEL, get_default_model(subentry.subentry_type)
+        ).split("/")[-1],
         entry_type=dr.DeviceEntryType.SERVICE,
     )
 
@@ -759,16 +767,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         self,
         entry: GoogleGenerativeAIConfigEntry,
         subentry: ConfigSubentry,
-        default_model: str = RECOMMENDED_CHAT_MODEL,
     ) -> None:
         """Initialize the agent."""
         self.entry = entry
         self.subentry = subentry
-        self.default_model = default_model
+        self.default_model = get_default_model(subentry.subentry_type)
         self._attr_name = subentry.title
         self._genai_client = entry.runtime_data
         self._attr_unique_id = subentry.subentry_id
-        self._attr_device_info = get_device_info(subentry, default_model)
+        self._attr_device_info = get_device_info(subentry)
 
     @callback
     def _async_report_usage(self, usage: TokenUsage) -> None:

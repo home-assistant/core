@@ -230,7 +230,7 @@ class GoogleGenerativeAITextToSpeechEntity(
         self, config_entry: GoogleGenerativeAIConfigEntry, subentry: ConfigSubentry
     ) -> None:
         """Initialize the TTS entity."""
-        super().__init__(config_entry, subentry, RECOMMENDED_TTS_MODEL)
+        super().__init__(config_entry, subentry)
         self._library_voices: dict[str, list[Voice]] = {}
 
     @override

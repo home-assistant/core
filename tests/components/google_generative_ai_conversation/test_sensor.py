@@ -26,7 +26,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components import ai_task, conversation, media_source, stt
+from homeassistant.components import ai_task, conversation, media_source, stt, tts
 from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_CHAT_MODEL,
     DEFAULT_LIVE_NAME,
@@ -72,6 +72,7 @@ def create_usage(
     cached: int = 1024,
     candidates: int = 42,
     thoughts: int = 18,
+    tool_use_prompt: int | None = None,
 ) -> GenerateContentResponseUsageMetadata:
     """Create a GenerateContentResponseUsageMetadata fixture."""
     return GenerateContentResponseUsageMetadata(
@@ -79,6 +80,7 @@ def create_usage(
         cached_content_token_count=cached,
         candidates_token_count=candidates,
         thoughts_token_count=thoughts,
+        tool_use_prompt_token_count=tool_use_prompt,
     )
 
 
@@ -258,25 +260,26 @@ async def test_conversation_usage(
     for entity_id, expected in CONVERSATION_SENSORS.items():
         _assert_state(hass, entity_id, expected)
 
-    # A second turn adds to the running totals (and zero deltas leave cached/thought alone)
+    # A second turn adds to the running totals (including server-side tool_use_prompt
+    # tokens, while zero deltas leave cached/thought alone)
     mock_send_message_stream.return_value = [
         [
             GenerateContentResponse(
                 candidates=[_text_candidate("Again!", FinishReason.STOP)],
                 usage_metadata=create_usage(
-                    prompt=500, cached=0, candidates=10, thoughts=0
+                    prompt=500, cached=0, candidates=10, thoughts=0, tool_use_prompt=250
                 ),
             )
         ]
     ]
     await converse(hass)
 
-    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2000")
+    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2250")
     _assert_state(hass, "sensor.google_ai_conversation_cached_input_tokens", "1024")
     _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "52")
     _assert_state(hass, "sensor.google_ai_conversation_thought_tokens", "18")
 
-    # A response without usage_metadata leaves totals unchanged
+    # Responses without usage_metadata or with negative counts leave totals unchanged
     mock_send_message_stream.return_value = [
         [
             GenerateContentResponse(
@@ -286,7 +289,22 @@ async def test_conversation_usage(
     ]
     await converse(hass)
 
-    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2000")
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[_text_candidate("Negative!", FinishReason.STOP)],
+                usage_metadata=create_usage(
+                    prompt=-10, cached=-5, candidates=-3, thoughts=-1
+                ),
+            )
+        ]
+    ]
+    await converse(hass)
+
+    _assert_state(hass, "sensor.google_ai_conversation_input_tokens", "2250")
+    _assert_state(hass, "sensor.google_ai_conversation_cached_input_tokens", "1024")
+    _assert_state(hass, "sensor.google_ai_conversation_output_tokens", "52")
+    _assert_state(hass, "sensor.google_ai_conversation_thought_tokens", "18")
     # Other subentries stay at 0
     _assert_state(hass, "sensor.google_ai_task_input_tokens", "0")
 
@@ -522,6 +540,7 @@ async def test_live_usage(
                 ),
                 usage_metadata=UsageMetadata(
                     prompt_token_count=450,
+                    tool_use_prompt_token_count=50,
                     cached_content_token_count=200,
                     response_token_count=40,
                     thoughts_token_count=15,
@@ -550,7 +569,7 @@ async def test_live_usage(
         )
 
     session.send_tool_response.assert_awaited_once()
-    _assert_state(hass, "sensor.google_ai_live_input_tokens", "750")
+    _assert_state(hass, "sensor.google_ai_live_input_tokens", "800")
     _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "300")
     _assert_state(hass, "sensor.google_ai_live_output_tokens", "95")
     _assert_state(hass, "sensor.google_ai_live_thought_tokens", "40")
@@ -613,6 +632,7 @@ async def test_stt_interactions_usage(
         ],
         usage=interactions.Usage(
             total_input_tokens=600,
+            total_tool_use_tokens=120,
             total_cached_tokens=80,
             total_output_tokens=15,
             total_thought_tokens=7,
@@ -640,7 +660,7 @@ async def test_stt_interactions_usage(
         )
 
     assert result.result is stt.SpeechResultState.SUCCESS
-    _assert_state(hass, "sensor.google_ai_stt_input_tokens", "600")
+    _assert_state(hass, "sensor.google_ai_stt_input_tokens", "720")
     _assert_state(hass, "sensor.google_ai_stt_cached_input_tokens", "80")
     _assert_state(hass, "sensor.google_ai_stt_output_tokens", "15")
     _assert_state(hass, "sensor.google_ai_stt_thought_tokens", "7")
@@ -669,7 +689,7 @@ async def test_tts_usage(
         ],
         usage_metadata=create_usage(prompt=35, cached=0, candidates=250, thoughts=0),
     )
-    tts_entity = hass.data["tts"].get_entity("tts.google_ai_tts")
+    tts_entity = hass.data[tts.DOMAIN].get_entity("tts.google_ai_tts")
     fmt, data = await tts_entity.async_get_tts_audio(
         "Hello world", "en-US", {"voice": "zephyr"}
     )
