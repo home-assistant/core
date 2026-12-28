@@ -24,7 +24,7 @@ from pyicloud.exceptions import (
 from pyicloud.services.find_my import AppleDevice
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
-from requests import HTTPError, Response
+from requests import HTTPError, Response, exceptions as requests_exceptions
 
 from homeassistant.components.icloud.account import IcloudAccount, is_server_error
 from homeassistant.components.icloud.config_flow import (
@@ -822,6 +822,10 @@ async def test_find_my_session_disabled_polling(
     ("error", "retry"),
     [
         pytest.param(ConnectionError(), True, id="offline"),
+        pytest.param(
+            requests_exceptions.ConnectionError(), True, id="requests-offline"
+        ),
+        pytest.param(requests_exceptions.Timeout(), True, id="requests-timeout"),
         pytest.param(TimeoutError(), True, id="timeout"),
         pytest.param(PyiCloudConnectionException("offline"), True, id="icloud-offline"),
         pytest.param(PyiCloudServiceUnavailable("unavailable"), True, id="outage"),
@@ -1203,6 +1207,89 @@ async def test_find_my_session_cancelled_after_challenge(
         assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
             CONF_VERIFICATION_CODE
         ]
+
+
+async def test_find_my_session_scheduled_before_cancelled_manual_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A scheduled poll must preserve a challenge until a manual poll takes over."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    account = entry.runtime_data
+    started = threading.Event()
+    release = threading.Event()
+    polled = threading.Event()
+    finish = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+        raise PyiCloud2FARequiredException(USERNAME, Mock(spec=Response))
+
+    def hold_session() -> None:
+        polled.set()
+        assert finish.wait(10)
+
+    with patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh:
+        service.authenticate.side_effect = PyiCloudConnectionException("offline")
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            await _scheduled_poll(hass, freezer)
+            await asyncio.sleep(0)
+            # Pause between the scheduled poll and the manual waiter.
+            barrier = hass.async_create_task(
+                account.async_run_find_my_job(hold_session), eager_start=True
+            )
+            update = hass.async_create_task(account.async_update(), eager_start=True)
+            release.set()
+            assert await hass.async_add_executor_job(polled.wait, 3)
+            assert not _reauth_flows(hass)
+            update.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await update
+        finally:
+            release.set()
+            finish.set()
+        await barrier
+        await hass.async_block_till_done()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_VERIFICATION_CODE
+        ]
+        await _poll(hass, freezer)
+        service.authenticate.assert_not_called()
+        refresh.assert_called_once_with(locate=False)
+
+
+async def test_find_my_session_two_step_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A two-step challenge needs the trusted-device picker before a code."""
+    service, _ = polling_service
+    service.trusted_devices = TRUSTED_DEVICES
+    entry = await _set_up_entry(hass)
+
+    def challenge(*, locate: bool) -> None:
+        service.requires_2sa = True
+
+    with patch.object(service.devices, "refresh", side_effect=challenge) as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_TRUSTED_DEVICE
+        ]
+        assert not entry.runtime_data.requires_verification_code
+        await _poll(hass, freezer)
+        await entry.runtime_data.async_update()
+        refresh.assert_called_once_with(locate=False)
+        service.authenticate.assert_not_called()
+        assert len(_reauth_flows(hass)) == 1
 
 
 async def test_find_my_session_unloaded_while_refreshing(

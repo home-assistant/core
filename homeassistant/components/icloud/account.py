@@ -24,7 +24,7 @@ from pyicloud.exceptions import (
     PyiCloudServiceUnavailable,
 )
 from pyicloud.services.find_my import AppleDevice
-from requests import HTTPError
+from requests import HTTPError, exceptions as requests_exceptions
 
 from homeassistant.components.zone import async_active_zone
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
@@ -283,8 +283,11 @@ class IcloudAccount:
         self._retried_fetch = False
         # Setup and reload can overlap, but only one may replace the session.
         self._setup_recovery_lock = threading.Lock()
-        # A passive Find My refresh can authenticate inside pyicloud.
+        # Serialize polls, passive refreshes, device actions and verification
+        # before allocating a worker. Even after cancellation, keep the lock
+        # until the worker finishes because pyicloud can authenticate internally.
         self._find_my_lock = asyncio.Lock()
+        # Only one worker should replace a rejected session and sign in again.
         self._recovery_lock = threading.Lock()
         self._config_entry = config_entry
 
@@ -915,6 +918,11 @@ class IcloudAccount:
     def _async_cancel_fetch(self) -> None:
         """Cancel queued work and invalidate any passive refresh in flight."""
         self._deferred_challenge = None
+        self._async_cancel_timer()
+
+    @callback
+    def _async_cancel_timer(self) -> None:
+        """Rescheduling alone must preserve a deferred verification request."""
         if self._unsub_fetch is not None:
             self._unsub_fetch()
             self._unsub_fetch = None
@@ -929,7 +937,7 @@ class IcloudAccount:
     @callback
     def _async_schedule_fetch(self, deadline: datetime) -> None:
         """Keep the original location deadline armed during passive refreshes."""
-        self._async_cancel_fetch()
+        self._async_cancel_timer()
         if self._closed or self._config_entry.pref_disable_polling:
             return
 
@@ -992,6 +1000,12 @@ class IcloudAccount:
             return
         if self._manual_updates:
             self._deferred_challenge = api
+            return
+        if api.requires_2sa and not api.requires_2fa:
+            # Two-step verification needs a trusted device before a code.
+            self._passive_challenge = False
+            self.requires_verification_code = False
+            self._require_reauth()
             return
         # An exception alone leaves no pyicloud flag for later polls to check.
         self._passive_challenge = not api.requires_2fa
@@ -1084,6 +1098,8 @@ class IcloudAccount:
             or api is None
             or self.requires_verification_code
             or api.requires_2fa
+            or api.requires_2sa
+            or self._deferred_challenge is api
             or not api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN")
             or utcnow() >= deadline
         ):
@@ -1092,7 +1108,13 @@ class IcloudAccount:
         challenge = False
         try:
             api.devices.refresh(locate=False)
-        except PyiCloudConnectionException, ConnectionError, TimeoutError:
+        except (
+            PyiCloudConnectionException,
+            ConnectionError,
+            TimeoutError,
+            requests_exceptions.ConnectionError,
+            requests_exceptions.Timeout,
+        ):
             pass
         except (
             PyiCloudAccountLockedException,
@@ -1114,7 +1136,9 @@ class IcloudAccount:
 
         # Find My can sign in internally and establish a challenge without
         # raising. A rejection alone can still recover on the regular poll.
-        if self._timer_is_current(timer) and (challenge or api.requires_2fa):
+        if self._timer_is_current(timer) and (
+            challenge or api.requires_2fa or api.requires_2sa
+        ):
             run_callback_threadsafe(
                 self.hass.loop, self._async_passive_challenge, api
             ).result()
@@ -1251,11 +1275,16 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
-        if (
-            self.api.requires_2sa
-            or self.api.requires_2fa
-            or (self.requires_verification_code and self._passive_challenge)
-        ) and self._reauth_pending():
+        # A scheduled poll can be ahead of the manual waiter in the queue.
+        # Only starting the manual poll supersedes a deferred challenge.
+        if self._deferred_challenge is self.api or (
+            (
+                self.api.requires_2sa
+                or self.api.requires_2fa
+                or (self.requires_verification_code and self._passive_challenge)
+            )
+            and self._reauth_pending()
+        ):
             self._fetch_interval = self._max_interval
             self._schedule_next_fetch()
             return
