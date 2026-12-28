@@ -54,7 +54,7 @@ def _make_media_state(
     now_playing_line2: str = "Test Album",
     now_playing_url: str = "https://example.com/art.jpg",
     media_length: int = 300,
-    media_position: int = 42,
+    media_position: int | None = 42,
     media_position_updated_at: datetime | None = None,
 ) -> AmazonMediaState:
     """Return a populated AmazonMediaState for use in tests."""
@@ -74,6 +74,7 @@ def _make_media_state(
         seek_back_enabled=False,
         seek_forward_enabled=False,
         shuffle_enabled=False,
+        shuffle_on=False,
         repeat_enabled=False,
         media_provider="Test Provider",
         media_provider_url=None,
@@ -419,6 +420,26 @@ async def test_media_metadata_attributes(
     )
     assert state.attributes.get("media_duration") == 354
     assert state.attributes.get("media_position") == 120
+    assert state.attributes.get("media_position_updated_at") is not None
+
+
+async def test_media_position_updated_at_absent_without_position(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """media_position_updated_at is absent when there is no media position."""
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    await _push_media_state(
+        mock_amazon_devices_client,
+        media_state=_make_media_state(media_position=None),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes.get("media_position") is None
+    assert state.attributes.get("media_position_updated_at") is None
 
 
 async def test_media_metadata_none_when_no_state(

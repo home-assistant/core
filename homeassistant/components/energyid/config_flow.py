@@ -151,7 +151,7 @@ class EnergyIDConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step of the configuration flow."""
-        _LOGGER.debug("Starting user step with input: %s", user_input)
+        _LOGGER.debug("Starting user step")
         errors: dict[str, str] = {}
         if user_input is not None:
             instance_id = await async_get_instance_id(self.hass)
@@ -166,7 +166,6 @@ class EnergyIDConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_DEVICE_ID: device_id,
                 CONF_DEVICE_NAME: self.hass.config.location_name,
             }
-            _LOGGER.debug("Flow data after user input: %s", self._flow_data)
 
             auth_status = await self._perform_auth_and_get_details()
 
@@ -201,7 +200,7 @@ class EnergyIDConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the step for device claiming using external step with polling."""
-        _LOGGER.debug("Starting auth and claim step with input: %s", user_input)
+        _LOGGER.debug("Starting auth and claim step")
 
         claim_info = self._flow_data.get("claim_info", {})
 
