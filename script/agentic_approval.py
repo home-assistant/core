@@ -110,23 +110,23 @@ def quality_scale_approves(
     """Return whether the quality scale reviewer's latest output for the head passes."""
     head = pr["head"]["sha"]
     commit = f"commit: {head}"
-    not_applicable = f"✅ Not applicable at {head}:"
     latest_pass = latest_flagged = ""
     for comment in gh_list(f"repos/{repo}/issues/{pr['number']}/comments?per_page=100"):
         body = comment["body"] or ""
+        passed = LGTM.search(body) and commit in body
         # The quality-scale-reviewer can post from the workflow prepare job or from the
         # agent job, so we need to check both.
         if posted_by_agent(comment, "quality-scale-reviewer"):
             # A flagged output needs a human, so it cancels any earlier pass.
             if THREAT_MARKER in body:
                 latest_flagged = max(latest_flagged, comment["created_at"])
-            elif LGTM.search(body) and commit in body:
+            elif passed:
                 latest_pass = max(latest_pass, comment["created_at"])
         elif (
             posted_by_bot(comment)
             and body.startswith(NOT_APPLICABLE_MARKER)
             and GH_AW_MARKER not in body
-            and not_applicable in body
+            and passed
         ):
             latest_pass = max(latest_pass, comment["created_at"])
     # Issues come as a review, not a comment: a newer one on this head beats the pass.

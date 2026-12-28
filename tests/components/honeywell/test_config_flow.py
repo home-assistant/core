@@ -44,10 +44,36 @@ async def test_show_authenticate_form(hass: HomeAssistant) -> None:
     assert result["step_id"] == "user"
 
 
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(
+            aiosomecomfort.device.ConnectionError,
+            "cannot_connect",
+            id="connection_error",
+        ),
+        pytest.param(
+            aiosomecomfort.device.AuthError,
+            "invalid_auth",
+            id="invalid_auth",
+        ),
+        pytest.param(
+            aiosomecomfort.NullCookieError,
+            "login_rejected",
+            id="null_cookie",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_connection_error(hass: HomeAssistant, client: MagicMock) -> None:
-    """Test that an error message is shown on connection fail."""
-    client.login.side_effect = aiosomecomfort.device.ConnectionError
+async def test_user_flow_errors(
+    hass: HomeAssistant,
+    client: MagicMock,
+    error: type[Exception],
+    expected_error: str,
+) -> None:
+    """Test that error messages are shown on login failure and recovery works."""
+    client.login.side_effect = error
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -59,35 +85,8 @@ async def test_connection_error(hass: HomeAssistant, client: MagicMock) -> None:
         result["flow_id"],
         user_input=FAKE_CONFIG,
     )
-    assert result["errors"] == {"base": "cannot_connect"}
-
-    client.login.side_effect = None
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input=FAKE_CONFIG,
-    )
-    await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_auth_error(hass: HomeAssistant, client: MagicMock) -> None:
-    """Test that an error message is shown on login fail."""
-    client.login.side_effect = aiosomecomfort.device.AuthError
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input=FAKE_CONFIG,
-    )
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["errors"] == {"base": expected_error}
 
     client.login.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -205,61 +204,44 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     }
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_reauth_flow_auth_error(hass: HomeAssistant, client: MagicMock) -> None:
-    """Test an authorization error reauth flow."""
-
-    mock_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_USERNAME: "test-username", CONF_PASSWORD: "test-password"},
-        unique_id="test-username",
-    )
-    mock_entry.add_to_hass(hass)
-
-    result = await mock_entry.start_reauth_flow(hass)
-
-    assert result["step_id"] == "reauth_confirm"
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {}
-
-    client.login.side_effect = aiosomecomfort.device.AuthError
-    with patch(
-        "homeassistant.components.honeywell.async_setup_entry",
-        return_value=None,
-    ):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_USERNAME: "new-username", CONF_PASSWORD: "new-password"},
-        )
-        await hass.async_block_till_done()
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "invalid_auth"}
-
-    client.login.side_effect = None
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_USERNAME: "new-username", CONF_PASSWORD: "new-password"},
-    )
-    await hass.async_block_till_done()
-
-    assert result2["type"] is FlowResultType.ABORT
-    assert result2["reason"] == "reauth_successful"
-
-
 @pytest.mark.parametrize(
-    "error",
+    ("error", "expected_error"),
     [
-        aiosomecomfort.device.ConnectionError,
-        aiosomecomfort.device.ConnectionTimeout,
-        TimeoutError,
+        pytest.param(
+            aiosomecomfort.device.AuthError,
+            "invalid_auth",
+            id="invalid_auth",
+        ),
+        pytest.param(
+            aiosomecomfort.NullCookieError,
+            "login_rejected",
+            id="null_cookie",
+        ),
+        pytest.param(
+            aiosomecomfort.device.ConnectionError,
+            "cannot_connect",
+            id="connection_error",
+        ),
+        pytest.param(
+            aiosomecomfort.device.ConnectionTimeout,
+            "cannot_connect",
+            id="connection_timeout",
+        ),
+        pytest.param(
+            TimeoutError,
+            "cannot_connect",
+            id="timeout",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_reauth_flow_connnection_error(
-    hass: HomeAssistant, client: MagicMock, error: type[Exception]
+async def test_reauth_flow_errors(
+    hass: HomeAssistant,
+    client: MagicMock,
+    error: type[Exception],
+    expected_error: str,
 ) -> None:
-    """Test a connection error reauth flow."""
+    """Test error handling and recovery in the reauth flow."""
 
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -281,7 +263,7 @@ async def test_reauth_flow_connnection_error(
     await hass.async_block_till_done()
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
+    assert result2["errors"] == {"base": expected_error}
 
     client.login.side_effect = None
     result2 = await hass.config_entries.flow.async_configure(

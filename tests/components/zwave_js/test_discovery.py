@@ -1,6 +1,8 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
+from collections import defaultdict
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,25 +16,33 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.cover import CoverDeviceClass
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverDeviceClass
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
 )
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.zwave_js.binary_sensor import (
+    ZWaveNotificationBinarySensor,
+)
+from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
     FirmwareVersionRange,
     ZWaveDiscoverySchema,
     ZWaveValueDiscoverySchema,
+    async_discover_single_value,
     check_value,
 )
 from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -227,6 +237,40 @@ async def test_fortrez_ssa3_siren(
 ) -> None:
     """Test Fortrezz SSA3 siren gets discovered correctly."""
     assert hass.states.get("select.siren_and_strobe_alarm") is not None
+
+
+@pytest.mark.parametrize(
+    ("node_state_fixture", "platform_domain"),
+    [
+        pytest.param("jasco_14314_state", FAN_DOMAIN, id="fan_value_mapping"),
+        pytest.param("fortrezz_ssa3_siren_state", SELECT_DOMAIN, id="siren_select"),
+    ],
+)
+async def test_device_specific_schema_wins_over_generic_cover(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    node_state_fixture: str,
+    platform_domain: str,
+) -> None:
+    """Test device specific fans and selects with a motor control device class."""
+    node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
+    node_state["deviceClass"]["specific"] = {"key": 7, "label": "Motor Control Class C"}
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique_id = (
+        f"{client.driver.controller.home_id}.{node.node_id}-"
+        f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
 
 
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
@@ -595,6 +639,55 @@ async def test_aeotec_smart_switch_7(
     entity_entry = entity_registry.async_get(state.entity_id)
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.CONFIG
+
+
+@pytest.mark.parametrize(
+    ("value_id", "expected_infos"),
+    [
+        pytest.param(
+            "9-113-0-System-Hardware status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BUTTON, ZWaveNotificationIdleButton),
+            ],
+            id="binary_sensor_value",
+        ),
+        pytest.param(
+            "9-113-0-Power Management-Mains status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.SENSOR, NewZWaveNotificationSensor),
+            ],
+            id="one_state",
+        ),
+    ],
+)
+async def test_notification_value_sensor_discovery(
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+    value_id: str,
+    expected_infos: list[tuple[Platform, type]],
+) -> None:
+    """Test a notification value exposed as binary sensors isn't a sensor."""
+    node = aeotec_smart_switch_7_notification_sensors
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), integration.entry_id
+    )
+    assert device
+
+    discovery_infos = async_discover_single_value(
+        value=node.values[value_id],
+        device=device,
+        discovered_value_ids=defaultdict(set),
+    )
+
+    assert [
+        (info.platform, info.entity_class) for info in discovery_infos
+    ] == expected_infos
 
 
 async def test_nabu_casa_zwa2(

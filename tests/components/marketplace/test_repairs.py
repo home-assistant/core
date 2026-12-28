@@ -509,10 +509,7 @@ async def test_duplicate_installs_create_an_issue(
     assert issue.is_fixable
     assert issue.config_entry_id == marketplace.configuration.config_entry.entry_id
     assert issue.data == {"domain": domain}
-    assert issue.translation_placeholders == {
-        "domain": domain,
-        "repositories": f"fork/integration-basic, {REPOSITORY_INTEGRATION}",
-    }
+    assert issue.translation_placeholders == {"domain": domain}
 
     # Solved another way, the issue goes with the next check
     fork.data.installed = False

@@ -1,9 +1,34 @@
 """Tests for the Google Assistant integration."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
+from homeassistant.components.camera import (
+    Camera,
+    CameraCapabilities,
+    StreamType,
+    WebRTCClientConfiguration,
+)
 from homeassistant.components.google_assistant import http
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_component import DATA_INSTANCES
+
+
+def mock_camera_entity(
+    hass: HomeAssistant, stream_types: set[StreamType], *, is_on: bool = True
+) -> Mock:
+    """Add a camera entity with the given stream types, on or off."""
+    camera_entity = Mock(
+        spec=Camera,
+        camera_capabilities=CameraCapabilities(stream_types),
+        is_on=is_on,
+    )
+    camera_entity.async_get_webrtc_client_configuration.return_value = (
+        WebRTCClientConfiguration()
+    )
+    component = Mock(get_entity=Mock(return_value=camera_entity))
+    hass.data.setdefault(DATA_INSTANCES, {})["camera"] = component
+    hass.data["camera"] = component
+    return camera_entity
 
 
 def mock_google_config_store(agent_user_ids=None):

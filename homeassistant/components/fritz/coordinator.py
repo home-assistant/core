@@ -561,31 +561,29 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             )
             return None
 
+    def _get_hosts(self) -> tuple[list[HostAttributes] | None, list[HostInfo]]:
+        """Retrieve the hosts attributes, or the hosts info if they are unsupported."""
+        try:
+            return (
+                cast(list[HostAttributes], self.fritz_hosts.get_hosts_attributes()),
+                [],
+            )
+        except FritzActionError:
+            return None, cast(list[HostInfo], self.fritz_hosts.get_hosts_info())
+
     async def _async_update_hosts_info(self) -> dict[str, Device]:
         """Retrieve latest hosts information from the FRITZ!Box."""
-        hosts_attributes: list[HostAttributes] = []
-        hosts_info: list[HostInfo] = []
         try:
-            try:
-                hosts_attributes = cast(
-                    list[HostAttributes],
-                    await self.hass.async_add_executor_job(
-                        self.fritz_hosts.get_hosts_attributes
-                    ),
-                )
-                self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
-            except FritzActionError:
-                hosts_info = cast(
-                    list[HostInfo],
-                    await self.hass.async_add_executor_job(
-                        self.fritz_hosts.get_hosts_info
-                    ),
-                )
+            hosts_attributes, hosts_info = await self.hass.async_add_executor_job(
+                self._get_hosts
+            )
         except Exception as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="error_refresh_hosts_info",
             ) from ex
+        if hosts_attributes is not None:
+            self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
 
         hosts: dict[str, Device] = {}
         if hosts_attributes:

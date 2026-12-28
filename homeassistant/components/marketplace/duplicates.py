@@ -45,7 +45,7 @@ def async_check_duplicate_installs(marketplace: MarketplaceManager) -> None:
     """
     hass = marketplace.hass
     duplicates = duplicate_installs(marketplace)
-    for domain, repositories in duplicates.items():
+    for domain in duplicates:
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -56,12 +56,7 @@ def async_check_duplicate_installs(marketplace: MarketplaceManager) -> None:
             issue_domain=domain,
             severity=ir.IssueSeverity.ERROR,
             translation_key="duplicate_install",
-            translation_placeholders={
-                "domain": domain,
-                "repositories": ", ".join(
-                    sorted(repository.data.full_name for repository in repositories)
-                ),
-            },
+            translation_placeholders={"domain": domain},
             data={"domain": domain},
         )
 
@@ -161,5 +156,4 @@ async def _async_install(
             exception,
         )
         # The step that failed can be the one that asks for the restart
-        repository.pending_restart = True
-        repository.async_create_restart_issue()
+        repository.async_require_restart()

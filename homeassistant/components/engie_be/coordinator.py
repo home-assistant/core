@@ -42,6 +42,7 @@ from .const import (
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
     TOU_SCAN_INTERVAL,
+    EngieBeTouDirection,
 )
 
 if TYPE_CHECKING:
@@ -111,7 +112,7 @@ def _gas_conversion_coefficient(service_point: ServicePoint) -> float | None:
 class EngieBePricesData:
     """Pre-processed price lookup for one business agreement."""
 
-    slots: dict[tuple[str, str, str], PriceSlot]
+    slots: dict[tuple[str, EngieBeTouDirection, str], PriceSlot]
     eans: tuple[str, ...]
     gas_conversion_coefficients: dict[str, float]
 
@@ -252,7 +253,7 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
                 self._service_points_refreshed_at[bare] = now
 
         today = dt_util.now(BRUSSELS_TIME_ZONE).date()
-        slots: dict[tuple[str, str, str], PriceSlot] = {}
+        slots: dict[tuple[str, EngieBeTouDirection, str], PriceSlot] = {}
         for ean_prices in prices.items:
             period = next(
                 (period for period in ean_prices.periods if period.contains(today)),
@@ -261,8 +262,8 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
             if period is None:
                 continue
             for direction, direction_slots in (
-                ("offtake", period.offtake),
-                ("injection", period.injection),
+                (EngieBeTouDirection.OFFTAKE, period.offtake),
+                (EngieBeTouDirection.INJECTION, period.injection),
             ):
                 for slot in direction_slots:
                     normalized = normalize_slot_code(slot.time_of_use_slot_code)

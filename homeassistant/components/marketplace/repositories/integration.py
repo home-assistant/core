@@ -12,7 +12,6 @@ import probatio
 
 from homeassistant import components
 from homeassistant.core import callback
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
     PACKAGE_CUSTOM_COMPONENTS,
@@ -24,7 +23,7 @@ from homeassistant.loader import (
 )
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, RESTART_ISSUE_PREFIX
+from ..const import DOMAIN
 from ..enums import RepositoryCategory, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -205,24 +204,16 @@ class IntegrationRepository(Repository):
                 self._known_to_the_loader() or self.data.domain not in found
             )
 
-        if self.pending_restart:
-            self.async_create_restart_issue()
+        self._async_update_restart_issue(
+            required=self.pending_restart, issue_domain=self.data.domain or DOMAIN
+        )
 
     @callback
-    def async_create_restart_issue(self) -> None:
+    def async_require_restart(self) -> None:
         """Ask for the restart that loads the installed files."""
-        self.logger.debug("%s Creating restart_required issue", self.string)
-        async_create_issue(
-            hass=self.marketplace.hass,
-            domain=DOMAIN,
-            issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
-            is_fixable=True,
-            issue_domain=self.data.domain or DOMAIN,
-            severity=IssueSeverity.WARNING,
-            translation_key=self.restart_issue_translation_key,
-            translation_placeholders={
-                "name": self.display_name,
-            },
+        self.pending_restart = True
+        self._async_update_restart_issue(
+            required=True, issue_domain=self.data.domain or DOMAIN
         )
 
     def _known_to_the_loader(self) -> bool:
@@ -259,17 +250,11 @@ class IntegrationRepository(Repository):
         await self.reload_custom_components()
         self.pending_restart = loaded or not self.data.config_flow
 
-        if self.pending_restart:
-            async_create_issue(
-                hass=self.marketplace.hass,
-                domain=DOMAIN,
-                issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_uninstall",
-                is_fixable=True,
-                issue_domain=self.data.domain or DOMAIN,
-                severity=IssueSeverity.WARNING,
-                translation_key="restart_required_uninstall",
-                translation_placeholders={"name": self.display_name},
-            )
+        self._async_update_restart_issue(
+            required=self.pending_restart,
+            uninstall=True,
+            issue_domain=self.data.domain or DOMAIN,
+        )
 
     @override
     async def async_read_content_details(self) -> None:
