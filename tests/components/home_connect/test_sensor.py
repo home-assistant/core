@@ -1119,7 +1119,7 @@ async def test_program_start_time(
             ),
         )
     )
-    # The appliance only lists the option when it can be set remotely
+    # Appliances may report the option without listing it as available
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(program_key, options=[])
     )
