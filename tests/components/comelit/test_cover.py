@@ -661,7 +661,7 @@ async def test_cover_external_movement(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSED
-    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert state.attributes[ATTR_CURRENT_POSITION] == 0
 
 
 async def test_cover_external_stop(
@@ -695,7 +695,7 @@ async def test_cover_external_stop(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+    assert state.attributes[ATTR_CURRENT_POSITION] == 50
 
 
 async def test_cover_moving_at_setup(
@@ -714,7 +714,7 @@ async def test_cover_moving_at_setup(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSING
-    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert state.attributes[ATTR_CURRENT_POSITION] == 100
 
     # The relay started before setup and times out sooner than the travel time
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
