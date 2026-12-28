@@ -81,6 +81,7 @@ from .helpers import (
     create_mock_multizone_light,
     record_paint,
     run_sky_effect,
+    written_brightness,
 )
 
 ENTITY_ID = "light.my_group_my_bulb"
@@ -1411,12 +1412,18 @@ async def test_firmware_effect_not_stopped(
     ],
 )
 @pytest.mark.parametrize(
-    "data",
+    ("data", "expected_brightness"),
     [
-        pytest.param({LightServiceArgument.BRIGHTNESS: 178}, id="brightness"),
-        pytest.param({LightServiceArgument.BRIGHTNESS_PCT: 70}, id="brightness_pct"),
-        pytest.param({LightServiceArgument.BRIGHTNESS_STEP: 25}, id="step"),
-        pytest.param({LightServiceArgument.BRIGHTNESS_STEP_PCT: -10}, id="step_pct"),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS: 178}, 178 / 255, id="brightness"
+        ),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS_PCT: 60}, 0.6, id="brightness_pct"
+        ),
+        pytest.param({LightServiceArgument.BRIGHTNESS_STEP: 25}, 153 / 255, id="step"),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS_STEP_PCT: -10}, 102 / 255, id="step_pct"
+        ),
     ],
 )
 async def test_brightness_leaves_a_firmware_effect_running(
@@ -1427,8 +1434,9 @@ async def test_brightness_leaves_a_firmware_effect_running(
     domain: str,
     service: str,
     data: dict[str, Any],
+    expected_brightness: float,
 ) -> None:
-    """Test changing only the brightness does not stop a firmware effect."""
+    """Test changing only the brightness is written without stopping an effect."""
     device = factory()
     device.state.effect = running_effect
     await async_setup_lifx_entry(hass, device)
@@ -1438,6 +1446,7 @@ async def test_brightness_leaves_a_firmware_effect_running(
     )
 
     getattr(device, method).assert_not_awaited()
+    assert written_brightness(device) == {expected_brightness}
 
 
 async def test_stopping_a_firmware_effect_can_fail(hass: HomeAssistant) -> None:
@@ -1624,7 +1633,7 @@ async def test_unknown_color_name_falls_back_to_neutral_white(
         blocking=True,
     )
 
-    assert "Got unknown color burnt sienna" in caplog.text
+    assert caplog.text.count("Got unknown color burnt sienna") == 1
     assert_color_written(device, HSBK(0.0, 0.0, 0.75, 3500), brightness=False)
 
 

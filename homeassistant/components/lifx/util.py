@@ -215,9 +215,8 @@ def changes_only_brightness(changes: HSBKChanges) -> bool:
     )
 
 
-def find_hsbk(base: HSBK, **kwargs: Any) -> HSBK | None:
+def find_hsbk(base: HSBK, changes: HSBKChanges) -> HSBK | None:
     """Return a requested color merged onto a base color, or None if unchanged."""
-    changes = parse_hsbk_changes(**kwargs)
     if not requested(changes):
         return None
     return replace_hsbk(base, changes)
