@@ -4,7 +4,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from qbittorrentapi import Client, TorrentDictionary, TorrentInfoList
+from qbittorrentapi import (
+    APIConnectionError,
+    Client,
+    TorrentDictionary,
+    TorrentInfoList,
+)
 
 from homeassistant.const import (
     CONF_API_KEY,
@@ -24,7 +29,8 @@ def setup_client(data: Mapping[str, Any]) -> Client:
             VERIFY_WEBUI_CERTIFICATE=data[CONF_VERIFY_SSL],
         )
         # With an API key, auth_log_in() also raises LoginFailed for connection errors
-        client.app_version()
+        if not client.app_version().startswith("v"):
+            raise APIConnectionError("The server is not qBittorrent")
         return client
 
     client = Client(
