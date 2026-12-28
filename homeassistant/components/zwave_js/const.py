@@ -307,15 +307,3 @@ SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property={TARGET_VALUE_PROPERTY},
     type={ValueType.NUMBER},
 )
-
-WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_POSITION_PROPERTY_KEYS,
-)
-
-WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_TILT_PROPERTY_KEYS,
-)
