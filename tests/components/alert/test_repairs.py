@@ -123,6 +123,7 @@ async def _async_wait(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> No
         ),
     ],
 )
+@pytest.mark.usefixtures("phone_calls")
 async def test_replace_alert(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -235,6 +236,7 @@ async def test_replace_active_alert(
         pytest.param("automation: []", id="no_include"),
     ],
 )
+@pytest.mark.usefixtures("phone_calls")
 async def test_automations_not_loaded(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -257,6 +259,7 @@ async def test_automations_not_loaded(
     assert issue_registry.async_get_issue(DOMAIN, REMOVE_ISSUE) is None
 
 
+@pytest.mark.usefixtures("phone_calls")
 async def test_reload_fails(
     hass: HomeAssistant,
     automations_file: Path,
@@ -278,6 +281,7 @@ async def test_reload_fails(
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
 
 
+@pytest.mark.usefixtures("phone_calls")
 async def test_invalid_automation(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -286,7 +290,7 @@ async def test_invalid_automation(
     fix_issue: FixIssue,
 ) -> None:
     """Test the alert is kept when its configuration is not valid in an automation."""
-    await setup_config({"notifiers": ["My phone"]})
+    await setup_config({"data": {"text": "{{ invalid"}})
 
     result = await fix_issue()
     assert result["type"] == FlowResultType.ABORT
@@ -297,6 +301,56 @@ async def test_invalid_automation(
     assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
 
 
+@pytest.mark.usefixtures("phone_calls")
+async def test_missing_actions(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    automations_file: Path,
+    setup_config: SetupConfig,
+) -> None:
+    """Test the user creates the automation when notification actions don't exist."""
+    await setup_config({"notifiers": ["phone", "tablet", "My TV"]})
+    issue = issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "missing_actions"
+    assert result["description_placeholders"] == {
+        "name": "Garage is open",
+        "entity_id": ALERT_ENTITY,
+        "actions": "`notify.tablet`, `notify.My TV`",
+        "automation": issue.data["automation"],
+    }
+
+    assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+    assert issue_registry.async_get_issue(DOMAIN, REMOVE_ISSUE) is None
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_action_removed_before_confirming(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    automations_file: Path,
+    setup_config: SetupConfig,
+) -> None:
+    """Test the actions are checked again when the user confirms."""
+    await setup_config()
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.FORM
+
+    hass.services.async_remove("notify", "phone")
+    result = await process_repair_fix_flow(client, result["flow_id"], {})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "missing_actions"
+    assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
+
+
+@pytest.mark.usefixtures("phone_calls")
 async def test_existing_automation_is_kept(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -304,11 +358,16 @@ async def test_existing_automation_is_kept(
     setup_config: SetupConfig,
     fix_issue: FixIssue,
 ) -> None:
-    """Test an automation that was created before is loaded without changing it."""
+    """Test an automation that was created before is turned on without changing it."""
     await setup_config()
     automations = [
         EXISTING_AUTOMATION,
-        EXISTING_AUTOMATION | {"id": AUTOMATION_ID, "alias": "Changed by the user"},
+        EXISTING_AUTOMATION
+        | {
+            "id": AUTOMATION_ID,
+            "alias": "Changed by the user",
+            "initial_state": False,
+        },
     ]
     automations_file.write_text(dump(automations), encoding="utf-8")
 
@@ -317,11 +376,12 @@ async def test_existing_automation_is_kept(
     await hass.async_block_till_done()
 
     assert load_yaml(automations_file) == automations
-    assert hass.states.get("automation.changed_by_the_user")
+    assert hass.states.get("automation.changed_by_the_user").state == STATE_ON
     assert hass.states.get(ALERT_ENTITY) is None
     assert issue_registry.async_get_issue(DOMAIN, REMOVE_ISSUE)
 
 
+@pytest.mark.usefixtures("phone_calls")
 async def test_fix_twice(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -361,6 +421,40 @@ async def test_restart_with_replaced_alert(
     assert issue_registry.async_get_issue(DOMAIN, "deprecated_integration")
     assert issue_registry.async_get_issue(DOMAIN, REMOVE_ISSUE)
     assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE) is None
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_restart_with_invalid_automation(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    automations_file: Path,
+    setup_config: SetupConfig,
+    fix_issue: FixIssue,
+) -> None:
+    """Test the alert is kept when the automation that replaces it is not valid."""
+    automations = [
+        EXISTING_AUTOMATION
+        | {
+            "id": AUTOMATION_ID,
+            "alias": "Garage is open",
+            "triggers": [{"trigger": "invalid"}],
+        }
+    ]
+    automations_file.write_text(dump(automations), encoding="utf-8")
+    await setup_config()
+
+    assert hass.states.get(AUTOMATION_ENTITY).state == STATE_UNAVAILABLE
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, REMOVE_ISSUE) is None
+
+    result = await fix_issue()
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
+    await hass.async_block_till_done()
+
+    assert load_yaml(automations_file) == automations
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
 
 
 async def test_restart_with_removed_automation(

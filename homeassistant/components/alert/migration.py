@@ -7,13 +7,13 @@ from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.const import (
-    ATTR_RESTORED,
     CONF_ENTITY_ID,
     CONF_ID,
     CONF_NAME,
     CONF_REPEAT,
     CONF_STATE,
     STATE_ON,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -41,14 +41,14 @@ def get_automation_id(object_id: str) -> str:
 
 @callback
 def async_get_automation(hass: HomeAssistant, object_id: str) -> str | None:
-    """Return the entity ID of the automation that replaces the alert, if loaded."""
+    """Return the entity ID of the automation that replaces the alert, if available."""
     automation_id = get_automation_id(object_id)
     return next(
         (
             state.entity_id
             for state in hass.states.async_all(AUTOMATION_DOMAIN)
             if state.attributes.get(CONF_ID) == automation_id
-            and not state.attributes.get(ATTR_RESTORED)
+            and state.state != STATE_UNAVAILABLE
         ),
         None,
     )
@@ -59,7 +59,11 @@ def async_create_automation_issue(
     hass: HomeAssistant, object_id: str, config: ConfigType
 ) -> None:
     """Create a repair issue to replace the alert with an automation."""
-    data = {"object_id": object_id, "name": config[CONF_NAME]}
+    data = {
+        "object_id": object_id,
+        "name": config[CONF_NAME],
+        "notifiers": ",".join(config[CONF_NOTIFIERS]),
+    }
     helper_entity_id: str | None = None
     if config[CONF_CAN_ACK]:
         helper_name = f"{object_id.replace('_', ' ').capitalize()} acknowledged"
@@ -67,7 +71,7 @@ def async_create_automation_issue(
         data["helper_name"] = helper_name
         data["helper_entity_id"] = helper_entity_id
 
-    automation = _create_automation(object_id, config, helper_entity_id)
+    automation = _create_automation(config, helper_entity_id)
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -102,7 +106,7 @@ def async_create_remove_issue(hass: HomeAssistant, object_id: str, name: str) ->
 
 
 def _create_automation(
-    object_id: str, config: ConfigType, helper_entity_id: str | None
+    config: ConfigType, helper_entity_id: str | None
 ) -> dict[str, Any]:
     """Create an automation that behaves like the alert."""
     entity_id: str = config[CONF_ENTITY_ID]
@@ -178,7 +182,6 @@ def _create_automation(
         actions += send(done_message.template)
 
     return {
-        "id": get_automation_id(object_id),
         "alias": config[CONF_NAME],
         "triggers": [
             {"trigger": "state", "entity_id": entity_id, "to": state},

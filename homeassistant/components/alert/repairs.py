@@ -9,6 +9,7 @@ from homeassistant.components.automation import (
     AutomationService,
     async_get_config_editor,
 )
+from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.const import CONF_ID, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
@@ -31,6 +32,7 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         """Initialize the flow."""
         self._placeholders = dict(issue_data)
         self._object_id = self._placeholders.pop("object_id")
+        self._notifiers = self._placeholders.pop("notifiers").split(",")
         self._entity_id = f"{DOMAIN}.{self._object_id}"
         self._placeholders["entity_id"] = self._entity_id
 
@@ -58,6 +60,15 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         self, step_id: str, user_input: dict[str, str] | None
     ) -> RepairsFlowResult:
         """Replace the alert once the user confirms."""
+        if (missing_actions := self._missing_actions()) and async_get_automation(
+            self.hass, self._object_id
+        ) is None:
+            return self.async_abort(
+                reason="missing_actions",
+                description_placeholders=self._placeholders
+                | {"actions": ", ".join(missing_actions)},
+            )
+
         if user_input is None:
             return self.async_show_form(
                 step_id=step_id,
@@ -74,7 +85,9 @@ class ReplaceAlertRepairFlow(RepairsFlow):
             )
         if automation_entity_id is None:
             return self.async_abort(
-                reason="not_loaded", description_placeholders=self._placeholders
+                reason="not_loaded",
+                description_placeholders=self._placeholders
+                | {"automation_id": get_automation_id(self._object_id)},
             )
 
         await self._async_stop_alert(automation_entity_id)
@@ -83,8 +96,16 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         )
         return self.async_create_entry(data={})
 
+    def _missing_actions(self) -> list[str]:
+        """Return the notification actions of the alert that don't exist."""
+        return [
+            f"`{NOTIFY_DOMAIN}.{notifier}`"
+            for notifier in self._notifiers
+            if not self.hass.services.has_service(NOTIFY_DOMAIN, notifier)
+        ]
+
     async def _async_load_automation(self) -> str | None:
-        """Create the automation if needed, and return its entity ID if it is loaded."""
+        """Create the automation if needed, and return its entity ID if available."""
         if entity_id := async_get_automation(self.hass, self._object_id):
             return entity_id
         if not self.hass.services.has_service(
@@ -119,6 +140,13 @@ class ReplaceAlertRepairFlow(RepairsFlow):
 
     async def _async_stop_alert(self, automation_entity_id: str) -> None:
         """Remove the alert, and let the automation take over an active one."""
+        # An automation can restore that it was turned off
+        await self.hass.services.async_call(
+            AUTOMATION_DOMAIN,
+            AutomationService.TURN_ON,
+            {TargetKey.ENTITY_ID: automation_entity_id},
+            blocking=True,
+        )
         if (
             alert := self.hass.data[DATA_COMPONENT].get_entity(self._entity_id)
         ) is None:

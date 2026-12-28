@@ -1,7 +1,6 @@
 # serializer version: 1
 # name: test_issue[acknowledge][automation]
   '''
-  id: alert_garage_door
   alias: Garage is open
   triggers:
   - trigger: state
@@ -44,12 +43,12 @@
     'helper_entity_id': 'input_boolean.garage_door_acknowledged',
     'helper_name': 'Garage door acknowledged',
     'name': 'Garage is open',
+    'notifiers': 'phone',
     'object_id': 'garage_door',
   })
 # ---
 # name: test_issue[all_options][automation]
   '''
-  id: alert_garage_door
   alias: Garage is open
   triggers:
   - trigger: state
@@ -131,12 +130,12 @@
     'helper_entity_id': 'input_boolean.garage_door_acknowledged',
     'helper_name': 'Garage door acknowledged',
     'name': 'Garage is open',
+    'notifiers': 'phone,tablet',
     'object_id': 'garage_door',
   })
 # ---
 # name: test_issue[no_acknowledge][automation]
   '''
-  id: alert_garage_door
   alias: Garage is open
   triggers:
   - trigger: state
@@ -172,6 +171,7 @@
 # name: test_issue[no_acknowledge][data]
   dict({
     'name': 'Garage is open',
+    'notifiers': 'phone',
     'object_id': 'garage_door',
   })
 # ---
