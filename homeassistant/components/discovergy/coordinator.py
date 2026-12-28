@@ -238,8 +238,6 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
             if readings:
                 self._scan_start = readings[-1].time
             start = end
-        if self._scan_start is None:
-            self._scan_start = now.replace(minute=0, second=0, microsecond=0)
 
     def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
         """Return the time of the oldest hourly reading still needed."""
