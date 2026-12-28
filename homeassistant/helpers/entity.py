@@ -570,6 +570,10 @@ class Entity(
     # If the entity is removed from the entity registry
     _removed_from_registry: bool = False
 
+    # Allow a registry-backed entity to link to an existing device without
+    # creating or claiming it through a config entry.
+    supports_existing_device_link: bool = False
+
     # The device entry for this entity
     device_entry: dr.AnyDeviceEntry | None = None
 

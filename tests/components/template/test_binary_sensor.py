@@ -1734,6 +1734,73 @@ async def test_device_id(
     assert template_entity.device_id == device_entry.id
 
 
+async def test_yaml_device_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Link a YAML binary sensor to an existing device without taking ownership."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "printer")}
+    )
+    assert await setup.async_setup_component(
+        hass,
+        template.DOMAIN,
+        {
+            "template": {
+                "binary_sensor": {
+                    "name": "Ready",
+                    "unique_id": "printer_ready",
+                    "device_id": device.id,
+                    "state": "{{ true }}",
+                    "attributes": {"reason": "{{ 'Idle' }}"},
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        binary_sensor.DOMAIN, template.DOMAIN, "printer_ready"
+    )
+    assert entity_id is not None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.device_id == device.id
+    assert entry.config_entry_id is None
+    assert device_registry.async_get(device.id) == device
+    assert len(device_registry.devices) == 1
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes["reason"] == "Idle"
+
+
+async def test_yaml_device_id_requires_unique_id(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Reject a device link that cannot be stored in the entity registry."""
+    await setup.async_setup_component(
+        hass,
+        template.DOMAIN,
+        {
+            "template": {
+                "binary_sensor": {
+                    "name": "Ready",
+                    "device_id": "0123456789abcdef0123456789abcdef",
+                    "state": "{{ true }}",
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert "device_id requires a unique_id" in caplog.text
+    assert hass.states.get("binary_sensor.ready") is None
+
+
 async def test_flow_preview(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:

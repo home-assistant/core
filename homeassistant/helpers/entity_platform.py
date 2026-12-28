@@ -890,8 +890,8 @@ class EntityPlatform:
     def _check_device_attach(self, entity: Entity, reason: str) -> None:
         """Check the entity does not attach a device and report it if it does.
 
-        A device can only be attached to an entity which has a unique ID and
-        belongs to a config entry.
+        Device creation requires a unique ID and a config entry. Linking to
+        an existing device without a config entry requires an explicit opt-in.
         """
         if entity.device_info is None and entity.device_entry is None:
             return
@@ -1089,6 +1089,15 @@ class EntityPlatform:
                     )
                     entity.add_to_platform_abort()
                     return None
+                entity.device_entry = device
+            elif (
+                entity.supports_existing_device_link
+                and entity.device_info is None
+                and entity.device_entry is not None
+            ):
+                device = dr.async_get(self.hass).async_get(
+                    entity.device_entry.id, include_composite_devices=False
+                )
                 entity.device_entry = device
             else:
                 self._check_device_attach(entity, "without a config entry")

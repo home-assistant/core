@@ -73,6 +73,8 @@ class _TemplateStateFromEntity(TemplateStateFromEntityId):
 class AbstractTemplateEntity(Entity):
     """Actions linked to a template entity."""
 
+    supports_existing_device_link = True
+
     _entity_id_format: str
     _optimistic_entity: bool = False
     _extra_optimistic_options: tuple[str, ...] | None = None

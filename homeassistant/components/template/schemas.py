@@ -54,6 +54,7 @@ def make_template_entity_common_schema(
             probatio.Optional(CONF_DEFAULT_ENTITY_ID): probatio.All(
                 cv.entity_id, cv.entity_domain(domain)
             ),
+            probatio.Optional(CONF_DEVICE_ID): selector.DeviceSelector(),
             probatio.Optional(CONF_ICON): cv.template,
             probatio.Optional(CONF_NAME, default=default_name): cv.template,
             probatio.Optional(CONF_PICTURE): cv.template,

@@ -42,6 +42,7 @@ from homeassistant.const import (
     CONF_ACTIONS,
     CONF_CONDITION,
     CONF_CONDITIONS,
+    CONF_DEVICE_ID,
     CONF_NAME,
     CONF_TRIGGER,
     CONF_TRIGGERS,
@@ -107,6 +108,18 @@ def _identify_entity_config_requires_trigger(
         f"requires a trigger, remove the {option} option or rewrite "
         "configuration to use a trigger"
     )
+
+
+def validate_device_link_has_unique_id(obj: dict) -> dict:
+    """Require a registry identity for a YAML entity linked to a device."""
+    for platform in PLATFORMS:
+        for index, entity in enumerate(obj.get(platform, ())):
+            if CONF_DEVICE_ID in entity and not entity.get(CONF_UNIQUE_ID):
+                raise probatio.Invalid(
+                    "device_id requires a unique_id on the template entity",
+                    path=[platform, index, CONF_DEVICE_ID],
+                )
+    return obj
 
 
 def validate_binary_sensor_auto_off_has_trigger(obj: dict) -> dict:
@@ -288,6 +301,7 @@ CONFIG_SECTION_SCHEMA = probatio.All(
     ensure_domains_do_not_have_trigger_or_action(
         BUTTON_DOMAIN,
     ),
+    validate_device_link_has_unique_id,
     validate_binary_sensor_auto_off_has_trigger,
     validate_entity_config_with_conditions_has_trigger,
     validate_trigger_variables_has_trigger,
