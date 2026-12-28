@@ -314,22 +314,24 @@ class NotifyAuthModule(MultiFactorAuthModule):
         notify_service: str | None,
         target: str | None,
         entity_ids: list[str] | None,
-    ) -> list[str]:
+    ) -> tuple[str | None, list[str]]:
         """Send code by notify entities and notify service.
 
-        Returns the destinations the code was sent to, raises if there are none.
+        Returns the notify service and the notify entities the code was sent to,
+        raises if there are none.
         """
-        sent = await self.async_notify_entities(code, entity_ids or [])
+        sent_service: str | None = None
+        sent_entity_ids = await self.async_notify_entities(code, entity_ids or [])
         if notify_service is not None:
             try:
                 await self.async_notify(code, notify_service, target)
             except ServiceNotFound:
                 _LOGGER.warning("Notify service %s not found", notify_service)
             else:
-                sent.append(f"notify.{notify_service}")
-        if not sent:
+                sent_service = notify_service
+        if sent_service is None and not sent_entity_ids:
             raise HomeAssistantError("Failed to send one-time password")
-        return sent
+        return sent_service, sent_entity_ids
 
     async def async_notify(
         self, code: str, notify_service: str, target: str | None = None
@@ -415,6 +417,8 @@ class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
         self._notify_service: str | None = None
         self._target: str | None = None
         self._entity_ids: list[str] | None = None
+        self._sent_service: str | None = None
+        self._sent_entity_ids: list[str] = []
 
     @override
     async def async_step_init(
@@ -488,12 +492,13 @@ class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
                 _verify_otp, self._secret, user_input["code"], self._count
             )
             if verified:
+                # Destinations that didn't get the code are not verified
                 await self._auth_module.async_setup_user(
                     self._user_id,
                     {
-                        "notify_service": self._notify_service,
-                        "target": self._target,
-                        "entity_ids": self._entity_ids,
+                        "notify_service": self._sent_service,
+                        "target": self._target if self._sent_service else None,
+                        "entity_ids": self._sent_entity_ids or None,
                     },
                 )
                 return self.async_create_entry(data={})
@@ -506,11 +511,18 @@ class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
         )
 
         try:
-            sent = await self._auth_module.async_send_code(
+            (
+                self._sent_service,
+                self._sent_entity_ids,
+            ) = await self._auth_module.async_send_code(
                 code, self._notify_service, self._target, self._entity_ids
             )
         except HomeAssistantError:
             return self.async_abort(reason="notify_failed")
+
+        sent = [*self._sent_entity_ids]
+        if self._sent_service is not None:
+            sent.append(f"notify.{self._sent_service}")
 
         return self.async_show_form(
             step_id="setup",

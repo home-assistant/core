@@ -899,3 +899,55 @@ async def test_setup_user_notify_entity_registry_id(
     step = await flow.async_step_init({"entity_ids": [allowed.id, excluded.id]})
     assert step["step_id"] == "setup"
     assert [call.data["entity_id"] for call in notify_calls] == [NOTIFY_ENTITY_ID]
+
+
+@pytest.mark.parametrize(
+    ("notify_service", "entity_state", "expected_settings"),
+    [
+        pytest.param(
+            "phone",
+            STATE_UNAVAILABLE,
+            {"notify_service": "phone", "target": "target"},
+            id="entity_unavailable",
+        ),
+        pytest.param(
+            "missing",
+            STATE_UNKNOWN,
+            {
+                "notify_service": None,
+                "target": None,
+                "entity_ids": [NOTIFY_ENTITY_ID],
+            },
+            id="service_missing",
+        ),
+    ],
+)
+async def test_setup_user_only_stores_verified_destinations(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    notify_service: str,
+    entity_state: str,
+    expected_settings: dict[str, Any],
+) -> None:
+    """Test destinations that didn't get the code during setup are not stored."""
+    async_mock_service(hass, "notify", "phone", NOTIFY_SERVICE_SCHEMA)
+    async_mock_service(hass, "notify", "send_message")
+    hass.states.async_set(NOTIFY_ENTITY_ID, entity_state)
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    step = await flow.async_step_init(
+        {
+            "notify_service": notify_service,
+            "target": "target",
+            "entity_ids": [NOTIFY_ENTITY_ID],
+        }
+    )
+    assert step["description_placeholders"] == {"notify_target": "notify.phone"}
+
+    with patch("pyotp.HOTP.verify", return_value=True):
+        step = await flow.async_step_setup({"code": MOCK_CODE})
+    assert step["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert hass_storage["auth_module.notify"]["data"]["users"] == {
+        "test-user": expected_settings
+    }
