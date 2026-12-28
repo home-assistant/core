@@ -6,13 +6,10 @@ from collections.abc import Mapping
 from contextlib import suppress
 from datetime import timedelta
 import hashlib
-from http import HTTPStatus
 from ipaddress import ip_address
 import os
 from typing import TYPE_CHECKING, Any, override
 
-import aiohttp
-from aiohttp.hdrs import CONTENT_TYPE
 from lru import LRU
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
@@ -48,6 +45,7 @@ from homeassistant.components.media_player import (
     RepeatMode,
     SearchMedia,
     SearchMediaQuery,
+    async_fetch_image,
     async_process_play_media_url,
 )
 from homeassistant.const import ATTR_NAME, STATE_OFF, STATE_UNAVAILABLE, Platform
@@ -91,8 +89,6 @@ if TYPE_CHECKING:
     from music_assistant_client.client import MusicAssistantClient
     from music_assistant_models.dashboard import DashboardDevice
     from music_assistant_models.player import Player
-
-_ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=30, sock_connect=10)
 
 SUPPORTED_FEATURES_BASE = (
     MediaPlayerEntityFeature.STOP
@@ -995,23 +991,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             return None, None
         # Only the configured server may use the integration's TLS settings.
         # A redirect could send the request to an unrelated host.
-        session = async_get_mass_session(self.hass)
-        try:
-            async with session.get(
-                url,
-                allow_redirects=False,
-                timeout=_ARTWORK_TIMEOUT,
-            ) as response:
-                if response.status != HTTPStatus.OK:
-                    return None, None
-                content_type = response.headers.get(CONTENT_TYPE)
-                content = await response.read()
-                return content, content_type.split(";")[0] if content_type else None
-        except (TimeoutError, aiohttp.ClientError) as err:
-            LOGGER.debug(
-                "Could not retrieve Music Assistant artwork: %s", type(err).__name__
-            )
-            return None, None
+        return await async_fetch_image(
+            LOGGER,
+            self.hass,
+            url,
+            session=async_get_mass_session(self.hass),
+            allow_redirects=False,
+        )
 
     def _update_media_image_url(self, player: Player) -> None:
         """Update image URL."""

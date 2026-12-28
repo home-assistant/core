@@ -2529,11 +2529,12 @@ async def test_concurrent_browse_thumbnails(
     "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
 )
 @pytest.mark.parametrize(
-    ("upstream_status", "error", "expected_status", "expected_body"),
+    ("upstream_status", "content_length", "error", "expected_status", "expected_body"),
     [
-        pytest.param(200, None, 200, b"cover", id="configured-https"),
-        pytest.param(302, None, 404, b"", id="no-redirect"),
-        pytest.param(200, TimeoutError(), 404, b"", id="timeout"),
+        pytest.param(200, "5", None, 200, b"cover", id="configured-https"),
+        pytest.param(200, "10", None, 404, b"", id="truncated"),
+        pytest.param(302, "5", None, 404, b"", id="no-redirect"),
+        pytest.param(200, "5", TimeoutError(), 404, b"", id="timeout"),
     ],
 )
 async def test_search_thumbnails(
@@ -2543,6 +2544,7 @@ async def test_search_thumbnails(
     hass_client: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     upstream_status: int,
+    content_length: str,
     error: Exception | None,
     expected_status: int,
     expected_body: bytes,
@@ -2583,7 +2585,11 @@ async def test_search_thumbnails(
         content=b"cover",
         status=upstream_status,
         exc=error,
-        headers={"Content-Type": "image/png", "Location": public},
+        headers={
+            "Content-Type": "image/png",
+            "Content-Length": content_length,
+            "Location": public,
+        },
     )
     client = await hass_client()
     session = async_get_clientsession(hass, verify_ssl=False)
