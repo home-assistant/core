@@ -290,18 +290,25 @@ async def test_send_message_with_url_redirect_not_allowed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a redirect to a host that isn't allowlisted gives a deprecation warning."""
-    aioclient_mock.get(
-        f"{ALLOWED_URL}/image.jpg",
-        status=HTTPStatus.FOUND,
-        headers={"Location": f"{OTHER_URL}/1234?token=abc"},
+    other_urls = [f"{OTHER_URL}/1234?token=abc", "https://third.example/5678"]
+    for count, other_url in enumerate(other_urls):
+        aioclient_mock.get(
+            f"{ALLOWED_URL}/image{count}.jpg",
+            status=HTTPStatus.FOUND,
+            headers={"Location": other_url},
+        )
+        aioclient_mock.get(other_url, content=CONTENT)
+    await _send_message(
+        hass, {"urls": [f"{ALLOWED_URL}/image0.jpg", f"{ALLOWED_URL}/image1.jpg"]}
     )
-    aioclient_mock.get(f"{OTHER_URL}/1234", content=CONTENT)
-    await _send_message(hass, {"urls": [f"{ALLOWED_URL}/image.jpg"]})
 
-    assert discord_client.sent_files == [[("image.jpg", CONTENT)]]
+    assert discord_client.sent_files == [
+        [("image0.jpg", CONTENT), ("image1.jpg", CONTENT)]
+    ]
+    origins = f"{OTHER_URL}/, https://third.example/"
     log = _integration_log(caplog)
     assert (
-        f"Downloaded an attachment from {OTHER_URL}/, which is not in"
+        f"Downloaded attachments from {origins}, which is not in"
         " allowlist_external_urls. This stops working in Home Assistant 2027.7.0" in log
     )
     assert "token=abc" not in log
@@ -310,7 +317,7 @@ async def test_send_message_with_url_redirect_not_allowed(
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_placeholders == {
-        "origins": f"{OTHER_URL}/",
+        "origins": origins,
         "breaks_in_ha_version": "2027.7.0",
     }
 
@@ -343,6 +350,21 @@ async def test_send_message_with_failed_url(
     await _send_message(
         hass, {"urls": [f"{ALLOWED_URL}/failed.jpg", f"{ALLOWED_URL}/image.jpg"]}
     )
+
+    assert discord_client.sent_files == [[("image.jpg", CONTENT)]]
+    assert caplog.text.count("Skipping attachment: ") == 1
+
+
+@pytest.mark.usefixtures("legacy_service")
+async def test_send_message_with_malformed_url(
+    hass: HomeAssistant,
+    discord_client: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a malformed URL is skipped and the others are sent."""
+    aioclient_mock.get(f"{ALLOWED_URL}/image.jpg", content=CONTENT)
+    await _send_message(hass, {"urls": ["http://[bad", f"{ALLOWED_URL}/image.jpg"]})
 
     assert discord_client.sent_files == [[("image.jpg", CONTENT)]]
     assert caplog.text.count("Skipping attachment: ") == 1

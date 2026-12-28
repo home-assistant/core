@@ -139,33 +139,40 @@ class DiscordNotificationService(BaseNotificationService):
     ) -> list[tuple[bytes, str]]:
         """Download the files of the URLs and skip the ones that fail."""
         files: list[tuple[bytes, str]] = []
+        # A dict keeps the order and drops duplicates
+        not_allowed_origins: dict[str, None] = {}
         for url in urls:
+            try:
+                is_allowed = self.hass.config.is_allowed_external_url(url)
+            except ValueError:
+                # The helper rejects a malformed URL with a translated error
+                is_allowed = False
             options = DownloadOptions(
                 max_size=MAX_ALLOWED_DOWNLOAD_SIZE_BYTES,
                 # Only an explicit False turns off the verification
                 verify_ssl=verify_ssl is not False,
-                # The aiohttp default that discord used before the helper
                 max_redirects=10,
                 # An allowlisted URL gets a deprecation period for redirect targets
                 # that aren't allowlisted. The helper rejects any other URL.
-                allowlist_warn_only=self.hass.config.is_allowed_external_url(url),
+                allowlist_warn_only=is_allowed,
             )
             try:
                 result = await async_download_url(self.hass, url, options)
             except DownloadError as err:
                 _LOGGER.error("Skipping attachment: %s", err)
                 continue
-            if result.not_allowed_origins:
-                self._async_warn_url_not_allowed(result.not_allowed_origins)
+            not_allowed_origins.update(dict.fromkeys(result.not_allowed_origins))
             files.append((result.content, _attachment_filename(url, result.filename)))
+        if not_allowed_origins:
+            self._async_warn_url_not_allowed(list(not_allowed_origins))
         return files
 
     @callback
-    def _async_warn_url_not_allowed(self, origins: tuple[str, ...]) -> None:
+    def _async_warn_url_not_allowed(self, origins: list[str]) -> None:
         """Warn that downloads from origins stop working after the deprecation."""
         origins_text = ", ".join(origins)
         _LOGGER.warning(
-            "Downloaded an attachment from %s, which is not in"
+            "Downloaded attachments from %s, which is not in"
             " allowlist_external_urls. This stops working in Home Assistant %s."
             " Add it to allowlist_external_urls",
             origins_text,
