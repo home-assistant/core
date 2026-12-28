@@ -1377,7 +1377,7 @@ holidays==0.111
 home-assistant-frontend==20261223.0
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.12.1
+home-assistant-intents==2026.12.28
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
@@ -3521,7 +3521,7 @@ vobject==0.9.9
 voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
-volkszaehler==0.4.0
+volkszaehler==0.6.0
 
 # homeassistant.components.volvo
 volvocarsapi==0.7.0
