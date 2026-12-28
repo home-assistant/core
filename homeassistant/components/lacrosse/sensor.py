@@ -282,7 +282,12 @@ SENSOR_DESCRIPTIONS: tuple[
     tuple[SensorEntityDescription, type[LaCrosseSensor]], ...
 ] = (
     (
-        SensorEntityDescription(key="battery", translation_key="battery"),
+        SensorEntityDescription(
+            key="battery",
+            device_class=SensorDeviceClass.ENUM,
+            options=["low", "ok"],
+            translation_key="battery",
+        ),
         LaCrosseBattery,
     ),
     (

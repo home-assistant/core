@@ -35,7 +35,11 @@
   "entity": {
     "sensor": {
       "battery": {
-        "name": "[%key:component::sensor::entity_component::battery::name%]"
+        "name": "[%key:component::sensor::entity_component::battery::name%]",
+        "state": {
+          "low": "[%key:common::state::low%]",
+          "ok": "OK"
+        }
       }
     }
   },
@@ -58,6 +62,10 @@
           "id": "Sensor ID",
           "name": "Name"
         },
+        "data_description": {
+          "id": "The ID reported by the sensor.",
+          "name": "The name used for the sensor in Home Assistant."
+        },
         "title": "Add sensor"
       },
       "init": {
@@ -69,6 +77,9 @@
       "select_sensor": {
         "data": {
           "sensor": "Sensor"
+        },
+        "data_description": {
+          "sensor": "The sensor whose ID you want to update."
         },
         "title": "Select sensor"
       },
