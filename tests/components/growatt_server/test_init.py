@@ -741,10 +741,12 @@ async def test_v1_api_classic_inverter_listed_twice(
     assert mock_growatt_v1_api.min_energy.called is min_fetched
 
     # The periodic device scan applies the same rule
+    mock_growatt_v1_api.device_list.reset_mock()
     freezer.tick(DEVICE_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    mock_growatt_v1_api.device_list.assert_called_once()
     assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
     assert mock_growatt_v1_api.min_energy.called is min_fetched
     device = device_registry.async_get_device_by_identifier(
