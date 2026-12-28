@@ -221,8 +221,9 @@ async def test_alarm_toggle(
     expected_enabled: bool,
 ) -> None:
     """Toggling an alarm rewrites the full list with only that alarm changed."""
-    await _setup(hass, mock_config_entry)
     alarms = mock_yoto_client.players[PLAYER_ID].info.config.alarms
+    alarms[1] = replace(alarms[1], enabled=not expected_enabled)
+    await _setup(hass, mock_config_entry)
 
     await hass.services.async_call(
         SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ALARM_2}, blocking=True
