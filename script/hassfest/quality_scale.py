@@ -832,7 +832,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "ssdp",
     "starline",
     "starlingbank",
-    "starlink",
     "startca",
     "statistics",
     "statsd",
