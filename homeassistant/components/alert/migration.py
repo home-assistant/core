@@ -54,12 +54,11 @@ def async_get_automation(hass: HomeAssistant, object_id: str) -> str | None:
     )
 
 
-@callback
-def async_create_automation_issue(
-    hass: HomeAssistant, object_id: str, config: ConfigType
-) -> None:
-    """Create a repair issue to replace the alert with an automation."""
-    data = {
+def create_suggestion(
+    object_id: str, config: ConfigType
+) -> dict[str, str | int | float | None]:
+    """Return the automation that replaces the alert, and what the user needs for it."""
+    data: dict[str, str | int | float | None] = {
         "object_id": object_id,
         "name": config[CONF_NAME],
         "notifiers": ",".join(config[CONF_NOTIFIERS]),
@@ -72,13 +71,21 @@ def async_create_automation_issue(
         data["helper_entity_id"] = helper_entity_id
 
     automation = _create_automation(config, helper_entity_id)
+    return data | {"automation": yaml_util.dump(automation).rstrip()}
+
+
+@callback
+def async_create_automation_issue(
+    hass: HomeAssistant, object_id: str, config: ConfigType
+) -> None:
+    """Create a repair issue to replace the alert with an automation."""
     ir.async_create_issue(
         hass,
         DOMAIN,
         f"suggested_automation_{object_id}",
         breaks_in_ha_version=BREAKS_IN_HA_VERSION,
         # The placeholders of an issue are visible to all users, its data is not
-        data=data | {"automation": yaml_util.dump(automation).rstrip()},
+        data=create_suggestion(object_id, config),
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key="suggested_automation",

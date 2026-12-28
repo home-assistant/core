@@ -1,7 +1,7 @@
 """Repairs for the Alert integration."""
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import probatio
 
@@ -12,28 +12,50 @@ from homeassistant.components.automation import (
 )
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.config import async_hass_config_yaml
-from homeassistant.const import CONF_ID, STATE_ON, TargetKey
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config import (
+    YAML_CONFIG_FILE,
+    load_yaml_config_file,
+    merge_packages_config,
+)
+from homeassistant.const import CONF_ID, CONF_PACKAGES, STATE_ON, TargetKey
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.validation_errors import ValidationErrors
-from homeassistant.util.yaml import SECRET_YAML, parse_yaml
+from homeassistant.util.yaml import Secrets, parse_yaml
 
+from . import ALERT_SCHEMA
 from .const import DATA_COMPONENT, DOCS_URL, DOMAIN, LOGGER
 from .migration import (
     async_create_remove_issue,
     async_get_automation,
+    create_suggestion,
     get_automation_id,
 )
 
+SECRET_REFERENCE = "__alert_secret__"
 
-def _uses_secret(config: Any) -> bool:
-    """Return if a value in the YAML configuration comes from a secrets file."""
-    if Path(getattr(config, "__config_file__", "")).name == SECRET_YAML:
-        return True
-    if isinstance(config, dict):
-        config = list(config.values())
-    return isinstance(config, list) and any(_uses_secret(item) for item in config)
+
+class SecretReferences(Secrets):
+    """Return a reference instead of the value of a secret."""
+
+    @override
+    def get(self, requester_path: str, secret: str) -> str:
+        """Return a reference to a secret."""
+        return f"{SECRET_REFERENCE}{secret}"
+
+
+async def _async_read_alert(hass: HomeAssistant, object_id: str) -> Any:
+    """Read the configuration of an alert, with references to the secrets."""
+    config = await hass.async_add_executor_job(
+        load_yaml_config_file,
+        hass.config.path(YAML_CONFIG_FILE),
+        SecretReferences(Path(hass.config.config_dir)),
+    )
+    await merge_packages_config(
+        hass, config, config.get(HOMEASSISTANT_DOMAIN, {}).get(CONF_PACKAGES, {})
+    )
+    alerts = config.get(DOMAIN)
+    return alerts.get(object_id) if isinstance(alerts, dict) else None
 
 
 class ReplaceAlertRepairFlow(RepairsFlow):
@@ -41,6 +63,7 @@ class ReplaceAlertRepairFlow(RepairsFlow):
 
     def __init__(self, issue_data: dict[str, str]) -> None:
         """Initialize the flow."""
+        self._suggestion = issue_data
         self._placeholders = dict(issue_data)
         self._object_id = self._placeholders.pop("object_id")
         self._notifiers = self._placeholders.pop("notifiers").split(",")
@@ -51,15 +74,10 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the first step of the flow."""
-        # The validated configuration doesn't tell which values are secrets
-        try:
-            config = await async_hass_config_yaml(self.hass)
-        except HomeAssistantError:
-            LOGGER.exception("Error reading the configuration of %s", self._entity_id)
-            return self._async_abort_not_loaded()
-        if _uses_secret((config.get(DOMAIN) or {}).get(self._object_id)):
+        if reason := await self._async_check_configuration():
+            # Don't show the automation, it may contain secrets
             return self.async_abort(
-                reason="uses_secrets",
+                reason=reason,
                 description_placeholders={
                     "entity_id": self._entity_id,
                     "docs_url": DOCS_URL,
@@ -69,6 +87,22 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         if "helper_entity_id" in self._placeholders:
             return await self.async_step_confirm_acknowledge()
         return await self.async_step_confirm()
+
+    async def _async_check_configuration(self) -> str | None:
+        """Return why the suggested automation can't be used."""
+        try:
+            alert = await _async_read_alert(self.hass, self._object_id)
+        except FileNotFoundError, HomeAssistantError, probatio.Invalid:
+            LOGGER.exception("Error reading the configuration of %s", self._entity_id)
+            return "configuration_not_readable"
+        if SECRET_REFERENCE in str(alert):
+            return "uses_secrets"
+        # The automation was suggested when Home Assistant started
+        try:
+            suggestion = create_suggestion(self._object_id, ALERT_SCHEMA(alert))
+        except probatio.Invalid:
+            return "configuration_changed"
+        return None if suggestion == self._suggestion else "configuration_changed"
 
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None

@@ -289,26 +289,88 @@ async def test_reload_fails(
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
 
 
+@pytest.mark.parametrize(
+    ("configuration", "reason"),
+    [
+        pytest.param(
+            "alert: !include missing.yaml", "configuration_not_readable", id="invalid"
+        ),
+        pytest.param(
+            "homeassistant: {packages: []}",
+            "configuration_not_readable",
+            id="invalid_packages",
+        ),
+        pytest.param("", "configuration_changed", id="removed"),
+        pytest.param("alert: []", "configuration_changed", id="no_mapping"),
+        pytest.param(
+            "alert: {garage_door: {}}", "configuration_changed", id="invalid_alert"
+        ),
+        pytest.param(
+            dump({DOMAIN: {"garage_door": ALERT_CONFIG | {"message": "new"}}}),
+            "configuration_changed",
+            id="changed",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("phone_calls")
-async def test_configuration_not_readable(
+async def test_configuration_changed(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
     automations_file: Path,
     setup_config: SetupConfig,
+    configuration: str,
+    reason: str,
 ) -> None:
-    """Test the alert is kept when the configuration can't be read."""
-    await setup_config()
+    """Test the automation is not shown when it doesn't match the configuration."""
+    await setup_config({"message": "my secret"})
     automations_file.with_name("configuration.yaml").write_text(
-        "alert: !include missing.yaml", encoding="utf-8"
+        configuration, encoding="utf-8"
     )
 
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
     assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "not_loaded"
+    assert result["reason"] == reason
+    assert "my secret" not in str(result)
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
     assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_configuration_missing(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    automations_file: Path,
+    setup_config: SetupConfig,
+) -> None:
+    """Test the automation is not shown when the configuration doesn't exist."""
+    await setup_config()
+    automations_file.with_name("configuration.yaml").unlink()
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "configuration_not_readable"
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_alert_in_package(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    automations_file: Path,
+) -> None:
+    """Test an alert that is configured in a package can be replaced."""
+    alerts = {DOMAIN: {"garage_door": ALERT_CONFIG}}
+    automations_file.with_name("configuration.yaml").write_text(
+        dump({"homeassistant": {"packages": {"garage": alerts}}}), encoding="utf-8"
+    )
+    assert await async_setup_component(hass, "repairs", {})
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.FORM
 
 
 @pytest.mark.parametrize("function", ["_read", "_write"])
@@ -342,6 +404,9 @@ async def test_automations_file_error(
     [
         pytest.param("message: !secret text", id="template"),
         pytest.param("data: {actions: [{url: !secret text}]}", id="nested"),
+        pytest.param("data: {!secret text : value}", id="key"),
+        pytest.param("data: {chat_id: !secret number}", id="number"),
+        pytest.param("can_acknowledge: !secret boolean", id="boolean"),
     ],
 )
 @pytest.mark.usefixtures("phone_calls")
@@ -354,7 +419,7 @@ async def test_secrets(
 ) -> None:
     """Test an alert that uses secrets is not copied to automations.yaml."""
     automations_file.with_name("secrets.yaml").write_text(
-        "text: my secret", encoding="utf-8"
+        "text: my secret\nnumber: 987654\nboolean: false\n", encoding="utf-8"
     )
     automations_file.with_name("configuration.yaml").write_text(
         f"{dump({DOMAIN: {'garage_door': ALERT_CONFIG}})}    {option}\n",
@@ -368,6 +433,7 @@ async def test_secrets(
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "uses_secrets"
     assert "my secret" not in str(result)
+    assert "987654" not in str(result)
 
     assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
