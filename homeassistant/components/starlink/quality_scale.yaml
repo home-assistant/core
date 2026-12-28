@@ -65,9 +65,7 @@ rules:
   entity-category:
     status: todo
     comment: The sleep schedule switch and times are settings, but have no entity category.
-  entity-device-class:
-    status: todo
-    comment: The ping sensor can use the duration device class.
+  entity-device-class: done
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations: todo
