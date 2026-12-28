@@ -1,7 +1,6 @@
 """Support for LaCrosse sensor components."""
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
 from typing import Any, override
 
 import probatio
@@ -25,12 +24,7 @@ from homeassistant.const import (
     PERCENTAGE,
     UnitOfTemperature,
 )
-from homeassistant.core import (
-    CALLBACK_TYPE,
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    HomeAssistant,
-    callback,
-)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -40,16 +34,13 @@ from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
-from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.util import dt as dt_util
 
 from . import LaCrosseConfigEntry
 from .const import (
     CONF_BAUD,
     CONF_DATARATE,
-    CONF_EXPIRE_AFTER,
     CONF_FREQUENCY,
     CONF_JEELINK_LED,
     CONF_LEGACY_CONFIGURED_TYPES,
@@ -69,7 +60,6 @@ SENSOR_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): cv.positive_int,
         probatio.Required(CONF_TYPE): probatio.In(TYPES),
-        probatio.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
@@ -121,7 +111,6 @@ async def async_setup_entry(
                         entity_key,
                         description,
                         enabled_default,
-                        expire_after=None,
                     )
                     sensor.entity_id = async_generate_entity_id(
                         ENTITY_ID_FORMAT, entity_key, current_ids=()
@@ -136,7 +125,6 @@ async def async_setup_entry(
                     entity_key,
                     description,
                     enabled_default,
-                    expire_after=None,
                 )
                 if legacy_configured_types is not None:
                     sensor.entity_id = async_generate_entity_id(
@@ -215,13 +203,10 @@ class LaCrosseSensor(SensorEntity):
         device_id: str,
         description: SensorEntityDescription,
         enabled_default: bool,
-        expire_after: int | None,
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
         self._attr_entity_registry_enabled_default = enabled_default
-        self._expire_after = expire_after
-        self._expiration_trigger: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{receiver_entry_id}_{device_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sensor_device_key(receiver_entry_id, sensor_key))},
@@ -241,14 +226,6 @@ class LaCrosseSensor(SensorEntity):
             async_dispatcher_connect(self.hass, self._signal, self._callback_lacrosse)
         )
 
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel the expiration trigger when removed from Home Assistant."""
-        if self._expiration_trigger:
-            self._expiration_trigger()
-            self._expiration_trigger = None
-        await super().async_will_remove_from_hass()
-
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -261,29 +238,10 @@ class LaCrosseSensor(SensorEntity):
     @callback
     def _callback_lacrosse(self, lacrosse_sensor: pylacrosse.LaCrosseSensor) -> None:
         """Handle a reading from the receiver."""
-        if self._expire_after is not None and self._expire_after > 0:
-            # Reset old trigger
-            if self._expiration_trigger:
-                self._expiration_trigger()
-                self._expiration_trigger = None
-
-            # Set new trigger
-            expiration_at = dt_util.utcnow() + timedelta(seconds=self._expire_after)
-
-            self._expiration_trigger = async_track_point_in_utc_time(
-                self.hass, self.value_is_expired, expiration_at
-            )
-
         self._temperature = lacrosse_sensor.temperature
         self._humidity = lacrosse_sensor.humidity
         self._low_battery = lacrosse_sensor.low_battery
         self._new_battery = lacrosse_sensor.new_battery
-
-    @callback
-    def value_is_expired(self, *_: datetime) -> None:
-        """Triggered when value is expired."""
-        self._expiration_trigger = None
-        self.async_write_ha_state()
 
 
 class LaCrosseTemperature(LaCrosseSensor):

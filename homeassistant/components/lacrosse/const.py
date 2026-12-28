@@ -4,7 +4,6 @@ DOMAIN = "lacrosse"
 
 CONF_BAUD = "baud"
 CONF_DATARATE = "datarate"
-CONF_EXPIRE_AFTER = "expire_after"
 CONF_FREQUENCY = "frequency"
 CONF_JEELINK_LED = "led"
 CONF_LEGACY_CONFIGURED_TYPES = "_legacy_configured_types"
