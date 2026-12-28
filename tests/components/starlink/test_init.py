@@ -360,19 +360,9 @@ async def test_sleep_setters_raise_when_sleep_unsupported(
 
 
 async def test_unload_entry(
-    hass: HomeAssistant, init_integration: MockConfigEntry
-) -> None:
-    """Test removing Starlink."""
-    assert await hass.config_entries.async_unload(init_integration.entry_id)
-    await hass.async_block_till_done()
-
-    assert init_integration.state is ConfigEntryState.NOT_LOADED
-
-
-async def test_unload_entry_closes_channel(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test unloading closes the connection to the dish."""
+    """Test removing Starlink closes the connection to the dish."""
     with patch(
         "homeassistant.components.starlink.coordinator.ChannelContext.close",
         return_value=None,
@@ -382,6 +372,7 @@ async def test_unload_entry_closes_channel(
         mock_close.assert_not_called()
 
         assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_close.assert_called_once_with()
