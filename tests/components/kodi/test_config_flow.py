@@ -777,6 +777,11 @@ def _entry_at_address(
         pytest.param("fd12::ab", "fd12:0:0:0:0:0:0:ab", id="ipv6_full_form"),
         pytest.param("fd12::ab", "[FD12::AB]", id="ipv6_brackets"),
         pytest.param("kodi box", "kodi box.", id="not_a_host_name"),
+        pytest.param("localhost.", "localhost\u3002", id="ideographic_full_stop"),
+        pytest.param("localhost", "localhost..", id="two_trailing_dots"),
+        pytest.param("1.1.1.1", "user@1.1.1.1", id="user_info"),
+        pytest.param("localhost", "local\thost", id="tab"),
+        pytest.param("fe80::1%eth0", "[FE80::1%eth0]", id="ipv6_zone"),
     ],
 )
 async def test_user_flow_already_configured(
@@ -809,6 +814,14 @@ async def test_user_flow_already_configured(
         pytest.param("2.2.2.2", "1.1.1.1", 8080, id="other_host"),
         pytest.param("kodi.ος", "kodi.ΟΣ", 8080, id="non_ascii_name"),
         pytest.param("kodi box", "other box", 8080, id="other_not_a_host_name"),
+        pytest.param("/kodi", "/other", 8080, id="no_host"),
+        pytest.param("localhost", "[::1]@/", 8080, id="malformed_host"),
+        pytest.param("fe80::1%eth0", "fe80::1%eth0.", 8080, id="ipv6_zone_dot"),
+        pytest.param("1.1.1.1", "[1.1.1.1", 8080, id="open_bracket"),
+        pytest.param("1.1.1.1", "1.1.1.1]", 8080, id="close_bracket"),
+        pytest.param("1.1.1.1", "[1.1.1.1]", 8080, id="ipv4_in_brackets"),
+        pytest.param("fe80::1%eth0", "fe80::1%ETH0", 8080, id="ipv6_zone_case"),
+        pytest.param("fe80::1%eth0", "fe80::1%25eth0", 8080, id="ipv6_zone_encoded"),
     ],
 )
 async def test_user_flow_other_address(
@@ -1628,6 +1641,12 @@ async def test_reconfigure_already_configured(
             8080,
             {CONF_HOST: "1.1.1.1", CONF_PORT: 8080, CONF_SSL: True},
             id="shared_address",
+        ),
+        pytest.param(
+            "localhost",
+            8080,
+            {CONF_HOST: "[::1]@/", CONF_PORT: 8080, CONF_SSL: False},
+            id="malformed_host",
         ),
     ],
 )

@@ -126,7 +126,7 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery_name = discovery_info.name
         # An entry added by hand can have any advertised IP or the host name
         self._discovery_hosts = {
-            _host_key(host)
+            _host_key(host, self._port)
             for host in (discovery_info.hostname, *discovery_info.addresses)
         }
 
@@ -416,8 +416,8 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> bool:
         """Return whether another entry has the new host and port of the data."""
         # An entry that keeps its address stays editable next to an entry there
-        if (_host_key(data[CONF_HOST]), data[CONF_PORT]) == (
-            _host_key(entry.data[CONF_HOST]),
+        if (_host_key(data[CONF_HOST], data[CONF_PORT]), data[CONF_PORT]) == (
+            _host_key(entry.data[CONF_HOST], entry.data[CONF_PORT]),
             entry.data[CONF_PORT],
         ):
             return False
@@ -427,8 +427,8 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_address_configured(self, host: str, port: int) -> bool:
         """Return whether an entry has the host and port."""
         return any(
-            _host_key(entry.data[CONF_HOST]) == _host_key(host)
-            and entry.data[CONF_PORT] == port
+            entry.data[CONF_PORT] == port
+            and _host_key(entry.data[CONF_HOST], port) == _host_key(host, port)
             for entry in self._async_current_entries(include_ignore=False)
         )
 
@@ -437,8 +437,9 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return whether an entry without UUID has an advertised host and the port."""
         return any(
             entry.unique_id is None
-            and _host_key(entry.data[CONF_HOST]) in self._discovery_hosts
             and entry.data[CONF_PORT] == self._port
+            and _host_key(entry.data[CONF_HOST], entry.data[CONF_PORT])
+            in self._discovery_hosts
             for entry in self._async_current_entries(include_ignore=False)
         )
 
@@ -469,13 +470,18 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         }
 
 
-def _host_key(host: str) -> str:
-    """Return the host as the HTTP client sends it, for the address checks."""
-    host = host.removesuffix(".")
+def _host_key(host: str, port: int) -> str:
+    """Return a normalized host for the address comparisons."""
+    # PyKodi puts a bare IPv6 address in brackets in the same way
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    # yarl raises IndexError for some malformed hosts
     try:
-        return URL.build(host=host.removeprefix("[").removesuffix("]")).raw_host or host
-    except ValueError:
+        key = URL(f"http://{url_host}:{port}/").raw_host
+    except IndexError, ValueError:
+        key = None
+    if key is None:
         return host
+    return key if ":" in key else key.rstrip(".")
 
 
 class CannotConnect(HomeAssistantError):
