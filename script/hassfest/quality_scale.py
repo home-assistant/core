@@ -935,7 +935,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "volumio",
     "volvooncall",
     "w800rf32",
-    "wake_on_lan",
     "wallbox",
     "waqi",
     "watttime",
