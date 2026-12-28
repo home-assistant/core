@@ -18,12 +18,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -44,8 +44,11 @@ async def _assert_service_call(
     device.calls.clear()
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            SelectServiceArgument.OPTION: option,
+        },
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -187,7 +190,9 @@ async def test_x40_direction_select(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_direction"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "90"
-    assert state.attributes[ATTR_OPTIONS] == device.directions
+    assert (
+        state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == device.directions
+    )
 
     await _assert_service_call(
         hass,
@@ -391,7 +396,10 @@ async def test_select_option_raises_on_device_communication_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_entry.entity_id, ATTR_OPTION: "60"},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_entry.entity_id,
+                SelectServiceArgument.OPTION: "60",
+            },
             blocking=True,
         )

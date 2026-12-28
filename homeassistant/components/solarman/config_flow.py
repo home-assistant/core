@@ -147,6 +147,5 @@ class SolarmanConfigFlow(ConfigFlow, domain=DOMAIN):
                 "model": self.model,
                 "sn": self.device_sn,
                 "host": self.host,
-                "mac": self.mac or "",
             },
         )

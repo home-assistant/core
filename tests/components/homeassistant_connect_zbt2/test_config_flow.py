@@ -519,6 +519,7 @@ async def test_firmware_callback_updates_existing_entry(hass: HomeAssistant) -> 
     # Create existing config entry with old device path
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data={
             "firmware": ApplicationType.EZSP.value,
             "firmware_version": "7.4.4.0",

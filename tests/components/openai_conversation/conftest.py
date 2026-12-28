@@ -23,7 +23,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.openai_conversation.const import (
-    CONF_CHAT_MODEL,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
     DEFAULT_EVALUATION_NAME,
@@ -68,7 +67,7 @@ def mock_config_entry(
             "api_key": "bla",
         },
         version=2,
-        minor_version=8,
+        minor_version=9,
         subentries_data=[
             ConfigSubentryData(
                 data=mock_conversation_subentry_data,
@@ -121,20 +120,6 @@ async def mock_config_entry_with_assist(
 
 
 @pytest.fixture
-async def mock_config_entry_with_reasoning_model(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> MockConfigEntry:
-    """Mock a config entry with assist."""
-    hass.config_entries.async_update_subentry(
-        mock_config_entry,
-        next(iter(mock_config_entry.subentries.values())),
-        data={CONF_LLM_HASS_API: llm.LLM_API_ASSIST, CONF_CHAT_MODEL: "gpt-5-mini"},
-    )
-    await hass.async_block_till_done()
-    return mock_config_entry
-
-
-@pytest.fixture
 async def mock_init_component(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> AsyncGenerator[None]:
@@ -143,7 +128,7 @@ async def mock_init_component(
         "openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
         # A subentry flow reloads the entry in the background; let the reload

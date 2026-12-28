@@ -10,13 +10,12 @@ from simplepush.legacy import BadRequest, UnknownError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TITLE,
     DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
+    NotifyService,
+    NotifyServiceArgument,
 )
 from homeassistant.components.simplepush.const import CONF_DEVICE_KEY, CONF_SALT, DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME, CONF_PASSWORD
+from homeassistant.const import CONF_NAME, CONF_PASSWORD, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -207,8 +206,8 @@ async def send_entity_message(hass: HomeAssistant, data: dict[str, str]) -> None
     """Send a message through the notify entity."""
     await hass.services.async_call(
         NOTIFY_DOMAIN,
-        SERVICE_SEND_MESSAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        NotifyService.SEND_MESSAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
         blocking=True,
     )
 
@@ -230,12 +229,17 @@ async def test_notify_platform(
     ("service_data", "expected_kwargs"),
     [
         pytest.param(
-            {ATTR_MESSAGE: "Hello", ATTR_TITLE: "Title"},
+            {
+                NotifyServiceArgument.MESSAGE: "Hello",
+                NotifyServiceArgument.TITLE: "Title",
+            },
             {"title": "Title", "content": "Hello"},
             id="title",
         ),
         pytest.param(
-            {ATTR_MESSAGE: "Hello"}, {"title": None, "content": "Hello"}, id="no_title"
+            {NotifyServiceArgument.MESSAGE: "Hello"},
+            {"title": None, "content": "Hello"},
+            id="no_title",
         ),
     ],
 )
@@ -276,7 +280,7 @@ async def test_entity_send_message_error(
     mock_client.return_value.send_task.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as exc_info:
-        await send_entity_message(hass, {ATTR_MESSAGE: "Hello"})
+        await send_entity_message(hass, {NotifyServiceArgument.MESSAGE: "Hello"})
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == translation_key

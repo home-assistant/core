@@ -4,12 +4,7 @@ from typing import Any, override
 
 from aiobafi6 import Device, OffOnAuto
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -52,7 +47,7 @@ class BAFLight(BAFEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             self._device.light_brightness_level = max(int(brightness / 255 * 16), 1)
         else:
             self._device.light_mode = OffOnAuto.ON
@@ -94,6 +89,8 @@ class BAFColorTempLight(BAFLight):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if (color_temp := kwargs.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+        if (
+            color_temp := kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        ) is not None:
             self._device.light_color_temperature = color_temp
         await super().async_turn_on(**kwargs)

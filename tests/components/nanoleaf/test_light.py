@@ -20,17 +20,14 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.nanoleaf.const import DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -67,7 +64,7 @@ async def test_entities(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [LightService.TURN_ON, LightService.TURN_OFF])
 async def test_turning_on_or_off_writes_state(
     hass: HomeAssistant,
     mock_nanoleaf: AsyncMock,
@@ -77,7 +74,9 @@ async def test_turning_on_or_off_writes_state(
     """Test turning on or off the light writes the state."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -89,11 +88,13 @@ async def test_turning_on_or_off_writes_state(
         LIGHT_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "light.nanoleaf",
+            TargetKey.ENTITY_ID: "light.nanoleaf",
         },
         blocking=True,
     )
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -124,14 +125,14 @@ async def test_effect(
 
     state = hass.states.get("light.nanoleaf")
     assert state is not None
-    assert state.attributes.get(ATTR_EFFECT) == expected_effect
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == expected_effect
 
 
 async def _call(hass: HomeAssistant, service: str, **data: object) -> None:
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.nanoleaf", **data},
+        {TargetKey.ENTITY_ID: "light.nanoleaf", **data},
         blocking=True,
     )
 
@@ -139,7 +140,7 @@ async def _call(hass: HomeAssistant, service: str, **data: object) -> None:
 @pytest.mark.parametrize("error", NANOLEAF_ERRORS)
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(LightService.TURN_ON, "turn_on"), (LightService.TURN_OFF, "turn_off")],
 )
 async def test_service_maps_nanoleaf_errors(
     hass: HomeAssistant,
@@ -167,7 +168,7 @@ async def test_service_maps_nanoleaf_errors(
 @pytest.mark.parametrize("error", AUTH_ERRORS)
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(LightService.TURN_ON, "turn_on"), (LightService.TURN_OFF, "turn_off")],
 )
 async def test_service_auth_error_starts_reauth(
     hass: HomeAssistant,
@@ -199,7 +200,11 @@ async def test_turn_on_unknown_effect_is_a_validation_error(
     await setup_integration(hass, mock_config_entry)
 
     with pytest.raises(ServiceValidationError):
-        await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "Does Not Exist"})
+        await _call(
+            hass,
+            LightService.TURN_ON,
+            **{LightServiceArgument.EFFECT: "Does Not Exist"},
+        )
 
     mock_nanoleaf.set_effect.assert_not_called()
     assert not get_reauth_flows(hass, mock_config_entry)
@@ -215,7 +220,9 @@ async def test_turn_on_effect_rejected_by_library_is_a_validation_error(
     mock_nanoleaf.set_effect.side_effect = InvalidEffect
 
     with pytest.raises(ServiceValidationError) as exc_info:
-        await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "Rainbow"})
+        await _call(
+            hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "Rainbow"}
+        )
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "effect_not_supported"
@@ -230,7 +237,7 @@ async def test_turn_on_known_effect(
     """Test a valid effect is forwarded to the device."""
     await setup_integration(hass, mock_config_entry)
 
-    await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "Sunset"})
+    await _call(hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "Sunset"})
 
     mock_nanoleaf.set_effect.assert_awaited_once_with("Sunset")
 
@@ -248,7 +255,9 @@ async def test_effect_list_includes_emersion_modes(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "Sunset",
         "Nemo",
@@ -267,7 +276,9 @@ async def test_effect_list_does_not_duplicate_effect_named_like_a_mode(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.nanoleaf").attributes[ATTR_EFFECT_LIST] == [
+    assert hass.states.get("light.nanoleaf").attributes[
+        LightEntityCapabilityAttribute.EFFECT_LIST
+    ] == [
         "Rainbow",
         "2D",
         "1D",
@@ -297,7 +308,7 @@ async def test_effect_reports_active_emersion_mode(
 
     state = hass.states.get("light.nanoleaf")
     assert state is not None
-    assert state.attributes.get(ATTR_EFFECT) == expected_effect
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == expected_effect
 
 
 async def test_turn_on_emersion_mode(
@@ -309,7 +320,7 @@ async def test_turn_on_emersion_mode(
     mock_nanoleaf.emersion_list = EMERSION_MODES
     await setup_integration(hass, mock_config_entry)
 
-    await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "2D"})
+    await _call(hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "2D"})
 
     mock_nanoleaf.set_emersion.assert_awaited_once_with("2D")
     mock_nanoleaf.set_effect.assert_not_called()
@@ -324,7 +335,7 @@ async def test_turn_on_emersion_mode_is_rejected_without_screen_mirroring(
     await setup_integration(hass, mock_config_entry)
 
     with pytest.raises(ServiceValidationError):
-        await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "2D"})
+        await _call(hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "2D"})
 
     mock_nanoleaf.set_emersion.assert_not_called()
     mock_nanoleaf.set_effect.assert_not_called()
@@ -341,7 +352,7 @@ async def test_turn_on_emersion_mode_rejected_by_library_is_a_validation_error(
     mock_nanoleaf.set_emersion.side_effect = InvalidEmersion
 
     with pytest.raises(ServiceValidationError) as exc_info:
-        await _call(hass, SERVICE_TURN_ON, **{ATTR_EFFECT: "4D"})
+        await _call(hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "4D"})
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "effect_not_supported"

@@ -12,7 +12,7 @@ from homeassistant.components.spaceapi import (
     SPACEAPI_VERSION,
     URL_API_SPACEAPI,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityStateAttribute, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -101,28 +101,36 @@ async def mock_client(
     hass.states.async_set(
         "test.temp1",
         25,
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
         "test.temp2",
         23,
         attributes={
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
             ATTR_SENSOR_LOCATION: "outside",
         },
     )
     hass.states.async_set(
         "test.temp3",
         "foo",
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
         "test.temp3",
         "foo",
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
-        "test.hum1", 88, attributes={ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.hum1",
+        88,
+        attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
 
     return await hass_client()

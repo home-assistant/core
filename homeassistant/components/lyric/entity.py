@@ -1,6 +1,6 @@
 """The Honeywell Lyric integration."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from aiolyric.objects.device import LyricDevice
 from aiolyric.objects.location import LyricLocation
@@ -29,6 +29,9 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         super().__init__(coordinator)
         self._key = key
         self._location = location
+        self._device = device
+        if TYPE_CHECKING:
+            assert device.mac_id is not None
         self._mac_id = device.mac_id
         self._update_thermostat = coordinator.data.update_thermostat
         self._update_fan = coordinator.data.update_fan
@@ -40,18 +43,33 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         return self._key
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return True if entity is available."""
+        return (
+            super().available
+            and self._location.location_id in self.coordinator.data.locations_dict
+            and self._mac_id in self.location.devices_dict
+        )
+
+    @property
     def location(self) -> LyricLocation:
         """Get the Lyric Location."""
-        return self.coordinator.data.locations_dict[self._location.location_id]
+        # Fall back when the coordinator cleared or omitted this location in place.
+        return self.coordinator.data.locations_dict.get(
+            self._location.location_id, self._location
+        )
 
     @property
     def device(self) -> LyricDevice:
         """Get the Lyric Device."""
-        return self.location.devices_dict[self._mac_id]
+        return self.location.devices_dict.get(self._mac_id, self._device)
 
 
 def create_thermostat_device_info(device: LyricDevice) -> DeviceInfo:
     """Return the device info for a Lyric thermostat."""
+    if TYPE_CHECKING:
+        assert device.mac_id is not None
     return DeviceInfo(
         identifiers={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},

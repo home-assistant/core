@@ -103,3 +103,56 @@ async def test_sensor_process_fails(
     assert process_sensor.state == STATE_OFF
 
     assert "Failed to load process with ID: 1, old name: python3" in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(None, id="no_battery"),
+        pytest.param(FileNotFoundError, id="no_power_supply_class"),
+        pytest.param(AttributeError, id="not_supported"),
+    ],
+)
+async def test_battery_binary_sensor_not_loaded_without_battery(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_config_entry: MockConfigEntry,
+    side_effect: type[Exception] | None,
+) -> None:
+    """Test the charging binary sensor is not created without a battery."""
+    mock_psutil.sensors_battery.return_value = None
+    mock_psutil.sensors_battery.side_effect = side_effect
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.system_monitor_process_python3")
+    assert hass.states.get("binary_sensor.system_monitor_charging") is None
+
+
+async def test_disabled_charging_entity_removed_without_battery(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a disabled charging binary sensor is removed without a battery."""
+    mock_psutil.sensors_battery.return_value = None
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        "battery_plugged",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            BINARY_SENSOR_DOMAIN, DOMAIN, "battery_plugged"
+        )
+        is None
+    )

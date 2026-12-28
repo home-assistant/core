@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from aiohomeconnect.const import OAUTH2_TOKEN
 from aiohomeconnect.model import (
+    ApplianceType,
     ArrayOfEvents,
     ArrayOfHomeAppliances,
     ArrayOfPrograms,
@@ -29,6 +30,7 @@ from aiohomeconnect.model.error import (
     HomeConnectApiError,
     HomeConnectError,
     HomeConnectRequestError,
+    InternalServerError,
     TooManyRequestsError,
     UnauthorizedError,
 )
@@ -49,6 +51,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.home_connect.const import (
+    API_DEFAULT_RETRY_AFTER,
     BSH_DOOR_STATE_LOCKED,
     BSH_DOOR_STATE_OPEN,
     BSH_EVENT_PRESENT_STATE_PRESENT,
@@ -59,15 +62,17 @@ from homeassistant.components.home_connect.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntries, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_REPORTED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
 )
 from homeassistant.core import (
@@ -98,7 +103,7 @@ def platforms() -> list[Platform]:
 
 
 @pytest.mark.parametrize("platforms", [("binary_sensor",)])
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_coordinator_failure_refresh_and_stream(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -129,7 +134,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh.
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -152,7 +160,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh.
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -175,7 +186,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -218,10 +232,11 @@ async def test_coordinator_failure_refresh_and_stream(
     assert state.state != STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 async def test_coordinator_not_fetching_on_disconnected_appliance(
     client: MagicMock,
     config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     appliance: HomeAppliance,
 ) -> None:
@@ -233,6 +248,8 @@ async def test_coordinator_not_fetching_on_disconnected_appliance(
 
     for method in INITIAL_FETCH_CLIENT_METHODS:
         assert getattr(client, method).call_count == 0
+    assert "is unavailable" in caplog.text
+    assert "Error fetching" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -259,7 +276,7 @@ async def test_coordinator_update_failing(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     ("event_type", "event_key", "event_value", ATTR_ENTITY_ID),
     [
@@ -349,7 +366,7 @@ async def test_event_listener(
     listener.assert_called_once_with(new_entity_id)
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def tests_receive_setting_and_status_for_first_time_at_events(
     hass: HomeAssistant,
     client: MagicMock,
@@ -407,25 +424,163 @@ async def tests_receive_setting_and_status_for_first_time_at_events(
 
 async def test_event_listener_error(
     hass: HomeAssistant,
-    client_with_exception: MagicMock,
+    client: MagicMock,
     config_entry: MockConfigEntry,
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
 ) -> None:
-    """Test config entry reloads on event stream API error."""
-    client_with_exception.stream_all_events = MagicMock(
-        side_effect=HomeConnectApiError("error.key", "error description")
-    )
+    """Test config entry reloads on event stream API error after connection."""
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
 
     with patch.object(
         ConfigEntries,
         "async_schedule_reload",
     ) as mock_schedule_reload:
-        await integration_setup(client_with_exception)
+        await client.add_events(
+            [
+                HomeConnectApiError(
+                    "unknown",
+                    "Unknown HTTP error (Status code: 503): envoy overloaded",
+                )
+            ]
+        )
         await hass.async_block_till_done()
 
-    client_with_exception.stream_all_events.assert_called_once()
     mock_schedule_reload.assert_called_once_with(config_entry.entry_id)
-    assert not config_entry._background_tasks
+    assert all(task.done() for task in config_entry._background_tasks)
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(
+            HomeConnectApiError(
+                "unknown", "Unknown HTTP error (Status code: 503): envoy overloaded"
+            ),
+            id="unknown_api_error",
+        ),
+        pytest.param(
+            InternalServerError("error.key", "error description"),
+            id="internal_server_error",
+        ),
+        pytest.param(
+            TooManyRequestsError("error.key", "error description"),
+            id="too_many_requests",
+        ),
+        pytest.param(
+            HomeConnectRequestError("error description"),
+            id="request_error",
+        ),
+        pytest.param(TimeoutError(), id="timeout"),
+    ],
+)
+async def test_event_stream_connection_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    platforms: list[Platform],
+    exception: Exception,
+) -> None:
+    """Test the config entry setup retries if the event stream can't connect."""
+    working_stream = client.stream_all_events
+    client.stream_all_events = MagicMock(side_effect=exception)
+    stop_listeners = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+
+    with patch.object(
+        ConfigEntries,
+        "async_schedule_reload",
+    ) as mock_schedule_reload:
+        assert not await integration_setup(client)
+        await hass.async_block_till_done()
+
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
+        client.stream_all_events.assert_called_once()
+        mock_schedule_reload.assert_not_called()
+        assert not config_entry._background_tasks
+        assert not hass.states.async_all()
+        # The appliance coordinators are shut down
+        assert (
+            hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+            == stop_listeners
+        )
+
+    # The next setup attempt works when the event stream connects again
+    client.stream_all_events = MagicMock(side_effect=working_stream)
+    with (
+        patch("homeassistant.components.home_connect.PLATFORMS", platforms),
+        patch(
+            "homeassistant.components.home_connect.HomeConnectClient",
+            return_value=client,
+        ),
+    ):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    client.stream_all_events.assert_called_once()
+
+
+async def test_event_stream_connection_auth_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test the config entry setup starts reauth if the event stream is unauthorized."""
+    client.stream_all_events = MagicMock(
+        side_effect=UnauthorizedError("error.key", "error description")
+    )
+    stop_listeners = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+
+    with patch.object(
+        ConfigEntries,
+        "async_schedule_reload",
+    ) as mock_schedule_reload:
+        assert not await integration_setup(client)
+        await hass.async_block_till_done()
+
+        assert config_entry.state is ConfigEntryState.SETUP_ERROR
+        client.stream_all_events.assert_called_once()
+        mock_schedule_reload.assert_not_called()
+        assert not config_entry._background_tasks
+        assert not hass.states.async_all()
+        # The appliance coordinators are shut down
+        assert (
+            hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+            == stop_listeners
+        )
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_retry_after"),
+    [(None, API_DEFAULT_RETRY_AFTER), (120, 120)],
+)
+async def test_event_stream_connection_rate_limit(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    caplog: pytest.LogCaptureFixture,
+    retry_after: float | None,
+    expected_retry_after: int,
+) -> None:
+    """Test the setup retry waits for the rate limit of the event stream."""
+    client.stream_all_events = MagicMock(
+        side_effect=TooManyRequestsError(
+            "error.key", "error description", retry_after=retry_after
+        )
+    )
+
+    assert not await integration_setup(client)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert f"Retrying in {expected_retry_after} seconds" in caplog.text
 
 
 async def _setup_with_token_refresh_on_connect(
@@ -454,7 +609,7 @@ async def _setup_with_token_refresh_on_connect(
 
 
 @pytest.mark.parametrize("platforms", [("sensor",)])
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize(
     "token_request_failure",
     [
@@ -532,7 +687,7 @@ async def test_event_listener_token_refresh_error(
 
 
 @pytest.mark.parametrize("platforms", [("sensor",)])
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_event_listener_token_refresh_reauth_error(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -580,10 +735,24 @@ async def test_event_listener_token_refresh_reauth_error(
 
 
 @pytest.mark.parametrize("platforms", [("sensor",)])
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 @pytest.mark.parametrize(
-    "exception",
-    [HomeConnectRequestError(), EventStreamInterruptedError()],
+    ("exception", "log_level", "log_message"),
+    [
+        pytest.param(
+            HomeConnectRequestError(),
+            "DEBUG",
+            "Non-breaking error",
+            id="request_error",
+        ),
+        pytest.param(
+            EventStreamInterruptedError(),
+            "DEBUG",
+            "Non-breaking error",
+            id="stream_interrupted",
+        ),
+        pytest.param(Exception(), "ERROR", "Unexpected error", id="unexpected_error"),
+    ],
 )
 @pytest.mark.parametrize(
     (
@@ -616,7 +785,10 @@ async def test_event_listener_resilience(
     config_entry: MockConfigEntry,
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     appliance: HomeAppliance,
-    exception: HomeConnectError,
+    caplog: pytest.LogCaptureFixture,
+    exception: Exception,
+    log_level: str,
+    log_message: str,
     entity_id: str,
     initial_state: str,
     status_key: StatusKey,
@@ -630,6 +802,7 @@ async def test_event_listener_resilience(
     future = hass.loop.create_future()
 
     async def stream_exception():
+        yield None
         yield await future
 
     client.stream_all_events = MagicMock(
@@ -649,20 +822,22 @@ async def test_event_listener_resilience(
     future.set_exception(exception)
     await hass.async_block_till_done()
 
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
-    await hass.async_block_till_done()
-
-    assert client.stream_all_events.call_count == 2
+    assert any(
+        record.levelname == log_level and log_message in record.message
+        for record in caplog.records
+    )
 
     for method in INITIAL_FETCH_CLIENT_METHODS:
-        # Reset call count to check only the next refresh
+        # Reset call count to check only the refresh after the reconnection
         getattr(client, method).reset_mock()
     client.get_status.return_value = ArrayOfStatus(
         [Status(status_key, status_key.value, status_value)]
     )
 
-    await client.add_events([None])
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
+
+    assert client.stream_all_events.call_count == 2
 
     for method in INITIAL_FETCH_CLIENT_METHODS:
         assert getattr(client, method).call_count == 1
@@ -748,7 +923,7 @@ async def test_devices_updated_on_refresh(
         )
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_event(
     hass: HomeAssistant,
     client: MagicMock,
@@ -783,7 +958,7 @@ async def test_paired_event(
         getattr(client, method).assert_awaited_once()
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_disconnected_devices_not_fetching(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1006,7 +1181,7 @@ async def test_coordinator_disabling_updates_for_appliance_is_gone_after_entry_r
     assert hass.states.is_state("switch.dishwasher_power", STATE_OFF)
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 async def test_auth_error_while_updating_appliance(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1027,8 +1202,8 @@ async def test_auth_error_while_updating_appliance(
     await async_setup_component(hass, HA_DOMAIN, {})
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1040,7 +1215,7 @@ async def test_auth_error_while_updating_appliance(
     assert result["context"]["source"] == "reauth"
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     ("side_effect", "log_level", "string_in_log"),
     [
@@ -1082,8 +1257,8 @@ async def test_other_errors_while_updating_appliance(
     caplog.clear()
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1093,7 +1268,7 @@ async def test_other_errors_while_updating_appliance(
     )
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize("array_of_programs_param", ["active", "selected"])
 async def test_fetch_base_program_options_when_active_favorite_program(
     client: MagicMock,
@@ -1132,7 +1307,7 @@ async def test_fetch_base_program_options_when_active_favorite_program(
     )
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     "event_key",
     [
@@ -1254,7 +1429,7 @@ async def test_fetch_base_program_options_when_favorite_program_event(
         ),
     ],
 )
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 async def test_fetch_options_for_selected_program_when_active_program_finishes(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1419,7 +1594,7 @@ async def test_fetch_options_for_selected_program_when_active_program_finishes(
     assert selected_program_option_state.state != STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["Dishwasher"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
 @pytest.mark.parametrize(
     "event_key",
     [

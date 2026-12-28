@@ -9,12 +9,11 @@ from simplepush import ApiError
 from simplepush.legacy import BadRequest, UnknownError, send
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_EVENT, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -68,7 +67,9 @@ class SimplePushNotifyEntity(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a task to your own devices."""
         try:
             await self.hass.async_add_executor_job(
@@ -108,12 +109,12 @@ class SimplePushNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str, **kwargs: Any) -> None:
         """Send a message to a Simplepush user."""
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         attachments = None
         # event can now be passed in the service data
         event = None
-        if data := kwargs.get(ATTR_DATA):
+        if data := kwargs.get(NotifyServiceArgument.DATA):
             event = data.get(ATTR_EVENT)
 
             attachments_data = data.get(ATTR_ATTACHMENTS)

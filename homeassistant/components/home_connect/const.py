@@ -1,6 +1,13 @@
 """Constants for the Home Connect integration."""
 
-from aiohomeconnect.model import EventKey, OptionKey, ProgramKey, SettingKey, StatusKey
+from aiohomeconnect.model import (
+    ApplianceType,
+    EventKey,
+    OptionKey,
+    ProgramKey,
+    SettingKey,
+    StatusKey,
+)
 
 from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
 
@@ -11,17 +18,17 @@ DOMAIN = "home_connect"
 API_DEFAULT_RETRY_AFTER = 60
 
 APPLIANCES_WITH_PROGRAMS = (
-    "AirConditioner",
-    "CleaningRobot",
-    "CoffeeMaker",
-    "Dishwasher",
-    "Dryer",
-    "Hood",
-    "Microwave",
-    "Oven",
-    "WarmingDrawer",
-    "Washer",
-    "WasherDryer",
+    ApplianceType.AIR_CONDITIONER,
+    ApplianceType.CLEANING_ROBOT,
+    ApplianceType.COFFEE_MAKER,
+    ApplianceType.DISHWASHER,
+    ApplianceType.DRYER,
+    ApplianceType.HOOD,
+    ApplianceType.MICROWAVE,
+    ApplianceType.OVEN,
+    ApplianceType.WARMING_DRAWER,
+    ApplianceType.WASHER,
+    ApplianceType.WASHER_DRYER,
 )
 
 UNIT_MAP = {
@@ -44,7 +51,6 @@ BSH_EVENT_PRESENT_STATE_OFF = "BSH.Common.EnumType.EventPresentState.Off"
 
 BSH_OPERATION_STATE_INACTIVE = "BSH.Common.EnumType.OperationState.Inactive"
 BSH_OPERATION_STATE_READY = "BSH.Common.EnumType.OperationState.Ready"
-BSH_OPERATION_STATE_DELAYED_START = "BSH.Common.EnumType.OperationState.DelayedStart"
 BSH_OPERATION_STATE_RUN = "BSH.Common.EnumType.OperationState.Run"
 BSH_OPERATION_STATE_PAUSE = "BSH.Common.EnumType.OperationState.Pause"
 BSH_OPERATION_STATE_FINISHED = "BSH.Common.EnumType.OperationState.Finished"
