@@ -36,7 +36,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -912,6 +912,72 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
         await task
 
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+
+
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        pytest.param({"result": False}, HomeAssistantError, id="rejected"),
+        pytest.param(asyncio.CancelledError(), asyncio.CancelledError, id="cancelled"),
+    ],
+)
+@pytest.mark.parametrize("recovery", ["manual", "reconnect"])
+async def test_failed_command_preserves_lock_recovery(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+    result: dict[str, bool] | asyncio.CancelledError,
+    error: type[BaseException],
+    recovery: str,
+) -> None:
+    """A failed lock command must not hide a poll newer than the last unlock."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    target = {TargetKey.ENTITY_ID: DOOR_LOCK}
+    with patch(
+        "homeassistant.components.tessie.lock.unlock", return_value={"result": True}
+    ):
+        await hass.services.async_call(
+            LOCK_DOMAIN, LockService.UNLOCK, target, blocking=True
+        )
+
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"]["timestamp"] += 5_000
+    mock_get_state.return_value = snapshot
+    mock_get_state.reset_mock()
+    await _advance_poll_interval(hass, freezer)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.is_state(DOOR_LOCK, LockState.UNLOCKED)
+
+    with (
+        patch("homeassistant.components.tessie.lock.lock", side_effect=[result]),
+        pytest.raises(error),
+    ):
+        await hass.services.async_call(
+            LOCK_DOMAIN, LockService.LOCK, target, blocking=True
+        )
+
+    mock_get_state.reset_mock()
+    if recovery == "manual":
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            target,
+            blocking=True,
+        )
+    else:
+        set_stream_connected(stream, False)
+        set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.is_state(DOOR_LOCK, LockState.LOCKED)
 
 
 async def test_streaming_lock_ignores_frame_older_than_pre_command_poll(

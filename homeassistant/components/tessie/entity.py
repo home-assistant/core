@@ -160,6 +160,7 @@ class TessieStreamEntity(Entity):
     _last_stream_value: Any = None
     _last_command_at: float = 0.0
     _command_pending: bool = False
+    _in_flight_snapshot_ts_ms: float = 0.0
     _last_stream_ts_ms: float = 0.0
     _last_snapshot_ts_ms: float = 0.0
 
@@ -253,12 +254,17 @@ class TessieStreamEntity(Entity):
         ]
         return max(timestamps) if timestamps else None
 
+    def _usable_snapshot_timestamp_ms(self, data: dict[str, Any]) -> float:
+        """Return the snapshot timestamp only if the field has a usable value."""
+        if self._parse_value(data.get(self.data_key)) is None:
+            return 0.0
+        return self._snapshot_timestamp_ms(data) or 0.0
+
     def _record_snapshot_timestamp(self, data: dict[str, Any]) -> None:
-        """Remember the timestamp only for snapshots with a usable field value."""
-        if self._parse_value(data.get(self.data_key)) is not None:
-            self._last_snapshot_ts_ms = max(
-                self._last_snapshot_ts_ms, self._snapshot_timestamp_ms(data) or 0.0
-            )
+        """Remember the latest usable snapshot."""
+        self._last_snapshot_ts_ms = max(
+            self._last_snapshot_ts_ms, self._usable_snapshot_timestamp_ms(data)
+        )
 
     def _parse_value(self, value: Any) -> Any:
         """Parse and validate a raw telemetry or snapshot value."""
@@ -276,7 +282,11 @@ class TessieStreamEntity(Entity):
             metadata = self.stream_vehicle.last_metadata
             is_resend = bool(metadata and metadata.get("isResend"))
             frame_ts = self._frame_timestamp_ms()
-            last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+            last_vehicle_ts = max(
+                self._last_stream_ts_ms,
+                self._last_snapshot_ts_ms,
+                self._in_flight_snapshot_ts_ms,
+            )
             if is_resend and self._undated_live_update:
                 return
             if (
@@ -484,16 +494,24 @@ class TessieStreamEntity(Entity):
             live_before = self._live_updates
             coordinator = self.vehicle.data_coordinator
             data_before = coordinator.data
-            self._record_snapshot_timestamp(data_before)
-            await handle_legacy_command(
-                command(
-                    session=self._session,
-                    vin=self.vin,
-                    api_key=self._api_key,
-                    **kargs,
-                ),
-                name=getattr(self, "name", self.entity_id),
+            self._in_flight_snapshot_ts_ms = self._usable_snapshot_timestamp_ms(
+                data_before
             )
+            try:
+                await handle_legacy_command(
+                    command(
+                        session=self._session,
+                        vin=self.vin,
+                        api_key=self._api_key,
+                        **kargs,
+                    ),
+                    name=getattr(self, "name", self.entity_id),
+                )
+                self._last_snapshot_ts_ms = max(
+                    self._last_snapshot_ts_ms, self._in_flight_snapshot_ts_ms
+                )
+            finally:
+                self._in_flight_snapshot_ts_ms = 0.0
             if self._live_updates != live_before:
                 return False
             if coordinator.data is not data_before:
