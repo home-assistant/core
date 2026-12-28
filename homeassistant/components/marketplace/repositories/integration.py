@@ -216,6 +216,12 @@ class IntegrationRepository(Repository):
             required=True, issue_domain=self.data.domain or DOMAIN
         )
 
+    @callback
+    def async_withdraw_restart(self) -> None:
+        """Take back the restart issues, the installed files are not its own."""
+        self.pending_restart = False
+        self._async_update_restart_issue(required=False)
+
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""
         try:

@@ -112,6 +112,8 @@ async def async_resolve_duplicate_install(
         if other is keep:
             continue
         await other.async_forget_install()
+        # A restart it asked for was for files the kept repository replaced
+        other.async_withdraw_restart()
     await marketplace.data.async_write()
     return keep
 

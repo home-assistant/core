@@ -535,6 +535,10 @@ async def test_duplicate_install_fix_flow(
     issue_id = f"duplicate_install_{domain}"
     entry = MockConfigEntry(domain=domain)
     entry.add_to_hass(hass)
+    # From an install of the other repository earlier in this run
+    fork.async_require_restart()
+    fork_restart_issue = f"restart_required_{FORK_ID}_{fork.ref}"
+    assert issue_registry.async_get_issue(DOMAIN, fork_restart_issue) is not None
     manifest = hass.config.path("custom_components", domain, "manifest.json")
 
     client = await hass_client()
@@ -561,6 +565,7 @@ async def test_duplicate_install_fix_flow(
     assert repository.data.installed_version is not None
     assert fork.data.installed is False
     assert fork.data.installed_version is None
+    assert issue_registry.async_get_issue(DOMAIN, fork_restart_issue) is None
     assert hass.config_entries.async_get_entry(entry.entry_id) is entry
     assert not restarts
 
