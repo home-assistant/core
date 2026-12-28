@@ -822,6 +822,8 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         (content, content_type) = await self._async_fetch_image(url)
 
         async with entry[CACHE_LOCK]:
+            if cache_images.get(url) is not entry:
+                return content, content_type
             if content is not None:
                 entry[CACHE_CONTENT] = content, content_type
             while len(cache_images) > cache_maxsize:
