@@ -8,22 +8,9 @@ from typing import TYPE_CHECKING, Any, Final, override
 
 import evohomeasync as ec1
 import evohomeasync2 as ec2
-from evohomeasync2.const import (
-    SZ_DHW,
-    SZ_GATEWAY_ID,
-    SZ_GATEWAY_INFO,
-    SZ_GATEWAYS,
-    SZ_LOCATION_ID,
-    SZ_LOCATION_INFO,
-    SZ_TEMPERATURE_CONTROL_SYSTEMS,
-    SZ_TIME_ZONE,
-    SZ_USE_DAYLIGHT_SAVE_SWITCHING,
-    SZ_ZONES,
-)
 from evohomeasync2.typedefs import (
     EvoDhwScheduleDayOfWeekT,
     EvoLocStatusT,
-    EvoTcsConfigResponseT,
     EvoZonScheduleDayOfWeekT,
 )
 
@@ -323,34 +310,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         self._first_refresh_done = False  # get schedules only after first refresh
         self._schedules_fetched: dict[str, datetime] = {}  # by DHW/zone id
 
-    @override
-    async def _async_setup(self) -> None:
-        """Set up the coordinator (log the location's configuration)."""
-
-        if self.logger.isEnabledFor(logging.DEBUG):
-            loc_info = {
-                SZ_LOCATION_ID: self.loc.id,
-                SZ_TIME_ZONE: self.loc.config[SZ_TIME_ZONE],
-                SZ_USE_DAYLIGHT_SAVE_SWITCHING: self.loc.config[
-                    SZ_USE_DAYLIGHT_SAVE_SWITCHING
-                ],
-            }
-            tcs_info: EvoTcsConfigResponseT = {
-                **self.tcs.config,
-                SZ_ZONES: [zone.config for zone in self.tcs.zones],
-            }
-            if self.tcs.hotwater:
-                tcs_info[SZ_DHW] = self.tcs.hotwater.config
-            gwy_info = {
-                SZ_GATEWAY_ID: self.loc.gateways[0].id,
-                SZ_TEMPERATURE_CONTROL_SYSTEMS: [tcs_info],
-            }
-            config = {
-                SZ_LOCATION_INFO: loc_info,
-                SZ_GATEWAYS: [{SZ_GATEWAY_INFO: gwy_info}],
-            }
-            self.logger.debug("Config = %s", [config])
-
     async def call_client_api[_T](
         self,
         client_api: Awaitable[_T],
@@ -395,7 +354,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         """Get the latest modes, temperatures, setpoints of a Location."""
 
         try:
-            status = await self.loc.get_status()
+            await self.loc.get_status()
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
@@ -432,8 +391,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
                 translation_domain=DOMAIN,
                 translation_key="config_stale",
             ) from err
-
-        self.logger.debug("Status = %s", status)
 
     def _schedule_is_stale(self, child: ec2.HotWater | ec2.Zone) -> bool:
         """Return True if the schedule has not been fetched within SCHEDULE_MAX_AGE."""
@@ -475,7 +432,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         # annotated, as mypy can't infer a type from the HotWater | Zone union
         client_api: Awaitable[_Schedule] = child.get_schedule()
         try:
-            schedule = await self.call_client_api(client_api, request_refresh=False)
+            await self.call_client_api(client_api, request_refresh=False)
         except HomeAssistantError as err:
             if raise_on_error:
                 raise
@@ -483,8 +440,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
             return  # the GET failed, so retry it at the next poll
         except ec2.InvalidGetScheduleError as err:
             self.logger.warning(_ERR_SCHEDULE_UPDATE, child, err)
-        else:
-            self.logger.debug("%s: Schedule = %s", child, schedule)
 
         self._schedules_fetched[child.id] = dt_util.utcnow()
 

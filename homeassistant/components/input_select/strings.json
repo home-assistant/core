@@ -51,8 +51,8 @@
       "description": "Selects an option of an input select.",
       "fields": {
         "option": {
-          "description": "Option to be selected.",
-          "name": "Option"
+          "description": "[%key:component::select::services::select_option::fields::option::description%]",
+          "name": "[%key:component::select::services::select_option::fields::option::name%]"
         }
       },
       "name": "Select input select option"
