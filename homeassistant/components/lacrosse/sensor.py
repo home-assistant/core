@@ -91,7 +91,7 @@ def setup_platform(
     try:
         lacrosse = pylacrosse.LaCrosse(usb_device, baud)
         lacrosse.open()
-    except SerialException as exc:
+    except (OSError, SerialException) as exc:
         _LOGGER.warning("Unable to open serial port: %s", exc)
         return
 
