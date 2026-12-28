@@ -252,7 +252,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             connection_data = user_input | {CONF_HOST: self._host}
             if not (errors := await self.async_test_connection(connection_data)):
-                # Edge case where the some time ago discovered MAC does not match the MAC from async_test_connection
+                # The address may have been reassigned since discovery.
                 discovered_mac = self.unique_id
                 if self._mac != discovered_mac:
                     return self.async_abort(
