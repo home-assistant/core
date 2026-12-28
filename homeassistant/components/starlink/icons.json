@@ -19,9 +19,6 @@
       "gps_satellites": {
         "default": "mdi:crosshairs-gps"
       },
-      "last_boot_time": {
-        "default": "mdi:clock"
-      },
       "obstruction": {
         "default": "mdi:tree"
       },
