@@ -189,6 +189,12 @@ async def test_create_and_change_helper(hass: HomeAssistant, call: ToolCaller) -
             id="schedule_custom_data",
         ),
         pytest.param(
+            "schedule",
+            {"name": "Night", "monday": [{"from": "22:00:00", "to": "24:00:00"}]},
+            {"monday": [{"from": "22:00:00", "to": "24:00:00"}]},
+            id="schedule_end_of_day",
+        ),
+        pytest.param(
             "timer",
             {"name": "Tea", "duration": {"minutes": 5}},
             {"duration": "0:05:00"},

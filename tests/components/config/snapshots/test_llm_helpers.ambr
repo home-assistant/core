@@ -422,8 +422,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -520,8 +522,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -614,8 +618,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -703,8 +709,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -792,8 +800,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -881,8 +891,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([
@@ -970,8 +982,10 @@
                   'type': 'object',
                 }),
                 'from': dict({
+                  'description': 'The start time as a string, such as 07:00:00.',
                 }),
                 'to': dict({
+                  'description': 'The end time as a string, such as 16:00:00. Use 24:00:00 for the end of the day.',
                 }),
               }),
               'required': list([

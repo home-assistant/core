@@ -76,8 +76,16 @@ BASE_SCHEMA: VolDictType = {
 CUSTOM_DATA_SCHEMA = probatio.Schema({str: probatio.Any(bool, str, int, float)})
 
 TIME_RANGE_SCHEMA: VolDictType = {
-    probatio.Required(CONF_FROM): cv.time,
-    probatio.Required(CONF_TO): deserialize_to_time,
+    probatio.Required(
+        CONF_FROM, description="The start time as a string, such as 07:00:00."
+    ): cv.time,
+    probatio.Required(
+        CONF_TO,
+        description=(
+            "The end time as a string, such as 16:00:00. Use 24:00:00 for the end "
+            "of the day."
+        ),
+    ): deserialize_to_time,
     probatio.Optional(CONF_DATA): CUSTOM_DATA_SCHEMA,
 }
 
