@@ -1117,7 +1117,10 @@ def async_claim_blu_trv_devices(
         def _async_blocking_device_updated(
             event: Event[dr.EventDeviceRegistryUpdatedData],
         ) -> None:
-            if event.data["action"] == "remove":
+            data = event.data
+            if data["action"] == "remove" or (
+                data["action"] == "update" and "disabled_by" in data["changes"]
+            ):
                 hass.config_entries.async_schedule_reload(entry.entry_id)
 
         entry.async_on_unload(

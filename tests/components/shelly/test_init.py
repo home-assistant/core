@@ -1019,16 +1019,23 @@ async def test_blu_trv_handled_by_other_gateway(
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
     issue_registry: ir.IssueRegistry,
+    mock_blu_trv: Mock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test BLU TRV registered under another gateway is not set up."""
     other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
     other_entry.add_to_hass(hass)
     other_trv = _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    # The firmware update entity is only created for a TRV reporting its version
+    monkeypatch.setitem(mock_blu_trv.status["blutrv:201"], "fw_ver", "v1.2.10")
 
     entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
 
     assert _trv_entities(entity_registry, entry) == []
     assert hass.states.get("climate.trv_name") is None
+    # The TRV paired with this gateway only is still set up
+    assert hass.states.get("climate.trv_201") is not None
+    assert hass.states.get("update.trv_201_firmware") is not None
     assert (
         device_registry.async_get_device_by_identifier(
             (DOMAIN, BLU_TRV_ADDR), entry.entry_id
@@ -1237,6 +1244,37 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
         is not None
     )
     assert _trv_entities(entity_registry, entry)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_reloaded_when_owner_gateway_disabled(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a skipped BLU TRV is set up once the owning gateway is disabled."""
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    freezer.tick(1)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    await hass.config_entries.async_set_disabled_by(
+        other_entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+        )
+        is not None
+    )
+    state = hass.states.get("climate.trv_name")
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
     assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
 
 
