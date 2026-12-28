@@ -256,12 +256,11 @@ class FibaroBatterySensor(FibaroEntity, SensorEntity):
     @override
     def _async_update_data(self) -> None:
         """Update the state."""
+        # Init to True as the super method only sets it partially
+        self._attr_available = True
         super()._async_update_data()
         try:
             self._attr_native_value = self.fibaro_device.battery_level
-            self._attr_available = (
-                not self.fibaro_device.has_dead or not self.fibaro_device.dead
-            )
         except (TypeError, ValueError) as ex:
             self._attr_available = False
             _LOGGER.debug(
