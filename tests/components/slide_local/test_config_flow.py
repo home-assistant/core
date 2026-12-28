@@ -506,6 +506,30 @@ async def test_zeroconf(
 
 @DISCOVERY_PARAMS
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_duplicate_during_confirmation(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Reject a Slide configured while discovery confirmation is pending."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+
+    mock_config_entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery_api_v1_device_code(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
