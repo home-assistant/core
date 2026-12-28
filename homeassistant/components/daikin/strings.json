@@ -19,7 +19,7 @@
           "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "api_key": "Only for BRP072C adapters: the key printed on the label of the adapter. Leave empty for all other adapters.",
+          "api_key": "Enter your adapter's API key if it has one. On BRP072C adapters, the key is printed on the label.",
           "host": "IP address or hostname of the Wi-Fi adapter of your Daikin AC.",
           "password": "Only for SKYFi adapters: the password of the adapter. Leave empty for all other adapters."
         },
