@@ -724,6 +724,7 @@ async def test_v1_api_classic_inverter_listed_twice(
     hass: HomeAssistant,
     mock_growatt_v1_api: MagicMock,
     mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
     devices: list[dict[str, str | int]],
     inverter_fetched: bool,
@@ -746,6 +747,10 @@ async def test_v1_api_classic_inverter_listed_twice(
 
     assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
     assert mock_growatt_v1_api.min_energy.called is min_fetched
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "DUP123456"), mock_config_entry.entry_id
+    )
+    assert (device is not None) is (inverter_fetched or min_fetched)
 
 
 async def test_migrate_version_bump(
