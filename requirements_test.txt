@@ -20,7 +20,7 @@ mypy==2.5.0
 prek==0.6.0
 pydantic==2.14.4
 PyGithub==2.11.0
-pylint==4.2.0
+pylint==4.2.1
 pylint-per-file-ignores==4.0.0
 pipdeptree==4.2.23
 pytest-asyncio==1.5.0
