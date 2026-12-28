@@ -421,6 +421,10 @@ async def test_forge_rate_limit_stays_a_rate_limit(
         ({"assets": [{"size": 1}]}, None),
         ({"assets": [{"name": ""}]}, None),
         ({"assets": "v1.zip"}, None),
+        ({"assets": [{"name": "v1.zip", "size": "12"}]}, None),
+        ({"assets": [{"name": "v1.zip", "size": -1}]}, None),
+        ({"assets": [{"name": "v1.zip", "browser_download_url": 1}]}, None),
+        ({"tag_name": 1, "assets": [{"name": "v1.zip"}]}, None),
     ],
 )
 async def test_forge_release_answer_is_checked(
@@ -432,6 +436,21 @@ async def test_forge_release_answer_is_checked(
         mock_repository.api, "generic", AsyncMock(return_value=MagicMock(data=answer))
     ):
         assert await mock_repository.release_contents("v1") == contents
+
+
+async def test_forge_release_asset_with_an_unreadable_url(
+    mock_repository: Repository,
+) -> None:
+    """An asset listed with a URL that isn't one is fetched by its name."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    asset = {"name": "v1.zip", "browser_download_url": "http://["}
+    answer = MagicMock(data={"tag_name": "v1", "assets": [asset]})
+    with patch.object(mock_repository.api, "generic", AsyncMock(return_value=answer)):
+        contents = await mock_repository.release_contents("v1")
+    assert contents is not None
+    assert contents[0].download_url == github_release_asset(
+        repository="codeberg.org/owner/repo", version="v1", filename="v1.zip"
+    )
 
 
 async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> None:

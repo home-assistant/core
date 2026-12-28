@@ -177,6 +177,20 @@ def _sort_releases(
     )
 
 
+def _is_release_asset(asset: Any) -> bool:
+    """Return if what a release lists as an asset can be used as one."""
+    if not isinstance(asset, dict):
+        return False
+    name, size = asset.get("name"), asset.get("size") or 0
+    return (
+        isinstance(name, str)
+        and name != ""
+        and isinstance(size, int)
+        and size >= 0
+        and isinstance(asset.get("browser_download_url") or "", str)
+    )
+
+
 def _path_below(path: str, directory: str | None) -> str | None:
     """Return the path relative to the directory, None when it is not below it."""
     if not (directory := (directory or "").strip("/")):
@@ -2121,11 +2135,11 @@ class Repository:
             return None
 
         assets = release.data.get("assets") or []
-        if not isinstance(assets, list) or not all(
-            isinstance(asset, dict)
-            and isinstance(asset.get("name"), str)
-            and asset["name"]
-            for asset in assets
+        tag_name = release.data.get("tag_name") or str(version)
+        if (
+            not isinstance(tag_name, str)
+            or not isinstance(assets, list)
+            or not all(_is_release_asset(asset) for asset in assets)
         ):
             return None
 
@@ -2144,7 +2158,7 @@ class Repository:
             FileInformation(
                 url=github_listed_release_asset(
                     repository=self.data.full_name,
-                    version=release.data.get("tag_name") or str(version),
+                    version=tag_name,
                     filename=asset.get("name"),
                     url=asset.get("browser_download_url"),
                 ),

@@ -73,7 +73,10 @@ def github_listed_release_asset(
     listed URL.
     """
     host, name = split_full_name(repository)
-    path = URL(url).raw_path if url else ""
+    try:
+        path = URL(url).raw_path if url else ""
+    except ValueError:
+        path = ""
     if path.startswith(f"/{name}/releases/download/"):
         if host is not None:
             return _forge_file(host, path.removeprefix("/"))
