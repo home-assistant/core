@@ -122,6 +122,7 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         self.meter = meter
         self.discovergy_client = discovergy_client
         self._statistics_hour: datetime | None = None
+        self._statistics_scan_start: datetime | None = None
         self._statistics_task: asyncio.Task[None] | None = None
         self._statistics_unavailable = False
 
@@ -241,6 +242,9 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                 )
             for description in descriptions:
                 self._add_statistics(description, states[description.key], readings)
+            self._statistics_scan_start = end.replace(
+                minute=0, second=0, microsecond=0
+            ) + timedelta(hours=1)
             start = end
 
     def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
@@ -258,8 +262,9 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                 ),
             )
         # The statistic of an hour needs the reading at the end of that hour
+        # Counters without hourly readings only need the range not scanned yet
         return min(
-            first_import
+            (self._statistics_scan_start or first_import)
             if state.last_start is None
             else state.last_start + timedelta(hours=2)
             for state in states

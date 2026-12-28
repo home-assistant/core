@@ -45,13 +45,16 @@ class FakeMeterApi:
     def __init__(self) -> None:
         """Initialize the fake API."""
         self.keys = set(HOURLY_INCREASE)
+        self.hourly_keys = set(HOURLY_INCREASE)
         self.missing_hours: set[datetime] = set()
         self.volume_reset: datetime | None = None
 
-    def _values(self, meter_id: str, time: datetime) -> dict[str, float]:
-        keys = (
+    def _values(
+        self, meter_id: str, time: datetime, keys: set[str]
+    ) -> dict[str, float]:
+        keys = keys & (
             {"energy", "energyOut"} if meter_id == ELECTRICITY_METER_ID else {"volume"}
-        ) & self.keys
+        )
         hours = (time - COUNTER_START) / timedelta(hours=1)
         values = {key: HOURLY_INCREASE[key] * hours for key in keys}
         if (
@@ -65,7 +68,7 @@ class FakeMeterApi:
     async def last_reading(self, meter_id: str) -> Reading:
         """Return the current counter values."""
         now = dt_util.utcnow()
-        return Reading(time=now, values=self._values(meter_id, now))
+        return Reading(time=now, values=self._values(meter_id, now, self.keys))
 
     async def readings(
         self,
@@ -83,7 +86,12 @@ class FakeMeterApi:
         result = []
         while time <= end_time:
             if time not in self.missing_hours:
-                result.append(Reading(time=time, values=self._values(meter_id, time)))
+                result.append(
+                    Reading(
+                        time=time,
+                        values=self._values(meter_id, time, self.hourly_keys),
+                    )
+                )
             time += timedelta(hours=1)
         return result
 
@@ -288,15 +296,29 @@ async def test_counter_correction(
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
 
 
+@pytest.mark.parametrize(
+    ("keys", "hourly_keys"),
+    [
+        pytest.param({"energy", "volume"}, {"energy", "volume"}, id="not_reported"),
+        pytest.param(
+            {"energy", "energyOut", "volume"},
+            {"energy", "volume"},
+            id="no_hourly_readings",
+        ),
+    ],
+)
 async def test_missing_counter(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     discovergy: AsyncMock,
     fake_api: FakeMeterApi,
     freezer: FrozenDateTimeFactory,
+    keys: set[str],
+    hourly_keys: set[str],
 ) -> None:
-    """Test a counter the meter does not report does not restart the backfill."""
-    fake_api.keys.remove("energyOut")
+    """Test a counter without hourly readings does not restart the backfill."""
+    fake_api.keys = keys
+    fake_api.hourly_keys = hourly_keys
     await _setup(hass, config_entry)
     discovergy.meter_readings.reset_mock()
 
