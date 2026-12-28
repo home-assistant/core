@@ -11,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .common import device_id
 from .const import DOMAIN
 from .coordinator import VeSyncDataCoordinator
 
@@ -41,9 +42,7 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice[Any]](
         # The unique_id property may be overridden in subclasses, such as in
         # sensors. Maintaining base_unique_id allows us to group related
         # entities under a single device.
-        if isinstance(self.device.sub_device_no, int):
-            return f"{self.device.cid}{self.device.sub_device_no!s}"
-        return self.device.cid
+        return device_id(self.device)
 
     @property
     @override
