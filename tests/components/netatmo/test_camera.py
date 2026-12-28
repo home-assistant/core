@@ -1999,5 +1999,7 @@ async def test_reload_after_first_event_fetch_failed(
         assert await hass.config_entries.async_reload(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert len(hass.states.async_entity_ids(camera.DOMAIN)) == 3
+    assert [state.state for state in hass.states.async_all(camera.DOMAIN)] == [
+        CameraState.IDLE
+    ] * 3
     assert "Error while removing entity" not in caplog.text
