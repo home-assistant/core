@@ -812,6 +812,7 @@ async def test_find_my_session_disabled_polling(
     "error",
     [
         pytest.param(ConnectionError(), id="offline"),
+        pytest.param(KeyError("id"), id="malformed-device"),
         pytest.param(
             PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
             id="rejected-session",
@@ -838,6 +839,86 @@ async def test_find_my_session_refresh_failure(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=True)
+
+
+async def test_find_my_session_unloaded_while_queued(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Queued work must not contact Apple after the entry is unloaded."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def wait_for_unload() -> bool:
+        started.set()
+        assert release.wait(10)
+        return False
+
+    with (
+        patch.object(
+            entry.runtime_data, "_reauth_pending", side_effect=wait_for_unload
+        ),
+        patch.object(service.devices, "refresh") as refresh,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            assert await hass.config_entries.async_unload(entry.entry_id)
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+        refresh.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "locked"),
+    [
+        pytest.param(
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            False,
+            id="stale-challenge",
+        ),
+        pytest.param(
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            True,
+            id="locked",
+        ),
+    ],
+)
+async def test_find_my_session_late_failure(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+    locked: bool,
+) -> None:
+    """A manual update supersedes an older challenge but cannot clear a lock."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        if not locate:
+            started.set()
+            assert release.wait(10)
+            raise error
+
+    with patch.object(service.devices, "refresh", side_effect=slow_refresh):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            await hass.async_add_executor_job(entry.runtime_data.keep_alive)
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+        assert (entry.runtime_data.api is None) is locked
+        assert bool(_reauth_flows(hass)) is locked
 
 
 async def test_find_my_session_unloaded_while_refreshing(

@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from functools import partial
 import logging
 import operator
 import threading
@@ -24,7 +23,7 @@ from pyicloud.exceptions import (
     PyiCloudServiceUnavailable,
 )
 from pyicloud.services.find_my import AppleDevice
-from requests import HTTPError, RequestException
+from requests import HTTPError
 
 from homeassistant.components.zone import async_active_zone
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
@@ -895,72 +894,92 @@ class IcloudAccount:
         if self._closed or self._config_entry.pref_disable_polling:
             return
 
-        refresh_at = utcnow() + FIND_MY_KEEP_ALIVE_INTERVAL
-        if allow_refresh and self.api is not None and refresh_at < deadline:
-            self._unsub_fetch = async_track_point_in_utc_time(
-                self.hass, partial(self._async_refresh_session, deadline), refresh_at
-            )
-        else:
-            self._unsub_fetch = async_track_point_in_utc_time(
-                self.hass, self.keep_alive, deadline
-            )
+        async def async_fetch(now: datetime) -> None:
+            """Run only the work that still belongs to this timer."""
+            if now >= deadline or utcnow() >= deadline:
+                await self.hass.async_add_executor_job(self._scheduled_poll, timer)
+                return
 
-    async def _async_refresh_session(self, deadline: datetime, _now: datetime) -> None:
-        """Keep Find My active without advancing the next location request."""
-        if self._closed or self._config_entry.pref_disable_polling:
-            return
-        if utcnow() >= deadline:
-            await self.hass.async_add_executor_job(self.keep_alive)
-            return
+            api = self.api
+            refreshed = False
+            try:
+                refreshed = await self.hass.async_add_executor_job(
+                    self._refresh_find_my, api, timer, deadline
+                )
+            except PyiCloudException as err:
+                if self.api is not api or self._closed:
+                    return
+                # A newer poll supersedes a stale challenge, but not a lock.
+                if isinstance(err, PyiCloudAccountLockedException) or (
+                    self._unsub_fetch is timer
+                    and (
+                        isinstance(err, PyiCloudAcceptTermsException)
+                        or _has_verification_challenge(err, api)
+                    )
+                ):
+                    self._ask_to_authenticate(err)
+            except (OSError, LookupError, TypeError, ValueError) as err:
+                _LOGGER.debug("Could not keep Find My active: %s", type(err).__name__)
+            finally:
+                # A manual update or unload may have replaced the timer.
+                if self._unsub_fetch is timer:
+                    self._async_schedule_fetch(deadline, allow_refresh=refreshed)
 
-        timer = self._unsub_fetch
-        api = self.api
+        when = deadline
+        if allow_refresh and self.api is not None:
+            when = min(deadline, utcnow() + FIND_MY_KEEP_ALIVE_INTERVAL)
+        timer = async_track_point_in_utc_time(self.hass, async_fetch, when)
+        self._unsub_fetch = timer
+
+    def _timer_is_current(self, timer: CALLBACK_TYPE) -> bool:
+        """Check for work superseded while waiting for an executor worker."""
+        return (
+            self._unsub_fetch is timer
+            and not self._closed
+            and not self._config_entry.pref_disable_polling
+        )
+
+    def _scheduled_poll(self, timer: CALLBACK_TYPE) -> None:
+        """Run the regular location poll if it is still due."""
+        if self._timer_is_current(timer):
+            self.keep_alive()
+
+    def _refresh_find_my(
+        self,
+        api: PyiCloudService | None,
+        timer: CALLBACK_TYPE,
+        deadline: datetime,
+    ) -> bool:
+        """Refresh a live session without requesting a new GPS fix."""
         if (
-            api is None
+            self._reauth_pending()
+            or not self._timer_is_current(timer)
+            or api is not self.api
+            or api is None
             or self.requires_verification_code
             or api.requires_2fa
             or not api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN")
-            or self._async_reauth_pending()
+            or utcnow() >= deadline
         ):
-            self._async_schedule_fetch(deadline, allow_refresh=False)
-            return
-
-        refreshed = False
-        try:
-            await self.hass.async_add_executor_job(self._refresh_find_my, api)
-        except (PyiCloudException, RequestException, OSError) as err:
-            if self.api is not api or self._closed:
-                return
-            if isinstance(
-                err, (PyiCloudAccountLockedException, PyiCloudAcceptTermsException)
-            ) or _has_verification_challenge(err, api):
-                self._ask_to_authenticate(err)
-            else:
-                # The regular poll handles recoverable session rejections.
-                _LOGGER.debug("Could not keep Find My active: %s", err)
-        else:
-            refreshed = True
-        finally:
-            # A manual update or unload may have replaced the timer.
-            if self._unsub_fetch is timer:
-                self._async_schedule_fetch(deadline, allow_refresh=refreshed)
-
-    @staticmethod
-    def _refresh_find_my(api: PyiCloudService) -> None:
-        """Refresh the session without requesting a new GPS fix."""
+            return False
         api.devices.refresh(locate=False)
-
-    @callback
-    def _async_reauth_pending(self) -> bool:
-        """Return whether the user is already being asked to log in again."""
-        return any(
-            self._config_entry.async_get_active_flows(self.hass, {SOURCE_REAUTH})
-        )
+        return True
 
     def _reauth_pending(self) -> bool:
-        """Read reauthentication flows on the event loop from the executor."""
+        """Return whether the user is already being asked to log in again.
+
+        This runs in the executor, so the flow list has to be read on the
+        event loop like the rest of the shared state here.
+        """
         return run_callback_threadsafe(
-            self.hass.loop, self._async_reauth_pending
+            self.hass.loop,
+            lambda: bool(
+                any(
+                    self._config_entry.async_get_active_flows(
+                        self.hass, {SOURCE_REAUTH}
+                    )
+                )
+            ),
         ).result()
 
     def _poll_devices(self) -> None:
