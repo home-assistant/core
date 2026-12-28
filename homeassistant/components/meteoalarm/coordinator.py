@@ -117,26 +117,25 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             update_interval=SCAN_INTERVAL,
         )
         self.api = api
+        self._last_update = dt_util.utcnow()
 
     @override
     async def _async_update_data(self) -> list[dict[str, Any]]:
         """Fetch every alert, most severe first."""
         try:
-            alerts = await self.api.async_get_alerts()
-            if CONF_LATITUDE in self.config_entry.data and (
+            if CONF_LATITUDE in self.config_entry.data:
                 await self._async_refresh_geocodes()
-            ):
-                # The areas containing the point changed: match the feed again
-                alerts = await self.api.async_get_alerts()
-            if self.api.partial and self.api.province_matched:
-                # The name is a whole area name or a code: fetch again without
-                # the areas whose names contain it
-                self._confirm_province()
-                alerts = await self.api.async_get_alerts()
+            alerts = await self.api.async_get_alerts()
         except (ServerError, UnexpectedError, WrongCountry) as err:
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
             ) from err
+        finally:
+            self._last_update = dt_util.utcnow()
+        if self.api.partial and self.api.province_matched:
+            # The name is a whole area name or a code: from the next update,
+            # leave out the areas whose names contain it
+            self._confirm_province()
         # A fetch that was running when the repair confirmed the name still
         # used partial matching
         if (
@@ -147,20 +146,27 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             self._async_raise_partial_province_issue()
         return alerts
 
+    async def async_refresh_if_stale(self) -> None:
+        """Update if the last try is older than the update interval.
+
+        Without enabled entities, the coordinator doesn't update on its own.
+        """
+        if dt_util.utcnow() - self._last_update > SCAN_INTERVAL:
+            await self.async_refresh()
+
     def current_alerts(self) -> list[dict[str, Any]]:
         """Return the alerts that haven't expired yet, most severe first."""
         now = dt_util.utcnow()
         return [_clean_alert(alert) for alert in self.data if _is_current(alert, now)]
 
-    async def async_update_geocodes(self, outdated: bool = False) -> bool:
+    async def async_update_geocodes(self, outdated: bool = False) -> None:
         """Update the EMMA_ID areas containing the entry's point, and store them.
 
         Most feeds give areas only as EMMA_ID codes, without an outline, so a
         location matches those through the codes of the areas containing it.
         The library downloads MeteoAlarm's outlines only for a new point or a
         new version, and looks for one at most once a month, or once a day
-        when outdated. Returns whether the areas changed. Raises ServerError
-        or UnexpectedError.
+        when outdated. Raises ServerError or UnexpectedError.
         """
         entry = self.config_entry
         stored = entry.data.get(CONF_GEOCODES)
@@ -176,20 +182,17 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             self.hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_GEOCODES: geocodes}
             )
-        return (geocodes or {}).get("codes") != (stored or {}).get("codes")
 
-    async def _async_refresh_geocodes(self) -> bool:
+    async def _async_refresh_geocodes(self) -> None:
         """Keep the areas up to date, sooner when the feed had a code not in them.
 
         The library returns the stored areas at once while they're fresh. On
-        an error they're kept, and the next update tries again. Returns
-        whether the areas changed.
+        an error they're kept, and the next update tries again.
         """
         try:
-            return await self.async_update_geocodes(outdated=self.api.geocodes_outdated)
+            await self.async_update_geocodes(outdated=self.api.geocodes_outdated)
         except (ServerError, UnexpectedError) as err:
             _LOGGER.debug("Could not update the MeteoAlarm areas: %s", err)
-            return False
 
     def _confirm_province(self) -> None:
         """Remember the region name matches as a whole, and drop any repair issue."""

@@ -184,8 +184,8 @@ async def test_whole_name_confirmed(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # Fetched again without the areas containing the name
-    assert api.async_get_alerts.call_count == 2
+    # The next update leaves out the areas containing the name
+    assert api.async_get_alerts.call_count == 1
     assert api.partial is False
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None

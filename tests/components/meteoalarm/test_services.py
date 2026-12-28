@@ -1,5 +1,6 @@
 """Tests for the MeteoAlarm services."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -81,10 +82,11 @@ async def test_get_warnings_leaves_out_expired(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a warning is left out once it expires, even before the next update."""
-    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
+    expiring = RAIN_ALERT | {"expires": "2026-01-01T12:02:00+00:00"}
+    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, expiring]
     await _setup(hass, mock_config_entry)
 
-    freezer.move_to("2026-01-01T15:00:00+00:00")
+    freezer.move_to("2026-01-01T12:02:00+00:00")
 
     assert await _get_warnings(hass, mock_config_entry.entry_id) == {
         "warnings": [ALERT]
@@ -107,14 +109,15 @@ async def test_get_warnings_replaces_surrogates(
     }
 
 
-async def test_get_warnings_updated_with_sensor_disabled(
+async def test_get_warnings_updates_stale_data(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
     mock_meteoalert: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the warnings are kept up to date while the binary sensor is disabled."""
+    """Test stale warnings are updated first, as with the sensor disabled."""
+    api = mock_meteoalert.return_value
     mock_config_entry.add_to_hass(hass)
     entity_registry.async_get_or_create(
         BINARY_SENSOR_DOMAIN,
@@ -127,14 +130,19 @@ async def test_get_warnings_updated_with_sensor_disabled(
     await hass.async_block_till_done()
     assert not hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)
 
-    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
-    freezer.tick(SCAN_INTERVAL)
+    api.async_get_alerts.reset_mock()
+    api.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+    api.async_get_alerts.assert_not_called()
 
-    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
-        "warnings": [ALERT, RAIN_ALERT]
-    }
+    # The second call uses the data from the first
+    for _ in range(2):
+        assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+            "warnings": [ALERT, RAIN_ALERT]
+        }
+    api.async_get_alerts.assert_called_once()
 
 
 async def test_get_warnings_while_unreachable(

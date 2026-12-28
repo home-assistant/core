@@ -30,9 +30,8 @@ GET_WARNINGS_SCHEMA = probatio.Schema(
 )
 
 
-@callback
-def _get_warnings(call: ServiceCall) -> ServiceResponse:
-    """Return the current warnings from the last successful update.
+async def _async_get_warnings(call: ServiceCall) -> ServiceResponse:
+    """Return the current warnings, updating first if the data is stale.
 
     Raises an error when the last update failed and no known warning is still
     current, as an empty list would mean there are no warnings.
@@ -41,6 +40,7 @@ def _get_warnings(call: ServiceCall) -> ServiceResponse:
         call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
     coordinator = entry.runtime_data
+    await coordinator.async_refresh_if_stale()
     warnings = coordinator.current_alerts()
     if not warnings and not coordinator.last_update_success:
         raise HomeAssistantError(
@@ -55,7 +55,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN,
         MeteoAlarmService.GET_WARNINGS,
-        _get_warnings,
+        _async_get_warnings,
         schema=GET_WARNINGS_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
