@@ -215,6 +215,14 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
         device_class=ButtonDeviceClass.RESTART,
     ),
     ProxmoxContainerButtonEntityDescription(
+        key="shutdown",
+        translation_key="shutdown",
+        press_action=lambda coordinator, node, vmid: (
+            coordinator.proxmox.nodes(node).lxc(vmid).status.shutdown()
+        ),
+        entity_category=EntityCategory.CONFIG,
+    ),
+    ProxmoxContainerButtonEntityDescription(
         key="snapshot_create",
         translation_key="snapshot_create",
         press_action=lambda coordinator, node, vmid: (
