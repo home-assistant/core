@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 
 from e3dc_ess_modbus import E3dcPowerStation
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 
 from .config_flow import create_modbus_params
@@ -22,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: E3dcConfigEntry) -> None
     """Set up E3/DC from a config entry."""
     try:
         unit = async_get_unit(hass, entry, create_modbus_params(entry.data), UNIT_ID)
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         raise ConfigEntryError(
             translation_domain=err.translation_domain,
             translation_key=err.translation_key,

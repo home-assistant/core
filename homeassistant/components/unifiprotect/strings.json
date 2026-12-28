@@ -44,8 +44,8 @@
       "discovery_confirm": {
         "description": "How do you want to connect to {name} ({ip_address})? An API key uses the public Integration API. A local user adds the features the public API does not offer yet.",
         "menu_options": {
-          "discovery_api_key": "API key only",
-          "discovery_full": "API key and local user"
+          "discovery_api_key": "[%key:component::unifiprotect::config::step::user::menu_options::api_key%]",
+          "discovery_full": "[%key:component::unifiprotect::config::step::user::menu_options::full%]"
         },
         "title": "UniFi Protect discovered"
       },
@@ -114,8 +114,8 @@
       "reconfigure": {
         "description": "[%key:component::unifiprotect::config::step::user::description%]",
         "menu_options": {
-          "reconfigure_api_key": "API key only",
-          "reconfigure_full": "API key and local user"
+          "reconfigure_api_key": "[%key:component::unifiprotect::config::step::user::menu_options::api_key%]",
+          "reconfigure_full": "[%key:component::unifiprotect::config::step::user::menu_options::full%]"
         },
         "title": "Reconfigure UniFi Protect"
       },
@@ -811,7 +811,7 @@
         "step": {
           "confirm": {
             "description": "Starting on July 22nd, 2024, Ubiquiti will require all cloud users to enroll in multi-factor authentication (MFA), which is incompatible with Home Assistant.\n\nIt would be best to migrate to using a [local user]({learn_more}) as soon as possible to keep the integration working.\n\nConfirming this repair will trigger a re-authentication flow to enter the needed authentication credentials.",
-            "title": "Ubiquiti Cloud Users are not Supported"
+            "title": "[%key:component::unifiprotect::issues::cloud_user::title%]"
           }
         }
       },
@@ -846,11 +846,11 @@
         "step": {
           "confirm": {
             "description": "Home Assistant could not enable an RTSPS stream for {camera}. You may need to enable a stream manually on the camera, or disable the camera entity if you only need snapshots.",
-            "title": "[%key:component::unifiprotect::issues::rtsp_disabled::fix_flow::step::start::title%]"
+            "title": "[%key:component::unifiprotect::issues::rtsp_disabled::title%]"
           },
           "start": {
             "description": "No RTSPS stream is available for the camera {camera}, so it cannot live stream within Home Assistant. Until a stream is enabled, live views fall back to rapidly pulling snapshots (effectively a slideshow), which can put significant load on your UniFi Protect console. Confirm this repair and Home Assistant will create the highest quality RTSPS stream for you through the UniFi Protect public API.",
-            "title": "No stream is available for camera {camera}"
+            "title": "[%key:component::unifiprotect::issues::rtsp_disabled::title%]"
           }
         }
       },
@@ -862,10 +862,10 @@
     },
     "sense_setting_mirror_removed_no_replacement": {
       "description": "The read-only entity `{entity_id}` has been removed. The sensor does not support this setting, so there is no replacement.\n\nUpdate the following automations and scripts:\n{items}",
-      "title": "Read-only sensor setting entity removed"
+      "title": "[%key:component::unifiprotect::issues::sense_setting_mirror_removed::title%]"
     },
     "setting_mirror_removed": {
-      "description": "The read-only entity `{entity_id}` has been removed; use `{replacement}` instead, which holds the same state and can also change it.\n\nUpdate the following automations and scripts:\n{items}",
+      "description": "[%key:component::unifiprotect::issues::sense_setting_mirror_removed::description%]",
       "title": "Read-only setting entity removed"
     },
     "setting_mirror_removed_doorbell_text": {

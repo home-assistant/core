@@ -126,7 +126,7 @@ class ReolinkHostCoordinatorEntity(CoordinatorEntity[ReolinkCoordinator]):
 
     def register_callback(self, callback_id: str, cmd_id: int) -> None:
         """Register callback for TCP push events."""
-        self._host.api.baichuan.register_callback(  # pragma: no cover
+        self._host.api.baichuan.register_callback(
             callback_id, self._push_callback, cmd_id
         )
 

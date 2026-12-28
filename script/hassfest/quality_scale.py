@@ -139,7 +139,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "agent_dvr",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -290,7 +289,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "dsmr_reader",
     "dunehd",
     "duotecno",
-    "dwd_weather_warnings",
     "dweet",
     "dynalite",
     "eafm",
@@ -857,7 +855,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "synology_chat",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",
@@ -1013,7 +1010,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airnow",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -1771,7 +1767,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "synology_dsm",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",
@@ -2067,6 +2062,12 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
     """Validate quality scale file for integration."""
     if not integration.core:
         return
+
+    if integration.config_flow and integration.quality_scale == "legacy":
+        integration.add_error(
+            "quality_scale",
+            "Integrations with a config flow cannot have a legacy quality scale.",
+        )
 
     declared_quality_scale = QUALITY_SCALE_TIERS.get(integration.quality_scale)
 

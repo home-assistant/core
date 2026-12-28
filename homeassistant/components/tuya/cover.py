@@ -7,6 +7,7 @@ from tuya_device_handlers.definition.cover import (
     CoverDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.cover import (
     CoverClosedEnumWrapper,
     CoverInstructionEnumWrapper,
@@ -14,7 +15,7 @@ from tuya_device_handlers.device_wrapper.cover import (
 )
 from tuya_device_handlers.device_wrapper.extended import DPCodeInvertedBooleanWrapper
 from tuya_device_handlers.helpers.homeassistant import TuyaCoverAction
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -192,7 +193,7 @@ class TuyaCoverEntity(TuyaEntity, CoverEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaCoverEntityDescription,
         definition: CoverDefinition,

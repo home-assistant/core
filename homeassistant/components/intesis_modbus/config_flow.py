@@ -33,7 +33,6 @@ from .const import (
     CONF_TEMPERATURE_FORMAT,
     CONF_UNIT_ID,
     DOMAIN,
-    SUPPORTED_MODELS,
     TYPE_SERIAL,
     TYPE_TCP,
 )
@@ -259,6 +258,13 @@ class IntesisModbusConfigFlow(ConfigFlow, domain=DOMAIN):
                     # The port is still held, so the probe could only fail
                     raise AbortFlow("unload_failed")
                 errors, probe = await self._async_validate(user_input)
+                if (
+                    probe is not None
+                    and probe.model is not None
+                    and probe.model.name != entry.data[CONF_MODEL]
+                ):
+                    # The entry's devices and entities belong to its model
+                    errors, probe = {"base": "wrong_model"}, None
             except asyncio.CancelledError:
                 # The request is gone and cannot wait: the way back runs alone
                 if unload is not None:
@@ -318,11 +324,6 @@ class IntesisModbusConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if probe.model is None:
             return {"base": "unsupported_device"}, None
-        if probe.model.name not in SUPPORTED_MODELS:
-            raise AbortFlow(
-                "unsupported_brand",
-                description_placeholders={"brand": probe.model.brand.name},
-            )
         if probe.temperature_format is None:
             return {"base": "gateway_starting"}, None
         return {}, probe

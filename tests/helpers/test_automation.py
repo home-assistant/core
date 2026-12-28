@@ -1,10 +1,12 @@
 """Test automation helpers."""
 
+from collections.abc import Callable
 from typing import Any
 
 import probatio
 import pytest
 
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     get_absolute_description_key,
     get_relative_description_key,
@@ -13,6 +15,7 @@ from homeassistant.helpers.automation import (
     validate_options_fields_at_top_level,
     validate_top_level_schema_fields_in_options,
 )
+from homeassistant.helpers.condition.models import CONDITION_BASE_SCHEMA
 
 _OPTIONS_SCHEMA_DICT: dict[probatio.Marker, Any] = {
     probatio.Required("number"): int,
@@ -24,6 +27,21 @@ _NEW_STYLE_SCHEMA = _BASE_SCHEMA.extend(
     {probatio.Required("options"): _OPTIONS_SCHEMA_DICT}
 )
 _LEGACY_SCHEMA = _BASE_SCHEMA.extend(_OPTIONS_SCHEMA_DICT)
+_BASE_FIELDS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required("platform"): str,
+        probatio.Optional("alias"): str,
+        probatio.Optional("enabled"): bool,
+        probatio.Remove("note"): str,
+    }
+)
+_BASE_FIELDS_LEGACY_SCHEMA = _BASE_FIELDS_SCHEMA.extend(_OPTIONS_SCHEMA_DICT)
+_PLAIN_BASE_FIELDS_SCHEMA = probatio.Schema(
+    {"platform": str, "alias": str, "enabled": bool, "note": str}
+)
+_PLAIN_BASE_FIELDS_LEGACY_SCHEMA = _PLAIN_BASE_FIELDS_SCHEMA.extend(
+    _OPTIONS_SCHEMA_DICT
+)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +205,11 @@ async def test_move_schema_fields_to_options(
                 "extra_field": "extra_value",
             },
         ),
+        pytest.param(
+            {"options": {"entity": "sensor.test"}},
+            {"entity": "sensor.test"},
+            id="missing_required_base_field",
+        ),
     ],
 )
 async def test_move_options_fields_to_top_level(config, expected_config) -> None:
@@ -197,25 +220,81 @@ async def test_move_options_fields_to_top_level(config, expected_config) -> None
     assert config == original_config  # Ensure original config is not modified
 
 
-def test_move_options_fields_to_top_level_keeps_base_fields() -> None:
-    """Test the base fields are not converted by the base schema."""
+@pytest.mark.parametrize(
+    "base_schema",
+    [
+        pytest.param(
+            probatio.Schema(
+                {
+                    probatio.Required("platform"): str,
+                    probatio.Optional("number"): probatio.Coerce(int),
+                    probatio.Remove("removed"): str,
+                }
+            ),
+            id="marker_keys",
+        ),
+        pytest.param(
+            probatio.Schema(
+                {"platform": str, "number": probatio.Coerce(int), "removed": str}
+            ),
+            id="plain_keys",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "expected_config"),
+    [
+        pytest.param(
+            {
+                "platform": "test",
+                "number": "1",
+                "removed": "value",
+                "options": {"entity": "sensor.test"},
+            },
+            {
+                "platform": "test",
+                "number": "1",
+                "removed": "value",
+                "entity": "sensor.test",
+            },
+            id="valid_base_fields",
+        ),
+        pytest.param(
+            {"platform": "test", "number": [], "options": {"entity": "sensor.test"}},
+            {"platform": "test", "number": [], "entity": "sensor.test"},
+            id="invalid_base_field",
+        ),
+        pytest.param(
+            {"platform": 5, "options": {"entity": "sensor.test"}},
+            {"platform": 5, "entity": "sensor.test"},
+            id="invalid_required_base_field",
+        ),
+    ],
+)
+def test_move_options_fields_to_top_level_keeps_base_fields(
+    base_schema: probatio.Schema,
+    config: dict[str, Any],
+    expected_config: dict[str, Any],
+) -> None:
+    """Test the base fields are neither validated nor converted by the base schema."""
+    original_config = config.copy()
+    assert move_options_fields_to_top_level(config, base_schema) == expected_config
+    assert config == original_config
+
+
+def test_move_options_fields_to_top_level_moves_base_fields() -> None:
+    """Test a base field in options is moved, only the validation helper rejects it."""
     base_schema = probatio.Schema(
-        {
-            probatio.Required("platform"): str,
-            probatio.Optional("number"): probatio.Coerce(int),
-            probatio.Remove("removed"): str,
-        }
+        {probatio.Required("platform"): str, probatio.Optional("alias"): str}
     )
     config = {
         "platform": "test",
-        "number": "1",
-        "removed": "value",
-        "options": {"entity": "sensor.test"},
+        "alias": "outer",
+        "options": {"entity": "sensor.test", "alias": "inner"},
     }
     assert move_options_fields_to_top_level(config, base_schema) == {
         "platform": "test",
-        "number": "1",
-        "removed": "value",
+        "alias": "inner",
         "entity": "sensor.test",
     }
 
@@ -520,3 +599,236 @@ def test_validate_options_fields_at_top_level_valid() -> None:
 
     assert validated_config == {"platform": "test", "number": 1}
     assert config == {"platform": "test", "options": {"number": 1}}
+
+
+def test_validate_options_fields_at_top_level_invalid_base_field() -> None:
+    """Test an invalid base field next to options gives one error at its own path."""
+    config = {"platform": "test", "alias": 5, "options": {"number": 1}}
+    with (
+        pytest.raises(probatio.MultipleInvalid) as exc_info,
+        validate_options_fields_at_top_level(
+            config, _BASE_FIELDS_SCHEMA
+        ) as moved_config,
+    ):
+        _BASE_FIELDS_LEGACY_SCHEMA(moved_config)
+
+    assert moved_config == {"platform": "test", "alias": 5, "number": 1}
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == [
+        (["alias"], "expected str at 'alias'")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("base_schema", "legacy_schema"),
+    [
+        pytest.param(_BASE_FIELDS_SCHEMA, _BASE_FIELDS_LEGACY_SCHEMA, id="marker_keys"),
+        pytest.param(
+            _PLAIN_BASE_FIELDS_SCHEMA,
+            _PLAIN_BASE_FIELDS_LEGACY_SCHEMA,
+            id="plain_keys",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "expected_moved_config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "options": {"number": 1, "alias": "inner"}},
+            {"platform": "test", "number": 1},
+            [(["options", "alias"], "not a valid option at 'options.alias'")],
+            id="optional_base_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"number": 1, "enabled": False}},
+            {"platform": "test", "number": 1},
+            [(["options", "enabled"], "not a valid option at 'options.enabled'")],
+            id="optional_base_field_falsy",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"number": 1, "note": "inner"}},
+            {"platform": "test", "number": 1},
+            [(["options", "note"], "not a valid option at 'options.note'")],
+            id="removed_base_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"number": 1, "platform": "other"}},
+            {"platform": "test", "number": 1},
+            [(["options", "platform"], "not a valid option at 'options.platform'")],
+            id="required_base_field",
+        ),
+        pytest.param(
+            {
+                "platform": "test",
+                "alias": "outer",
+                "options": {"number": 1, "alias": "inner", "enabled": False},
+            },
+            {"platform": "test", "alias": "outer", "number": 1},
+            [
+                (["options", "alias"], "not a valid option at 'options.alias'"),
+                (["options", "enabled"], "not a valid option at 'options.enabled'"),
+            ],
+            id="base_field_also_at_top_level",
+        ),
+        pytest.param(
+            {
+                "platform": "test",
+                "alias": 5,
+                "options": {"number": 1, "alias": "inner"},
+            },
+            {"platform": "test", "alias": 5, "number": 1},
+            [
+                (["alias"], "expected str at 'alias'"),
+                (["options", "alias"], "not a valid option at 'options.alias'"),
+            ],
+            id="base_field_invalid_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"number": "bad", "alias": 5}},
+            {"platform": "test", "number": "bad"},
+            [
+                (["options", "number"], "expected int at 'options.number'"),
+                (["options", "alias"], "not a valid option at 'options.alias'"),
+            ],
+            id="invalid_field_and_base_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"alias": "inner"}},
+            {"platform": "test"},
+            [
+                (
+                    ["options", "number"],
+                    "required key not provided at 'options.number'",
+                ),
+                (["options", "alias"], "not a valid option at 'options.alias'"),
+            ],
+            id="missing_field_and_base_field",
+        ),
+    ],
+)
+def test_validate_options_fields_at_top_level_base_fields(
+    base_schema: probatio.Schema,
+    legacy_schema: probatio.Schema,
+    config: dict[str, Any],
+    expected_moved_config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test the fields of the base schema are rejected in options."""
+    original_config = {**config, "options": dict(config["options"])}
+    with (
+        pytest.raises(probatio.MultipleInvalid) as exc_info,
+        validate_options_fields_at_top_level(config, base_schema) as moved_config,
+    ):
+        legacy_schema(moved_config)
+
+    assert moved_config == expected_moved_config
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+    assert config == original_config
+
+
+def test_validate_options_fields_at_top_level_base_field_single_error() -> None:
+    """Test a single error raised in the context is kept next to a base field error."""
+    with (
+        pytest.raises(probatio.MultipleInvalid) as exc_info,
+        validate_options_fields_at_top_level(
+            {"platform": "test", "options": {"number": 1, "alias": "inner"}},
+            _BASE_FIELDS_SCHEMA,
+        ),
+    ):
+        raise probatio.Invalid("bad", path=["number"])
+
+    assert [
+        (type(err), err.path, err.error_message, err.code)
+        for err in exc_info.value.errors
+    ] == [
+        (probatio.Invalid, ["options", "number"], "bad", None),
+        (
+            probatio.ExtraKeysInvalid,
+            ["options", "alias"],
+            "not a valid option",
+            "extra_keys_not_allowed",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "schema", "expected_errors"),
+    [
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "alias": "x"},
+            },
+            cv.STATE_CONDITION_SCHEMA,
+            [["options", "alias"]],
+            id="state_alias",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "enabled": True},
+            },
+            cv.STATE_CONDITION_SCHEMA,
+            [["options", "enabled"]],
+            id="state_enabled",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "note": "x"},
+            },
+            cv.STATE_CONDITION_SCHEMA,
+            [["options", "note"]],
+            id="state_note",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {
+                    "entity_id": "light.test",
+                    "state": "on",
+                    "condition": "time",
+                },
+            },
+            cv.STATE_CONDITION_SCHEMA,
+            [["options", "condition"]],
+            id="state_condition",
+        ),
+        pytest.param(
+            {"condition": "trigger", "options": {"id": "x", "alias": "x"}},
+            cv.TRIGGER_CONDITION_SCHEMA,
+            [["options", "alias"]],
+            id="trigger_alias",
+        ),
+    ],
+)
+def test_validate_options_fields_at_top_level_condition_base_fields(
+    config: dict[str, Any],
+    schema: Callable[[Any], Any],
+    expected_errors: list[list[str]],
+) -> None:
+    """Test the base fields of a condition are rejected in options."""
+    with (
+        pytest.raises(probatio.MultipleInvalid) as exc_info,
+        validate_options_fields_at_top_level(
+            config, CONDITION_BASE_SCHEMA
+        ) as moved_config,
+    ):
+        schema(moved_config)
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == [
+        (probatio.ExtraKeysInvalid, path, "not a valid option")
+        for path in expected_errors
+    ]
+
+
+def test_validate_options_fields_at_top_level_field_of_other_base_schema() -> None:
+    """Test a field is valid in options when only another base schema has it."""
+    config = {"condition": "trigger", "options": {"id": "x"}}
+    with validate_options_fields_at_top_level(
+        config, CONDITION_BASE_SCHEMA
+    ) as moved_config:
+        validated_config = cv.TRIGGER_CONDITION_SCHEMA(moved_config)
+
+    assert validated_config == {"condition": "trigger", "id": ["x"]}

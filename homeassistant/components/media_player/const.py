@@ -265,7 +265,7 @@ MEDIA_PLAYER_PLAY_MEDIA_SCHEMA = {
     probatio.Required(MediaPlayerServiceArgument.MEDIA_CONTENT_ID): cv.string,
     probatio.Exclusive(
         MediaPlayerServiceArgument.ENQUEUE, "enqueue_announce"
-    ): probatio.Any(cv.boolean, probatio.Coerce(MediaPlayerEnqueue)),
+    ): probatio.Coerce(MediaPlayerEnqueue),
     probatio.Exclusive(
         MediaPlayerServiceArgument.ANNOUNCE, "enqueue_announce"
     ): cv.boolean,
