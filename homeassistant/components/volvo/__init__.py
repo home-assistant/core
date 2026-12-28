@@ -134,6 +134,8 @@ async def _async_load_vehicle(api: VolvoCarsApi) -> VolvoCarsVehicle:
             translation_key="unauthorized",
             translation_placeholders={"message": ex.message},
         ) from ex
+    except VolvoApiException as err:
+        raise ConfigEntryNotReady from err
 
     if vehicle is None:
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="no_vehicle")
@@ -150,6 +152,8 @@ async def _async_load_supported_commands(api: VolvoCarsApi) -> list[str]:
             translation_key="unauthorized",
             translation_placeholders={"message": ex.message},
         ) from ex
+    except VolvoApiException as err:
+        raise ConfigEntryNotReady from err
 
     return [c.command for c in commands if c is not None]
 
