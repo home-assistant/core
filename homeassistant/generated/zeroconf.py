@@ -623,6 +623,10 @@ ZEROCONF = {
             "name": "bsb-lan*",
         },
         {
+            "domain": "busybar",
+            "name": "busybar-*",
+        },
+        {
             "domain": "duco",
             "name": "duco [[][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][]].*",
         },
@@ -929,6 +933,11 @@ ZEROCONF = {
     "_owserver._tcp.local.": [
         {
             "domain": "onewire",
+        },
+    ],
+    "_p1dongle._udp.local.": [
+        {
+            "domain": "earn_e_p1",
         },
     ],
     "_philipstv_rpc._tcp.local.": [

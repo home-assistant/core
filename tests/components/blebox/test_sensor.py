@@ -12,17 +12,15 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.blebox.const import CO2_LEVEL, DOMAIN, OPEN_STATUS
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfDensity,
     UnitOfLength,
     UnitOfPressure,
@@ -105,8 +103,14 @@ async def test_init(
     state = hass.states.get(entity_id)
     assert state.name == "My temperature sensor Temperature"
 
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -127,7 +131,10 @@ async def test_update(tempsensor, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     assert state.state == "25.18"
 
 
@@ -447,7 +454,7 @@ async def test_airsensor_init(
     state = hass.states.get(entity_id)
     assert state.name == "My air sensor PM1"
 
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.PM1
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.PM1
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -622,9 +629,12 @@ async def test_tank_sensor(
     await async_setup_entities(hass, [entity_id])
 
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     assert state.state == expected_state
 
 
@@ -638,7 +648,7 @@ async def test_airsensor_update(airsensor, hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
     )
 
@@ -670,8 +680,10 @@ async def test_open_status_sensor_init(open_status_sensor, hass: HomeAssistant) 
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert state.attributes[ATTR_OPTIONS] == list(OPEN_STATUS.values())
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == list(
+        OPEN_STATUS.values()
+    )
     assert state.state == STATE_UNKNOWN
 
 
@@ -743,8 +755,10 @@ async def test_co2_definition_sensor_init(
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert state.attributes[ATTR_OPTIONS] == list(CO2_LEVEL.values())
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == list(
+        CO2_LEVEL.values()
+    )
     assert state.state == STATE_UNKNOWN
 
 

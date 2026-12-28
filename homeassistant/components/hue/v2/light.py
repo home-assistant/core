@@ -10,18 +10,13 @@ from aiohue.v2.models.feature import EffectStatus, TimedEffectStatus
 from aiohue.v2.models.light import Light
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     EFFECT_OFF,
     FLASH_SHORT,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -270,14 +265,18 @@ class HueLight(HueBaseEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
-        xy_color = kwargs.get(ATTR_XY_COLOR)
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
+        xy_color = kwargs.get(LightServiceArgument.XY_COLOR)
         color_temp = normalize_hue_colortemp(
-            kwargs.get(ATTR_COLOR_TEMP_KELVIN),
+            kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN),
             self.min_color_temp_mireds,
             self.max_color_temp_mireds,
         )
-        brightness = normalize_hue_brightness(kwargs.get(ATTR_BRIGHTNESS))
+        brightness = normalize_hue_brightness(
+            kwargs.get(LightServiceArgument.BRIGHTNESS)
+        )
         if self._last_brightness and brightness is None:
             # The Hue bridge sets the brightness to 1% when turning on a bulb
             # when a transition was used to turn off the bulb.
@@ -290,8 +289,8 @@ class HueLight(HueBaseEntity, LightEntity):
             brightness = self._last_brightness
             self._last_brightness = None
         self._color_temp_active = color_temp is not None
-        flash = kwargs.get(ATTR_FLASH)
-        effect = effect_str = kwargs.get(ATTR_EFFECT)
+        flash = kwargs.get(LightServiceArgument.FLASH)
+        effect = effect_str = kwargs.get(LightServiceArgument.EFFECT)
         if effect_str == EFFECT_OFF:
             # ignore effect if set to "off" and we have no effect active
             # the special effect "off" is only used to stop an active effect
@@ -333,10 +332,12 @@ class HueLight(HueBaseEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
         if transition is not None and self.resource.dimming:
             self._last_brightness = self.resource.dimming.brightness
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash is not None:
             await self.async_set_flash(flash)
@@ -423,12 +424,16 @@ class HueGradientSegmentLight(HueBaseEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on, setting the color of this segment when given."""
         point = None
-        if (xy_color := kwargs.get(ATTR_XY_COLOR)) is not None:
+        if (xy_color := kwargs.get(LightServiceArgument.XY_COLOR)) is not None:
             point = (self._index, xy_color)
         await self._writer.async_set_state(
             on=True,
-            brightness=normalize_hue_brightness(kwargs.get(ATTR_BRIGHTNESS)),
-            transition=normalize_hue_transition(kwargs.get(ATTR_TRANSITION)),
+            brightness=normalize_hue_brightness(
+                kwargs.get(LightServiceArgument.BRIGHTNESS)
+            ),
+            transition=normalize_hue_transition(
+                kwargs.get(LightServiceArgument.TRANSITION)
+            ),
             point=point,
         )
 
@@ -438,7 +443,9 @@ class HueGradientSegmentLight(HueBaseEntity, LightEntity):
         await self._writer.async_set_state(
             on=False,
             brightness=None,
-            transition=normalize_hue_transition(kwargs.get(ATTR_TRANSITION)),
+            transition=normalize_hue_transition(
+                kwargs.get(LightServiceArgument.TRANSITION)
+            ),
         )
 
     @callback

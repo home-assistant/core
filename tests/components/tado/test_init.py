@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 from PyTado.http import Http
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_array_fixture
 
-from homeassistant.components.tado import DOMAIN
+from homeassistant.components.tado import CONF_REFRESH_TOKEN, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -101,3 +101,44 @@ async def test_tado_x_home_is_rejected_error(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_tado_x_rooms_are_rejected_error(
+    hass: HomeAssistant,
+    mock_tado_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a Tado X home is detected from its rooms when /me has no generation."""
+    mock_tado_api.get_zones.return_value = await async_load_json_array_fixture(
+        hass, "tadox_rooms.json", DOMAIN
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_tado_api.get_heating_circuits.assert_not_called()
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_rotated_refresh_token_is_saved(
+    hass: HomeAssistant,
+    mock_tado_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a refresh token rotated by PyTado is saved even if setup then fails."""
+
+    def create_tado(*args, token_update_callback, **kwargs) -> MagicMock:
+        token_update_callback("new-refresh")
+        return mock_tado_api
+
+    mock_tado_api.get_me.return_value = {
+        "homes": [{"name": "x home", "id": 1, "generation": "LINE_X"}]
+    }
+    mock_config_entry.add_to_hass(hass)
+    with patch("homeassistant.components.tado.Tado", side_effect=create_tado):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.data[CONF_REFRESH_TOKEN] == "new-refresh"

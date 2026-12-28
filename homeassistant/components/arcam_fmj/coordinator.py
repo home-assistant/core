@@ -6,21 +6,26 @@ from dataclasses import dataclass
 import logging
 from typing import override
 
-from arcam.fmj.client import AmxDuetResponse, Client, ResponsePacket
+from arcam.fmj.client import Client
+from arcam.fmj.commands import CommandCodes
 from arcam.fmj.errors import ConnectionFailed, NotConnectedException
+from arcam.fmj.packets import AmxDuetResponse
 from arcam.fmj.state import State
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailedUnreachable,
 )
 
-from .const import DOMAIN
+from .const import CONF_AMXDUET, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "Arcam FMJ AVR"
 
 
 @dataclass
@@ -32,6 +37,41 @@ class ArcamFmjRuntimeData:
 
 
 type ArcamFmjConfigEntry = ConfigEntry[ArcamFmjRuntimeData]
+
+
+def _model_from_amxduet(
+    amxduet: AmxDuetResponse | None,
+) -> tuple[str, str | None]:
+    """Return the device model and software version from AMX data."""
+    if amxduet is None:
+        return DEFAULT_MODEL, None
+    return amxduet.device_model or DEFAULT_MODEL, amxduet.device_revision
+
+
+@callback
+def async_store_amxduet(
+    hass: HomeAssistant, entry: ArcamFmjConfigEntry, amxduet: AmxDuetResponse
+) -> None:
+    """Store the device's AMX data so the next setup can use it as a fallback."""
+    values = dict(amxduet.values)
+    if values == entry.data.get(CONF_AMXDUET):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_AMXDUET: values}
+    )
+
+    model, sw_version = _model_from_amxduet(amxduet)
+    device_registry = dr.async_get(hass)
+    for coordinator in entry.runtime_data.coordinators.values():
+        # Entities still to be added register their device from device_info.
+        coordinator.device_info.model = model
+        coordinator.device_info.sw_version = sw_version
+        if device := device_registry.async_get_device_by_identifier(
+            coordinator.device_identifier, entry.entry_id
+        ):
+            device_registry.async_update_device(
+                device.id, model=model, sw_version=sw_version
+            )
 
 
 class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
@@ -65,11 +105,14 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             device_name += f" Zone {zone}"
 
         self.device_name = device_name
+        self.device_identifier = (DOMAIN, unique_id_device)
+        model, sw_version = _model_from_amxduet(client.amxduet)
         self.device_info = DeviceInfo(
-            identifiers={(DOMAIN, unique_id_device)},
+            identifiers={self.device_identifier},
             manufacturer="Arcam",
-            model="Arcam FMJ AVR",
+            model=model,
             name=device_name,
+            sw_version=sw_version,
         )
         self.zone_unique_id = f"{unique_id}-{zone}"
 
@@ -88,13 +131,9 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             self.update_in_progress = False
 
     @callback
-    def _async_notify_packet(self, packet: ResponsePacket | AmxDuetResponse) -> None:
-        """Packet callback to detect changes to state."""
-        if (
-            not isinstance(packet, ResponsePacket)
-            or packet.zn != self.state.zn
-            or self.update_in_progress
-        ):
+    def _async_notify_state(self, cc: CommandCodes) -> None:
+        """State callback to detect changes to state."""
+        if self.update_in_progress:
             return
 
         self.async_update_listeners()
@@ -105,7 +144,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         async with self.state:
             self.hass.async_create_task(self.async_refresh())
             try:
-                with self.client.listen(self._async_notify_packet):
+                with self.state.listen(self._async_notify_state):
                     yield
             finally:
                 self.hass.async_create_task(self.async_refresh())

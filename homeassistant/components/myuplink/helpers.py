@@ -208,10 +208,25 @@ PARAMETER_ID_TO_EXCLUDE_F730 = (
     "50249",
 )
 
+PARAMETER_IDS_TO_INCLUDE_F1145 = frozenset(
+    {
+        "47043",  # Luxury hot water start temperature
+        "47044",  # Normal hot water start temperature
+        "47045",  # Economy hot water start temperature
+        "47046",  # Periodic hot water increase stop temperature
+        "47047",  # Luxury hot water stop temperature
+        "47048",  # Normal hot water stop temperature
+        "47049",  # Economy hot water stop temperature
+        "47051",  # Periodic hot water increase interval
+    }
+)
+
 PARAMETER_ID_TO_INCLUDE_SMO20 = (
     "40013",
     "40033",
+    "40067",
     "40940",
+    "40941",
     "44069",
     "44071",
     "44073",
@@ -243,7 +258,10 @@ def skip_entity(model: str, device_point: DevicePoint) -> bool:
         if any(d in device_point.parameter_name.lower() for d in WEEKDAYS):
             return True
         if device_point.parameter_id in PARAMETER_ID_TO_EXCLUDE_F730:
-            return True
+            return not (
+                model.upper().partition("-")[0] == "F1145"
+                and device_point.parameter_id in PARAMETER_IDS_TO_INCLUDE_F1145
+            )
     if device_point.category.lower() == "scheduling":
         return True
     return False

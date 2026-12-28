@@ -11,11 +11,13 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
+from .conftest import setup_evohome
 from .const import TEST_INSTALLS
 
 
@@ -71,6 +73,32 @@ async def test_setup_platform(
 
     for x in button_states:
         assert x == snapshot(name=f"{x.entity_id}-state")
+
+
+@pytest.mark.parametrize("install", ["default"])
+async def test_registered_entity_id_is_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config: dict[str, str],
+    install: str,
+) -> None:
+    """Test a button registered before it had a device keeps its entity_id."""
+
+    entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        "3432522_reset",
+        suggested_object_id="reset_my_home",
+    )
+
+    async for _ in setup_evohome(hass, config, install=install):
+        pass
+
+    entry = entity_registry.async_get("button.reset_my_home")
+    assert entry is not None
+    assert entry.device_id is not None
+    assert hass.states.get("button.reset_my_home") is not None
+    assert hass.states.get("button.my_home_reset_system") is None
 
 
 @pytest.mark.parametrize("install", ["default"])
@@ -153,3 +181,26 @@ async def test_button_press_api_call_failed(
         )
 
     assert exc_info.value.translation_key == "api_request_failed"
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("button_fixture", "translation_key"),
+    [
+        pytest.param("system_button_id", "reset_system_mode", id="system"),
+        pytest.param("dhw_button_id", "clear_dhw_override", id="dhw"),
+        pytest.param("zone_button_id", "clear_zone_override", id="zone"),
+    ],
+)
+@pytest.mark.usefixtures("evohome")
+async def test_reset_button_translation_key(
+    entity_registry: er.EntityRegistry,
+    request: pytest.FixtureRequest,
+    button_fixture: str,
+    translation_key: str,
+) -> None:
+    """Test each reset button has the translation_key that its icon is keyed by."""
+
+    entry = entity_registry.async_get(request.getfixturevalue(button_fixture))
+    assert entry is not None
+    assert entry.translation_key == translation_key

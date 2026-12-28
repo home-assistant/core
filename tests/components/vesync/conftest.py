@@ -11,7 +11,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync import VeSync
 from pyvesync.auth import VeSyncAuth
-from pyvesync.base_devices.bulb_base import VeSyncBulb
 from pyvesync.base_devices.fan_base import VeSyncFanBase
 from pyvesync.base_devices.humidifier_base import HumidifierState
 from pyvesync.base_devices.outlet_base import VeSyncOutlet
@@ -93,6 +92,15 @@ def config_entry_fixture(hass: HomeAssistant, config) -> ConfigEntry:
     return entry
 
 
+@pytest.fixture
+def mock_setup_entry() -> Iterator[AsyncMock]:
+    """Mock setting up a config entry."""
+    with patch(
+        "homeassistant.components.vesync.async_setup_entry", return_value=None
+    ) as mock_setup:
+        yield mock_setup
+
+
 @pytest.fixture(name="config")
 def config_fixture() -> ConfigType:
     """Create hass config fixture."""
@@ -145,22 +153,17 @@ def fan_fixture():
         device_type="fan",
         device_name="Test Fan",
         product_type="fan",
+        state=Mock(
+            aq_percent=None,
+            carbon_filter_life=None,
+            pre_filter_life=None,
+            filter_remain_day=None,
+        ),
         device_status="on",
         modes=[],
         connection_status="online",
         current_firm_version="1.0.0",
         latest_firm_version="1.0.1",
-    )
-
-
-@pytest.fixture(name="bulb")
-def bulb_fixture():
-    """Create a mock VeSync bulb fixture."""
-    return Mock(
-        VeSyncBulb,
-        product_type="bulb",
-        cid="bulb",
-        device_name="Test Bulb",
     )
 
 
@@ -171,16 +174,6 @@ def switch_fixture():
         VeSyncSwitch,
         product_type="switch",
         is_dimmable=Mock(return_value=False),
-    )
-
-
-@pytest.fixture(name="dimmable_switch")
-def dimmable_switch_fixture():
-    """Create a mock VeSync switch fixture."""
-    return Mock(
-        VeSyncSwitch,
-        product_type="switch",
-        is_dimmable=Mock(return_value=True),
     )
 
 

@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from typing import override
 
 from airos.airos8 import AirOS8Data
-from airos.data import AirOSDataBaseClass
+from airos.data import AirOSDataBaseClass, GigaBeamData, WaveData
+from airos.gigabeam import is_gigabeam
+from airos.wave import WAVE_FAMILY
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -32,8 +34,12 @@ class AirOSBinarySensorEntityDescription[AirOSDataModel: AirOSDataBaseClass](
 
 
 AirOS8BinarySensorEntityDescription = AirOSBinarySensorEntityDescription[AirOS8Data]
+DualRadioBinarySensorEntityDescription = AirOSBinarySensorEntityDescription[
+    GigaBeamData | WaveData
+]
 
-COMMON_BINARY_SENSORS: tuple[AirOSBinarySensorEntityDescription, ...] = (
+# Wave firmware reports no services
+SERVICE_BINARY_SENSORS: tuple[AirOSBinarySensorEntityDescription, ...] = (
     AirOSBinarySensorEntityDescription(
         key="dhcp_client",
         translation_key="dhcp_client",
@@ -76,6 +82,21 @@ AIROS8_BINARY_SENSORS: tuple[AirOS8BinarySensorEntityDescription, ...] = (
     ),
 )
 
+DUAL_RADIO_BINARY_SENSORS: tuple[DualRadioBinarySensorEntityDescription, ...] = (
+    DualRadioBinarySensorEntityDescription(
+        key="radio_60ghz_linked",
+        translation_key="radio_60ghz_linked",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        value_fn=lambda data: data.wireless.radio_60ghz.linked,
+    ),
+    DualRadioBinarySensorEntityDescription(
+        key="radio_5ghz_linked",
+        translation_key="radio_5ghz_linked",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        value_fn=lambda data: data.wireless.radio_5ghz.linked,
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -85,12 +106,24 @@ async def async_setup_entry(
     """Set up the AirOS binary sensors from a config entry."""
     coordinator = config_entry.runtime_data.status
 
+    if coordinator.device_data["family"] == WAVE_FAMILY:
+        async_add_entities(
+            AirOSBinarySensor(coordinator, description)
+            for description in DUAL_RADIO_BINARY_SENSORS
+        )
+        return
+
     entities = [
         AirOSBinarySensor(coordinator, description)
-        for description in COMMON_BINARY_SENSORS
+        for description in SERVICE_BINARY_SENSORS
     ]
 
-    if coordinator.device_data["fw_major"] == 8:
+    if is_gigabeam(coordinator.device_data["devmodel"]):
+        entities.extend(
+            AirOSBinarySensor(coordinator, description)
+            for description in DUAL_RADIO_BINARY_SENSORS
+        )
+    elif coordinator.device_data["fw_major"] == 8:
         entities.extend(
             AirOSBinarySensor(coordinator, description)
             for description in AIROS8_BINARY_SENSORS

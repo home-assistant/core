@@ -1,11 +1,13 @@
 """Test the api module."""
 
 from collections.abc import Callable
-from unittest.mock import AsyncMock, MagicMock, call
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from matter_server.client.exceptions import ServerVersionTooOld
 from matter_server.client.models.node import (
     MatterFabricData,
+    MatterNode,
     NetworkType,
     NodeDiagnostics,
     NodeType,
@@ -15,6 +17,7 @@ from matter_server.common.helpers.util import dataclass_to_dict
 from matter_server.common.models import (
     CommissioningParameters,
     EventType,
+    MatterNodeData,
     NetworkTopology,
     NetworkTopologyConnection,
     NetworkTopologyNode,
@@ -31,80 +34,195 @@ from homeassistant.components.matter.api import (
     TYPE,
 )
 from homeassistant.components.matter.const import DOMAIN
-from homeassistant.core import HomeAssistant
+from homeassistant.components.matter.helpers import get_node_device_identifier
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
+from .common import create_node_from_fixture
 
-async def test_commission(
+
+@pytest.mark.parametrize(
+    ("command", "client_method", "expected_call", "error", "error_code"),
+    [
+        pytest.param(
+            {TYPE: "matter/commission", "code": "12345678"},
+            "commission_with_code",
+            call("12345678", network_only=True),
+            InvalidCommand("test_id", "9", "Failed to commission"),
+            "9",
+            id="commission",
+        ),
+        pytest.param(
+            {TYPE: "matter/commission", "code": "12345678", "network_only": False},
+            "commission_with_code",
+            call("12345678", network_only=False),
+            InvalidCommand("test_id", "9", "Failed to commission"),
+            "9",
+            id="commission_not_network_only",
+        ),
+        pytest.param(
+            {TYPE: "matter/commission_on_network", "pin": 1234},
+            "commission_on_network",
+            call(1234, ip_addr=None),
+            NodeCommissionFailed("test_id", "1", "Failed to commission on network"),
+            "1",
+            id="commission_on_network",
+        ),
+        pytest.param(
+            {TYPE: "matter/commission_on_network", "pin": 1234, "ip_addr": "1.2.3.4"},
+            "commission_on_network",
+            call(1234, ip_addr="1.2.3.4"),
+            NodeCommissionFailed("test_id", "1", "Failed to commission on network"),
+            "1",
+            id="commission_on_network_ip_addr",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("integration")
+async def test_commission_failed(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     matter_client: MagicMock,
-    integration: MockConfigEntry,
+    command: dict[str, Any],
+    client_method: str,
+    expected_call: Any,
+    error: Exception,
+    error_code: str,
 ) -> None:
-    """Test the commission command."""
+    """Test the commission commands report a failed commissioning."""
     ws_client = await hass_ws_client(hass)
+    client_method_mock = getattr(matter_client, client_method)
+    client_method_mock.side_effect = error
 
-    await ws_client.send_json(
-        {
-            ID: 1,
-            TYPE: "matter/commission",
-            "code": "12345678",
-        }
-    )
-    msg = await ws_client.receive_json()
-
-    assert msg["success"]
-    matter_client.commission_with_code.assert_called_once_with("12345678", True)
-
-    matter_client.commission_with_code.reset_mock()
-    matter_client.commission_with_code.side_effect = InvalidCommand(
-        "test_id", "9", "Failed to commission"
-    )
-
-    await ws_client.send_json(
-        {ID: 2, TYPE: "matter/commission", "code": "12345678", "network_only": False}
-    )
+    await ws_client.send_json({ID: 1, **command})
     msg = await ws_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "9"
-    matter_client.commission_with_code.assert_called_once_with("12345678", False)
+    assert msg["error"]["code"] == error_code
+    assert client_method_mock.call_args_list == [expected_call]
 
 
-async def test_commission_on_network(
+COMMISSION_COMMANDS = pytest.mark.parametrize(
+    ("command", "client_method"),
+    [
+        pytest.param(
+            {TYPE: "matter/commission", "code": "12345678"},
+            "commission_with_code",
+            id="commission",
+        ),
+        pytest.param(
+            {TYPE: "matter/commission_on_network", "pin": 1234},
+            "commission_on_network",
+            id="commission_on_network",
+        ),
+    ],
+)
+
+
+@COMMISSION_COMMANDS
+@pytest.mark.parametrize(
+    "node_fixture",
+    ["mock_onoff_light", "mock_composed_bridge", "eve_energy_20ecn4101"],
+)
+async def test_commission_returns_device(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    command: dict[str, Any],
+    client_method: str,
+) -> None:
+    """Test the commission commands return the device of the node."""
+    ws_client = await hass_ws_client(hass)
+    getattr(matter_client, client_method).return_value = matter_node.node_data
+    device = device_registry.async_get_device_by_identifier(
+        get_node_device_identifier(matter_client.server_info, matter_node.node_id),
+        hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+    )
+    assert device is not None
+
+    await ws_client.send_json({ID: 1, **command})
+    msg = await ws_client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"node_id": matter_node.node_id, "device_id": device.id}
+
+
+@COMMISSION_COMMANDS
+async def test_commission_waits_for_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
     matter_client: MagicMock,
     integration: MockConfigEntry,
+    command: dict[str, Any],
+    client_method: str,
 ) -> None:
-    """Test the commission on network command."""
+    """Test the commission commands wait for a node added after the reply."""
     ws_client = await hass_ws_client(hass)
+    node = create_node_from_fixture("mock_onoff_light")
+    matter_client.get_node.return_value = node
+    unrelated_entry = MockConfigEntry(domain="test")
+    unrelated_entry.add_to_hass(hass)
 
-    await ws_client.send_json(
-        {
-            ID: 1,
-            TYPE: "matter/commission_on_network",
-            "pin": 1234,
-        }
-    )
+    @callback
+    def node_added() -> None:
+        """Signal the node added event."""
+        for sub in matter_client.subscribe_events.call_args_list:
+            if sub.kwargs.get("event_filter") == EventType.NODE_ADDED:
+                sub.kwargs["callback"](EventType.NODE_ADDED, node)
+
+    @callback
+    def unrelated_device_added() -> None:
+        """Create an unrelated device, the node is added once that is handled."""
+        device_registry.async_get_or_create(
+            config_entry_id=unrelated_entry.entry_id,
+            identifiers={("test", "unrelated")},
+        )
+        hass.loop.call_soon(node_added)
+
+    async def commission(*args: Any, **kwargs: Any) -> MatterNodeData:
+        """Return the node before its node added event is handled."""
+        hass.loop.call_soon(unrelated_device_added)
+        return node.node_data
+
+    getattr(matter_client, client_method).side_effect = commission
+
+    await ws_client.send_json({ID: 1, **command})
     msg = await ws_client.receive_json()
+
+    device = device_registry.async_get_device_by_identifier(
+        get_node_device_identifier(matter_client.server_info, node.node_id),
+        integration.entry_id,
+    )
+    assert device is not None
+    assert msg["success"]
+    assert msg["result"] == {"node_id": node.node_id, "device_id": device.id}
+
+
+@COMMISSION_COMMANDS
+@pytest.mark.usefixtures("integration")
+async def test_commission_device_not_created(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    command: dict[str, Any],
+    client_method: str,
+) -> None:
+    """Test the commission commands succeed when no device shows up."""
+    ws_client = await hass_ws_client(hass)
+    node = create_node_from_fixture("mock_onoff_light")
+    getattr(matter_client, client_method).return_value = node.node_data
+
+    with patch("homeassistant.components.matter.api.COMMISSIONED_DEVICE_TIMEOUT", 0):
+        await ws_client.send_json({ID: 1, **command})
+        msg = await ws_client.receive_json()
 
     assert msg["success"]
-    matter_client.commission_on_network.assert_called_once_with(1234, None)
-
-    matter_client.commission_on_network.reset_mock()
-    matter_client.commission_on_network.side_effect = NodeCommissionFailed(
-        "test_id", "1", "Failed to commission on network"
-    )
-
-    await ws_client.send_json(
-        {ID: 2, TYPE: "matter/commission_on_network", "pin": 1234, "ip_addr": "1.2.3.4"}
-    )
-    msg = await ws_client.receive_json()
-
-    assert not msg["success"]
-    assert msg["error"]["code"] == "1"
-    matter_client.commission_on_network.assert_called_once_with(1234, "1.2.3.4")
+    assert msg["result"] == {"node_id": node.node_id, "device_id": None}
+    assert f"No device found for commissioned Matter node {node.node_id}" in caplog.text
 
 
 async def test_set_thread_dataset(

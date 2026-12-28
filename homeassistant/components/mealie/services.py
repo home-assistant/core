@@ -10,7 +10,6 @@ from aiomealie import (
     MealplanEntryType,
     RegisteredParser,
 )
-from awesomeversion import AwesomeVersion
 import probatio
 
 from homeassistant.components.todo import DOMAIN as TODO_DOMAIN
@@ -60,6 +59,7 @@ class MealieServiceArgument(StrEnum):
     NOTE = "note"
     NOTE_TEXT = "note_text"
     NOTE_TITLE = "note_title"
+    PAGE = "page"
     QUANTITY = "quantity"
     RECIPE_ID = "recipe_id"
     RESULT_LIMIT = "result_limit"
@@ -96,6 +96,9 @@ SERVICE_GET_RECIPES_SCHEMA = probatio.Schema(
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
         probatio.Optional(MealieServiceArgument.SEARCH_TERMS): str,
         probatio.Optional(MealieServiceArgument.RESULT_LIMIT): int,
+        probatio.Optional(MealieServiceArgument.PAGE): probatio.All(
+            int, probatio.Range(min=1)
+        ),
     }
 )
 
@@ -184,27 +187,6 @@ SERVICE_PARSE_INGREDIENT_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_mealplan_type(version: AwesomeVersion, entry_type: str) -> None:
-    """Validate mealplan entry type, if prior to 3.7.0."""
-
-    if (
-        version.valid
-        and version < AwesomeVersion("v3.7.0")
-        and entry_type
-        not in {
-            MealplanEntryType.BREAKFAST.value,
-            MealplanEntryType.DINNER.value,
-            MealplanEntryType.LUNCH.value,
-            MealplanEntryType.SIDE.value,
-        }
-    ):
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="invalid_mealplan_entry_type",
-            translation_placeholders={"mealplan_type": entry_type},
-        )
-
-
 async def _async_get_mealplan(call: ServiceCall) -> ServiceResponse:
     """Get the mealplan for a specific range."""
     entry: MealieConfigEntry = service.async_get_config_entry(
@@ -258,9 +240,12 @@ async def _async_get_recipes(call: ServiceCall) -> ServiceResponse:
     )
     search_terms = call.data.get(MealieServiceArgument.SEARCH_TERMS)
     result_limit = call.data.get(MealieServiceArgument.RESULT_LIMIT, 10)
+    page = call.data.get(MealieServiceArgument.PAGE, None)
     client = entry.runtime_data.client
     try:
-        recipes = await client.get_recipes(search=search_terms, per_page=result_limit)
+        recipes = await client.get_recipes(
+            search=search_terms, per_page=result_limit, page=page
+        )
     except MealieConnectionError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -308,8 +293,6 @@ async def _async_set_random_mealplan(call: ServiceCall) -> ServiceResponse:
     entry_type = MealplanEntryType(call.data[MealieServiceArgument.ENTRY_TYPE])
     client = entry.runtime_data.client
 
-    _validate_mealplan_type(entry.runtime_data.version, entry_type.value)
-
     try:
         mealplan = await client.random_mealplan(mealplan_date, entry_type)
     except MealieConnectionError as err:
@@ -330,8 +313,6 @@ async def _async_set_mealplan(call: ServiceCall) -> ServiceResponse:
     mealplan_date = call.data[MealieServiceArgument.DATE]
     entry_type = MealplanEntryType(call.data[MealieServiceArgument.ENTRY_TYPE])
     client = entry.runtime_data.client
-
-    _validate_mealplan_type(entry.runtime_data.version, entry_type.value)
 
     try:
         mealplan = await client.set_mealplan(
@@ -386,8 +367,6 @@ async def _async_update_mealplan(call: ServiceCall) -> ServiceResponse:
     mealplan_date = call.data[MealieServiceArgument.DATE]
     entry_type = MealplanEntryType(call.data[MealieServiceArgument.ENTRY_TYPE])
     client = entry.runtime_data.client
-
-    _validate_mealplan_type(entry.runtime_data.version, entry_type.value)
 
     try:
         mealplan = await client.update_mealplan(

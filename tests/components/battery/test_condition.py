@@ -20,15 +20,14 @@ from pytest_homeassistant.components.common import (
 
 from homeassistant.components.battery.condition import CONDITIONS
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
     EntityCategory,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 
-_BATTERY_UNIT_ATTRS = {ATTR_UNIT_OF_MEASUREMENT: "%"}
+_BATTERY_UNIT_ATTRS = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
 
 
 @pytest.fixture
@@ -102,25 +101,29 @@ def test_condition_target_support() -> None:
             condition="battery.is_low",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_any(
             condition="battery.is_not_low",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_any(
             condition="battery.is_charging",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
         *parametrize_condition_states_any(
             condition="battery.is_not_charging",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
     ],
 )
@@ -158,25 +161,29 @@ async def test_battery_binary_condition_behavior_any(
             condition="battery.is_low",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_all(
             condition="battery.is_not_low",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_all(
             condition="battery.is_charging",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
         *parametrize_condition_states_all(
             condition="battery.is_not_charging",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
     ],
 )

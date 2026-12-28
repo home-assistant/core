@@ -6,14 +6,13 @@ from typing import Any, NoReturn, override
 from mitsubishi_comfort import FanSpeed, IndoorUnit, Mode, VaneDirection
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -269,23 +268,27 @@ class MitsubishiComfortClimate(MitsubishiComfortEntity, ClimateEntity):
         wrote = False
         failed = False
 
-        if ATTR_TARGET_TEMP_HIGH in kwargs:
-            result = await self._device.set_cool_setpoint(kwargs[ATTR_TARGET_TEMP_HIGH])
+        if ClimateServiceArgument.TARGET_TEMP_HIGH in kwargs:
+            result = await self._device.set_cool_setpoint(
+                kwargs[ClimateServiceArgument.TARGET_TEMP_HIGH]
+            )
             if result.success:
                 self._optimistic[_OPT_COOL_SETPOINT] = result.value
                 wrote = True
             else:
                 failed = True
 
-        if ATTR_TARGET_TEMP_LOW in kwargs:
-            result = await self._device.set_heat_setpoint(kwargs[ATTR_TARGET_TEMP_LOW])
+        if ClimateServiceArgument.TARGET_TEMP_LOW in kwargs:
+            result = await self._device.set_heat_setpoint(
+                kwargs[ClimateServiceArgument.TARGET_TEMP_LOW]
+            )
             if result.success:
                 self._optimistic[_OPT_HEAT_SETPOINT] = result.value
                 wrote = True
             else:
                 failed = True
 
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         if temp is not None:
             if mode in ("cool", "autoCool"):
                 result = await self._device.set_cool_setpoint(temp)

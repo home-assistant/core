@@ -3,10 +3,12 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "[%key:component::stiebel_eltron::config::error::device_in_use%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This address is already in use by another integration with different Modbus link settings.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "flow_title": "STIEBEL ELTRON ({host})",

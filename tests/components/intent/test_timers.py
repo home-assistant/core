@@ -1625,7 +1625,7 @@ async def test_start_timer_with_sentence_trigger_validation(
         mock_agent.async_recognize_sentence_trigger = AsyncMock(
             return_value=MagicMock(),
         )
-        mock_agent.async_recognize_intent = AsyncMock(return_value=None)
+        mock_agent.async_recognize_intents = AsyncMock(return_value=[])
         mock_get_agent.return_value = mock_agent
 
         result = await intent.async_handle(
@@ -2014,3 +2014,69 @@ async def test_cancel_all_timers_area(
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
     timers = result.speech_slots.get("timers", [])
     assert len(timers) == 2
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("intent_type", "slots"),
+    [
+        pytest.param(
+            intent.INTENT_PAUSE_TIMER, {"name": {"value": "tea"}}, id="pause-paused"
+        ),
+        pytest.param(
+            intent.INTENT_UNPAUSE_TIMER,
+            {"name": {"value": "pasta"}},
+            id="resume-running",
+        ),
+    ],
+)
+async def test_named_timer_already_in_state(
+    hass: HomeAssistant, intent_type: str, slots: dict[str, dict[str, str]]
+) -> None:
+    """Pausing a paused timer or resuming a running one leaves both timers alone."""
+    manager = hass.data[TIMER_DATA]
+    device_id = "test_device"
+    async_register_timer_handler(hass, device_id, MagicMock())
+    tea = manager.start_timer(device_id, None, 5, None, "en", name="tea")
+    pasta = manager.start_timer(device_id, None, 10, None, "en", name="pasta")
+    await manager.async_pause_timer(tea)
+
+    result = await intent.async_handle(
+        hass, "test", intent_type, slots, device_id=device_id
+    )
+
+    assert result.response_type is intent.IntentResponseType.ACTION_DONE
+    assert not manager.timers[tea].is_active
+    assert manager.timers[pasta].is_active
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("intent_type", "slots"),
+    [
+        pytest.param(
+            intent.INTENT_PAUSE_TIMER, {"name": {"value": "soup"}}, id="unknown-name"
+        ),
+        pytest.param(
+            intent.INTENT_CANCEL_TIMER,
+            {"name": {"value": "pasta"}, "start_minutes": {"value": 5}},
+            id="wrong-duration",
+        ),
+    ],
+)
+async def test_timer_must_match_all_explicit_constraints(
+    hass: HomeAssistant, intent_type: str, slots: dict[str, dict[str, str | int]]
+) -> None:
+    """A timer that matches only some of the constraints is not used."""
+    manager = hass.data[TIMER_DATA]
+    device_id = "test_device"
+    async_register_timer_handler(hass, device_id, MagicMock())
+    tea = manager.start_timer(device_id, None, 5, None, "en", name="tea")
+    pasta = manager.start_timer(device_id, None, 10, None, "en", name="pasta")
+    await manager.async_pause_timer(tea)
+
+    with pytest.raises(TimerNotFoundError):
+        await intent.async_handle(hass, "test", intent_type, slots, device_id=device_id)
+
+    assert not manager.timers[tea].is_active
+    assert manager.timers[pasta].is_active

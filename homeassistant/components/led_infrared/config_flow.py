@@ -32,6 +32,8 @@ from .const import (
 from .entity import CODES
 
 DEVICE_NAMES = {
+    LEDIrDeviceType.GENERIC_6_KEY: "6-key remote",
+    LEDIrDeviceType.GENERIC_8_KEY: "8-key remote",
     LEDIrDeviceType.GENERIC_10_KEY: "10-key remote",
     LEDIrDeviceType.GENERIC_10_KEY_B708: "10-key remote",
     LEDIrDeviceType.GENERIC_13_KEY: "13-key remote",
@@ -137,7 +139,7 @@ class LEDIrConfigFlow(ConfigFlow, domain=DOMAIN):
         # and off regardless of its initial state, while a wrong code set whose
         # off command is the right one's on leaves the light on.
         try:
-            for code in (codes.OFF, codes.ON, codes.OFF):
+            for code in (codes["OFF"], codes["ON"], codes["OFF"]):
                 await async_send_command(self.hass, emitter_id, code.to_command())
                 await asyncio.sleep(_TOGGLE_GAP)
         except HomeAssistantError:

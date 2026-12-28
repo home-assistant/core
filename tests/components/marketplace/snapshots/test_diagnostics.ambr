@@ -131,6 +131,8 @@
           ]),
           'category': 'integration',
           'config_flow': False,
+          'connectivity': list([
+          ]),
           'default_branch': None,
           'description': 'This your first repo!',
           'directory': None,
@@ -195,6 +197,8 @@
           ]),
           'category': 'plugin',
           'config_flow': False,
+          'connectivity': list([
+          ]),
           'default_branch': None,
           'description': 'This your first repo!',
           'directory': 'plugin-basic',

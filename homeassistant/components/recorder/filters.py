@@ -226,9 +226,13 @@ class Filters:
             # For MySQL and PostgreSQL it will resolve to a literal
             # NULL when its empty
             #
-            ((ENTITY_ID_IN_EVENT == JSON_NULL) | ENTITY_ID_IN_EVENT.is_(None))
+            (
+                (cast(ENTITY_ID_IN_EVENT, Text()) == JSON_NULL)
+                | ENTITY_ID_IN_EVENT.is_(None)
+            )
             & (
-                (OLD_ENTITY_ID_IN_EVENT == JSON_NULL) | OLD_ENTITY_ID_IN_EVENT.is_(None)
+                (cast(OLD_ENTITY_ID_IN_EVENT, Text()) == JSON_NULL)
+                | OLD_ENTITY_ID_IN_EVENT.is_(None)
             ),
             # Needs https://github.com/bdraco/home-assistant/commit/bba91945006a46f3a01870008eb048e4f9cbb1ef
             self._generate_filter_for_columns(
