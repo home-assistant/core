@@ -80,6 +80,7 @@ from .const import (
     SetupException,
 )
 from .coordinator import UPDATE_INTERVAL, GatewayDeviceCoordinator
+from .device import random_start_id
 from .gateway import ConnectXiaomiGateway
 from .services import async_setup_services
 from .typing import XiaomiMiioConfigEntry, XiaomiMiioRuntimeData
@@ -380,7 +381,7 @@ async def async_create_miio_device_and_coordinator(
         (ROBOROCK_GENERIC, ROCKROBO_GENERIC)
     ):
         # TODO: add lazy_discover as argument  # pylint: disable=fixme
-        device = RoborockVacuum(host, token)
+        device = RoborockVacuum(host, token, start_id=random_start_id())
         update_method = _async_update_data_vacuum
         coordinator_class = DataUpdateCoordinator[VacuumCoordinatorData]
     # Pedestal fans

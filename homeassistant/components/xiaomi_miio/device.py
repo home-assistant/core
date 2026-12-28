@@ -1,6 +1,7 @@
 """Code to handle a Xiaomi Device."""
 
 import logging
+import random
 
 from construct.core import ChecksumError
 from miio import Device, DeviceException
@@ -8,6 +9,15 @@ from miio import Device, DeviceException
 from .const import AuthException, SetupException
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def random_start_id() -> int:
+    """Return a random first message ID for a new connection.
+
+    python-miio starts at 1 for every new connection, but some vacuums ignore
+    message IDs they have already seen, so reconnecting would time out.
+    """
+    return random.randrange(1, 9000)
 
 
 class ConnectXiaomiDevice:
@@ -34,7 +44,7 @@ class ConnectXiaomiDevice:
         _LOGGER.debug("Initializing with host %s (token %s...)", host, token[:5])
 
         try:
-            self._device = Device(host, token)
+            self._device = Device(host, token, start_id=random_start_id())
             # get the device info
             self._device_info = await self._hass.async_add_executor_job(
                 self._device.info
