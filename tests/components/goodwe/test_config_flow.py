@@ -169,15 +169,20 @@ async def test_reconfigure_loaded_entry(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST_2}
-    )
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.goodwe.connect", return_value=mock_inverter
+    ) as mock_connect:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: TEST_HOST_2}
+        )
+        await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == TEST_HOST_2
     assert entry.state is ConfigEntryState.LOADED
+    # The reload must reconnect to the new address, not just store it.
+    assert mock_connect.call_args.kwargs["host"] == TEST_HOST_2
 
 
 async def test_reconfigure_wrong_device(
