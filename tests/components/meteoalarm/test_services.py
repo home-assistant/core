@@ -1,6 +1,8 @@
 """Tests for the MeteoAlarm services."""
 
+import asyncio
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -143,6 +145,43 @@ async def test_get_warnings_updates_stale_data(
             "warnings": [ALERT, RAIN_ALERT]
         }
     api.async_get_alerts.assert_called_once()
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_get_warnings_overlapping_calls(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    cancel_first: bool,
+) -> None:
+    """Test overlapping calls share an update, unless it's cancelled."""
+    api = mock_meteoalert.return_value
+    api.async_get_alerts.return_value = []
+    await _setup(hass, mock_config_entry)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch() -> list[dict[str, Any]]:
+        started.set()
+        await release.wait()
+        return [ALERT]
+
+    api.async_get_alerts.reset_mock()
+    api.async_get_alerts.side_effect = _fetch
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+
+    first = hass.async_create_task(_get_warnings(hass, mock_config_entry.entry_id))
+    await started.wait()
+    second = hass.async_create_task(_get_warnings(hass, mock_config_entry.entry_id))
+    await asyncio.sleep(0)
+    if cancel_first:
+        first.cancel()
+    release.set()
+
+    assert await second == {"warnings": [ALERT]}
+    assert api.async_get_alerts.call_count == (2 if cancel_first else 1)
 
 
 async def test_get_warnings_while_unreachable(

@@ -1,5 +1,6 @@
 """DataUpdateCoordinator for the MeteoAlarm integration."""
 
+import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 import logging
@@ -15,7 +16,7 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
@@ -118,6 +119,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         )
         self.api = api
         self._last_update = dt_util.utcnow()
+        self._stale_lock = asyncio.Lock()
 
     @override
     async def _async_update_data(self) -> list[dict[str, Any]]:
@@ -130,8 +132,6 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
             ) from err
-        finally:
-            self._last_update = dt_util.utcnow()
         if self.api.partial and self.api.province_matched:
             # The name is a whole area name or a code: from the next update,
             # leave out the areas whose names contain it
@@ -151,8 +151,16 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
         Without enabled entities, the coordinator doesn't update on its own.
         """
-        if dt_util.utcnow() - self._last_update > SCAN_INTERVAL:
-            await self.async_refresh()
+        async with self._stale_lock:
+            if dt_util.utcnow() - self._last_update > SCAN_INTERVAL:
+                await self.async_refresh()
+
+    @callback
+    @override
+    def _async_refresh_finished(self) -> None:
+        """Remember when the last update finished, whether or not it failed."""
+        super()._async_refresh_finished()
+        self._last_update = dt_util.utcnow()
 
     def current_alerts(self) -> list[dict[str, Any]]:
         """Return the alerts that haven't expired yet, most severe first."""
