@@ -396,6 +396,25 @@
       }),
       'type': 'object',
     }),
+    'config__set_config_entry_enabled': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'enabled': dict({
+          'description': 'True to enable the entry, false to disable it.',
+          'type': 'boolean',
+        }),
+        'entry_id': dict({
+          'description': "The config entry ID (e.g. 'hue:8K2M').",
+          'format': 'strip',
+          'type': 'string',
+        }),
+      }),
+      'required': list([
+        'entry_id',
+        'enabled',
+      ]),
+      'type': 'object',
+    }),
     'config__start_flow': dict({
       'additionalProperties': False,
       'properties': dict({
