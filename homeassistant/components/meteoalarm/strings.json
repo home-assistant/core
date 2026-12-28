@@ -25,7 +25,7 @@
         "description": "This location seems to be outside the country you picked. Only that country's MeteoAlarm feed is read, so you may get no warnings for it.",
         "menu_options": {
           "add_anyway": "Add it anyway",
-          "location": "Change the location"
+          "location": "Change the country or location"
         }
       },
       "region": {
