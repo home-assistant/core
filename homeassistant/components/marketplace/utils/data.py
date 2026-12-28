@@ -1,18 +1,37 @@
 """Data handler for the Marketplace."""
 
 import asyncio
+from collections import defaultdict
 import contextlib
 from datetime import UTC, datetime
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import urlsplit
 
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
 from homeassistant.core import Event, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.loader import async_get_custom_components
+from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, LEGACY_HACS_REPOSITORY_ID, RESTART_ISSUE_PREFIX
-from ..enums import DisabledReason, MarketplaceSignal, RepositoryCategory
+from ..const import (
+    DOMAIN,
+    LEGACY_HACS_REPOSITORY_ID,
+    RECOVERY_ISSUE_PREFIX,
+    RESTART_ISSUE_PREFIX,
+    SIGNAL_REPOSITORY_INSTALLED,
+)
+from ..enums import (
+    DisabledReason,
+    MarketplaceSignal,
+    MarketplaceStage,
+    RecoveryResult,
+    RepositoryCategory,
+)
 from ..migration import async_forget_retired_repositories
 from ..repositories.base import (
     TOPIC_FILTER,
@@ -29,8 +48,11 @@ from .storage import (
     async_save_to_storage,
     corrupt_copy_of_missing_file,
 )
+from .validate import VALID_FULL_NAME
 
 if TYPE_CHECKING:
+    from homeassistant.loader import Integration
+
     from ..base import MarketplaceManager
 
 EXPORTED_BASE_DATA: tuple[tuple[str, Any], ...] = (
@@ -73,6 +95,104 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("selected_tag", None),
     ("show_beta", False),
 )
+
+
+class _RecoveryCandidate(NamedTuple):
+    """Registration to recheck after reading the package."""
+
+    repository: Repository
+    repository_id: str
+    full_name: str
+
+
+class _RecoveryScan(NamedTuple):
+    """Matches and existing issues to keep until their installation finishes."""
+
+    matches: dict[str, tuple[Repository, dict[str, Any]]]
+    deferred: set[str]
+
+
+def _matches_repository(manifest: dict[str, Any], expected: str) -> bool:
+    """Require one matching HTTPS link and no conflicting GitHub links."""
+    matched = False
+    for key in ("documentation", "issue_tracker"):
+        link = manifest.get(key)
+        if not isinstance(link, str):
+            continue
+        try:
+            url = urlsplit(link)
+        except ValueError:
+            return False
+        if not url.hostname or url.hostname.rstrip(".") not in (
+            "github.com",
+            "www.github.com",
+        ):
+            continue
+        parts = url.path.split("/")
+        if (
+            url.scheme not in ("http", "https")
+            or url.netloc.lower() != url.hostname
+            or len(parts) < 3
+            or "%" in url.path
+            or "\\" in url.path
+            or any(part in (".", "..") for part in parts)
+        ):
+            return False
+        repository = f"{parts[1]}/{parts[2].removesuffix('.git')}"
+        if not VALID_FULL_NAME.fullmatch(repository) or repository.lower() != expected:
+            return False
+        if url.scheme == "https":
+            matched = True
+    return matched
+
+
+def _recoverable_integrations(
+    root: Path,
+    candidates: dict[str, _RecoveryCandidate],
+    integrations: dict[str, Integration],
+) -> dict[str, dict[str, Any]]:
+    """Match old update entities to their original local packages."""
+    if root.is_symlink():
+        return {}
+
+    recovered = {}
+    for domain, candidate in candidates.items():
+        if (
+            (integration := integrations.get(domain)) is None
+            or integration.overwrites_built_in
+            or integration.version is None
+        ):
+            continue
+        folder = integration.file_path
+        manifest_path = folder / "manifest.json"
+        if (
+            folder.parent != root
+            or folder.name != domain
+            or folder.is_symlink()
+            or (folder / ".git").exists()
+            or manifest_path.is_symlink()
+            or not manifest_path.is_file()
+            or not (folder / "__init__.py").is_file()
+            or (folder / "__init__.py").is_symlink()
+        ):
+            continue
+        # The loader can still describe a package that has since been replaced.
+        try:
+            manifest = json_loads_object(manifest_path.read_bytes())
+        except OSError, ValueError:
+            continue
+        manifest_name = manifest.get("name")
+        if (
+            manifest.get("domain") != domain
+            or not isinstance(manifest.get("version"), str)
+            or manifest["version"] != integration.manifest["version"]
+            or not isinstance(manifest_name, str)
+            or not manifest_name.strip()
+        ):
+            continue
+        if _matches_repository(manifest, candidate.full_name):
+            recovered[domain] = manifest
+    return recovered
 
 
 class MarketplaceData:
@@ -157,6 +277,8 @@ class MarketplaceData:
 
         if repository.data.installed_version:
             data["version_installed"] = repository.data.installed_version
+        if repository.data.installed and repository.recovered_version:
+            data["recovered_version"] = repository.recovered_version
         if repository.data.last_fetched:
             data["last_fetched"] = repository.data.last_fetched.timestamp()
         # Kept for a start without the catalog, the next catalog fetch decides
@@ -244,9 +366,13 @@ class MarketplaceData:
         self.marketplace.common.renamed_repositories = {
             old: new for old, new in renamed.items() if new not in renamed
         }
-        self.marketplace.common.archived_repositories = set(
-            common.get("archived_repositories", [])
-        )
+        archived = set()
+        for name in common.get("archived_repositories", []):
+            if not isinstance(name, str) or not VALID_FULL_NAME.fullmatch(name):
+                self.logger.warning("Skipping invalid archived repository %r", name)
+                continue
+            archived.add(name)
+        self.marketplace.common.archived_repositories = archived
         self.marketplace.common.ignored_repositories = set(
             common.get("ignored_repositories", [])
         )
@@ -356,7 +482,212 @@ class MarketplaceData:
             repository.data.installed = False
             repository.data.installed_version = None
             repository.data.installed_commit = None
+            repository.recovered_version = None
             await repository.async_remove_entity_device()
+
+    async def async_load_active_critical(self) -> set[str] | None:
+        """Only a saved snapshot can establish active exclusions while offline."""
+        active = await self._async_load("active_critical")
+        if not active:
+            return None
+        names = active.get("repositories")
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) and VALID_FULL_NAME.fullmatch(name) for name in names
+        ):
+            self.logger.warning(
+                "Invalid saved critical list, waiting for a successful refresh"
+            )
+            return None
+        return {name.lower() for name in names}
+
+    @callback
+    def _recovery_candidates(
+        self, deferred: set[str]
+    ) -> dict[str, _RecoveryCandidate] | None:
+        """Return None when the scan cannot distinguish absence from missing evidence."""
+        marketplace = self.marketplace
+        if (
+            marketplace.stage != MarketplaceStage.RUNNING
+            or marketplace.configuration.config_entry.state
+            is not ConfigEntryState.LOADED
+            or marketplace.recovery_catalog is None
+            or RepositoryCategory.INTEGRATION in marketplace.unreachable_categories
+            or marketplace.ordinary_removals is None
+            or marketplace.active_critical is None
+        ):
+            return None
+        registry = er.async_get(marketplace.hass)
+        entry_id = marketplace.configuration.config_entry.entry_id
+        owned_domains = {
+            repo.data.domain
+            for repo in marketplace.repositories.list_installed
+            if repo.data.category == RepositoryCategory.INTEGRATION
+        }
+        owned_domains.update(
+            record["domain"]
+            for record in self._unrestorable.values()
+            if record.get("installed") and isinstance(record.get("domain"), str)
+        )
+        excluded = {name.lower() for name in marketplace.common.archived_repositories}
+        excluded.update(
+            removed.repository.lower()
+            for removed in marketplace.repositories.list_removed
+            if removed.repository
+        )
+        excluded.update(marketplace.ordinary_removals)
+        excluded.update(marketplace.active_critical)
+        candidates: defaultdict[str, list[_RecoveryCandidate]] = defaultdict(list)
+        for entry in er.async_entries_for_config_entry(registry, entry_id):
+            if entry.domain != Platform.UPDATE or entry.platform != DOMAIN:
+                continue
+            if (
+                (row := marketplace.recovery_catalog.get(entry.unique_id)) is not None
+                and (repo := marketplace.repositories.get_by_id(entry.unique_id))
+                is not None
+                and row["full_name"].lower() == repo.data.full_name_lower
+                and row.get("domain") == repo.data.domain
+                and repo.data.category == RepositoryCategory.INTEGRATION
+                and not repo.data.installed
+                and (repo.data.last_version or repo.data.last_commit)
+                and (domain := repo.data.domain)
+                and domain not in owned_domains
+                and not repo.data.archived
+                and repo.data.full_name_lower not in excluded
+            ):
+                if repo.installing:
+                    deferred.add(entry.unique_id)
+                candidates[domain].append(
+                    _RecoveryCandidate(repo, entry.unique_id, repo.data.full_name_lower)
+                )
+        return {
+            domain: matches[0]
+            for domain, matches in candidates.items()
+            if len(matches) == 1 and matches[0].repository_id not in deferred
+        }
+
+    async def _async_find_recoveries(
+        self, domain: str | None = None
+    ) -> _RecoveryScan | None:
+        """Use the same eligibility checks before and after reading the files."""
+        hass = self.marketplace.hass
+        deferred: set[str] = set()
+        candidates = self._recovery_candidates(deferred)
+        if candidates is None:
+            return None
+        if domain is not None:
+            candidates = {domain: candidates[domain]} if domain in candidates else {}
+        if not candidates:
+            return _RecoveryScan({}, deferred)
+
+        integrations = await async_get_custom_components(hass)
+        matches = await hass.async_add_executor_job(
+            _recoverable_integrations,
+            Path(hass.config.path("custom_components")),
+            candidates,
+            integrations,
+        )
+        current = self._recovery_candidates(deferred)
+        if current is None:
+            return None
+        return _RecoveryScan(
+            {
+                key: (candidates[key].repository, manifest)
+                for key, manifest in matches.items()
+                if current.get(key) == candidates[key]
+            },
+            deferred,
+        )
+
+    async def async_offer_install_recovery(self) -> None:
+        """Offer to manage matching packages, which could also be local builds."""
+        marketplace = self.marketplace
+        hass = marketplace.hass
+        entry_id = marketplace.configuration.config_entry.entry_id
+        async with marketplace.filesystem_lock:
+            if (scan := await self._async_find_recoveries()) is None:
+                return
+            with ir.async_refresh_issues(
+                hass,
+                DOMAIN,
+                issue_id_pattern=RECOVERY_ISSUE_PREFIX,
+                config_entry_id=entry_id,
+            ) as refresh:
+                refresh.async_keep(
+                    f"{RECOVERY_ISSUE_PREFIX}{repo_id}" for repo_id in scan.deferred
+                )
+                for domain, (repo, manifest) in scan.matches.items():
+                    ir.async_create_issue(
+                        hass,
+                        DOMAIN,
+                        f"{RECOVERY_ISSUE_PREFIX}{repo.data.id}",
+                        config_entry_id=entry_id,
+                        is_fixable=True,
+                        severity=ir.IssueSeverity.WARNING,
+                        translation_key="recover_install",
+                        translation_placeholders={"repository": repo.data.full_name},
+                        data={
+                            "entry_id": entry_id,
+                            "domain": domain,
+                            "repository": repo.data.full_name,
+                            "version": manifest["version"],
+                        },
+                    )
+
+    async def async_confirm_install_recovery(
+        self, repository_id: str, repository: str, domain: str, version: str
+    ) -> RecoveryResult:
+        """Reconnect only the installation the user agreed to manage."""
+        marketplace = self.marketplace
+        async with marketplace.filesystem_lock:
+            scan = await self._async_find_recoveries(domain)
+            if scan is None or repository_id in scan.deferred:
+                return RecoveryResult.DEFERRED
+            if domain not in scan.matches:
+                return RecoveryResult.UNAVAILABLE
+            repo, manifest = scan.matches[domain]
+            if (
+                repo.data.id != repository_id
+                or repo.data.full_name != repository
+                or manifest["version"] != version
+            ):
+                return RecoveryResult.UNAVAILABLE
+
+            previous = (
+                repo.content.path.local,
+                repo.data.releases,
+                repo.data.installed_version,
+                repo.data.installed_commit,
+                repo.recovered_version,
+                repo.data.manifest_name,
+                repo.data.config_flow,
+            )
+            repo.content.path.local = repo.localpath
+            repo.data.installed = True
+            repo.data.releases = bool(repo.data.last_version)
+            repo.data.installed_version = None
+            repo.data.installed_commit = None
+            repo.recovered_version = version
+            repo.data.manifest_name = manifest["name"]
+            repo.data.config_flow = manifest.get("config_flow") is True
+            try:
+                await self.async_write()
+            except HomeAssistantError, NotImplementedError, OSError:
+                self.logger.exception(
+                    "Could not save the recovered install of %s", repository
+                )
+                repo.data.installed = False
+                (
+                    repo.content.path.local,
+                    repo.data.releases,
+                    repo.data.installed_version,
+                    repo.data.installed_commit,
+                    repo.recovered_version,
+                    repo.data.manifest_name,
+                    repo.data.config_flow,
+                ) = previous
+                return RecoveryResult.DEFERRED
+            async_dispatcher_send(marketplace.hass, SIGNAL_REPOSITORY_INSTALLED, repo)
+            return RecoveryResult.RECOVERED
 
     async def register_unknown_repositories(
         self, repositories: dict[str, dict[str, Any]], category: str | None = None
@@ -433,6 +764,10 @@ class MarketplaceData:
         repository.data.last_commit = repository_data.get("last_commit")
         repository.data.installed_version = repository_data.get("version_installed")
         repository.data.installed_commit = repository_data.get("installed_commit")
+        if repository.data.installed and isinstance(
+            recovered := repository_data.get("recovered_version"), str
+        ):
+            repository.recovered_version = recovered
         repository.data.manifest_name = repository_data.get("manifest_name")
         repository.data.config_flow = repository_data.get("config_flow", False)
         repository.pending_restart = entry in self._waiting_for_restart

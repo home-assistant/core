@@ -31,7 +31,13 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util, language as language_util
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, MAX_ARCHIVE_MEMBERS, MAX_DOWNLOAD_SIZE, RELEASE_LIMIT
+from ..const import (
+    DOMAIN,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_DOWNLOAD_SIZE,
+    RECOVERY_ISSUE_PREFIX,
+    RELEASE_LIMIT,
+)
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -514,6 +520,8 @@ class Repository:
         self.marketplace = marketplace
         self.additional_info = ""
         self.data = RepositoryData()
+        # A local manifest identifies a version but cannot establish a GitHub ref.
+        self.recovered_version: str | None = None
         self.content = RepositoryContent(
             path=RepositoryPath(remote=self.remote_path), single=self.single_file
         )
@@ -597,7 +605,7 @@ class Repository:
             return str(self.data.installed_version)
         if self.data.installed_commit is not None:
             return str(self.data.installed_commit)
-        return ""
+        return self.recovered_version or ""
 
     @property
     def display_available_version(self) -> str:
@@ -1174,6 +1182,7 @@ class Repository:
 
         self.data.installed_version = None
         self.data.installed_commit = None
+        self.recovered_version = None
         self._clear_readme_cache()
         self.async_dispatch_changed("uninstall")
 
@@ -1419,13 +1428,21 @@ class Repository:
         )
 
         if self.validate.success:
-            self.data.installed = True
-            self.data.installed_commit = self.data.last_commit
+            self._mark_installed()
 
             if version_to_install == self.data.default_branch:
                 self.data.installed_version = None
             else:
                 self.data.installed_version = version_to_install
+
+    def _mark_installed(self) -> None:
+        """A normal install replaces any recovery offer or recovered version."""
+        self.data.installed = True
+        self.data.installed_commit = self.data.last_commit
+        self.recovered_version = None
+        ir.async_delete_issue(
+            self.marketplace.hass, DOMAIN, f"{RECOVERY_ISSUE_PREFIX}{self.data.id}"
+        )
 
     async def _async_download_version(self, version: str) -> None:
         """Download a version, a ZIP release asset or its files."""
@@ -2087,7 +2104,7 @@ class Repository:
         target_version: str | None
         if version is not None:
             target_version = version
-        elif self.data.installed:
+        elif self.data.installed and self.recovered_version is None:
             target_version = self.data.installed_version or self.data.installed_commit
         else:
             target_version = (
@@ -2504,8 +2521,7 @@ class Repository:
         """Write the content of a catalog version and mark it installed."""
         await self._async_write_content(download)
 
-        self.data.installed = True
-        self.data.installed_commit = self.data.last_commit
+        self._mark_installed()
         if commit:
             self.data.installed_version = None
         else:

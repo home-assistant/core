@@ -36,6 +36,7 @@ from ..utils.filters import get_first_directory_in_directory
 from ..utils.logger import LOGGER
 from ..utils.url import github_raw_file, ref_version
 from ..utils.validate import INTEGRATION_MANIFEST_VALUES, VALID_DOMAIN
+from ..utils.version import is_newer_version
 from .base import Repository
 
 if TYPE_CHECKING:
@@ -135,6 +136,19 @@ class IntegrationRepository(Repository):
         self.data.full_name = full_name
         self.data.category = RepositoryCategory.INTEGRATION
         self.content.path.local = self.localpath
+
+    @property
+    @override
+    def pending_update(self) -> bool:
+        """A manifest version cannot establish a commit or an arbitrary tag."""
+        if self.recovered_version is None:
+            return super().pending_update
+        return (
+            self.data.installed
+            and self.data.last_version is not None
+            and _is_loadable_version(available := self.display_available_version)
+            and is_newer_version(available, self.recovered_version) is True
+        )
 
     @property
     @override
