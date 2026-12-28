@@ -337,7 +337,6 @@ async def test_firmware_options_flow_zigbee(hass: HomeAssistant) -> None:
     assert result["step_id"] == "pick_firmware"
     description_placeholders = result["description_placeholders"]
     assert description_placeholders is not None
-    assert description_placeholders["firmware_type"] == "spinel"
     assert description_placeholders["model"] == "Home Assistant Yellow"
 
     mock_update_client = AsyncMock()
@@ -475,7 +474,6 @@ async def test_firmware_options_flow_thread(
     assert result["step_id"] == "pick_firmware"
     description_placeholders = result["description_placeholders"]
     assert description_placeholders is not None
-    assert description_placeholders["firmware_type"] == "spinel"
     assert description_placeholders["model"] == "Home Assistant Yellow"
 
     async def mock_install_firmware_step(

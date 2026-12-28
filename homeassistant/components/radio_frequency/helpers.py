@@ -6,7 +6,7 @@ import logging
 from typing import override
 
 import probatio
-from rf_protocols import RadioFrequencyCommand
+from rf_protocols import ModulationType, RadioFrequencyCommand
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import (
@@ -30,6 +30,90 @@ from .entity import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@callback
+def async_get_transmitters(
+    hass: HomeAssistant,
+    frequency: int,
+    modulation: ModulationType,
+) -> list[str]:
+    """Get entity IDs of all RF transmitters supporting the given frequency.
+
+    Transmitters are filtered by both their supported frequency ranges and
+    their supported modulation types. An empty list means no compatible
+    transmitters.
+
+    Raises:
+        HomeAssistantError: If the component is not loaded or if no
+            transmitters exist.
+    """
+    component = hass.data.get(DATA_COMPONENT)
+    if component is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="component_not_loaded",
+        )
+
+    entities = [
+        entity
+        for entity in component.entities
+        if isinstance(entity, RadioFrequencyTransmitterEntity)
+    ]
+    if not entities:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="no_transmitters",
+        )
+
+    return [
+        entity.entity_id
+        for entity in entities
+        if entity.supports_modulation(modulation)
+        and entity.supports_frequency(frequency)
+    ]
+
+
+@callback
+def async_get_receivers(
+    hass: HomeAssistant,
+    frequency: int,
+    modulation: ModulationType,
+) -> list[str]:
+    """Get entity IDs of all RF receivers supporting the given frequency.
+
+    Receivers are filtered by both their supported frequency ranges and
+    their supported modulation types. An empty list means no compatible
+    receivers.
+
+    Raises:
+        HomeAssistantError: If the component is not loaded or if no
+            receivers exist.
+    """
+    component = hass.data.get(DATA_COMPONENT)
+    if component is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="component_not_loaded",
+        )
+
+    entities = [
+        entity
+        for entity in component.entities
+        if isinstance(entity, RadioFrequencyReceiverEntity)
+    ]
+    if not entities:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="no_receivers",
+        )
+
+    return [
+        entity.entity_id
+        for entity in entities
+        if entity.supports_modulation(modulation)
+        and entity.supports_frequency(frequency)
+    ]
 
 
 async def async_send_command(

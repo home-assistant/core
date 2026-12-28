@@ -1,8 +1,9 @@
 """Tests for the Touchline climate platform."""
 
+from collections.abc import Generator
 from dataclasses import replace
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -22,7 +23,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -31,6 +32,13 @@ from .conftest import ROOM_STATUS, make_state
 
 ENTITY_ID = "climate.zone_1"
 COORDINATOR_LOGGER = "homeassistant.components.touchline.coordinator"
+
+
+@pytest.fixture(autouse=True)
+def only_climate_platform() -> Generator[None]:
+    """Only set up the climate platform."""
+    with patch("homeassistant.components.touchline.PLATFORMS", [Platform.CLIMATE]):
+        yield
 
 
 @pytest.mark.usefixtures("init_integration")
