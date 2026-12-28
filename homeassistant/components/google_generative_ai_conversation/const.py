@@ -23,6 +23,9 @@ CONF_RECOMMENDED = "recommended"
 CONF_CHAT_MODEL = "chat_model"
 RECOMMENDED_CHAT_MODEL = "models/gemini-3.1-flash-lite"
 RECOMMENDED_EVALUATION_MODEL = "models/gemini-decision-2"
+# Gemini rejects requests with more than 100 MB of inline data, and attachments
+# grow by about a third when base64-encoded into the JSON request.
+MAX_EVALUATION_ATTACHMENT_BYTES = 75_000_000
 RECOMMENDED_STT_MODEL = RECOMMENDED_CHAT_MODEL
 RECOMMENDED_TTS_MODEL = "models/gemini-3.8-flash-tts"
 RECOMMENDED_IMAGE_MODEL = "models/gemini-2.5-flash-image"

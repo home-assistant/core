@@ -30,6 +30,7 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_RECOMMENDED,
     LOGGER,
+    MAX_EVALUATION_ATTACHMENT_BYTES,
     RECOMMENDED_AI_TASK_MAX_TOKENS,
     RECOMMENDED_EVALUATION_MODEL,
     RECOMMENDED_IMAGE_MODEL,
@@ -259,6 +260,7 @@ def _read_attachments(
 ) -> list[DecisionInputContentParam]:
     """Read attachments as Decisions API content blocks."""
     content: list[DecisionInputContentParam] = []
+    remaining = MAX_EVALUATION_ATTACHMENT_BYTES
     for attachment in attachments:
         mime_type = attachment.mime_type.partition(";")[0].strip().lower()
         mime_type = _MIME_TYPE_ALIASES.get(mime_type, mime_type)
@@ -266,9 +268,16 @@ def _read_attachments(
         if block_type not in ("image", "audio", "video"):
             block_type = "document"
         try:
-            data = attachment.path.read_bytes()
+            with attachment.path.open("rb") as file:
+                data = file.read(remaining + 1)
         except OSError as err:
             raise HomeAssistantError("Unable to read evaluation attachment") from err
+        if len(data) > remaining:
+            raise HomeAssistantError(
+                "Evaluation attachments exceed the "
+                f"{MAX_EVALUATION_ATTACHMENT_BYTES // 1_000_000} MB size limit"
+            )
+        remaining -= len(data)
 
         content.append(
             cast(

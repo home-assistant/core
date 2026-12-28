@@ -52,6 +52,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_TTS_MODEL,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_USE_GOOGLE_SEARCH_TOOL,
+    TIMEOUT_MILLIS,
 )
 from homeassistant.components.google_generative_ai_conversation.entity import (
     GoogleGenerativeAILLMBaseEntity,
@@ -1256,9 +1257,9 @@ async def test_tts_sampling_options_model_switch_and_reset(
     assert "thinkingConfig" not in config
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_creating_evaluation_subentry(
     hass: HomeAssistant,
-    mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test creating an ai_task_evaluate subentry filters createDecision models."""
@@ -1274,11 +1275,15 @@ async def test_creating_evaluation_subentry(
     with patch(
         "google.genai.models.AsyncModels.list",
         return_value=decision_models_pager(),
-    ):
+    ) as mock_list:
         result = await hass.config_entries.subentries.async_init(
             (mock_config_entry.entry_id, "ai_task_evaluate"),
             context={"source": config_entries.SOURCE_USER},
         )
+
+    mock_list.assert_called_once_with(
+        config={"http_options": {"timeout": TIMEOUT_MILLIS}, "query_base": True}
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "set_options"
@@ -1308,9 +1313,9 @@ async def test_creating_evaluation_subentry(
     assert len(mock_config_entry.subentries) == len(old_subentries) + 1
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_creating_evaluation_subentry_custom_model_and_fallback(
     hass: HomeAssistant,
-    mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Ensure recommended decision model fallback and custom values work."""
@@ -1348,9 +1353,9 @@ async def test_creating_evaluation_subentry_custom_model_and_fallback(
     assert result2["data"] == {CONF_CHAT_MODEL: "custom-decision-model"}
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_creating_evaluation_subentry_strips_model(
     hass: HomeAssistant,
-    mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Ensure surrounding whitespace is stripped from a custom model."""
@@ -1373,15 +1378,15 @@ async def test_creating_evaluation_subentry_strips_model(
     assert result2["data"] == {CONF_CHAT_MODEL: "gemini-decision-2"}
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_creating_evaluation_subentry_rejects_empty_model(
     hass: HomeAssistant,
-    mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Reject blank or whitespace-only custom model names when creating."""
     with patch(
         "google.genai.models.AsyncModels.list",
-        return_value=get_models_pager(),
+        side_effect=lambda *args, **kwargs: get_models_pager(),
     ):
         result = await hass.config_entries.subentries.async_init(
             (mock_config_entry.entry_id, "ai_task_evaluate"),
@@ -1395,7 +1400,13 @@ async def test_creating_evaluation_subentry_rejects_empty_model(
     assert result2["type"] is FlowResultType.FORM
     assert result2["step_id"] == "set_options"
     assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    first_schema = result["data_schema"].schema
+    first_model_key = next(key for key in first_schema if key == CONF_CHAT_MODEL)
     schema = result2["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+        opt["value"] for opt in first_schema[first_model_key].config["options"]
+    ]
     name_key = next(key for key in schema if key == CONF_NAME)
     assert name_key.description is not None
     assert name_key.description["suggested_value"] == "Custom"
@@ -1462,7 +1473,7 @@ async def test_reconfigure_evaluation_subentry_rejects_empty_model(
     subentry = mock_config_entry.subentries["ulid-ai-task-evaluate"]
     with patch(
         "google.genai.models.AsyncModels.list",
-        return_value=get_models_pager(),
+        side_effect=lambda *args, **kwargs: get_models_pager(),
     ):
         result = await mock_config_entry.start_subentry_reconfigure_flow(
             hass, subentry.subentry_id
@@ -1475,6 +1486,13 @@ async def test_reconfigure_evaluation_subentry_rejects_empty_model(
     assert result2["type"] is FlowResultType.FORM
     assert result2["step_id"] == "set_options"
     assert result2["errors"] == {CONF_CHAT_MODEL: "empty_model"}
+    first_schema = result["data_schema"].schema
+    first_model_key = next(key for key in first_schema if key == CONF_CHAT_MODEL)
+    schema = result2["data_schema"].schema
+    model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+    assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+        opt["value"] for opt in first_schema[first_model_key].config["options"]
+    ]
     assert (
         mock_config_entry.subentries[subentry.subentry_id].data
         == RECOMMENDED_EVALUATION_OPTIONS
@@ -1491,6 +1509,37 @@ async def test_reconfigure_evaluation_subentry_rejects_empty_model(
     assert mock_config_entry.subentries[subentry.subentry_id].data == {
         CONF_CHAT_MODEL: "gemini-decision-2"
     }
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "side_effect", [API_ERROR_500, TimeoutError(), aiohttp.ClientError()]
+)
+async def test_evaluation_subentry_model_list_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception,
+) -> None:
+    """Show cannot_connect and fall back to the recommended model on list errors."""
+    with patch("google.genai.models.AsyncModels.list", side_effect=side_effect):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "ai_task_evaluate"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+        schema = result["data_schema"].schema
+        model_key = next(key for key in schema if key == CONF_CHAT_MODEL)
+        assert [opt["value"] for opt in schema[model_key].config["options"]] == [
+            RECOMMENDED_EVALUATION_MODEL
+        ]
+        result2 = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_NAME: "Custom", CONF_CHAT_MODEL: RECOMMENDED_EVALUATION_MODEL},
+        )
+        await hass.async_block_till_done()
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["data"] == {CONF_CHAT_MODEL: RECOMMENDED_EVALUATION_MODEL}
 
 
 async def test_evaluation_subentry_entry_not_loaded(

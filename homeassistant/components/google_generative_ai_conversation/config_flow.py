@@ -293,16 +293,18 @@ class EvaluationSubentryFlowHandler(_BaseSubentryFlowHandler):
                 else self._get_reconfigure_subentry().data
             )
         )
-        model_names = await _async_list_model_names(
-            self._genai_client, "createDecision"
-        )
+        try:
+            model_names = await _async_list_model_names(
+                self._genai_client, "createDecision"
+            )
+        except APIError, TimeoutError, aiohttp.ClientError:
+            errors["base"] = "cannot_connect"
+            model_names = []
         if RECOMMENDED_EVALUATION_MODEL not in model_names:
             model_names.append(RECOMMENDED_EVALUATION_MODEL)
 
         schema: dict[probatio.Required | probatio.Optional, Any] = {}
         if self._is_new:
-            # Name field is no longer allowed in config flow schemas
-            # pylint: disable-next=home-assistant-config-flow-name-field
             schema[probatio.Required(CONF_NAME, default=DEFAULT_EVALUATION_NAME)] = str
         schema[probatio.Required(CONF_CHAT_MODEL)] = SelectSelector(
             SelectSelectorConfig(
@@ -394,7 +396,9 @@ class LLMSubentryFlowHandler(_BaseSubentryFlowHandler):
 
 async def _async_list_model_names(genai_client: genai.Client, action: str) -> list[str]:
     """Return the names of the API models that support the given action."""
-    api_models_pager = await genai_client.aio.models.list(config={"query_base": True})
+    api_models_pager = await genai_client.aio.models.list(
+        config={"http_options": {"timeout": TIMEOUT_MILLIS}, "query_base": True}
+    )
     return [
         api_model.name
         async for api_model in api_models_pager

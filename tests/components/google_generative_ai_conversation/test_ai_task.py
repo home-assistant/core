@@ -521,13 +521,6 @@ async def test_evaluate(
         state=state,
         questions=QUESTIONS,
     )
-    assert result.answers == {
-        "delivered": ai_task.NoulAnswer(noul=0.97),
-        "location": ai_task.ChoiceAnswer(
-            choice="door", probabilities={"door": 0.9, "other": 0.1}
-        ),
-        "attention": ai_task.ScoreAnswer(score=0.15, probabilities=[0.9, 0.05, 0.05]),
-    }
     assert result.as_dict() == snapshot
     assert mock_decisions.call_args.kwargs == snapshot
     entity = entity_registry.async_get(EVALUATION_ENTITY_ID)
@@ -547,37 +540,23 @@ async def test_evaluate(
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    ("state", "filename", "mime_type", "expected_type", "expected_mime"),
+    ("filename", "mime_type", "expected_type", "expected_mime"),
     [
+        pytest.param("snapshot.jpg", "image/jpeg", "image", "image/jpeg", id="image"),
         pytest.param(
-            None, "snapshot.jpg", "image/jpeg", "image", "image/jpeg", id="image-only"
-        ),
-        pytest.param(
-            "Look at the front door",
-            "snapshot.jpg",
-            "image/jpeg",
-            "image",
-            "image/jpeg",
-            id="image-and-state",
-        ),
-        pytest.param(
-            None,
             "snapshot.jpg",
             "IMAGE/JPG; charset=binary",
             "image",
             "image/jpeg",
             id="image-jpg-normalized",
         ),
-        pytest.param(None, "audio.wav", "audio/wav", "audio", "audio/wav", id="audio"),
+        pytest.param("audio.wav", "audio/wav", "audio", "audio/wav", id="audio"),
         pytest.param(
-            None, "audio.wav", "audio/x-wav", "audio", "audio/wav", id="audio-x-wav"
+            "audio.wav", "audio/x-wav", "audio", "audio/wav", id="audio-x-wav"
         ),
+        pytest.param("audio.m4a", "audio/mp4", "audio", "audio/m4a", id="audio-mp4"),
+        pytest.param("clip.mp4", "video/mp4", "video", "video/mp4", id="video"),
         pytest.param(
-            None, "audio.m4a", "audio/mp4", "audio", "audio/m4a", id="audio-mp4"
-        ),
-        pytest.param(None, "clip.mp4", "video/mp4", "video", "video/mp4", id="video"),
-        pytest.param(
-            None,
             "clip.mov",
             "video/quicktime",
             "video",
@@ -585,7 +564,6 @@ async def test_evaluate(
             id="video-quicktime",
         ),
         pytest.param(
-            None,
             "report.pdf",
             "application/pdf",
             "document",
@@ -593,7 +571,6 @@ async def test_evaluate(
             id="document",
         ),
         pytest.param(
-            None,
             "notes.txt",
             "text/plain",
             "document",
@@ -606,7 +583,6 @@ async def test_evaluate_attachments(
     hass: HomeAssistant,
     mock_decisions: AsyncMock,
     tmp_path: Path,
-    state: JsonValueType,
     filename: str,
     mime_type: str,
     expected_type: str,
@@ -627,7 +603,6 @@ async def test_evaluate_attachments(
             hass,
             task_name="Delivery",
             entity_id=EVALUATION_ENTITY_ID,
-            state=state,
             questions=QUESTIONS,
             attachments=[
                 {
@@ -637,17 +612,150 @@ async def test_evaluate_attachments(
             ],
         )
 
-    expected_input: list[dict[str, Any]] = []
-    if state is not None:
-        expected_input.append({"type": "text", "text": str(state)})
-    expected_input.append(
+    assert mock_decisions.call_args.kwargs["input"] == [
         {
             "type": expected_type,
             "data": b"attachment bytes",
             "mime_type": expected_mime,
         }
-    )
-    assert mock_decisions.call_args.kwargs["input"] == expected_input
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_attachment_with_state(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Include state text block before attachment blocks when state is provided."""
+    attachment_path = tmp_path / "snapshot.jpg"
+    attachment_path.write_bytes(b"attachment bytes")
+    with patch(
+        "homeassistant.components.media_source.async_resolve_media",
+        return_value=media_source.PlayMedia(
+            url="/media/snapshot.jpg",
+            mime_type="image/jpeg",
+            path=attachment_path,
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            state="Look at the front door",
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://media_source/local/snapshot.jpg",
+                    "media_content_type": "image/jpeg",
+                }
+            ],
+        )
+
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {"type": "text", "text": "Look at the front door"},
+        {"type": "image", "data": b"attachment bytes", "mime_type": "image/jpeg"},
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        pytest.param([11], id="single"),
+        pytest.param([6, 5], id="combined"),
+    ],
+)
+async def test_evaluate_attachments_too_large(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+    sizes: list[int],
+) -> None:
+    """Reject attachments whose combined size exceeds the inline byte cap."""
+    paths = []
+    for idx, size in enumerate(sizes):
+        path = tmp_path / f"file_{idx}.png"
+        path.write_bytes(b"x" * size)
+        paths.append(path)
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.ai_task.MAX_EVALUATION_ATTACHMENT_BYTES",
+            10,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=[
+                media_source.PlayMedia(
+                    url=f"/media/{path.name}", mime_type="image/png", path=path
+                )
+                for path in paths
+            ],
+        ),
+        pytest.raises(HomeAssistantError, match="exceed"),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": f"media-source://media_source/local/{path.name}",
+                    "media_content_type": "image/png",
+                }
+                for path in paths
+            ],
+        )
+
+    mock_decisions.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_evaluate_attachments_at_limit(
+    hass: HomeAssistant,
+    mock_decisions: AsyncMock,
+    tmp_path: Path,
+) -> None:
+    """Allow attachments whose combined size equals the inline byte cap."""
+    paths = []
+    for idx, size in enumerate([5, 5]):
+        path = tmp_path / f"file_{idx}.png"
+        path.write_bytes(b"x" * size)
+        paths.append(path)
+    with (
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.ai_task.MAX_EVALUATION_ATTACHMENT_BYTES",
+            10,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=[
+                media_source.PlayMedia(
+                    url=f"/media/{path.name}", mime_type="image/png", path=path
+                )
+                for path in paths
+            ],
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id=EVALUATION_ENTITY_ID,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": f"media-source://media_source/local/{path.name}",
+                    "media_content_type": "image/png",
+                }
+                for path in paths
+            ],
+        )
+
+    assert mock_decisions.call_args.kwargs["input"] == [
+        {"type": "image", "data": b"xxxxx", "mime_type": "image/png"},
+        {"type": "image", "data": b"xxxxx", "mime_type": "image/png"},
+    ]
 
 
 @pytest.mark.usefixtures("mock_init_component")

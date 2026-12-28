@@ -64,6 +64,7 @@
       },
       "entry_type": "AI task evaluation",
       "error": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "empty_model": "Model name cannot be empty."
       },
       "initiate_flow": {
