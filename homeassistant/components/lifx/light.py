@@ -69,6 +69,7 @@ from .entity import LIFXEntity
 from .manager import LIFXManager
 from .util import (
     HSBKChanges,
+    changes_only_brightness,
     device_error,
     find_hsbk,
     overwrites_existing_color,
@@ -361,10 +362,11 @@ class LIFXLight(LIFXEntity, LightEntity):
         fading_on = power_on and not self.is_on
 
         if new_hsbk:
-            # A firmware effect would draw over the new color
-            await self.manager.async_stop_firmware_effect(
-                self.device, self.coordinator.data
-            )
+            if not changes_only_brightness(parse_hsbk_changes(**kwargs)):
+                # A firmware effect would draw over the new color
+                await self.manager.async_stop_firmware_effect(
+                    self.device, self.coordinator.data
+                )
             await self.set_color(
                 new_hsbk,
                 kwargs,
@@ -633,10 +635,14 @@ class LIFXMatrix(LIFXColor):
     ) -> None:
         """Set the tile colors, leaving each tile at its own brightness."""
         device = self.device
-        if not cast(MatrixLightState, self.coordinator.data).tile_colors:
+        changes = parse_hsbk_changes(**kwargs)
+        if (
+            changes_only_brightness(changes)
+            or not cast(MatrixLightState, self.coordinator.data).tile_colors
+        ):
+            # The device keeps the color of each tile by itself
             await super().set_color(hsbk, kwargs, duration)
             return
-        changes = parse_hsbk_changes(**kwargs)
         if not overwrites_existing_color(changes):
             # Every tile is written back, so a tile changed outside Home
             # Assistant has to be read before it is merged over

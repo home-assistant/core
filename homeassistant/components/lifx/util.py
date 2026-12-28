@@ -208,6 +208,13 @@ def requested(changes: HSBKChanges) -> bool:
     return any(value is not None for value in changes.values())
 
 
+def changes_only_brightness(changes: HSBKChanges) -> bool:
+    """Return whether a service call asked for brightness and no other component."""
+    return changes["brightness"] is not None and all(
+        value is None for name, value in changes.items() if name != "brightness"
+    )
+
+
 def find_hsbk(base: HSBK, **kwargs: Any) -> HSBK | None:
     """Return a requested color merged onto a base color, or None if unchanged."""
     changes = parse_hsbk_changes(**kwargs)
