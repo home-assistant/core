@@ -324,13 +324,13 @@ aiohomekit==4.0.1
 aiohortos==0.3.1
 
 # homeassistant.components.hp_printer
-aiohpprinter==3.11.0
+aiohpprinter==3.12.0
 
 # homeassistant.components.mcp_server
 aiohttp_sse==2.2.0
 
 # homeassistant.components.hue
-aiohue==4.9.5
+aiohue==4.9.6
 
 # homeassistant.components.imap
 aioimaplib==2.0.3
@@ -1377,7 +1377,7 @@ holidays==0.111
 home-assistant-frontend==20261223.0
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.12.1
+home-assistant-intents==2026.12.28
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
@@ -3004,7 +3004,7 @@ pywillow==0.1.2
 pywizlight==0.6.7
 
 # homeassistant.components.wmspro
-pywmspro==0.4.2
+pywmspro==0.5.1
 
 # homeassistant.components.ws66i
 pyws66i==1.1
@@ -3521,7 +3521,7 @@ vobject==0.9.9
 voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
-volkszaehler==0.4.0
+volkszaehler==0.6.0
 
 # homeassistant.components.volvo
 volvocarsapi==0.7.0

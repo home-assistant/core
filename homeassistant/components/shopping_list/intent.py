@@ -72,7 +72,7 @@ class CompleteItemIntent(intent.IntentHandler):
 
         try:
             complete_items = await _get_shopping_data(intent_obj.hass).async_complete(
-                item
+                item, case_sensitive=False
             )
         except NoMatchingShoppingListItem:
             complete_items = []

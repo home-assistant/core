@@ -31,7 +31,13 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util, language as language_util
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, MAX_ARCHIVE_MEMBERS, MAX_DOWNLOAD_SIZE, RELEASE_LIMIT
+from ..const import (
+    DOMAIN,
+    MAX_ARCHIVE_MEMBERS,
+    MAX_DOWNLOAD_SIZE,
+    RELEASE_LIMIT,
+    RESTART_ISSUE_PREFIX,
+)
 from ..enums import DisabledReason, MarketplaceSignal, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -1370,6 +1376,34 @@ class Repository:
     async def async_replaces_built_in(self) -> bool:
         """Return if the install takes the place of a built-in integration."""
         return False
+
+    def _async_update_restart_issue(
+        self,
+        *,
+        required: bool,
+        uninstall: bool = False,
+        issue_domain: str | None = None,
+    ) -> None:
+        """Keep only the restart repair for the current state of this repository."""
+        prefix = f"{RESTART_ISSUE_PREFIX}{self.data.id}_"
+        with ir.async_refresh_issues(
+            self.marketplace.hass, DOMAIN, issue_id_pattern=prefix
+        ):
+            if not required:
+                return
+
+            ir.async_create_issue(
+                self.marketplace.hass,
+                DOMAIN,
+                f"{prefix}{'uninstall' if uninstall else self.ref}",
+                is_fixable=True,
+                issue_domain=issue_domain,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="restart_required_uninstall"
+                if uninstall
+                else self.restart_issue_translation_key,
+                translation_placeholders={"name": self.display_name},
+            )
 
     async def _async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
