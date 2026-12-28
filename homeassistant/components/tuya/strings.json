@@ -604,6 +604,13 @@
           "work": "Work"
         }
       },
+      "ice_size": {
+        "name": "Ice size",
+        "state": {
+          "big": "Large",
+          "small": "Small"
+        }
+      },
       "indexed_blanket_level": {
         "name": "Level {index}",
         "state": {

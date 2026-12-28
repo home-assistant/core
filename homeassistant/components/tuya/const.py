@@ -590,6 +590,8 @@ class DeviceCategory(StrEnum):
     """Hejhome whitelabel Fingerbot (undocumented)"""
     ZNRB = "znrb"
     """Pool HeatPump (undocumented)"""
+    ZBJ = "zbj"
+    """Ice maker (undocumented)"""
 
 
 class DPCode(StrEnum):
