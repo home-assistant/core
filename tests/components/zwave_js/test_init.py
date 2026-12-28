@@ -738,10 +738,12 @@ async def test_reconnect_probe_skips_reload_when_setup_retry_starts_during_reque
         hass, client, BaseZwaveJSServerError("Server not up")
     )
 
+    states_during_request: list[ConfigEntryState] = []
+
     async def start_setup_retry(*_: Any) -> Any:
         freezer.tick(timedelta(seconds=3))
         async_fire_time_changed(hass)
-        assert entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        states_during_request.append(entry.state)
         return DEFAULT
 
     # Bring the server back and make the setup retry at 5 seconds start during
@@ -754,6 +756,7 @@ async def test_reconnect_probe_skips_reload_when_setup_retry_starts_during_reque
     async with entry.setup_lock:
         await hass.async_block_till_done()
 
+    assert states_during_request == [ConfigEntryState.SETUP_IN_PROGRESS]
     assert entry.state is ConfigEntryState.LOADED
     assert client.connect.await_args_list == [call(), call()]
 

@@ -1533,7 +1533,7 @@ def _async_start_reconnect_probe(
     """Start the probe that reloads the entry once the server answers.
 
     One probe runs per lost connection. It stays registered until the entry
-    connects again.
+    connects again or is removed.
     """
     probes = hass.data.setdefault(RECONNECT_PROBES, {})
     if hass.is_stopping or entry.entry_id in probes:
@@ -1559,6 +1559,7 @@ async def _async_reload_when_server_answers(
     """Reload the entry once the server answers while setup waits for a retry.
 
     The setup retry backoff can wait up to 10 minutes after the server is back.
+    While Home Assistant starts, the setup retry waits for the started event.
     """
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(RECONNECT_PROBE_WINDOW):
