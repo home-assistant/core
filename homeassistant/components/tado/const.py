@@ -36,9 +36,7 @@ TADO_HVAC_ACTION_TO_HA_HVAC_ACTION = {
 
 # Configuration
 CONF_FALLBACK = "fallback"
-CONF_HOME_ID = "home_id"
 CONF_REFRESH_TOKEN = "refresh_token"
-DATA = "data"
 
 # Weather
 CONDITIONS_MAP = {
@@ -71,8 +69,6 @@ CONST_MODE_COOL = "COOL"
 CONST_MODE_HEAT = "HEAT"
 CONST_MODE_DRY = "DRY"
 CONST_MODE_FAN = "FAN"
-
-CONST_LINK_OFFLINE = "OFFLINE"
 
 CONST_FAN_OFF = "OFF"
 CONST_FAN_AUTO = "AUTO"
@@ -115,13 +111,6 @@ ORDERED_KNOWN_TADO_MODES = [
     CONST_MODE_DRY,
     CONST_MODE_FAN,
 ]
-
-TADO_MODES_TO_HA_CURRENT_HVAC_ACTION = {
-    CONST_MODE_HEAT: HVACAction.HEATING,
-    CONST_MODE_DRY: HVACAction.DRYING,
-    CONST_MODE_FAN: HVACAction.FAN,
-    CONST_MODE_COOL: HVACAction.COOLING,
-}
 
 # These modes will not allow a temp to be set
 TADO_MODES_WITH_NO_TEMP_SETTING = [CONST_MODE_AUTO, CONST_MODE_FAN]
@@ -168,12 +157,6 @@ TADO_TO_HA_FAN_MODE_MAP_LEGACY = {
 
 TADO_TO_HA_FAN_MODE_MAP = {value: key for key, value in HA_TO_TADO_FAN_MODE_MAP.items()}
 
-TADO_FAN_SPEEDS = list(HA_TO_TADO_FAN_MODE_MAP_LEGACY.values())
-
-TADO_FAN_LEVELS = list(HA_TO_TADO_FAN_MODE_MAP.values())
-
-DEFAULT_TADO_PRECISION = 0.1
-
 # Constant for Auto Geolocation mode
 PRESET_AUTO = "auto"
 
@@ -196,10 +179,6 @@ TADO_TO_HA_SWING_MODE_MAP = {
 }
 
 DOMAIN = "tado"
-
-SIGNAL_TADO_UPDATE_RECEIVED = "tado_update_received_{}_{}_{}"
-SIGNAL_TADO_MOBILE_DEVICE_UPDATE_RECEIVED = "tado_mobile_device_update_received_{}"
-UNIQUE_ID = "unique_id"
 
 DEFAULT_NAME = "Tado"
 

@@ -1,6 +1,7 @@
 """Philips Hue lights platform tests for V2 bridge/api."""
 
 import asyncio
+from copy import deepcopy
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -969,18 +970,18 @@ async def test_grouped_lights(
     assert test_entity.attributes["max_color_temp_kelvin"] == 6535
     assert test_entity.attributes["min_color_temp_kelvin"] == 2000
     assert test_entity.attributes["is_hue_group"] is True
-    assert test_entity.attributes["hue_scenes"] == {"Dynamic Test Scene"}
+    assert test_entity.attributes["hue_scenes"] == ["Dynamic Test Scene"]
     assert test_entity.attributes["hue_type"] == "zone"
-    assert test_entity.attributes["lights"] == {
+    assert test_entity.attributes["lights"] == [
         "Hue light with color and color temperature 1",
-        "Hue light with color and color temperature gradient",
         "Hue light with color and color temperature 2",
-    }
-    assert test_entity.attributes["entity_id"] == {
-        "light.hue_light_with_color_and_color_temperature_gradient",
-        "light.hue_light_with_color_and_color_temperature_2",
+        "Hue light with color and color temperature gradient",
+    ]
+    assert test_entity.attributes["entity_id"] == [
         "light.hue_light_with_color_and_color_temperature_1",
-    }
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.hue_light_with_color_and_color_temperature_gradient",
+    ]
 
     # test light created for hue room
     test_entity = hass.states.get("light.test_room_test_room")
@@ -991,19 +992,19 @@ async def test_grouped_lights(
     assert test_entity.attributes["max_color_temp_kelvin"] == 6535
     assert test_entity.attributes["min_color_temp_kelvin"] == 2202
     assert test_entity.attributes["is_hue_group"] is True
-    assert test_entity.attributes["hue_scenes"] == {
+    assert test_entity.attributes["hue_scenes"] == [
         "Regular Test Scene",
         "Smart Test Scene",
-    }
+    ]
     assert test_entity.attributes["hue_type"] == "room"
-    assert test_entity.attributes["lights"] == {
-        "Hue on/off light",
+    assert test_entity.attributes["lights"] == [
         "Hue light with color temperature only",
-    }
-    assert test_entity.attributes["entity_id"] == {
+        "Hue on/off light",
+    ]
+    assert test_entity.attributes["entity_id"] == [
         "light.test_room_hue_light_with_color_temperature_only",
         "light.test_room_hue_on_off_light",
-    }
+    ]
 
     # Test calling the turn on service on a grouped light
     test_light_id = "light.test_zone"
@@ -1531,6 +1532,78 @@ async def test_grouped_lights(
             mock_bridge_v2.mock_requests[index]["json"]["identify"]["action"]
             == "identify"
         )
+
+
+async def test_grouped_light_attribute_order(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test group attributes follow the order of the bridge without duplicates."""
+    test_data = deepcopy(v2_resources_test_data)
+    for resource in test_data:
+        if resource["type"] in ("room", "zone"):
+            resource["children"].reverse()
+    zone_scene = next(
+        resource
+        for resource in test_data
+        if resource["type"] == "scene" and resource["group"]["rtype"] == "zone"
+    )
+    test_data.extend(
+        {**zone_scene, "id": f"scene_{index}", "metadata": {"name": name}}
+        for index, name in enumerate(("Relax", "Energize", "Dynamic Test Scene"))
+    )
+    await mock_bridge_v2.api.load_test_data(test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    zone = hass.states.get("light.test_zone")
+    assert zone is not None
+    assert zone.attributes["lights"] == [
+        "Hue light with color and color temperature gradient",
+        "Hue light with color and color temperature 2",
+        "Hue light with color and color temperature 1",
+    ]
+    assert zone.attributes["entity_id"] == [
+        "light.hue_light_with_color_and_color_temperature_gradient",
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.hue_light_with_color_and_color_temperature_1",
+    ]
+    assert zone.attributes["hue_scenes"] == ["Dynamic Test Scene", "Relax", "Energize"]
+
+    room = hass.states.get("light.test_room_test_room")
+    assert room is not None
+    assert room.attributes["lights"] == [
+        "Hue on/off light",
+        "Hue light with color temperature only",
+    ]
+    assert room.attributes["entity_id"] == [
+        "light.test_room_hue_on_off_light",
+        "light.test_room_hue_light_with_color_temperature_only",
+    ]
+
+
+async def test_grouped_light_members_sharing_name(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test a name shared by two lights of a group is listed once."""
+    test_data = deepcopy(v2_resources_test_data)
+    resources = {resource["id"]: resource for resource in test_data}
+    zone = next(resource for resource in test_data if resource["type"] == "zone")
+    first_light, _, last_light = (resources[x["rid"]] for x in zone["children"])
+    for light in (first_light, last_light):
+        resources[light["owner"]["rid"]]["metadata"]["name"] = "Ceiling spot"
+    await mock_bridge_v2.api.load_test_data(test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    state = hass.states.get("light.test_zone")
+    assert state is not None
+    assert state.attributes["lights"] == [
+        "Ceiling spot",
+        "Hue light with color and color temperature 2",
+    ]
+    assert state.attributes["entity_id"] == [
+        "light.ceiling_spot",
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.ceiling_spot_2",
+    ]
 
 
 @pytest.mark.parametrize(
