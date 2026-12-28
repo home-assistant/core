@@ -1,98 +1,46 @@
 """Test the Yale Access Bluetooth event entity."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 from yalexs_ble import (
-    ConnectionInfo,
     DoorActivity,
     DoorStatus,
     LockActivity,
-    LockInfo,
     LockOperationSource,
-    LockState,
     LockStatus,
-    PushLock,
 )
 from yalexs_ble.const import LockOperationRemoteType
 
-from homeassistant.components.yalexs_ble.const import (
-    CONF_KEY,
-    CONF_LOCAL_NAME,
-    CONF_SLOT,
-    DOMAIN,
-)
+from homeassistant.components.yalexs_ble.const import DOMAIN
 from homeassistant.components.yalexs_ble.event import EVENT_TYPES
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_ADDRESS, STATE_UNKNOWN
+from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.template import Template
-
-from . import YALE_ACCESS_LOCK_DISCOVERY_INFO
 
 ENTITY_ID = "event.mock_title_operation"
 WHEN = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
-async def _setup_lock(
-    hass: HomeAssistant,
+@pytest.fixture
+def callbacks(
+    mock_lock: MagicMock,
 ) -> list[Callable[[DoorActivity | LockActivity], None]]:
-    """Set up the integration with a mocked lock; return its activity callbacks."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={
-            CONF_LOCAL_NAME: YALE_ACCESS_LOCK_DISCOVERY_INFO.name,
-            CONF_ADDRESS: YALE_ACCESS_LOCK_DISCOVERY_INFO.address,
-            CONF_KEY: "2fd51b8621c6a139eaffbedcb846b60f",
-            CONF_SLOT: 66,
-        },
-        unique_id=YALE_ACCESS_LOCK_DISCOVERY_INFO.address,
-    )
-    entry.add_to_hass(hass)
-
-    callbacks: list[Callable[[DoorActivity | LockActivity], None]] = []
-    push_lock = MagicMock(spec=PushLock)
-    push_lock.address = YALE_ACCESS_LOCK_DISCOVERY_INFO.address
-    push_lock.start = AsyncMock(return_value=MagicMock())
-    push_lock.wait_for_first_update = AsyncMock()
-    push_lock.lock_state = LockState(
-        lock=LockStatus.LOCKED,
-        door=DoorStatus.CLOSED,
-        battery=None,
-        auth=None,
-        auto_lock=None,
-        auto_lock_prev=None,
-    )
-    push_lock.lock_info = LockInfo(
-        manufacturer="Yale/August", model="ASL-03", serial="M1012LU", firmware="2.0"
-    )
-    push_lock.connection_info = ConnectionInfo(rssi=-60)
-    push_lock.register_callback = MagicMock(return_value=lambda: None)
+    """Track activity subscriptions on the mocked lock."""
+    registered: list[Callable[[DoorActivity | LockActivity], None]] = []
 
     def _register_activity_callback(
         callback: Callable[[DoorActivity | LockActivity], None],
     ) -> Callable[[], None]:
-        callbacks.append(callback)
-        return lambda: callbacks.remove(callback)
+        registered.append(callback)
+        return lambda: registered.remove(callback)
 
-    push_lock.register_activity_callback = MagicMock(
-        side_effect=_register_activity_callback
-    )
-
-    with (
-        patch("homeassistant.components.yalexs_ble.close_stale_connections_by_address"),
-        patch("homeassistant.components.yalexs_ble.PushLock", return_value=push_lock),
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.LOADED
-    return callbacks
+    mock_lock.register_activity_callback.side_effect = _register_activity_callback
+    return registered
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -148,11 +96,13 @@ async def _setup_lock(
 )
 async def test_activity_attributes(
     hass: HomeAssistant,
+    setup_lock: Callable[[], Awaitable[None]],
+    callbacks: list[Callable[[DoorActivity | LockActivity], None]],
     activity: DoorActivity | LockActivity,
     expected_attributes: dict[str, datetime | list[str] | str | int],
 ) -> None:
     """Activities fire events with their details as flat attributes."""
-    callbacks = await _setup_lock(hass)
+    await setup_lock()
     assert len(callbacks) == 1
     state = hass.states.get(ENTITY_ID)
     assert state is not None
@@ -168,14 +118,17 @@ async def test_activity_attributes(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_timestamp_is_utc_when_host_and_ha_timezones_differ(
-    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    setup_lock: Callable[[], Awaitable[None]],
+    callbacks: list[Callable[[DoorActivity | LockActivity], None]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Naive activity timestamps are converted from host time to UTC."""
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
     try:
         await hass.config.async_set_time_zone("America/New_York")
-        callbacks = await _setup_lock(hass)
+        await setup_lock()
 
         callbacks[0](
             LockActivity(
@@ -241,6 +194,8 @@ async def test_timestamp_is_utc_when_host_and_ha_timezones_differ(
 )
 async def test_unknown_activity_fires_fallback_event(
     hass: HomeAssistant,
+    setup_lock: Callable[[], Awaitable[None]],
+    callbacks: list[Callable[[DoorActivity | LockActivity], None]],
     freezer: FrozenDateTimeFactory,
     activity: DoorActivity | LockActivity,
     event_type: str,
@@ -248,7 +203,7 @@ async def test_unknown_activity_fires_fallback_event(
 ) -> None:
     """An unmapped activity status fires a fallback event with its details."""
     freezer.move_to(WHEN)
-    callbacks = await _setup_lock(hass)
+    await setup_lock()
 
     callbacks[0](activity)
     await hass.async_block_till_done()
@@ -261,17 +216,25 @@ async def test_unknown_activity_fires_fallback_event(
         assert state.attributes[attribute] == value
 
 
-async def test_event_entity_is_disabled_by_default(hass: HomeAssistant) -> None:
+async def test_event_entity_is_disabled_by_default(
+    hass: HomeAssistant,
+    setup_lock: Callable[[], Awaitable[None]],
+    callbacks: list[Callable[[DoorActivity | LockActivity], None]],
+) -> None:
     """The entity, and with it the log reads, stays off until a user enables it."""
-    callbacks = await _setup_lock(hass)
+    await setup_lock()
     assert hass.states.get(ENTITY_ID) is None
     assert callbacks == []
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_callback_is_removed_on_unload(hass: HomeAssistant) -> None:
+async def test_callback_is_removed_on_unload(
+    hass: HomeAssistant,
+    setup_lock: Callable[[], Awaitable[None]],
+    callbacks: list[Callable[[DoorActivity | LockActivity], None]],
+) -> None:
     """Unloading the config entry stops consuming the lock's activity log."""
-    callbacks = await _setup_lock(hass)
+    await setup_lock()
     assert len(callbacks) == 1
 
     entry = hass.config_entries.async_entries(DOMAIN)[0]
