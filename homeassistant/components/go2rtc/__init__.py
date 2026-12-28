@@ -603,7 +603,7 @@ class WebRTCProvider(CameraWebRTCProvider):
             ) as response:
                 if 200 <= response.status < 300 or response.status == 404:
                     return
-        except (ClientError, TimeoutError):
+        except ClientError, TimeoutError:
             pass
         _LOGGER.warning("Unable to remove HomeKit stream %s from go2rtc", identifier)
 
