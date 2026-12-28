@@ -42,6 +42,7 @@ from homeassistant.util.ulid import ulid_now
 
 from . import SQUEEZEBOX_HASS_DATA
 from .browse_media import (
+    MY_MUSIC,
     BrowseData,
     build_item_response,
     generate_playlist,
@@ -670,14 +671,20 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
             not in ["apps", "app", "radios", "radio", "artist tracks", "genre tracks"]
         ]
 
+        my_music = (
+            query.media_content_type is not None
+            and query.media_content_type.lower() == MY_MUSIC
+        )
         _media_content_type_list = (
             query.media_content_type.lower().replace(", ", ",").split(",")
-            if query.media_content_type
+            if query.media_content_type and not my_music
             else ["albums", "tracks", "artists", "genres", "playlists"]
         )
 
-        if query.media_content_type and set(_media_content_type_list).difference(
-            _valid_type_list
+        if (
+            query.media_content_type
+            and not my_music
+            and set(_media_content_type_list).difference(_valid_type_list)
         ):
             _LOGGER.debug("Invalid Media Content Type: %s", query.media_content_type)
 
@@ -702,7 +709,7 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
         for _content_type in _media_content_type_list:
             payload = {
                 "search_type": _content_type,
-                "search_id": query.media_content_id,
+                "search_id": None if my_music else query.media_content_id,
                 "search_query": query.search_query,
             }
 
@@ -879,6 +886,11 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
 
         if media_content_type in [None, "library"]:
             return await library_payload(self.hass, self._player, self._browse_data)
+
+        if media_content_type == MY_MUSIC:
+            return await library_payload(
+                self.hass, self._player, self._browse_data, my_music=True
+            )
 
         if media_content_id and media_source.is_media_source_id(media_content_id):
             return await media_source.async_browse_media(
