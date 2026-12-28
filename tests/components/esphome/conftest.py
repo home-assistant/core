@@ -674,25 +674,6 @@ async def mock_voice_assistant_v1_entry(mock_voice_assistant_entry) -> MockConfi
 
 
 @pytest.fixture
-async def mock_voice_assistant_v2_entry(mock_voice_assistant_entry) -> MockConfigEntry:
-    """Set up an ESPHome entry with voice assistant."""
-    return await mock_voice_assistant_entry(
-        voice_assistant_feature_flags=VoiceAssistantFeature.VOICE_ASSISTANT
-        | VoiceAssistantFeature.SPEAKER
-    )
-
-
-@pytest.fixture
-async def mock_voice_assistant_api_entry(mock_voice_assistant_entry) -> MockConfigEntry:
-    """Set up an ESPHome entry with voice assistant."""
-    return await mock_voice_assistant_entry(
-        voice_assistant_feature_flags=VoiceAssistantFeature.VOICE_ASSISTANT
-        | VoiceAssistantFeature.SPEAKER
-        | VoiceAssistantFeature.API_AUDIO
-    )
-
-
-@pytest.fixture
 async def mock_bluetooth_entry(
     hass: HomeAssistant,
     mock_client: APIClient,

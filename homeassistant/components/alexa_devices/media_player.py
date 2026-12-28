@@ -207,7 +207,7 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     @override
     def media_position_updated_at(self) -> datetime | None:
         """When media_position was last updated — HA uses this to interpolate the progress bar."""
-        if not self.media_state:
+        if not self.media_state or self.media_state.media_position is None:
             return None
         return self.media_state.media_position_updated_at
 
