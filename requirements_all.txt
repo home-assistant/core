@@ -3025,7 +3025,7 @@ pyzerproc==0.4.8
 pyzonneplan==0.3.2
 
 # homeassistant.components.qbittorrent
-qbittorrent-api==2026.5.1
+qbittorrent-api==2026.12.1
 
 # homeassistant.components.qbus
 qbusmqttapi==1.6.1
