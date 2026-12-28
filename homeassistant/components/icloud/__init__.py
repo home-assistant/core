@@ -110,3 +110,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> N
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
+    await account.async_shutdown()

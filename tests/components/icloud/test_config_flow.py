@@ -1667,7 +1667,9 @@ async def test_reauth_challenge_with_no_route_keeps_the_session(
     )
     config_entry.add_to_hass(hass)
     config_entry.runtime_data = MagicMock(
-        api=challenged, requires_verification_code=True
+        api=challenged,
+        requires_verification_code=True,
+        async_run_find_my_job=hass.async_add_executor_job,
     )
 
     result = await config_entry.start_reauth_flow(hass)

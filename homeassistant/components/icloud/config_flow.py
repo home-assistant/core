@@ -243,7 +243,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return api, True
         return api, False
 
-    def _use_existing_code_route(self) -> None:
+    async def _async_use_existing_code_route(self) -> None:
         """Accept a code already displayed when pyicloud knows no delivery route.
 
         An unknown route says Apple did not tell us how a new code would be
@@ -252,7 +252,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         pyicloud's public route for validating such a code.
         """
         if self.api is not None and self.api.two_factor_delivery_method == "unknown":
-            self.api.use_existing_trusted_device_code()
+            await self._async_session_job(self.api.use_existing_trusted_device_code)
 
     async def _request_2fa_code(self, errors: dict[str, str]) -> dict[str, str]:
         """Request an Apple 2FA code."""
@@ -402,7 +402,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                     return result
 
         if self._requires_2fa:
-            self._use_existing_code_route()
+            await self._async_use_existing_code_route()
             return await self.async_step_verification_code()
 
         if self.api.requires_2sa:
@@ -452,7 +452,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 # The session that was challenged is the one the code has to
                 # go through, so it is kept.
                 self._forced_2fa = True
-                self._use_existing_code_route()
+                await self._async_use_existing_code_route()
                 return await self.async_step_verification_code()
             _LOGGER.error(
                 "Could not read the devices of the iCloud account for %s: %s",
@@ -564,8 +564,6 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         # invalidate that session while the verification form is open.
         self._session_entry = entry
         self._forced_2fa = account.requires_verification_code
-        if self._forced_2fa:
-            self._use_existing_code_route()
 
         # If the API is not None, it means the existing entry was successfully authenticated before,
         # so we can proceed to the reauth_confirm step to trigger 2FA challenge.
@@ -586,13 +584,16 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if self._session_entry is None:
             return True
         account = getattr(self._session_entry, "runtime_data", None)
-        return account is not None and account.api is self.api
+        return account is not None and account.is_current_session(self.api)
 
     async def _async_session_job(self, job: Callable[..., Any], *args: Any) -> Any:
         """Check again in the executor because a poll can finish while queued."""
         if self._session_entry is None:
             return await self.hass.async_add_executor_job(job, *args)
 
+        account = getattr(self._session_entry, "runtime_data", None)
+        if account is None:
+            return None
         api = self.api
 
         def run() -> Any:
@@ -600,7 +601,14 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 return None
             return job(*args)
 
-        return await self.hass.async_add_executor_job(run)
+        try:
+            return await account.async_run_find_my_job(run)
+        except PyiCloudException, HTTPError:
+            # A failed read belongs to its session just like a successful one.
+            # Let the caller reset the form if that session has been discarded.
+            if not self._session_is_current():
+                return None
+            raise
 
     def _reset_stale_challenge(self) -> ConfigFlowResult | None:
         """Return to the password form if polling discarded this challenge."""
@@ -714,7 +722,9 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         # the user has may already be on a trusted device, so fall back to the
         # library's existing-code route instead of submitting it to a stale
         # bridge challenge.
-        self._use_existing_code_route()
+        await self._async_use_existing_code_route()
+        if form := self._reset_stale_challenge():
+            return form
 
         try:
             if self._requires_2fa:

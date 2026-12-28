@@ -7,7 +7,6 @@ import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.util import slugify
 
 from .account import IcloudAccount, IcloudConfigEntry
 from .const import DOMAIN
@@ -62,44 +61,30 @@ SERVICE_SCHEMA_LOST_DEVICE = probatio.Schema(
 )
 
 
-def play_sound(service: ServiceCall) -> None:
-    """Play sound on the device."""
-    account = service.data[IcloudServiceArgument.ACCOUNT]
-    device_name: str = service.data[IcloudServiceArgument.DEVICE_NAME]
-    device_name = slugify(device_name.replace(" ", "", 99))
+async def async_device_action(service: ServiceCall) -> None:
+    """Resolve devices and perform the action while holding the account session."""
+    data = service.data
+    account = _get_account(service.hass, data[IcloudServiceArgument.ACCOUNT])
 
-    for device in _get_account(service.hass, account).get_devices_with_name(
-        device_name
-    ):
-        device.play_sound()
+    def run() -> None:
+        for device in account.get_devices_with_name(
+            data[IcloudServiceArgument.DEVICE_NAME]
+        ):
+            match service.service:
+                case IcloudService.PLAY_SOUND:
+                    device.play_sound()
+                case IcloudService.DISPLAY_MESSAGE:
+                    device.display_message(
+                        data[IcloudServiceArgument.MESSAGE],
+                        data.get(IcloudServiceArgument.SOUND, False),
+                    )
+                case IcloudService.LOST_DEVICE:
+                    device.lost_device(
+                        data[IcloudServiceArgument.NUMBER],
+                        data[IcloudServiceArgument.MESSAGE],
+                    )
 
-
-def display_message(service: ServiceCall) -> None:
-    """Display a message on the device."""
-    account = service.data[IcloudServiceArgument.ACCOUNT]
-    device_name: str = service.data[IcloudServiceArgument.DEVICE_NAME]
-    device_name = slugify(device_name.replace(" ", "", 99))
-    message = service.data.get(IcloudServiceArgument.MESSAGE)
-    sound = service.data.get(IcloudServiceArgument.SOUND, False)
-
-    for device in _get_account(service.hass, account).get_devices_with_name(
-        device_name
-    ):
-        device.display_message(message, sound)
-
-
-def lost_device(service: ServiceCall) -> None:
-    """Make the device in lost state."""
-    account = service.data[IcloudServiceArgument.ACCOUNT]
-    device_name: str = service.data[IcloudServiceArgument.DEVICE_NAME]
-    device_name = slugify(device_name.replace(" ", "", 99))
-    number = service.data.get(IcloudServiceArgument.NUMBER)
-    message = service.data.get(IcloudServiceArgument.MESSAGE)
-
-    for device in _get_account(service.hass, account).get_devices_with_name(
-        device_name
-    ):
-        device.lost_device(number, message)
+    await account.async_run_device_action(run)
 
 
 async def async_update_account(service: ServiceCall) -> None:
@@ -130,20 +115,23 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register iCloud services."""
 
     hass.services.async_register(
-        DOMAIN, IcloudService.PLAY_SOUND, play_sound, schema=SERVICE_SCHEMA_PLAY_SOUND
+        DOMAIN,
+        IcloudService.PLAY_SOUND,
+        async_device_action,
+        schema=SERVICE_SCHEMA_PLAY_SOUND,
     )
 
     hass.services.async_register(
         DOMAIN,
         IcloudService.DISPLAY_MESSAGE,
-        display_message,
+        async_device_action,
         schema=SERVICE_SCHEMA_DISPLAY_MESSAGE,
     )
 
     hass.services.async_register(
         DOMAIN,
         IcloudService.LOST_DEVICE,
-        lost_device,
+        async_device_action,
         schema=SERVICE_SCHEMA_LOST_DEVICE,
     )
 

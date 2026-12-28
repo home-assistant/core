@@ -67,4 +67,4 @@ class IcloudPlaySoundButton(IcloudDeviceEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Play the lost device sound on the device."""
-        await self.hass.async_add_executor_job(self._device.play_sound)
+        await self._account.async_run_device_action(self._device.play_sound)

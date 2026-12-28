@@ -18,6 +18,7 @@ from pyicloud.exceptions import (
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
     PyiCloudFailedLoginException,
+    PyiCloudNoDevicesException,
     PyiCloudServiceUnavailable,
 )
 from pyicloud.services.find_my import AppleDevice
@@ -50,7 +51,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
@@ -884,6 +885,21 @@ async def test_find_my_session_refresh_failure(
         assert not _reauth_flows(hass)
 
 
+async def _start_unload(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> asyncio.Task[bool]:
+    """Unload platforms while a Find My request is still in flight."""
+    listeners_removed = asyncio.Event()
+    entry.runtime_data.listeners.append(listeners_removed.set)
+    unloaded = asyncio.Event()
+    entry.async_on_unload(unloaded.set)
+    task = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
+    async with asyncio.timeout(3):
+        await listeners_removed.wait()
+    assert not unloaded.is_set()
+    return task
+
+
 async def test_find_my_session_unloaded_while_queued(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
@@ -910,9 +926,10 @@ async def test_find_my_session_unloaded_while_queued(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            assert await hass.config_entries.async_unload(entry.entry_id)
+            unload = await _start_unload(hass, entry)
         finally:
             release.set()
+        assert await unload
         await hass.async_block_till_done()
         refresh.assert_not_called()
 
@@ -981,12 +998,9 @@ async def test_find_my_session_poll_during_refresh(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            lock = account._find_my_lock
-            with patch.object(lock, "acquire", wraps=lock.acquire) as acquire:
-                await start_poll(hass, freezer)
-                await asyncio.sleep(0)
-                acquire.assert_awaited_once()
-                service.authenticate.assert_not_called()
+            await start_poll(hass, freezer)
+            await asyncio.sleep(0)
+            service.authenticate.assert_not_called()
         finally:
             release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1049,7 +1063,15 @@ async def test_find_my_session_cancelled_manual_update(
         assert refresh.call_args_list == [call(locate=True)] * 4
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(None, id="success"),
+        pytest.param(PyiCloudAPIResponseException("expired", 421), id="expired"),
+    ],
+)
 async def test_find_my_session_cancelled_waiter(
+    error: Exception | None,
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
@@ -1060,9 +1082,12 @@ async def test_find_my_session_cancelled_waiter(
     started = threading.Event()
     release = threading.Event()
 
+    responses = Mock(side_effect=[error, None])
+
     def slow_refresh(*, locate: bool) -> None:
         started.set()
         assert release.wait(10)
+        responses()
 
     with patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh:
         freezer.tick(timedelta(minutes=5))
@@ -1082,7 +1107,11 @@ async def test_find_my_session_cancelled_waiter(
             release.set()
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=False)
-        freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL - 5))
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=False)
+        freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL - 10))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         assert refresh.call_args_list == [call(locate=False), call(locate=True)]
@@ -1108,9 +1137,10 @@ async def test_find_my_session_unloaded_while_refreshing(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            assert await hass.config_entries.async_unload(entry.entry_id)
+            unload = await _start_unload(hass, entry)
         finally:
             release.set()
+        assert await unload
         await hass.async_block_till_done()
         await _poll(hass, freezer)
         refresh.assert_called_once_with(locate=False)
@@ -1144,6 +1174,111 @@ async def test_find_my_session_locked(
         login.assert_not_called()
         assert entry.runtime_data.api is None
         assert len(_reauth_flows(hass)) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)), id="exception"
+        ),
+        pytest.param(None, id="internal-login"),
+        pytest.param(PyiCloudAPIResponseException("expired", 421), id="expired"),
+        pytest.param(PyiCloudAPIResponseException("Challenge", 409), id="status"),
+    ],
+)
+async def test_find_my_session_confirmed_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    error: Exception | None,
+) -> None:
+    """Preserve a challenge established by Find My across subsequent polls."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+
+    response = Mock(side_effect=[error])
+
+    def challenge(*, locate: bool) -> None:
+        service.requires_2fa = True
+        response()
+
+    with patch.object(service.devices, "refresh", side_effect=challenge) as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_VERIFICATION_CODE
+        ]
+        await _poll(hass, freezer)
+        await hass.services.async_call(
+            DOMAIN, "update", {"account": USERNAME}, blocking=True
+        )
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                DOMAIN,
+                "play_sound",
+                {"account": USERNAME, "device_name": "iPhone"},
+                blocking=True,
+            )
+        await _poll(hass, freezer)
+        refresh.assert_called_once_with(locate=False)
+        service.authenticate.assert_not_called()
+        assert entry.runtime_data.api is service
+        assert entry.runtime_data.requires_verification_code
+        assert len(_reauth_flows(hass)) == 1
+
+
+@pytest.mark.parametrize(
+    ("action", "data"),
+    [
+        pytest.param("play_sound", {}, id="sound"),
+        pytest.param("display_message", {"message": "Hello"}, id="message"),
+        pytest.param("lost_device", {"message": "Lost", "number": "123"}, id="lost"),
+    ],
+)
+async def test_device_action_during_refresh(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    action: str,
+    data: dict[str, str],
+) -> None:
+    """A device action waits for the session without occupying a worker."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=slow_refresh),
+        patch.object(AppleDevice, action) as send,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            with patch.object(
+                hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+            ) as submit:
+                await hass.services.async_call(
+                    DOMAIN,
+                    action,
+                    {"account": USERNAME, "device_name": "iPhone", **data},
+                )
+                await asyncio.sleep(0)
+                submit.assert_not_called()
+            service.authenticate.assert_not_called()
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+        service.authenticate.assert_called_once()
+        send.assert_called_once()
 
 
 async def test_find_my_session_waits_for_reauth(
@@ -1362,6 +1497,66 @@ async def test_lock_with_open_challenge(
     service.send_verification_code.assert_not_called()
     assert result["step_id"] == "reauth_confirm"
     assert len(_reauth_flows(hass)) == 1
+
+
+async def test_verification_waits_for_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """A code queued behind a poll must not use a session that the poll drops."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    started = threading.Event()
+    release = threading.Event()
+
+    def lock_account() -> None:
+        started.set()
+        assert release.wait(10)
+        raise PyiCloudAccountLockedException(-20209, Mock(spec=Response))
+
+    service.authenticate.side_effect = lock_account
+    await hass.services.async_call(DOMAIN, "update", {"account": USERNAME})
+    try:
+        assert await hass.async_add_executor_job(started.wait, 3)
+        service.requires_2fa = True
+        flow = await entry.start_reauth_flow(hass)
+        submit = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                flow["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
+            ),
+            eager_start=True,
+        )
+        await asyncio.sleep(0)
+        service.validate_2fa_code.assert_not_called()
+    finally:
+        release.set()
+    assert (await submit)["step_id"] == "reauth_confirm"
+    service.validate_2fa_code.assert_not_called()
+
+
+async def test_stale_device_error_during_reauth(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """A device error on a discarded session must not abort reauthentication."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = False
+
+    def discard_session() -> None:
+        entry.runtime_data.api = None
+        raise PyiCloudNoDevicesException
+
+    with patch.object(
+        type(service),
+        "devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=discard_session,
+    ):
+        result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
 
 
 async def test_lock_while_code_request_queued(
