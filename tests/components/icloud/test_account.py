@@ -1079,19 +1079,29 @@ async def test_find_my_session_cancelled_manual_update(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "retry", "challenge"),
     [
-        pytest.param(None, id="success"),
-        pytest.param(PyiCloudAPIResponseException("expired", 421), id="expired"),
+        pytest.param(None, True, False, id="success"),
+        pytest.param(
+            PyiCloudAPIResponseException("expired", 421), False, False, id="expired"
+        ),
+        pytest.param(
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            False,
+            True,
+            id="challenge",
+        ),
     ],
 )
 async def test_find_my_session_cancelled_waiter(
     error: Exception | None,
+    retry: bool,
+    challenge: bool,
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A cancelled manual update must leave the original location poll armed."""
+    """A cancelled waiter leaves the refresh result and location deadline intact."""
     service, _ = polling_service
     await _set_up_entry(hass)
     started = threading.Event()
@@ -1122,14 +1132,77 @@ async def test_find_my_session_cancelled_waiter(
             release.set()
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=False)
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_VERIFICATION_CODE
+        ] * challenge
+        refresh.reset_mock(side_effect=True)
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        refresh.assert_called_once_with(locate=False)
+        assert refresh.call_args_list == [call(locate=False)] * retry
+        refresh.reset_mock()
         freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL - 10))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        assert refresh.call_args_list == [call(locate=False), call(locate=True)]
+        assert refresh.call_args_list == [call(locate=True)] * (not challenge)
+        assert len(_reauth_flows(hass)) == int(challenge)
+
+
+async def test_find_my_session_cancelled_after_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Cancellation can arrive after Apple replied but before the worker exits."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    account = entry.runtime_data
+    refresh = account._refresh_find_my
+    started = threading.Event()
+    release = threading.Event()
+    replied = threading.Event()
+    finish = threading.Event()
+
+    def hold_worker(*args: Any) -> bool:
+        started.set()
+        assert release.wait(10)
+        result = refresh(*args)
+        replied.set()
+        assert finish.wait(10)
+        return result
+
+    with (
+        patch.object(account, "_refresh_find_my", new=hold_worker),
+        patch.object(
+            service.devices,
+            "refresh",
+            side_effect=PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+        ),
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            update = hass.async_create_task(
+                hass.services.async_call(
+                    DOMAIN, "update", {"account": USERNAME}, blocking=True
+                ),
+                eager_start=True,
+            )
+            release.set()
+            assert await hass.async_add_executor_job(replied.wait, 3)
+            assert not _reauth_flows(hass)
+            update.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await update
+        finally:
+            release.set()
+            finish.set()
+        await hass.async_block_till_done()
+        service.authenticate.assert_not_called()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_VERIFICATION_CODE
+        ]
 
 
 async def test_find_my_session_unloaded_while_refreshing(
@@ -1530,9 +1603,8 @@ async def test_rejected_trusted_device_lookup(
     service.send_verification_code.assert_not_called()
 
 
-async def test_unknown_action_device(
-    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
-) -> None:
+@pytest.mark.usefixtures("polling_service")
+async def test_unknown_action_device(hass: HomeAssistant) -> None:
     """Missing devices are distinct from accounts that need verification."""
     await _set_up_entry(hass)
     with pytest.raises(HomeAssistantError) as err:

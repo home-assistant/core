@@ -290,7 +290,8 @@ class IcloudAccount:
 
         self._closed = False
         self._unsub_fetch: CALLBACK_TYPE | None = None
-        self._fetch_deadline: datetime | None = None
+        self._manual_updates = 0
+        self._deferred_challenge: PyiCloudService | None = None
         self.listeners: list[CALLBACK_TYPE] = []
 
         # Built in async_setup_entry, before the platforms are forwarded.
@@ -913,6 +914,7 @@ class IcloudAccount:
     @callback
     def _async_cancel_fetch(self) -> None:
         """Cancel queued work and invalidate any passive refresh in flight."""
+        self._deferred_challenge = None
         if self._unsub_fetch is not None:
             self._unsub_fetch()
             self._unsub_fetch = None
@@ -925,15 +927,12 @@ class IcloudAccount:
         ).result()
 
     @callback
-    def _async_schedule_fetch(
-        self, deadline: datetime, *, allow_refresh: bool = True
-    ) -> None:
+    def _async_schedule_fetch(self, deadline: datetime) -> None:
         """Keep the original location deadline armed during passive refreshes."""
         self._async_cancel_fetch()
         if self._closed or self._config_entry.pref_disable_polling:
             return
 
-        self._fetch_deadline = deadline
         timer: CALLBACK_TYPE
 
         async def async_fetch(now: datetime) -> None:
@@ -958,7 +957,7 @@ class IcloudAccount:
                 self._async_schedule_fetch(deadline)
 
         when = deadline
-        if allow_refresh and self.api is not None:
+        if self.api is not None:
             when = min(deadline, utcnow() + FIND_MY_KEEP_ALIVE_INTERVAL)
         timer = async_track_point_in_utc_time(self.hass, async_fetch, when)
         self._unsub_fetch = timer
@@ -973,19 +972,36 @@ class IcloudAccount:
 
     async def async_update(self) -> None:
         """Request a manual location update even when polling is disabled."""
-        # Supersede timer jobs even if they are still queued in the executor.
-        self._async_cancel_fetch()
+        # Keep the timer and its result until a manual poll actually gets the
+        # session. A cancelled waiter may never replace the location deadline.
+        self._manual_updates += 1
         try:
-            await self.async_run_find_my_job(self._poll_account, None)
-        except asyncio.CancelledError:
-            # The superseded refresh may still report a rejection, so restore
-            # only the location poll until we know the session is usable.
-            if self._unsub_fetch is None and self._fetch_deadline is not None:
-                self._async_schedule_fetch(self._fetch_deadline, allow_refresh=False)
-            raise
+            await self.async_run_find_my_job(
+                self._poll_account, None, on_start=self._async_cancel_fetch
+            )
+        finally:
+            self._manual_updates -= 1
+            if not self._manual_updates and self._deferred_challenge is not None:
+                self._async_passive_challenge(self._deferred_challenge)
+
+    @callback
+    def _async_passive_challenge(self, api: PyiCloudService) -> None:
+        """Keep the challenge if all queued manual polls were cancelled."""
+        self._deferred_challenge = None
+        if not self.is_current_session(api):
+            return
+        if self._manual_updates:
+            self._deferred_challenge = api
+            return
+        # An exception alone leaves no pyicloud flag for later polls to check.
+        self._passive_challenge = not api.requires_2fa
+        self._handle_auth_required(two_factor=True, keep_session=True)
 
     async def async_run_find_my_job[*_Ts, _T](
-        self, target: Callable[[*_Ts], _T], *args: *_Ts
+        self,
+        target: Callable[[*_Ts], _T],
+        *args: *_Ts,
+        on_start: CALLBACK_TYPE | None = None,
     ) -> _T | None:
         """Serialize work on the account without tying up executor threads."""
         await self._find_my_lock.acquire()
@@ -993,6 +1009,8 @@ class IcloudAccount:
         try:
             if self._session_closed:
                 return None
+            if on_start is not None:
+                on_start()
             job = self.hass.async_add_executor_job(target, *args)
             return await asyncio.shield(job)
         finally:
@@ -1096,15 +1114,10 @@ class IcloudAccount:
 
         # Find My can sign in internally and establish a challenge without
         # raising. A rejection alone can still recover on the regular poll.
-        if (
-            self._timer_is_current(timer)
-            and self.is_current_session(api)
-            and (challenge or api.requires_2fa)
-        ):
-            # A challenge reported only by the request has no pyicloud flag
-            # that a later poll can use to detect completion.
-            self._passive_challenge = challenge and not api.requires_2fa
-            self._handle_auth_required(two_factor=True, keep_session=True)
+        if self._timer_is_current(timer) and (challenge or api.requires_2fa):
+            run_callback_threadsafe(
+                self.hass.loop, self._async_passive_challenge, api
+            ).result()
             return False
         return retry
 
