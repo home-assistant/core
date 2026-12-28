@@ -79,9 +79,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "deprecated_integration",
         breaks_in_ha_version="2027.7.0",
         is_fixable=False,
-        learn_more_url="https://www.home-assistant.io/integrations/alert",
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_integration",
+        translation_placeholders={
+            "docs_url": "https://www.home-assistant.io/integrations/alert/#replacing-an-alert-with-an-automation"
+        },
     )
 
     component = hass.data[DATA_COMPONENT] = EntityComponent[AlertEntity](

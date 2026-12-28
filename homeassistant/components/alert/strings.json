@@ -11,7 +11,7 @@
   },
   "issues": {
     "deprecated_integration": {
-      "description": "The Alert integration is deprecated and will be removed in Home Assistant 2027.7.0. After removal, alerts will no longer send notifications.\n\nTo keep receiving your notifications:\n\n1. Replace your alerts with automations that reproduce the notification behavior you need.\n2. Update any automations, scripts, and dashboards that use `alert` entities or actions.\n3. Remove `alert` from your YAML configuration.\n4. Restart Home Assistant to resolve this issue.",
+      "description": "The Alert integration is deprecated and will be removed in Home Assistant 2027.7.0. After removal, alerts will no longer send notifications.\n\nTo keep receiving your notifications:\n\n1. [Replace your alerts with automations]({docs_url}) that reproduce the notification behavior you need.\n2. Update any automations, scripts, and dashboards that use `alert` entities or actions.\n3. Remove `alert` from your YAML configuration.\n4. Restart Home Assistant to resolve this issue.",
       "title": "The Alert integration is deprecated"
     }
   },
