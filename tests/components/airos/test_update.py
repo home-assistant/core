@@ -7,10 +7,12 @@ from airos.exceptions import (
     AirOSDeviceConnectionError,
     AirOSException,
 )
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.const import Platform
+from homeassistant.components.airos.const import UPDATE_SCAN_INTERVAL
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -143,3 +145,37 @@ async def test_update_failure(
         )
 
     assert exc.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize(
+    ("ap_status_fixture", "ap_firmware_fixture"),
+    [("airos_loco5ac_ap-ptp.json", True)],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_async_get_firmware_data")
+async def test_update_check_scheduled(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_airos_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the firmware check runs daily and a failing check marks it unavailable."""
+    entity_id = "update.nanostation_5ac_ap_name_firmware"
+    await setup_integration(hass, mock_config_entry, [Platform.UPDATE])
+    assert mock_airos_client.update_check.await_count == 1
+
+    mock_airos_client.update_check.side_effect = AirOSDeviceConnectionError
+    freezer.tick(UPDATE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_airos_client.update_check.await_count == 2
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    mock_airos_client.update_check.side_effect = None
+    freezer.tick(UPDATE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_airos_client.update_check.await_count == 3
+    assert hass.states.get(entity_id).state == STATE_ON
