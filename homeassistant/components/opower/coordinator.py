@@ -245,7 +245,9 @@ def _handle_opower_errors(
         raise UpdateFailed(
             translation_domain=DOMAIN,
             translation_key=cannot_connect_key,
-            translation_placeholders={"error": str(err)},
+            translation_placeholders=(
+                {"error": str(err)} if cannot_connect_key == "login_error" else None
+            ),
         ) from err
 
 

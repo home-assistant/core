@@ -440,12 +440,12 @@ async def test_coordinator_api_exceptions(
 
 @pytest.mark.usefixtures("recorder_mock")
 @pytest.mark.parametrize(
-    ("method", "expected_translation_key"),
+    ("method", "expected_translation_key", "expected_placeholders"),
     [
-        ("async_login", "login_error"),
-        ("async_get_accounts", "api_error"),
-        ("async_get_forecast", "api_error"),
-        ("async_get_cost_reads", "api_error"),
+        ("async_login", "login_error", {"error": "connection lost"}),
+        ("async_get_accounts", "api_error", None),
+        ("async_get_forecast", "api_error", None),
+        ("async_get_cost_reads", "api_error", None),
     ],
 )
 async def test_coordinator_cannot_connect_errors(
@@ -454,6 +454,7 @@ async def test_coordinator_cannot_connect_errors(
     mock_opower_api: AsyncMock,
     method: str,
     expected_translation_key: str,
+    expected_placeholders: dict[str, str] | None,
 ) -> None:
     """Test CannotConnect translates to UpdateFailed with translation keys."""
     getattr(mock_opower_api, method).side_effect = CannotConnect("connection lost")
@@ -466,7 +467,8 @@ async def test_coordinator_cannot_connect_errors(
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == expected_translation_key
-    assert exc_info.value.translation_placeholders == {"error": "connection lost"}
+    assert exc_info.value.translation_placeholders == expected_placeholders
+    assert isinstance(exc_info.value.__cause__, CannotConnect)
 
 
 async def test_coordinator_updates_with_finer_grained_data(

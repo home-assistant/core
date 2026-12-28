@@ -125,7 +125,7 @@
   },
   "exceptions": {
     "api_error": {
-      "message": "Error communicating with Opower API: {error}"
+      "message": "Error communicating with Opower API"
     },
     "login_error": {
       "message": "Error during login: {error}"
