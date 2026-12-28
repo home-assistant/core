@@ -13,6 +13,7 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.components.roon.const import DOMAIN
+from homeassistant.components.roon.services import RoonService, RoonServiceArgument
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
@@ -235,3 +236,62 @@ async def test_join_incompatible_player(
 
     grouped_roonapi.group_outputs.assert_not_called()
     assert "Can't join player Garden with Kitchen" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("player", "destination", "expected_outputs"),
+    [
+        pytest.param(
+            "study", "kitchen", ("output_Study", "output_Kitchen"), id="to_first_member"
+        ),
+        pytest.param(
+            "study", "lounge", ("output_Study", "output_Lounge"), id="to_second_member"
+        ),
+        pytest.param(
+            "lounge", "study", ("output_Lounge", "output_Study"), id="from_group"
+        ),
+    ],
+)
+async def test_transfer_with_grouped_players(
+    hass: HomeAssistant,
+    grouped_roonapi: MagicMock,
+    player: str,
+    destination: str,
+    expected_outputs: tuple[str, str],
+) -> None:
+    """Test transferring to and from a player that is in a group."""
+    await hass.services.async_call(
+        DOMAIN,
+        RoonService.TRANSFER,
+        {
+            TargetKey.ENTITY_ID: f"media_player.{player}",
+            RoonServiceArgument.TRANSFER_ID: f"media_player.{destination}",
+        },
+        blocking=True,
+    )
+
+    grouped_roonapi.transfer_zone.assert_called_once_with(*expected_outputs)
+
+
+@pytest.mark.parametrize("destination", ["garden", "study"])
+async def test_transfer_to_unavailable_destination(
+    hass: HomeAssistant,
+    grouped_roonapi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    destination: str,
+) -> None:
+    """Test nothing is transferred to a missing player or to the player itself."""
+    del grouped_roonapi.zones["zone_3"]
+
+    await hass.services.async_call(
+        DOMAIN,
+        RoonService.TRANSFER,
+        {
+            TargetKey.ENTITY_ID: "media_player.study",
+            RoonServiceArgument.TRANSFER_ID: f"media_player.{destination}",
+        },
+        blocking=True,
+    )
+
+    grouped_roonapi.transfer_zone.assert_not_called()
+    assert f"Can't transfer from Study to {destination.title()}" in caplog.text
