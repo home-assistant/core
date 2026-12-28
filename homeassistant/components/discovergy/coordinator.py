@@ -1,11 +1,10 @@
 """DataUpdateCoordinator for the Discovergy integration."""
 
-import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from pydiscovergy import Discovergy
 from pydiscovergy.const import Resolution
@@ -64,7 +63,7 @@ class _CounterState:
     total: float
 
 
-_STATISTICS: dict[str, tuple[_StatisticDescription, ...]] = {
+STATISTIC_DESCRIPTIONS: dict[str, tuple[_StatisticDescription, ...]] = {
     "ELECTRICITY": (
         _StatisticDescription(
             key="energy",
@@ -121,10 +120,6 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         """Initialize the Discovergy coordinator."""
         self.meter = meter
         self.discovergy_client = discovergy_client
-        self._statistics_hour: datetime | None = None
-        self._statistics_scan_start: datetime | None = None
-        self._statistics_task: asyncio.Task[None] | None = None
-        self._statistics_unavailable = False
 
         super().__init__(
             hass,
@@ -138,7 +133,7 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
     async def _async_update_data(self) -> Reading:
         """Get last reading for meter."""
         try:
-            reading = await self.discovergy_client.meter_last_reading(
+            return await self.discovergy_client.meter_last_reading(
                 meter_id=self.meter.meter_id
             )
         except InvalidLogin as err:
@@ -153,52 +148,59 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                 translation_placeholders={"meter_id": self.meter.meter_id},
             ) from err
 
-        # A new hourly reading can only exist once the meter reports a new hour
-        hour = reading.time.replace(minute=0, second=0, microsecond=0)
-        if hour != self._statistics_hour and (
-            self._statistics_task is None or self._statistics_task.done()
-        ):
-            self._statistics_hour = hour
-            self._statistics_task = self.config_entry.async_create_background_task(
-                self.hass,
-                self._async_import_statistics(reading),
-                f"discovergy statistics {self.meter.meter_id}",
-            )
 
-        return reading
+class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
+    """Import the hourly counter readings of a meter as external statistics."""
 
-    @property
-    def has_statistics(self) -> bool:
-        """Return if the meter type has counters imported as statistics."""
-        return self.meter.measurement_type in _STATISTICS
+    config_entry: DiscovergyConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: DiscovergyConfigEntry,
+        meter: Meter,
+        discovergy_client: Discovergy,
+    ) -> None:
+        """Initialize the Discovergy statistics coordinator."""
+        self.meter = meter
+        self.discovergy_client = discovergy_client
+        self._descriptions = STATISTIC_DESCRIPTIONS[meter.measurement_type]
+        self._field_names = [description.key for description in self._descriptions]
+        self._scan_start: datetime | None = None
+
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"Discovergy statistics {meter.meter_id}",
+            update_interval=timedelta(hours=1),
+        )
 
     def _statistic_id(self, description: _StatisticDescription) -> str:
         """Return the external statistic id of a counter."""
         return f"{DOMAIN}:{slugify(self.meter.full_serial_number)}_{description.suffix}"
 
-    async def _async_import_statistics(self, reading: Reading) -> None:
-        """Import hourly statistics of all counters the meter reports."""
-        descriptions = [
-            description
-            for description in _STATISTICS.get(self.meter.measurement_type, ())
-            if description.key in reading.values
-        ]
-        if not descriptions:
-            return
-
-        statistic_ids = [self._statistic_id(d) for d in descriptions]
+    @override
+    async def _async_update_data(self) -> None:
+        """Import the hourly statistics of all counters of the meter."""
+        statistic_ids = [self._statistic_id(d) for d in self._descriptions]
         last_stats = await get_instance(self.hass).async_add_executor_job(
             _get_last_statistics, self.hass, statistic_ids
         )
 
         states: dict[str, _CounterState] = {}
-        for description, statistic_id in zip(descriptions, statistic_ids, strict=True):
+        for description, statistic_id in zip(
+            self._descriptions, statistic_ids, strict=True
+        ):
             if rows := last_stats.get(statistic_id):
+                row = rows[0]
+                if TYPE_CHECKING:
+                    assert row["sum"] is not None
                 states[description.key] = _CounterState(
                     statistic_id=statistic_id,
-                    last_start=dt_util.utc_from_timestamp(rows[0]["start"]),
-                    last_value=rows[0]["state"],
-                    total=rows[0]["sum"] or 0.0,
+                    last_start=dt_util.utc_from_timestamp(row["start"]),
+                    last_value=row["state"],
+                    total=row["sum"],
                 )
             else:
                 states[description.key] = _CounterState(
@@ -218,32 +220,22 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                     start_time=start,
                     end_time=end,
                     resolution=Resolution.ONE_HOUR,
+                    field_names=self._field_names,
                 )
-            except InvalidLogin, HTTPError, DiscovergyClientError:
-                _LOGGER.debug(
-                    "Failed to fetch hourly readings of meter %s",
-                    self.meter.meter_id,
-                    exc_info=True,
-                )
-                if not self._statistics_unavailable:
-                    self._statistics_unavailable = True
-                    _LOGGER.info(
-                        "Hourly readings of meter %s are unavailable, the statistics"
-                        " import will be retried",
-                        self.meter.meter_id,
-                    )
-                return
-            if self._statistics_unavailable:
-                self._statistics_unavailable = False
-                _LOGGER.info(
-                    "Hourly readings of meter %s are available again",
-                    self.meter.meter_id,
-                )
-            for description in descriptions:
+            except InvalidLogin as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_auth",
+                ) from err
+            except (HTTPError, DiscovergyClientError) as err:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="statistics_update_failed",
+                    translation_placeholders={"meter_id": self.meter.meter_id},
+                ) from err
+            for description in self._descriptions:
                 self._add_statistics(description, states[description.key], readings)
-            self._statistics_scan_start = end.replace(
-                minute=0, second=0, microsecond=0
-            ) + timedelta(hours=1)
+            self._scan_start = end.replace(minute=0, second=0, microsecond=0)
             start = end
 
     def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
@@ -252,7 +244,7 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
             now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
         )
         if (
-            first_measurement := self.meter.additional.get("first_measurement_time")
+            first_measurement := self.meter.additional.get("firstMeasurementTime")
         ) is not None:
             first_import = max(
                 first_import,
@@ -261,9 +253,9 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                 ),
             )
         # The statistic of an hour needs the reading at the end of that hour
-        # Counters without hourly readings only need the range not scanned yet
+        # Counters without statistics refetch the last scanned hour as baseline
         return min(
-            (self._statistics_scan_start or first_import)
+            (self._scan_start or first_import)
             if state.last_start is None
             else state.last_start + timedelta(hours=2)
             for state in states

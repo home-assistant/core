@@ -45,20 +45,20 @@
       dict({
         'end': 1796306400.0,
         'start': 1796302800.0,
-        'state': 1683.8,
-        'sum': 876.0,
+        'state': 2104.75,
+        'sum': 1095.0,
       }),
       dict({
         'end': 1796310000.0,
         'start': 1796306400.0,
-        'state': 1678.9,
-        'sum': 876.0,
+        'state': 2098.625,
+        'sum': 1095.0,
       }),
       dict({
         'end': 1796313600.0,
         'start': 1796310000.0,
-        'state': 1679.0,
-        'sum': 876.0999999999999,
+        'state': 2098.75,
+        'sum': 1095.125,
       }),
     ]),
   })
@@ -97,14 +97,14 @@
       dict({
         'end': 1796306400.0,
         'start': 1796302800.0,
-        'state': 1683.8,
-        'sum': 876.0,
+        'state': 2104.75,
+        'sum': 1095.0,
       }),
       dict({
         'end': 1796310000.0,
         'start': 1796306400.0,
-        'state': 1683.9,
-        'sum': 876.1000000000001,
+        'state': 2104.875,
+        'sum': 1095.125,
       }),
     ]),
   })
@@ -112,7 +112,6 @@
 # name: test_initial_backfill[metadata]
   dict({
     'discovergy:abc123_energy': dict({
-      'has_mean': False,
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
       'name': 'Electricity Teststraße 1 consumption',
@@ -122,7 +121,6 @@
       'unit_of_measurement': 'kWh',
     }),
     'discovergy:abc123_energy_out': dict({
-      'has_mean': False,
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
       'name': 'Electricity Teststraße 1 production',
@@ -132,7 +130,6 @@
       'unit_of_measurement': 'kWh',
     }),
     'discovergy:def456_volume': dict({
-      'has_mean': False,
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
       'name': 'Gas Teststraße 1 consumption',
@@ -177,14 +174,14 @@
       dict({
         'end': 1796302800.0,
         'start': 1796299200.0,
-        'state': 1683.7,
-        'sum': 875.9000000000001,
+        'state': 2104.625,
+        'sum': 1094.875,
       }),
       dict({
         'end': 1796306400.0,
         'start': 1796302800.0,
-        'state': 1683.8,
-        'sum': 876.0,
+        'state': 2104.75,
+        'sum': 1095.0,
       }),
     ]),
   })
@@ -223,14 +220,14 @@
       dict({
         'end': 1796306400.0,
         'start': 1796302800.0,
-        'state': 1683.8,
-        'sum': 876.0,
+        'state': 2104.75,
+        'sum': 1095.0,
       }),
       dict({
         'end': 1796317200.0,
         'start': 1796313600.0,
-        'state': 1684.1,
-        'sum': 876.3,
+        'state': 2105.125,
+        'sum': 1095.375,
       }),
     ]),
   })
@@ -317,38 +314,38 @@
       dict({
         'end': 1796306400.0,
         'start': 1796302800.0,
-        'state': 1683.8,
-        'sum': 876.0,
+        'state': 2104.75,
+        'sum': 1095.0,
       }),
       dict({
         'end': 1796310000.0,
         'start': 1796306400.0,
-        'state': 1683.9,
-        'sum': 876.1000000000001,
+        'state': 2104.875,
+        'sum': 1095.125,
       }),
       dict({
         'end': 1796313600.0,
         'start': 1796310000.0,
-        'state': 1684.0,
-        'sum': 876.2,
+        'state': 2105.0,
+        'sum': 1095.25,
       }),
       dict({
         'end': 1796317200.0,
         'start': 1796313600.0,
-        'state': 1684.1,
-        'sum': 876.3,
+        'state': 2105.125,
+        'sum': 1095.375,
       }),
       dict({
         'end': 1796320800.0,
         'start': 1796317200.0,
-        'state': 1684.2,
-        'sum': 876.4000000000001,
+        'state': 2105.25,
+        'sum': 1095.5,
       }),
       dict({
         'end': 1796324400.0,
         'start': 1796320800.0,
-        'state': 1684.3,
-        'sum': 876.5,
+        'state': 2105.375,
+        'sum': 1095.625,
       }),
     ]),
   })

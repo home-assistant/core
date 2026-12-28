@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 from pydiscovergy.const import Resolution
-from pydiscovergy.error import HTTPError
+from pydiscovergy.error import DiscovergyClientError, HTTPError, InvalidLogin
 from pydiscovergy.models import Reading
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -20,7 +20,7 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -28,17 +28,18 @@ from homeassistant.util import dt as dt_util
 from .const import GET_METERS
 
 ELECTRICITY_METER_ID = "f8d610b7a8cc4e73939fa33b990ded54"
+GAS_METER_ID = "d81a652fe0824f9a9d336016587d3b9d"
 ENERGY = "discovergy:abc123_energy"
 ENERGY_OUT = "discovergy:abc123_energy_out"
 VOLUME = "discovergy:def456_volume"
 STATISTIC_IDS = {ENERGY, ENERGY_OUT, VOLUME}
 NOW = datetime(2026, 12, 3, 14, 45, tzinfo=dt_util.UTC)
 COUNTER_START = datetime(2025, 1, 1, tzinfo=dt_util.UTC)
-# Raw counter increase per hour: 1 kWh, 0.5 kWh and 0.1 m³
+# Raw counter increase per hour: 1 kWh, 0.5 kWh and 0.125 m³
 HOURLY_INCREASE = {
     "energy": 10_000_000_000,
     "energyOut": 5_000_000_000,
-    "volume": 100,
+    "volume": 125,
 }
 
 
@@ -48,7 +49,6 @@ class FakeMeterApi:
     def __init__(self) -> None:
         """Initialize the fake API."""
         self.keys = set(HOURLY_INCREASE)
-        self.hourly_keys = set(HOURLY_INCREASE)
         self.first_measurement = COUNTER_START
         self.missing_hours: set[datetime] = set()
         self.volume_reset: datetime | None = None
@@ -80,9 +80,11 @@ class FakeMeterApi:
         start_time: datetime,
         end_time: datetime,
         resolution: Resolution,
+        field_names: list[str],
     ) -> list[Reading]:
         """Return the hourly readings between start and end, both inclusive."""
         assert resolution is Resolution.ONE_HOUR
+        keys = self.keys & set(field_names)
         assert end_time - start_time <= timedelta(days=93)
         start_time = max(start_time, self.first_measurement)
         time = start_time.replace(minute=0, second=0, microsecond=0)
@@ -94,7 +96,7 @@ class FakeMeterApi:
                 result.append(
                     Reading(
                         time=time,
-                        values=self._values(meter_id, time, self.hourly_keys),
+                        values=self._values(meter_id, time, keys),
                     )
                 )
             time += timedelta(hours=1)
@@ -207,7 +209,7 @@ async def test_backfill_recent_meter(
         replace(
             meter,
             additional=meter.additional
-            | {"first_measurement_time": int(first_measurement.timestamp() * 1000)},
+            | {"firstMeasurementTime": int(first_measurement.timestamp() * 1000)},
         )
         for meter in GET_METERS
     ]
@@ -223,7 +225,7 @@ async def test_backfill_recent_meter(
     } == {
         ENERGY: (first_hour, 1.0, 51),
         ENERGY_OUT: (first_hour, 0.5, 51),
-        VOLUME: (first_hour, pytest.approx(0.1), 51),
+        VOLUME: (first_hour, 0.125, 51),
     }
 
 
@@ -235,25 +237,25 @@ async def test_hourly_import(
     freezer: FrozenDateTimeFactory,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test only one request per meter and new hour is made."""
+    """Test the statistics are imported with one request per meter every hour."""
     await _setup(hass, config_entry)
     discovergy.meter_readings.reset_mock()
 
-    await _next_poll(hass, freezer, timedelta(minutes=10))
+    await _next_poll(hass, freezer, timedelta(minutes=30))
     assert discovergy.meter_readings.call_count == 0
 
-    await _next_poll(hass, freezer, timedelta(minutes=10))
+    await _next_poll(hass, freezer, timedelta(minutes=30))
     assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
     assert discovergy.meter_readings.call_count == 2
 
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
 
 
+@pytest.mark.usefixtures("fake_api")
 async def test_resume_after_restart(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     discovergy: AsyncMock,
-    fake_api: FakeMeterApi,
     freezer: FrozenDateTimeFactory,
     snapshot: SnapshotAssertion,
 ) -> None:
@@ -292,11 +294,13 @@ async def test_import_with_disabled_sensors(
     await _wait_import(hass)
     # No sensor entity is added that could keep the coordinators polling
     assert hass.states.async_all() == []
+    discovergy.meter_last_reading.reset_mock()
     discovergy.meter_readings.reset_mock()
 
     await _next_poll(hass, freezer, timedelta(hours=1))
 
     assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
+    assert discovergy.meter_last_reading.call_count == 0
 
 
 async def test_missing_hours(
@@ -334,59 +338,101 @@ async def test_counter_correction(
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
 
 
-@pytest.mark.parametrize(
-    ("keys", "hourly_keys"),
-    [
-        pytest.param({"energy", "volume"}, {"energy", "volume"}, id="not_reported"),
-        pytest.param(
-            {"energy", "energyOut", "volume"},
-            {"energy", "volume"},
-            id="no_hourly_readings",
-        ),
-    ],
-)
-async def test_missing_counter(
+async def test_counter_reported_later(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     discovergy: AsyncMock,
     fake_api: FakeMeterApi,
     freezer: FrozenDateTimeFactory,
-    keys: set[str],
-    hourly_keys: set[str],
 ) -> None:
-    """Test a counter without hourly readings does not restart the backfill."""
-    fake_api.keys = keys
-    fake_api.hourly_keys = hourly_keys
+    """Test a counter without readings gets statistics once it is reported."""
+    fake_api.keys = {"energy", "volume"}
     await _setup(hass, config_entry)
     discovergy.meter_readings.reset_mock()
 
     await _next_poll(hass, freezer, timedelta(hours=1))
 
-    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
+    # The counter does not restart the backfill, only the last hour is fetched again
+    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 14, tzinfo=dt_util.UTC)]
     stats = await _statistics(hass, NOW - timedelta(hours=2))
     assert set(stats) == {ENERGY, VOLUME}
 
+    fake_api.keys = set(HOURLY_INCREASE)
+    await _next_poll(hass, freezer, timedelta(hours=1))
 
+    stats = await _statistics(hass, NOW - timedelta(hours=2))
+    assert [(row["start"], row["sum"]) for row in stats[ENERGY_OUT]] == [
+        (datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC).timestamp(), 0.5)
+    ]
+
+
+@pytest.mark.parametrize("error", [HTTPError, DiscovergyClientError])
 async def test_fetch_error(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     discovergy: AsyncMock,
     fake_api: FakeMeterApi,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
 ) -> None:
-    """Test a failing import keeps the sensors available and retries next hour."""
-    discovergy.meter_readings.side_effect = HTTPError
+    """Test a failing import keeps the sensors available and retries every hour."""
+    discovergy.meter_readings.side_effect = error
     await _setup(hass, config_entry)
+    await _next_poll(hass, freezer, timedelta(hours=1))
 
     assert await _statistics(hass, NOW - timedelta(days=400)) == {}
     state = hass.states.get("sensor.electricity_teststrasse_1_total_consumption")
     assert state is not None
-    assert state.state != STATE_UNAVAILABLE
+    assert state.state == "16839.75"
+    assert (
+        caplog.text.count(
+            f"Error fetching Discovergy statistics {ELECTRICITY_METER_ID} data"
+        )
+        == 1
+    )
 
     discovergy.meter_readings.side_effect = fake_api.readings
     await _next_poll(hass, freezer, timedelta(hours=1))
 
+    assert (
+        caplog.text.count(
+            f"Fetching Discovergy statistics {ELECTRICITY_METER_ID} data recovered"
+        )
+        == 1
+    )
     stats = await _statistics(hass, NOW - timedelta(days=400))
     assert {
         statistic_id: len(rows) for statistic_id, rows in stats.items()
     } == dict.fromkeys(STATISTIC_IDS, 365 * 24)
+
+
+async def test_fetch_auth_error(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
+) -> None:
+    """Test an authentication error of the import starts a reauth flow."""
+    discovergy.meter_readings.side_effect = InvalidLogin
+    await _setup(hass, config_entry)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_meter_without_statistics(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
+) -> None:
+    """Test no hourly readings are fetched for meters without counters."""
+    discovergy.meters.return_value = [
+        replace(GET_METERS[0], measurement_type="WATER"),
+        GET_METERS[1],
+    ]
+    await _setup(hass, config_entry)
+
+    assert {
+        call.kwargs["meter_id"] for call in discovergy.meter_readings.call_args_list
+    } == {GAS_METER_ID}

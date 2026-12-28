@@ -68,6 +68,9 @@
     },
     "reading_update_failed": {
       "message": "Error fetching the latest reading for meter {meter_id} from inexogy. The service might be temporarily unavailable or there's a connection issue. Check logs for more details."
+    },
+    "statistics_update_failed": {
+      "message": "Error fetching the hourly readings for meter {meter_id} from inexogy. The statistics import will be retried in an hour."
     }
   },
   "system_health": {

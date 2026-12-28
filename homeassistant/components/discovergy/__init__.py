@@ -10,7 +10,12 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.httpx_client import create_async_httpx_client
 
 from .const import DOMAIN
-from .coordinator import DiscovergyConfigEntry, DiscovergyUpdateCoordinator
+from .coordinator import (
+    STATISTIC_DESCRIPTIONS,
+    DiscovergyConfigEntry,
+    DiscovergyStatisticsCoordinator,
+    DiscovergyUpdateCoordinator,
+)
 
 PLATFORMS = [Platform.SENSOR]
 
@@ -52,9 +57,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             discovergy_client=client,
         )
         await coordinator.async_config_entry_first_refresh()
-        if coordinator.has_statistics:
-            # Keep importing statistics while all sensors of the meter are disabled
-            entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+        if meter.measurement_type in STATISTIC_DESCRIPTIONS:
+            statistics = DiscovergyStatisticsCoordinator(
+                hass=hass,
+                config_entry=entry,
+                meter=meter,
+                discovergy_client=client,
+            )
+            # No entity uses the statistics, so the coordinator needs a listener to poll
+            entry.async_on_unload(statistics.async_add_listener(lambda: None))
+            entry.async_create_background_task(
+                hass,
+                statistics.async_refresh(),
+                f"discovergy statistics {meter.meter_id}",
+            )
         coordinators.append(coordinator)
 
     entry.runtime_data = coordinators
