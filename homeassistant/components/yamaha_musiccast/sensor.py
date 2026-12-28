@@ -22,6 +22,9 @@ from .entity import MusicCastDeviceEntity
 
 PARALLEL_UPDATES = 0
 
+# Format some devices report without a signal
+NO_SIGNAL = "---"
+
 
 @dataclass(frozen=True, kw_only=True)
 class MusicCastDeviceSensorEntityDescription(SensorEntityDescription):
@@ -35,6 +38,13 @@ class MusicCastZoneSensorEntityDescription(SensorEntityDescription):
     """Describes a sensor of a MusicCast zone."""
 
     value_fn: Callable[[MusicCastZoneData], StateType]
+
+
+def _signal_format(zone: MusicCastZoneData) -> str | None:
+    """Return the audio format, None without a signal."""
+    if zone.signal_info is None or zone.signal_info.format == NO_SIGNAL:
+        return None
+    return zone.signal_info.format
 
 
 WIFI_SIGNAL = MusicCastDeviceSensorEntityDescription(
@@ -51,7 +61,7 @@ SIGNAL_FORMAT = MusicCastZoneSensorEntityDescription(
     key="signal_format",
     translation_key="signal_format",
     entity_category=EntityCategory.DIAGNOSTIC,
-    value_fn=lambda zone: zone.signal_info.format if zone.signal_info else None,
+    value_fn=_signal_format,
 )
 
 

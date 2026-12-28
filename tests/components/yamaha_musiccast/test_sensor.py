@@ -73,6 +73,7 @@ async def test_no_sensors_without_features(
     [
         pytest.param(None, id="no_signal_info"),
         pytest.param(MusicCastSignalInfo(format=None), id="no_format"),
+        pytest.param(MusicCastSignalInfo(format="---"), id="no_signal"),
     ],
 )
 async def test_signal_format_unknown(
