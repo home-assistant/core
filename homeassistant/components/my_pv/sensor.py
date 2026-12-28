@@ -250,7 +250,12 @@ class MyPVSensor(MyPVDataEntity, SensorEntity):
         match config.get("type"):
             case "enumeration":
                 self._attr_device_class = SensorDeviceClass.ENUM
-                self._attr_options = list(config["options"].keys())
+                # The status uses the snake_case option values as states, other
+                # enumerations still use the option keys to not break existing entities
+                if entity_description.key == "status":
+                    self._attr_options = list(config["options"].values())
+                else:
+                    self._attr_options = list(config["options"].keys())
                 self._attr_state_class = None
             case "string":
                 self._attr_state_class = None
@@ -278,4 +283,6 @@ class MyPVSensor(MyPVDataEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | date | datetime | Decimal:
         """Return the value reported by the sensor."""
+        if self.entity_description.key == "status":
+            return self.coordinator.device.get_data_option("status")
         return self.coordinator.device.get_data_value(self.entity_description.key)

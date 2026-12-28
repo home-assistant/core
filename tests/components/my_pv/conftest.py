@@ -57,20 +57,20 @@ DATA_CONFIGURATION = {
     },
     "status": {
         "options": {
-            "1": "No connection",
-            "2": "Heat",
-            "3": "Standby",
-            "4": "Boost",
-            "5": "Heating finished",
-            "9": "Setup mode",
-            "20": "Legionella boost",
-            "21": "Device disabled",
-            "22": "Block active",
-            "201": "Error overtemperature fuse",
-            "202": "Error overtemperature",
-            "203": "Error device overheat",
-            "204": "Error hardware",
-            "205": "Error temperature sensor",
+            "1": "no_connection",
+            "2": "heat",
+            "3": "standby",
+            "4": "boost",
+            "5": "heating_finished",
+            "9": "setup_mode",
+            "20": "legionella_boost",
+            "21": "device_disabled",
+            "22": "block_active",
+            "201": "error_overtemperature_fuse",
+            "202": "error_overtemperature",
+            "203": "error_device_overheat",
+            "204": "error_hardware",
+            "205": "error_temperature_sensor",
         },
         "type": "enumeration",
     },
@@ -192,6 +192,11 @@ def mock_my_pv_client(
         client.get_data_configurations = Mock(return_value=DATA_CONFIGURATION)
         client.get_data_configuration = Mock(side_effect=DATA_CONFIGURATION.get)
         client.get_data_value = Mock(side_effect=data_values.get)
+        client.get_data_option = Mock(
+            side_effect=lambda key: DATA_CONFIGURATION[key]["options"].get(
+                str(data_values[key])
+            )
+        )
         client.supports_data = Mock(side_effect=DATA_CONFIGURATION.__contains__)
         client.fetch_data = AsyncMock(return_value=True)
 
