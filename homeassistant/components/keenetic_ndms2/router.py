@@ -38,6 +38,7 @@ class KeeneticRouter:
         """Initialize the Client."""
         self.hass = hass
         self.config_entry = config_entry
+        self.tracked_macs: set[str] = set()
         self._last_devices: dict[str, Device] = {}
         self._router_info: RouterInfo | None = None
         self._connection: TelnetConnection | None = None
@@ -56,6 +57,11 @@ class KeeneticRouter:
     def last_devices(self):
         """Read-only accessor for last_devices."""
         return self._last_devices
+
+    @property
+    def router_info(self) -> RouterInfo | None:
+        """Read-only accessor for the cached router information."""
+        return self._router_info
 
     @property
     def host(self):

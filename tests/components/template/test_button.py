@@ -12,8 +12,6 @@ from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.button import DEFAULT_NAME, SCRIPT_FIELDS
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     CONF_DEVICE_CLASS,
     CONF_FRIENDLY_NAME,
     CONF_ICON,
@@ -21,7 +19,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    CommonServiceArgument,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -154,7 +153,7 @@ async def test_missing_emtpy_press_action_config(
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,
-        {CommonServiceArgument.ENTITY_ID: TEST_BUTTON.entity_id},
+        {TargetKey.ENTITY_ID: TEST_BUTTON.entity_id},
         blocking=True,
     )
 
@@ -205,7 +204,7 @@ async def test_device_class_option(
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,
-        {CommonServiceArgument.ENTITY_ID: TEST_BUTTON.entity_id},
+        {TargetKey.ENTITY_ID: TEST_BUTTON.entity_id},
         blocking=True,
     )
 
@@ -228,13 +227,13 @@ async def test_device_class_option(
         (
             CONF_ICON,
             "{{ 'mdi:test' if is_state('sensor.test_attribute', 'on') else '' }}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:test",
         ),
         (
             CONF_PICTURE,
             "{{ 'test.jpg' if is_state('sensor.test_attribute', 'on') else '' }}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "test.jpg",
         ),
     ],
@@ -261,7 +260,7 @@ async def test_options_that_are_templates(
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,
-        {CommonServiceArgument.ENTITY_ID: TEST_BUTTON.entity_id},
+        {TargetKey.ENTITY_ID: TEST_BUTTON.entity_id},
         blocking=True,
     )
 

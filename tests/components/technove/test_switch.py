@@ -9,14 +9,7 @@ from syrupy.assertion import SnapshotAssertion
 from technove import TechnoVEConnectionError, TechnoVEError
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -50,25 +43,25 @@ async def test_switches(
     [
         (
             "switch.technove_station_auto_charge",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_auto_charge",
             {"enabled": True},
         ),
         (
             "switch.technove_station_auto_charge",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_auto_charge",
             {"enabled": False},
         ),
         (
             "switch.technove_station_charging_enabled",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_charging_enabled",
             {"enabled": True},
         ),
         (
             "switch.technove_station_charging_enabled",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_charging_enabled",
             {"enabled": False},
         ),
@@ -90,7 +83,7 @@ async def test_switch_services(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: state.entity_id},
+        {TargetKey.ENTITY_ID: state.entity_id},
         blocking=True,
     )
 
@@ -128,7 +121,7 @@ async def test_invalid_response(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: state.entity_id},
+            {TargetKey.ENTITY_ID: state.entity_id},
             blocking=True,
         )
 
@@ -168,7 +161,7 @@ async def test_connection_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: state.entity_id},
+            {TargetKey.ENTITY_ID: state.entity_id},
             blocking=True,
         )
 
@@ -197,7 +190,7 @@ async def test_disable_charging_auto_charge(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

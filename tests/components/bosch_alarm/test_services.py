@@ -17,7 +17,6 @@ from homeassistant.components.bosch_alarm.services import (
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import setup_integration
@@ -173,8 +172,9 @@ async def test_set_date_time_service_fails_unloaded(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test that the service calls fail if the config entry is unloaded."""
-    await async_setup_component(hass, DOMAIN, {})
-    mock_config_entry.add_to_hass(hass)
+    await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,

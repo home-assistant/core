@@ -14,10 +14,11 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_PLATFORM,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -47,7 +48,7 @@ async def setup_demo_lawn_mower(hass: HomeAssistant, lawn_mower_only: None):
 async def test_supported_features(hass: HomeAssistant) -> None:
     """Test lawn mower supported features."""
     state = hass.states.get("lawn_mower.my_lawn_mower")
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 15
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 15
     assert state.state == LawnMowerActivity.DOCKED
 
 
@@ -56,7 +57,7 @@ async def test_methods(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> N
     await hass.services.async_call(
         LAWN_MOWER_DOMAIN,
         LawnMowerService.START_MOWING,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_LAWN_MOWER},
+        {TargetKey.ENTITY_ID: ENTITY_LAWN_MOWER},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -66,7 +67,7 @@ async def test_methods(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> N
     await hass.services.async_call(
         LAWN_MOWER_DOMAIN,
         LawnMowerService.STOP,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_LAWN_MOWER},
+        {TargetKey.ENTITY_ID: ENTITY_LAWN_MOWER},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -76,7 +77,7 @@ async def test_methods(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> N
     await hass.services.async_call(
         LAWN_MOWER_DOMAIN,
         LawnMowerService.PAUSE,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_LAWN_MOWER},
+        {TargetKey.ENTITY_ID: ENTITY_LAWN_MOWER},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -86,7 +87,7 @@ async def test_methods(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> N
     await hass.services.async_call(
         LAWN_MOWER_DOMAIN,
         LawnMowerService.DOCK,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_LAWN_MOWER},
+        {TargetKey.ENTITY_ID: ENTITY_LAWN_MOWER},
         blocking=True,
     )
     state = hass.states.get(ENTITY_LAWN_MOWER)
@@ -119,7 +120,7 @@ async def test_command_cancels_pending_dock(
     await hass.services.async_call(
         LAWN_MOWER_DOMAIN,
         LawnMowerService.DOCK,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_LAWN_MOWER},
+        {TargetKey.ENTITY_ID: ENTITY_LAWN_MOWER},
         blocking=True,
     )
     assert hass.states.get(ENTITY_LAWN_MOWER).state == LawnMowerActivity.RETURNING

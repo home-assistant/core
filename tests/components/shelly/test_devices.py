@@ -611,9 +611,11 @@ async def test_blu_trv_device_info(
     [
         "cury_gen4",
         "duo_bulb_gen3",
+        "ev_charger_gen4",
         "power_strip_gen4",
         "presence_gen4",
         "pro1cb_gen2",
+        "st1820_gen3",
         "wall_display_xl",
     ],
 )
@@ -635,7 +637,11 @@ async def test_device(
     monkeypatch.setattr(mock_rpc_device, "status", device_fixture["status"])
     monkeypatch.setattr(mock_rpc_device, "config", device_fixture["config"])
 
-    model = device_fixture["shelly"]["model"]
+    # powered by Shelly devices all report S3XT-0S as model, the correct model name is in shelly.jwt.p
+    if "jwt" in device_fixture["shelly"]:
+        model = device_fixture["shelly"]["jwt"]["p"]
+    else:
+        model = device_fixture["shelly"]["model"]
     gen = device_fixture["shelly"]["gen"]
 
     await force_uptime_value(hass, freezer)

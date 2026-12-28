@@ -13,14 +13,11 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_OPTION,
-    Platform,
-    UnitOfVolume,
-    UnitOfVolumeFlowRate,
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectServiceArgument,
 )
+from homeassistant.const import Platform, TargetKey, UnitOfVolume, UnitOfVolumeFlowRate
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -112,8 +109,8 @@ async def test_select_option_unit_conversion(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.pool_device_water_meter_unit",
-            ATTR_OPTION: UnitOfVolume.LITERS,
+            TargetKey.ENTITY_ID: "select.pool_device_water_meter_unit",
+            SelectServiceArgument.OPTION: UnitOfVolume.LITERS,
         },
         blocking=True,
     )
@@ -141,8 +138,8 @@ async def test_select_option_flow_rate_unit_conversion(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.pool_device_flow_rate_unit",
-            ATTR_OPTION: UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+            TargetKey.ENTITY_ID: "select.pool_device_flow_rate_unit",
+            SelectServiceArgument.OPTION: UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
         },
         blocking=True,
     )
@@ -170,8 +167,8 @@ async def test_select_option_no_conversion(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.pool_device_ph_dosing_set",
-            ATTR_OPTION: "alcalyne",
+            TargetKey.ENTITY_ID: "select.pool_device_ph_dosing_set",
+            SelectServiceArgument.OPTION: "alcalyne",
         },
         blocking=True,
     )
@@ -201,8 +198,8 @@ async def test_select_dosing_method_options(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.pool_device_orp_dosing_method",
-            ATTR_OPTION: "proportional",
+            TargetKey.ENTITY_ID: "select.pool_device_orp_dosing_method",
+            SelectServiceArgument.OPTION: "proportional",
         },
         blocking=True,
     )
@@ -232,8 +229,8 @@ async def test_select_dosing_set_high_low(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.pool_device_chlorine_dosing_set",
-            ATTR_OPTION: "low",
+            TargetKey.ENTITY_ID: "select.pool_device_chlorine_dosing_set",
+            SelectServiceArgument.OPTION: "low",
         },
         blocking=True,
     )

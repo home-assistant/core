@@ -11,7 +11,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -75,7 +75,7 @@ async def test_select_entities(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 SelectServiceArgument.OPTION: selected_option,
             },
             blocking=True,
@@ -97,7 +97,7 @@ async def test_select_option_value_error(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.beer_fridge_temperature_level",
+                TargetKey.ENTITY_ID: "select.beer_fridge_temperature_level",
                 SelectServiceArgument.OPTION: "something",
             },
             blocking=True,
@@ -154,13 +154,14 @@ async def test_oven_cook_mode_select(
     """Test selecting a cook mode issues a cook command."""
     entity_id, mock_fixture, cavity = oven_cook_mode_entity
     mock = request.getfixturevalue(mock_fixture)
+    mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Standby
     await init_integration(hass)
 
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "broil",
         },
         blocking=True,
@@ -168,6 +169,31 @@ async def test_oven_cook_mode_select(
     mock.set_cook.assert_called_once_with(
         target_temp=200, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
     )
+
+
+async def test_oven_cook_mode_select_while_cooking(
+    hass: HomeAssistant,
+    oven_cook_mode_entity: tuple[str, str, whirlpool.oven.Cavity],
+    request: pytest.FixtureRequest,
+) -> None:
+    """Test changing the mode of a running cook is refused."""
+    entity_id, mock_fixture, _ = oven_cook_mode_entity
+    mock = request.getfixturevalue(mock_fixture)
+    await init_integration(hass)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: "broil",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "cook_mode_change_while_cooking"
+    mock.set_cook.assert_not_called()
+    mock.stop_cook.assert_not_called()
 
 
 async def test_oven_cook_mode_select_from_idle(
@@ -178,6 +204,7 @@ async def test_oven_cook_mode_select_from_idle(
     """Test selecting a mode with no target set uses the default temperature."""
     entity_id, mock_fixture, cavity = oven_cook_mode_entity
     mock = request.getfixturevalue(mock_fixture)
+    mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Standby
     mock.get_target_temp.return_value = None
     await init_integration(hass)
 
@@ -185,7 +212,7 @@ async def test_oven_cook_mode_select_from_idle(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "broil",
         },
         blocking=True,
@@ -209,7 +236,7 @@ async def test_oven_cook_mode_select_standby(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: "standby",
         },
         blocking=True,
@@ -226,6 +253,7 @@ async def test_oven_cook_mode_select_value_error(
     """Test a ValueError while setting the cook mode raises ServiceValidationError."""
     entity_id, mock_fixture, _ = oven_cook_mode_entity
     mock = request.getfixturevalue(mock_fixture)
+    mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Standby
     mock.set_cook.side_effect = ValueError
     await init_integration(hass)
 
@@ -234,7 +262,7 @@ async def test_oven_cook_mode_select_value_error(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 SelectServiceArgument.OPTION: "broil",
             },
             blocking=True,

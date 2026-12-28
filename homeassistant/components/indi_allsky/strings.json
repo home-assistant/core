@@ -32,10 +32,29 @@
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
-          "password": "Password for your INDI Allsky user account.",
-          "username": "Username for your INDI Allsky user account."
+          "password": "[%key:component::indi_allsky::config::step::credentials::data_description::password%]",
+          "username": "[%key:component::indi_allsky::config::step::credentials::data_description::username%]"
         },
         "description": "Please enter updated credentials for INDI Allsky."
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:common::config_flow::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "host": "[%key:component::indi_allsky::config::step::user::data_description::host%]",
+          "password": "[%key:component::indi_allsky::config::step::user::data_description::password%]",
+          "port": "[%key:component::indi_allsky::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::indi_allsky::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::indi_allsky::config::step::user::data_description::username%]",
+          "verify_ssl": "[%key:component::indi_allsky::config::step::user::data_description::verify_ssl%]"
+        },
+        "description": "Update the connection details for your INDI Allsky instance."
       },
       "unverified_ssl": {
         "description": "INDI Allsky servers use a self-signed SSL certificate by default. Connecting without certificate verification allows communication with {name}, but encrypted traffic cannot be verified against a trusted authority. Do you want to continue without certificate verification?"

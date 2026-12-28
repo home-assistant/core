@@ -1,17 +1,13 @@
 """Tests for the Switch as X Light platform."""
 
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
+    LightService,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.switch_as_x.config_flow import SwitchAsXConfigFlowHandler
@@ -20,25 +16,22 @@ from homeassistant.components.switch_as_x.const import (
     CONF_TARGET_DOMAIN,
     DOMAIN,
 )
-from homeassistant.const import (
-    CONF_ENTITY_ID,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import CONF_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 
-async def test_default_state(hass: HomeAssistant) -> None:
+async def test_default_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test light switch default state."""
     config_entry = MockConfigEntry(
         data={},
         domain=DOMAIN,
+        entry_id="01JTESTSWITCHASX0000000000",
         options={
             CONF_ENTITY_ID: "switch.test",
             CONF_INVERT: False,
@@ -52,17 +45,7 @@ async def test_default_state(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    state = hass.states.get("light.christmas_tree_lights")
-    assert state is not None
-    assert state.state == "unavailable"
-    assert state.attributes["supported_features"] == 0
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
-    assert state.attributes.get(ATTR_HS_COLOR) is None
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
-    assert state.attributes.get(ATTR_EFFECT_LIST) is None
-    assert state.attributes.get(ATTR_EFFECT) is None
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.ONOFF]
-    assert state.attributes.get(ATTR_COLOR_MODE) is None
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_light_service_calls(hass: HomeAssistant) -> None:
@@ -89,8 +72,8 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TOGGLE,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TOGGLE,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -100,8 +83,8 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -109,14 +92,16 @@ async def test_light_service_calls(hass: HomeAssistant) -> None:
     assert hass.states.get("switch.decorative_lights").state == STATE_ON
     assert hass.states.get("light.decorative_lights").state == STATE_ON
     assert (
-        hass.states.get("light.decorative_lights").attributes.get(ATTR_COLOR_MODE)
+        hass.states.get("light.decorative_lights").attributes.get(
+            LightEntityStateAttribute.COLOR_MODE
+        )
         == ColorMode.ONOFF
     )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -150,7 +135,7 @@ async def test_switch_service_calls(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.decorative_lights"},
+        {TargetKey.ENTITY_ID: "switch.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -161,7 +146,7 @@ async def test_switch_service_calls(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.decorative_lights"},
+        {TargetKey.ENTITY_ID: "switch.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -194,8 +179,8 @@ async def test_light_service_calls_inverted(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TOGGLE,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TOGGLE,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -205,8 +190,8 @@ async def test_light_service_calls_inverted(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -214,14 +199,16 @@ async def test_light_service_calls_inverted(hass: HomeAssistant) -> None:
     assert hass.states.get("switch.decorative_lights").state == STATE_ON
     assert hass.states.get("light.decorative_lights").state == STATE_ON
     assert (
-        hass.states.get("light.decorative_lights").attributes.get(ATTR_COLOR_MODE)
+        hass.states.get("light.decorative_lights").attributes.get(
+            LightEntityStateAttribute.COLOR_MODE
+        )
         == ColorMode.ONOFF
     )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {CONF_ENTITY_ID: "light.decorative_lights"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -255,7 +242,7 @@ async def test_switch_service_calls_inverted(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.decorative_lights"},
+        {TargetKey.ENTITY_ID: "switch.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -266,7 +253,7 @@ async def test_switch_service_calls_inverted(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.decorative_lights"},
+        {TargetKey.ENTITY_ID: "switch.decorative_lights"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -299,7 +286,7 @@ async def test_switch_state_change_context(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.decorative_lights"},
+        {TargetKey.ENTITY_ID: "switch.decorative_lights"},
         blocking=True,
         context=context,
     )

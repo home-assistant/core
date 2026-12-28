@@ -75,7 +75,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('husqvarna_automower', 'c7233734-b219-4287-a173-08e3643f89f0')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'number.garden_test_mower_1_cutting_height',

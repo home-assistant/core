@@ -1,6 +1,6 @@
 """Tests for the Bosch SHC select platform."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from boschshcpy import SHCRoomThermostat2
 from boschshcpy.services_impl import (
@@ -22,7 +22,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
-from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
+from homeassistant.const import STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 
 from .conftest import (
@@ -47,6 +47,7 @@ STATE_AFTER_OUTAGE_ENTITY_ID = "select.smart_plug_state_after_power_outage"
 VALVE_TYPE_ENTITY_ID = "select.thermostat_gen2_valve_type"
 HEATER_TYPE_ENTITY_ID = "select.thermostat_gen2_heater_type"
 PHASE_CONTROL_ENTITY_ID = "select.dimmer_dimmer_phase_control"
+PROFILE_ENTITY_ID = "select.motion_detector_purpose_of_use"
 TERMINAL_TYPE_ENTITY_ID = "select.thermostat_gen2_sensor_connection"
 SMOKE_SENSITIVITY_ENTITY_ID = "select.smoke_detector_smoke_sensitivity"
 VIBRATION_SENSITIVITY_ENTITY_ID = "select.shutter_contact_vibration_sensitivity"
@@ -94,7 +95,7 @@ async def test_outdoor_siren_sound_level_select_option(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: SOUND_LEVEL_ENTITY_ID, "option": "high"},
+        {TargetKey.ENTITY_ID: SOUND_LEVEL_ENTITY_ID, "option": "high"},
         blocking=True,
     )
     device.siren.set_configuration.assert_called_once_with(
@@ -165,7 +166,7 @@ async def test_motion_sensitivity_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: MOTION_SENSITIVITY_ENTITY_ID,
+            TargetKey.ENTITY_ID: MOTION_SENSITIVITY_ENTITY_ID,
             "option": "high",
         },
         blocking=True,
@@ -237,7 +238,7 @@ async def test_vibration_sensitivity_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: VIBRATION_SENSITIVITY_ENTITY_ID,
+            TargetKey.ENTITY_ID: VIBRATION_SENSITIVITY_ENTITY_ID,
             "option": "very_high",
         },
         blocking=True,
@@ -314,7 +315,7 @@ async def test_smoke_sensitivity_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: SMOKE_SENSITIVITY_ENTITY_ID,
+            TargetKey.ENTITY_ID: SMOKE_SENSITIVITY_ENTITY_ID,
             "option": "high",
         },
         blocking=True,
@@ -398,7 +399,7 @@ async def test_thermostat_display_select_options(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: DISPLAY_DIRECTION_ENTITY_ID,
+            TargetKey.ENTITY_ID: DISPLAY_DIRECTION_ENTITY_ID,
             "option": "reversed",
         },
         blocking=True,
@@ -409,7 +410,7 @@ async def test_thermostat_display_select_options(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: DISPLAYED_TEMPERATURE_ENTITY_ID,
+            TargetKey.ENTITY_ID: DISPLAYED_TEMPERATURE_ENTITY_ID,
             "option": "setpoint",
         },
         blocking=True,
@@ -496,7 +497,7 @@ async def test_room_thermostat_2_display_selects(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: entity_id, "option": "reversed"},
+        {TargetKey.ENTITY_ID: entity_id, "option": "reversed"},
         blocking=True,
     )
     assert device.display_direction == DisplayDirection.Direction.REVERSED
@@ -567,7 +568,7 @@ async def test_state_after_power_outage_select_option(
         await hass.services.async_call(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
-            {CommonServiceArgument.ENTITY_ID: entity_id, "option": "on"},
+            {TargetKey.ENTITY_ID: entity_id, "option": "on"},
             blocking=True,
         )
         assert (
@@ -623,7 +624,7 @@ async def test_thermostat_valve_and_heater_type(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: VALVE_TYPE_ENTITY_ID,
+            TargetKey.ENTITY_ID: VALVE_TYPE_ENTITY_ID,
             "option": "normally_close",
         },
         blocking=True,
@@ -634,7 +635,7 @@ async def test_thermostat_valve_and_heater_type(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: HEATER_TYPE_ENTITY_ID,
+            TargetKey.ENTITY_ID: HEATER_TYPE_ENTITY_ID,
             "option": "floor_heating",
         },
         blocking=True,
@@ -691,7 +692,7 @@ async def test_relay_switch_type(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: SWITCH_TYPE_ENTITY_ID, "option": "switch"},
+        {TargetKey.ENTITY_ID: SWITCH_TYPE_ENTITY_ID, "option": "switch"},
         blocking=True,
     )
     assert device.switch_type == SwitchConfiguration.SwitchType.SWITCH
@@ -743,7 +744,7 @@ async def test_room_thermostat_terminal_type(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: TERMINAL_TYPE_ENTITY_ID,
+            TargetKey.ENTITY_ID: TERMINAL_TYPE_ENTITY_ID,
             "option": "outdoor_sensor_connected",
         },
         blocking=True,
@@ -800,7 +801,7 @@ async def test_relay_actuator_type(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: ACTUATOR_TYPE_ENTITY_ID,
+            TargetKey.ENTITY_ID: ACTUATOR_TYPE_ENTITY_ID,
             "option": "normally_open",
         },
         blocking=True,
@@ -856,7 +857,7 @@ async def test_relay_output_mode(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: OUTPUT_MODE_ENTITY_ID, "option": "detached"},
+        {TargetKey.ENTITY_ID: OUTPUT_MODE_ENTITY_ID, "option": "detached"},
         blocking=True,
     )
     assert device.output_mode == SwitchConfiguration.OutputMode.DETACHED
@@ -913,7 +914,7 @@ async def test_smart_sensitivity_levels(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: COMFORT_LEVEL_ENTITY_ID, "option": "middle"},
+        {TargetKey.ENTITY_ID: COMFORT_LEVEL_ENTITY_ID, "option": "middle"},
         blocking=True,
     )
     device.set_smart_sensitivity_manual_level.assert_called_once_with(
@@ -985,7 +986,7 @@ async def test_dimmer_phase_control(
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
-        {CommonServiceArgument.ENTITY_ID: PHASE_CONTROL_ENTITY_ID, "option": "leading"},
+        {TargetKey.ENTITY_ID: PHASE_CONTROL_ENTITY_ID, "option": "leading"},
         blocking=True,
     )
     assert (
@@ -1054,9 +1055,114 @@ async def test_orientation_light_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: ORIENTATION_LIGHT_ENTITY_ID,
+            TargetKey.ENTITY_ID: ORIENTATION_LIGHT_ENTITY_ID,
             "option": "short",
         },
         blocking=True,
     )
     assert device.long_poll_interval == PollControlService.PollControlState.SHORT
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "motion_detectors2": [
+                motion_detector2_device(
+                    profile="OUTDOOR", supported_profiles=["GENERIC", "OUTDOOR"]
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_installation_profile_current_option(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The advertised profiles are the options and the active one is selected."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(PROFILE_ENTITY_ID)
+    assert state is not None
+    assert state.state == "outdoor"
+    assert state.attributes["options"] == ["generic", "outdoor"]
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "motion_detectors2": [
+                motion_detector2_device(
+                    profile="GENERIC", supported_profiles=["GENERIC", "OUTDOOR"]
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_installation_profile_select_option_reloads(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Selecting a profile writes it and reloads the entry for the new entities."""
+    await setup_integration(hass, mock_config_entry)
+    device = mock_session.device_helper.motion_detectors2[0]
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: PROFILE_ENTITY_ID, "option": "outdoor"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    device.set_profile.assert_called_once_with("OUTDOOR")
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "micromodule_impulse_relays": [
+                micromodule_relay_device(
+                    profile="GENERIC", supported_profiles=["GENERIC", "OUTDOOR"]
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_installation_profile_impulse_relay(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Impulse relays advertising profiles get a profile select."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("select.relay_purpose_of_use")
+    assert state is not None
+    assert state.state == "generic"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"motion_detectors2": [motion_detector2_device()]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_installation_profile_not_supported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device without advertised profiles gets no profile select."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(PROFILE_ENTITY_ID) is None

@@ -16,19 +16,8 @@ from syrupy.assertion import SnapshotAssertion
 from watergate_local_api import WatergateApiException
 from watergate_local_api.models import AutoShutOffState
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -53,7 +42,7 @@ async def test_auto_shut_off_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_watergate_client.async_update_auto_shut_off.assert_called_once_with(
@@ -65,7 +54,7 @@ async def test_auto_shut_off_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_watergate_client.async_update_auto_shut_off.assert_called_once_with(
@@ -108,7 +97,7 @@ async def test_switch_reflects_polled_state(
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_switch_raises_on_client_failure(
     hass: HomeAssistant,
     mock_watergate_client: Generator[AsyncMock],
@@ -126,7 +115,7 @@ async def test_switch_raises_on_client_failure(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

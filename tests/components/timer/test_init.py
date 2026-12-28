@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -13,9 +14,11 @@ from pytest_homeassistant.common import (
     MockUser,
     async_capture_events,
     async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import timer
 from homeassistant.components.timer import (
     CONF_DURATION,
     CONF_ICON,
@@ -44,6 +47,7 @@ from homeassistant.const import (
     CONF_ID,
     EVENT_STATE_CHANGED,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Context, CoreState, Event, HomeAssistant, State, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -404,7 +408,7 @@ async def test_start_service(hass: HomeAssistant) -> None:
     }
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -421,7 +425,7 @@ async def test_start_service(hass: HomeAssistant) -> None:
     }
 
     await hass.services.async_call(
-        DOMAIN, TimerService.CANCEL, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.CANCEL, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -437,14 +441,14 @@ async def test_start_service(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN,
             TimerService.CHANGE,
-            {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 10},
+            {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 10},
             blocking=True,
         )
 
     await hass.services.async_call(
         DOMAIN,
         TimerService.START,
-        {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 15},
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 15},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -463,30 +467,19 @@ async def test_start_service(hass: HomeAssistant) -> None:
 
     with pytest.raises(
         ServiceValidationError,
-        match="Cannot change timer timer.test1 beyond its duration",
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            TimerService.CHANGE,
-            {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 20},
-            blocking=True,
-        )
-
-    with pytest.raises(
-        ServiceValidationError,
         match="Cannot change timer timer.test1 to a negative remaining time",
     ):
         await hass.services.async_call(
             DOMAIN,
             TimerService.CHANGE,
-            {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -20},
+            {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -20},
             blocking=True,
         )
 
     await hass.services.async_call(
         DOMAIN,
         TimerService.CHANGE,
-        {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -3},
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -3},
         blocking=True,
     )
     state = hass.states.get("timer.test1")
@@ -508,7 +501,7 @@ async def test_start_service(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         DOMAIN,
         TimerService.CHANGE,
-        {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 2},
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 2},
         blocking=True,
     )
     state = hass.states.get("timer.test1")
@@ -528,7 +521,30 @@ async def test_start_service(hass: HomeAssistant) -> None:
     )
 
     await hass.services.async_call(
-        DOMAIN, TimerService.CANCEL, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN,
+        TimerService.CHANGE,
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 20},
+        blocking=True,
+    )
+    state = hass.states.get("timer.test1")
+    assert state
+    assert state.state == STATUS_ACTIVE
+    # Extending beyond the duration grows the duration to the new remaining time
+    assert (
+        state.attributes
+        == {
+            TimerEntityStateAttribute.EDITABLE: False,
+            TimerEntityStateAttribute.DURATION: "0:00:34",
+            TimerEntityStateAttribute.FINISHES_AT: (
+                utcnow() + timedelta(seconds=34)
+            ).isoformat(),
+            TimerEntityStateAttribute.LAST_TRANSITION: "started",  # Change does not set last_transition
+            TimerEntityStateAttribute.REMAINING: "0:00:34",
+        }
+    )
+
+    await hass.services.async_call(
+        DOMAIN, TimerService.CANCEL, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -547,7 +563,7 @@ async def test_start_service(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN,
             TimerService.CHANGE,
-            {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 2},
+            {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 2},
             blocking=True,
         )
 
@@ -596,7 +612,7 @@ async def test_wait_till_timer_expires(
     hass.bus.async_listen(EVENT_TIMER_CHANGED, fake_event_listener)
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
 
@@ -619,7 +635,7 @@ async def test_wait_till_timer_expires(
     await hass.services.async_call(
         DOMAIN,
         TimerService.CHANGE,
-        {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -5},
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -5},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -834,7 +850,7 @@ async def test_timer_restarted_event(hass: HomeAssistant) -> None:
     hass.bus.async_listen(EVENT_TIMER_CANCELLED, fake_event_listener)
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -854,7 +870,7 @@ async def test_timer_restarted_event(hass: HomeAssistant) -> None:
     assert len(results) == 1
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -874,7 +890,7 @@ async def test_timer_restarted_event(hass: HomeAssistant) -> None:
     assert len(results) == 2
 
     await hass.services.async_call(
-        DOMAIN, TimerService.PAUSE, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.PAUSE, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -891,7 +907,7 @@ async def test_timer_restarted_event(hass: HomeAssistant) -> None:
     assert len(results) == 3
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -937,7 +953,7 @@ async def test_state_changed_when_timer_restarted(hass: HomeAssistant) -> None:
     hass.bus.async_listen(EVENT_STATE_CHANGED, fake_event_listener)
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -957,7 +973,7 @@ async def test_state_changed_when_timer_restarted(hass: HomeAssistant) -> None:
     assert len(results) == 1
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}
     )
     await hass.async_block_till_done()
     state = hass.states.get("timer.test1")
@@ -988,13 +1004,13 @@ async def test_last_transition_after_restarted_timer_expires(
 
     # Start the timer
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
 
     # Restart the timer
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
 
@@ -1023,10 +1039,10 @@ async def test_last_transition_persists_across_config_update(
 
     # Start and cancel to set last_transition to "cancelled"
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.services.async_call(
-        DOMAIN, TimerService.CANCEL, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.CANCEL, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
 
@@ -1149,7 +1165,7 @@ async def test_ws_delete_running_timer(
     await hass.services.async_call(
         DOMAIN,
         TimerService.START,
-        {CONF_ENTITY_ID: timer_entity_id, TimerServiceArgument.DURATION: 10},
+        {TargetKey.ENTITY_ID: timer_entity_id, TimerServiceArgument.DURATION: 10},
         blocking=True,
     )
 
@@ -1535,7 +1551,10 @@ async def test_reentrant_start_does_not_orphan_the_expiry_callback(
         assert await async_setup_component(hass, "automation", RESTART_ON_OWN_START)
 
         await hass.services.async_call(
-            DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+            DOMAIN,
+            TimerService.START,
+            {TargetKey.ENTITY_ID: "timer.test1"},
+            blocking=True,
         )
         await hass.async_block_till_done()
         assert hass.states.get("timer.test1").state == STATUS_ACTIVE
@@ -1559,7 +1578,7 @@ async def test_timer_kept_alive_by_restarts_never_finishes(
     finished = async_capture_events(hass, EVENT_TIMER_FINISHED)
 
     await hass.services.async_call(
-        DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
     )
     await hass.async_block_till_done()
 
@@ -1568,7 +1587,10 @@ async def test_timer_kept_alive_by_restarts_never_finishes(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         await hass.services.async_call(
-            DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+            DOMAIN,
+            TimerService.START,
+            {TargetKey.ENTITY_ID: "timer.test1"},
+            blocking=True,
         )
         await hass.async_block_till_done()
         assert hass.states.get("timer.test1").state == STATUS_ACTIVE
@@ -1609,14 +1631,17 @@ async def test_change_does_not_orphan_the_expiry_callback(
         assert await async_setup_component(hass, "automation", REARM_ON_DEADLINE_MOVE)
 
         await hass.services.async_call(
-            DOMAIN, TimerService.START, {CONF_ENTITY_ID: "timer.test1"}, blocking=True
+            DOMAIN,
+            TimerService.START,
+            {TargetKey.ENTITY_ID: "timer.test1"},
+            blocking=True,
         )
         await hass.async_block_till_done()
 
         await hass.services.async_call(
             DOMAIN,
             TimerService.CHANGE,
-            {CONF_ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -5},
+            {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: -5},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1627,3 +1652,40 @@ async def test_change_does_not_orphan_the_expiry_callback(
         await hass.async_block_till_done()
 
     assert len(expiries) == 1
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(timer, id="timer"),
+        pytest.param(timer.const, id="timer.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(TimerService.CANCEL, id="SERVICE_CANCEL"),
+        pytest.param(TimerService.CHANGE, id="SERVICE_CHANGE"),
+        pytest.param(TimerService.FINISH, id="SERVICE_FINISH"),
+        pytest.param(TimerService.PAUSE, id="SERVICE_PAUSE"),
+        pytest.param(TimerService.START, id="SERVICE_START"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TimerService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, timer, TimerService.RELOAD, "SERVICE_", "2028.2.0"
+    )

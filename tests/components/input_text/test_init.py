@@ -1,12 +1,20 @@
 """The tests for the Input text component."""
 
+from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockUser, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_text
 from homeassistant.components.input_text import (
     CONF_INITIAL,
     CONF_MAX_VALUE,
@@ -22,12 +30,7 @@ from homeassistant.components.input_text.const import (
     InputTextServiceArgument,
 )
 from homeassistant.components.text import TextEntityCapabilityAttribute
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_MODE,
-    CONF_NAME,
-    EntityStateAttribute,
-)
+from homeassistant.const import CONF_MODE, CONF_NAME, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
@@ -77,7 +80,7 @@ async def async_set_value(hass: HomeAssistant, entity_id: str, value: str) -> No
     await hass.services.async_call(
         DOMAIN,
         InputTextService.SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, InputTextServiceArgument.VALUE: value},
+        {TargetKey.ENTITY_ID: entity_id, InputTextServiceArgument.VALUE: value},
         blocking=True,
     )
 
@@ -648,6 +651,56 @@ async def test_ws_create(
     assert state.attributes[TextEntityCapabilityAttribute.MIN] == 0
 
 
+async def test_ws_create_invalid_pattern(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+) -> None:
+    """Test creating a helper with an invalid pattern stores nothing."""
+    assert await storage_setup(items=[])
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {"id": 6, "type": f"{DOMAIN}/create", "name": "New Input", "pattern": "["}
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["result"] == []
+
+
+async def test_ws_update_invalid_pattern(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    storage_setup: Callable[..., Awaitable[bool]],
+) -> None:
+    """Test updating a helper with an invalid pattern keeps the stored item."""
+    assert await storage_setup()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/list"})
+    stored = (await client.receive_json())["result"]
+
+    await client.send_json(
+        {
+            "id": 7,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "from_storage",
+            "name": "from storage",
+            "pattern": "[",
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+    assert resp["error"]["code"] == "invalid_format"
+
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/list"})
+    resp = await client.receive_json()
+    assert resp["result"] == stored
+
+
 async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
     """Test component setup with no config."""
     count_start = len(hass.states.async_entity_ids())
@@ -665,3 +718,38 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         await hass.async_block_till_done()
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(input_text, id="input_text"),
+        pytest.param(input_text.const, id="input_text.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(InputTextServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(InputTextService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_text, InputTextService.RELOAD, "SERVICE_", "2028.2.0"
+    )

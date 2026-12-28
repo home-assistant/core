@@ -22,16 +22,13 @@ from homeassistant.components.comelit.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_STOP_COVER,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -94,28 +91,28 @@ async def test_cover_open(
     # Open cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # Finish opening, update status
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
         0: _cover_device(0, "Cover0"),
     }
 
-    freezer.tick(SCAN_INTERVAL)
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 async def test_cover_close(
@@ -135,8 +132,8 @@ async def test_cover_close(
     # Close cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()
@@ -150,15 +147,15 @@ async def test_cover_close(
     # Stop cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 async def test_cover_stop_if_stopped(
@@ -177,8 +174,8 @@ async def test_cover_stop_if_stopped(
     # Stop cover while not opening/closing
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_not_called()
@@ -193,7 +190,10 @@ async def test_cover_stop_if_stopped(
         pytest.param(CoverState.OPEN, {}, 100, id="open"),
         pytest.param(CoverState.CLOSED, {}, 0, id="closed"),
         pytest.param(
-            CoverState.OPEN, {ATTR_CURRENT_POSITION: 40}, 40, id="partially_open"
+            CoverState.OPEN,
+            {CoverEntityStateAttribute.CURRENT_POSITION: 40},
+            40,
+            id="partially_open",
         ),
     ],
 )
@@ -212,7 +212,9 @@ async def test_cover_restore_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == cover_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == cover_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == cover_position
+    )
 
 
 async def test_cover_open_stop(
@@ -229,8 +231,8 @@ async def test_cover_open_stop(
     # Open cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -243,14 +245,14 @@ async def test_cover_open_stop(
     # Stop cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 async def test_cover_position_estimation(
@@ -267,13 +269,13 @@ async def test_cover_position_estimation(
     # Open cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # Halfway through the estimated full travel time
     freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 2))
@@ -282,31 +284,31 @@ async def test_cover_position_estimation(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     # Device reports it finished opening on its own
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
         0: _cover_device(0, "Cover0"),
     }
 
-    freezer.tick(SCAN_INTERVAL)
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     # Close cover
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     # A quarter through the estimated full travel time
     freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 4))
@@ -315,7 +317,7 @@ async def test_cover_position_estimation(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 75
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 75
 
 
 @pytest.mark.parametrize(
@@ -347,12 +349,17 @@ async def test_cover_set_position(
     await setup_integration(hass, mock_serial_bridge_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_POSITION] == initial_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == initial_position
+    )
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: target_position},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            CoverServiceArgument.POSITION: target_position,
+        },
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()
@@ -370,7 +377,9 @@ async def test_cover_set_position(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == target_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == target_position
+    )
 
 
 async def test_cover_set_position_noop(
@@ -381,15 +390,22 @@ async def test_cover_set_position_noop(
     """Test setting the cover to its current position does nothing."""
 
     mock_restore_cache(
-        hass, [State(ENTITY_ID, CoverState.OPEN, {ATTR_CURRENT_POSITION: 40})]
+        hass,
+        [
+            State(
+                ENTITY_ID,
+                CoverState.OPEN,
+                {CoverEntityStateAttribute.CURRENT_POSITION: 40},
+            )
+        ],
     )
     mock_serial_bridge.reset_mock()
     await setup_integration(hass, mock_serial_bridge_config_entry)
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 40},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 40},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_not_called()
@@ -424,8 +440,11 @@ async def test_cover_set_position_full_travel(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: target_position},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            CoverServiceArgument.POSITION: target_position,
+        },
         blocking=True,
     )
 
@@ -454,8 +473,8 @@ async def test_cover_set_position_already_stopped(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 10},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 10},
         blocking=True,
     )
 
@@ -473,7 +492,7 @@ async def test_cover_set_position_already_stopped(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 10
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 10
 
 
 async def test_cover_set_position_current_while_moving(
@@ -490,8 +509,8 @@ async def test_cover_set_position_current_while_moving(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -499,8 +518,8 @@ async def test_cover_set_position_current_while_moving(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 40},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 40},
         blocking=True,
     )
 
@@ -508,7 +527,7 @@ async def test_cover_set_position_current_while_moving(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 40
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 40
 
 
 async def test_cover_set_position_refresh_failure(
@@ -525,8 +544,8 @@ async def test_cover_set_position_refresh_failure(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 10},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 10},
         blocking=True,
     )
 
@@ -554,8 +573,8 @@ async def test_cover_set_position_superseded_during_refresh(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 10},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 10},
         blocking=True,
     )
 
@@ -565,8 +584,8 @@ async def test_cover_set_position_superseded_during_refresh(
         mock_serial_bridge.get_all_devices.side_effect = None
         await hass.services.async_call(
             COVER_DOMAIN,
-            SERVICE_OPEN_COVER,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
         return devices
@@ -597,16 +616,16 @@ async def test_cover_set_position_cancels_previous_timer(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 30},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 30},
         blocking=True,
     )
 
     # Fully open before the scheduled stop for the 30% target would fire
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     calls_after_open = mock_serial_bridge.set_device_status.call_count
@@ -620,7 +639,7 @@ async def test_cover_set_position_cancels_previous_timer(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 async def test_cover_external_movement(
@@ -645,20 +664,86 @@ async def test_cover_external_movement(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
-    # Reaches its end stop sooner than the default travel time estimates
+    # The relay switches off after the full travel time
     mock_serial_bridge.get_all_devices.return_value[COVER] = {
         0: _cover_device(0, "Cover0"),
+    }
+
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.CLOSED
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+
+
+async def test_cover_external_stop(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+) -> None:
+    """Test a stop outside Home Assistant keeps the estimated position."""
+
+    mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
+    await setup_integration(hass, mock_serial_bridge_config_entry)
+
+    # Closed from the wall switch
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0", STATE_COVER.index("closing")),
     }
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    # Stopped from the wall switch halfway through the travel
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0"),
+    }
+
+    freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME / 2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.OPEN
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
+
+
+async def test_cover_moving_at_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_serial_bridge: AsyncMock,
+    mock_serial_bridge_config_entry: MockConfigEntry,
+) -> None:
+    """Test a movement already in progress at setup snaps to its end stop."""
+
+    mock_restore_cache(hass, [State(ENTITY_ID, CoverState.OPEN)])
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0", STATE_COVER.index("closing")),
+    }
+    await setup_integration(hass, mock_serial_bridge_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == CoverState.CLOSING
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+
+    # The relay started before setup and times out sooner than the travel time
+    mock_serial_bridge.get_all_devices.return_value[COVER] = {
+        0: _cover_device(0, "Cover0"),
+    }
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 async def test_cover_external_reversal(
@@ -675,8 +760,8 @@ async def test_cover_external_reversal(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_POSITION: 60},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: ENTITY_ID, CoverServiceArgument.POSITION: 60},
         blocking=True,
     )
 
@@ -691,14 +776,14 @@ async def test_cover_external_reversal(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 20
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 20
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # The scheduled stop for the 60% target was cancelled
     freezer.tick(timedelta(seconds=DEFAULT_COVER_TRAVEL_TIME))
@@ -723,8 +808,8 @@ async def test_cover_command_failure(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             COVER_DOMAIN,
-            SERVICE_OPEN_COVER,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -734,7 +819,7 @@ async def test_cover_command_failure(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 async def test_cover_configured_travel_time(
@@ -753,8 +838,8 @@ async def test_cover_configured_travel_time(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -763,7 +848,7 @@ async def test_cover_configured_travel_time(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 async def test_cover_dynamic(

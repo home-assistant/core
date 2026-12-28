@@ -15,9 +15,10 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import NintendoParentalControlsConfigEntry, NintendoUpdateCoordinator
 from .entity import NintendoDevice
@@ -33,6 +34,7 @@ class NintendoParentalControlsSensor(StrEnum):
     PLAYER_PLAYING_TIME = "player_playing_time"
     TIME_REMAINING = "time_remaining"
     TIME_EXTENDED = "time_extended"
+    LAST_SYNC = "last_sync"
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -78,6 +80,17 @@ DEVICE_SENSOR_DESCRIPTIONS: tuple[
         value_fn=lambda device: device.extra_playing_time,
         available_fn=lambda device: device.extra_playing_time is not None,
     ),
+    NintendoParentalControlsDeviceSensorEntityDescription(
+        key=NintendoParentalControlsSensor.LAST_SYNC,
+        translation_key=NintendoParentalControlsSensor.LAST_SYNC,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: (
+            dt_util.utc_from_timestamp(device.last_sync)
+            if device.last_sync is not None
+            else None
+        ),
+    ),
 )
 
 PLAYER_SENSOR_DESCRIPTIONS: tuple[
@@ -100,21 +113,39 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the sensor platform."""
-    entities: list[NintendoDevice] = []
-    entities.extend(
-        NintendoParentalControlsDeviceSensorEntity(entry.runtime_data, device, sensor)
-        for device in entry.runtime_data.api.devices.values()
+    coordinator = entry.runtime_data
+    devices = list(coordinator.api.devices.values())
+    async_add_entities(
+        NintendoParentalControlsDeviceSensorEntity(coordinator, device, sensor)
+        for device in devices
         for sensor in DEVICE_SENSOR_DESCRIPTIONS
     )
-    for device in entry.runtime_data.api.devices.values():
-        entities.extend(
-            NintendoParentalControlsPlayerSensorEntity(
-                entry.runtime_data, device, player, sensor
-            )
-            for player in device.players
-            for sensor in PLAYER_SENSOR_DESCRIPTIONS
-        )
-    async_add_entities(entities)
+    known_players: set[tuple[str, str]] = set()
+
+    @callback
+    def _async_add_player_sensors() -> None:
+        """Add sensors for players not seen before.
+
+        A console whose first update failed has no players yet, so its player
+        sensors are added once an update succeeds.
+        """
+        entities: list[NintendoParentalControlsPlayerSensorEntity] = []
+        for device in devices:
+            for player in device.players:
+                if (device.device_id, player.player_id) in known_players:
+                    continue
+                known_players.add((device.device_id, player.player_id))
+                entities.extend(
+                    NintendoParentalControlsPlayerSensorEntity(
+                        coordinator, device, player, sensor
+                    )
+                    for sensor in PLAYER_SENSOR_DESCRIPTIONS
+                )
+        if entities:
+            async_add_entities(entities)
+
+    _async_add_player_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_player_sensors))
 
 
 class NintendoParentalControlsDeviceSensorEntity(NintendoDevice, SensorEntity):

@@ -7,13 +7,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -100,8 +99,8 @@ async def test_number_has_value(
 
     state = hass.states.get("number.scb_battery_min_soc")
     assert state.state == "42"
-    assert state.attributes[ATTR_MIN] == 5
-    assert state.attributes[ATTR_MAX] == 100
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 5
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 100
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -149,7 +148,7 @@ async def test_set_value(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: "number.scb_battery_min_soc",
+            TargetKey.ENTITY_ID: "number.scb_battery_min_soc",
             NumberServiceArgument.VALUE: 80,
         },
         blocking=True,

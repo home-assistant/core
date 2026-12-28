@@ -9,9 +9,9 @@ import probatio
 import requests
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_RESOURCE, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
@@ -55,7 +55,7 @@ class SynologyChatNotificationService(BaseNotificationService):
         """Send a message to a user."""
         data = {"text": message}
 
-        extended_data = kwargs.get(ATTR_DATA)
+        extended_data = kwargs.get(NotifyServiceArgument.DATA)
         file_url = extended_data.get(ATTR_FILE_URL) if extended_data else None
 
         if file_url:

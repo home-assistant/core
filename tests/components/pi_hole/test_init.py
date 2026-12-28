@@ -13,14 +13,15 @@ from homeassistant.components.pi_hole.services import (
     PiHoleService,
     PiHoleServiceArgument,
 )
+from homeassistant.components.switch import SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_VERSION,
     CONF_HOST,
     CONF_LOCATION,
     CONF_NAME,
     CONF_SSL,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -305,7 +306,7 @@ async def test_switch(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             switch.DOMAIN,
-            switch.SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             {"entity_id": SWITCH_ENTITY_ID},
             blocking=True,
         )
@@ -313,7 +314,7 @@ async def test_switch(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             switch.DOMAIN,
-            switch.SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             {"entity_id": SWITCH_ENTITY_ID},
             blocking=True,
         )
@@ -324,7 +325,7 @@ async def test_switch(hass: HomeAssistant) -> None:
         with pytest.raises(HomeAssistantError) as enable_error:
             await hass.services.async_call(
                 switch.DOMAIN,
-                switch.SERVICE_TURN_ON,
+                SwitchService.TURN_ON,
                 {"entity_id": SWITCH_ENTITY_ID},
                 blocking=True,
             )
@@ -333,7 +334,7 @@ async def test_switch(hass: HomeAssistant) -> None:
         with pytest.raises(HomeAssistantError) as disable_error:
             await hass.services.async_call(
                 switch.DOMAIN,
-                switch.SERVICE_TURN_OFF,
+                SwitchService.TURN_OFF,
                 {"entity_id": SWITCH_ENTITY_ID},
                 blocking=True,
             )
@@ -366,7 +367,7 @@ async def test_disable_service_call(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             pi_hole.DOMAIN,
             PiHoleService.DISABLE,
-            {ATTR_ENTITY_ID: "all", PiHoleServiceArgument.DURATION: "00:00:01"},
+            {TargetKey.ENTITY_ID: "all", PiHoleServiceArgument.DURATION: "00:00:01"},
             blocking=True,
         )
 

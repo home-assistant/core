@@ -9,7 +9,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -69,12 +69,12 @@ async def test_target_temperature_value(
     assert hass.states.get(entity_id).state == "220"
 
 
-async def test_set_target_temperature(
+async def test_set_target_temperature_while_cooking(
     hass: HomeAssistant,
     oven_number_entity: tuple[str, str, whirlpool.oven.Cavity],
     request: pytest.FixtureRequest,
 ) -> None:
-    """Test setting the target temperature issues a cook command."""
+    """Test setting the target temperature while cooking modifies the cook."""
     entity_id, mock_fixture, cavity = oven_number_entity
     mock = request.getfixturevalue(mock_fixture)
     mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Broil
@@ -83,11 +83,14 @@ async def test_set_target_temperature(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 220},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 220},
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
+        target_temp=220,
+        mode=whirlpool.oven.CookMode.Broil,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Modify,
     )
 
 
@@ -106,13 +109,16 @@ async def test_set_fractional_target_temperature(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             NumberServiceArgument.VALUE: 220.5,
         },
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220.5, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
+        target_temp=220.5,
+        mode=whirlpool.oven.CookMode.Broil,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Modify,
     )
 
 
@@ -132,7 +138,7 @@ async def test_set_target_temperature_failure(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 220,
             },
             blocking=True,
@@ -155,7 +161,7 @@ async def test_set_target_temperature_value_error(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 220,
             },
             blocking=True,
@@ -169,7 +175,7 @@ async def test_set_target_temperature_from_idle(
     request: pytest.FixtureRequest,
     current_mode: whirlpool.oven.CookMode | None,
 ) -> None:
-    """Test that setting the temperature with no active cook defaults to Bake."""
+    """Test that setting the temperature with no active cook starts a Bake."""
     entity_id, mock_fixture, cavity = oven_number_entity
     mock = request.getfixturevalue(mock_fixture)
     mock.get_cook_mode.return_value = current_mode
@@ -178,9 +184,12 @@ async def test_set_target_temperature_from_idle(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 220},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 220},
         blocking=True,
     )
     mock.set_cook.assert_called_once_with(
-        target_temp=220, mode=whirlpool.oven.CookMode.Bake, cavity=cavity
+        target_temp=220,
+        mode=whirlpool.oven.CookMode.Bake,
+        cavity=cavity,
+        operation_type=whirlpool.oven.CookOperation.Start,
     )

@@ -16,12 +16,11 @@ from homeassistant.components import switch, template
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.template.switch import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -309,7 +308,7 @@ async def test_trigger_attributes_with_optimistic_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -322,7 +321,7 @@ async def test_trigger_attributes_with_optimistic_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -341,7 +340,7 @@ async def test_trigger_attributes_with_optimistic_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -486,7 +485,7 @@ async def test_on_action(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -512,7 +511,7 @@ async def test_on_action_optimistic(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -540,7 +539,7 @@ async def test_off_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -566,7 +565,7 @@ async def test_off_action_optimistic(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: TEST_SWITCH.entity_id},
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -731,8 +730,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         switch.DOMAIN,
-        switch.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_SWITCH.entity_id},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 
@@ -741,8 +740,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         switch.DOMAIN,
-        switch.SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_SWITCH.entity_id},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_SWITCH.entity_id},
         blocking=True,
     )
 

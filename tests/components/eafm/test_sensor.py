@@ -11,9 +11,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.eafm import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 DUMMY_REQUEST_INFO = aiohttp.client.RequestInfo(
@@ -41,7 +40,7 @@ async def async_setup_test_fixture(
     )
     entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.LOADED
     await hass.async_block_till_done()
 
@@ -260,7 +259,7 @@ async def test_reading_is_sampled(hass: HomeAssistant, mock_get_station) -> None
 
     state = hass.states.get("sensor.my_station_water_level_stage")
     assert state.state == "5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m"
 
 
 async def test_multiple_readings_are_sampled(
@@ -299,11 +298,11 @@ async def test_multiple_readings_are_sampled(
 
     state = hass.states.get("sensor.my_station_water_level_stage")
     assert state.state == "5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m"
 
     state = hass.states.get("sensor.my_station_water_level_second_stage")
     assert state.state == "4"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m"
 
 
 async def test_ignore_no_latest_reading(hass: HomeAssistant, mock_get_station) -> None:
@@ -339,7 +338,7 @@ async def test_ignore_no_latest_reading(hass: HomeAssistant, mock_get_station) -
 
     state = hass.states.get("sensor.my_station_water_level_stage")
     assert state.state == "5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m"
 
     state = hass.states.get("sensor.my_station_water_level_second_stage")
     assert state is None
@@ -384,7 +383,7 @@ async def test_mark_existing_as_unavailable_if_no_latest(
 
     state = hass.states.get("sensor.my_station_water_level_stage")
     assert state.state == "5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m"
 
     await poll(
         {

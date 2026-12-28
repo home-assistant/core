@@ -15,14 +15,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -86,7 +84,7 @@ async def _assert_service_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             NumberServiceArgument.VALUE: value,
         },
         blocking=True,
@@ -132,9 +130,9 @@ async def test_c2_number_dynamic_max_and_services(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_dry_level"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert float(state.state) == 1
-    assert state.attributes[ATTR_MIN] == 0
-    assert state.attributes[ATTR_MAX] == 3
-    assert state.attributes[ATTR_STEP] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 0
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 3
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1
 
     await _assert_service_call(
         hass,
@@ -148,11 +146,11 @@ async def test_c2_number_dynamic_max_and_services(
         f"{TEST_DEVICE_ID}_water_temp_level"
     ]
     assert (water_state := hass.states.get(water_entry.entity_id)) is not None
-    assert water_state.attributes[ATTR_MAX] == 5
+    assert water_state.attributes[NumberEntityCapabilityAttribute.MAX] == 5
 
     seat_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_seat_temp_level"]
     assert (seat_state := hass.states.get(seat_entry.entity_id)) is not None
-    assert seat_state.attributes[ATTR_MAX] == 5
+    assert seat_state.attributes[NumberEntityCapabilityAttribute.MAX] == 5
 
 
 async def test_cd_number_static_range(
@@ -168,8 +166,8 @@ async def test_cd_number_static_range(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_vacation_days"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert float(state.state) == 7
-    assert state.attributes[ATTR_MIN] == 1
-    assert state.attributes[ATTR_MAX] == 360
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 360
 
     await _assert_service_call(
         hass,
@@ -208,8 +206,8 @@ async def test_ed_number_entities(
     salt_entry = entities[f"{TEST_DEVICE_ID}_salt_setting"]
     assert (salt_state := hass.states.get(salt_entry.entity_id)) is not None
     assert float(salt_state.state) == 25
-    assert salt_state.attributes[ATTR_MIN] == 0
-    assert salt_state.attributes[ATTR_MAX] == 255
+    assert salt_state.attributes[NumberEntityCapabilityAttribute.MIN] == 0
+    assert salt_state.attributes[NumberEntityCapabilityAttribute.MAX] == 255
 
     await _assert_service_call(
         hass,
@@ -320,7 +318,7 @@ async def test_number_set_value_raises_on_device_communication_error(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_entry.entity_id,
+                TargetKey.ENTITY_ID: entity_entry.entity_id,
                 NumberServiceArgument.VALUE: 3,
             },
             blocking=True,

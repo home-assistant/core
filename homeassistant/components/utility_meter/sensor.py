@@ -502,17 +502,22 @@ class UtilityMeterSensor(RestoreSensor):
         if (new_state := event.data["new_state"]) is None:
             return
 
+        old_state = event.data["old_state"]
+        if old_state is not None and old_state.state == new_state.state:
+            # Only the attributes changed, the tariff is still the same
+            return
+
         self._change_status(new_state.state)
 
     def _change_status(self, tariff: str) -> None:
+        if self._collecting:
+            self._collecting()
+        self._collecting = None
+
         if self._tariff == tariff:
             self._collecting = async_track_state_change_event(
                 self.hass, [self._sensor_source_id], self.async_reading
             )
-        else:
-            if self._collecting:
-                self._collecting()
-            self._collecting = None
 
         # Reset the last_valid_state during state change
         # because if the last state before the tariff
@@ -670,7 +675,16 @@ class UtilityMeterSensor(RestoreSensor):
     @override
     def device_class(self) -> SensorDeviceClass | None:
         """Return the device class of the sensor."""
-        if self._input_device_class is not None:
+        # A meter sums the source, so a device class without a total state
+        # class, such as power, does not describe the meter. Temperature deltas
+        # keep theirs, so statistics convert the sum as a delta.
+        if self._input_device_class is not None and (
+            self._input_device_class == SensorDeviceClass.TEMPERATURE_DELTA
+            or DEVICE_CLASS_STATE_CLASSES.get(
+                self._input_device_class, {SensorStateClass.TOTAL}
+            )
+            & {SensorStateClass.TOTAL, SensorStateClass.TOTAL_INCREASING}
+        ):
             return self._input_device_class
         if (
             self.native_unit_of_measurement

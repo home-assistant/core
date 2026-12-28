@@ -16,15 +16,17 @@ from boschshcpy import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.bosch_shc.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     camera_360_device,
     camera_eyes_device,
     camera_outdoor_gen2_device,
+    light_attached_device,
     light_switch_bsm_device,
     micromodule_relay_device,
     motion_detector2_device,
@@ -70,7 +72,7 @@ async def test_thermostat_child_lock(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_child_lock"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_child_lock"},
         blocking=True,
     )
     assert device.child_lock is True
@@ -78,7 +80,7 @@ async def test_thermostat_child_lock(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_child_lock"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_child_lock"},
         blocking=True,
     )
     assert device.child_lock is False
@@ -115,7 +117,7 @@ async def test_thermostat_silent_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_whisper_mode"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_whisper_mode"},
         blocking=True,
     )
     assert device.silentmode is True
@@ -123,7 +125,7 @@ async def test_thermostat_silent_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_whisper_mode"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_whisper_mode"},
         blocking=True,
     )
     assert device.silentmode is False
@@ -167,7 +169,7 @@ async def test_micromodule_relay_child_lock(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.relay_child_lock"},
+        {TargetKey.ENTITY_ID: "switch.relay_child_lock"},
         blocking=True,
     )
     assert device.child_lock is True
@@ -192,6 +194,182 @@ async def test_light_switch_bsm_child_lock_unique_id(
     assert lightswitch_entry is not None
     assert child_lock_entry is not None
     assert lightswitch_entry.unique_id != child_lock_entry.unique_id
+
+
+_TWO_CHANNELS = {
+    "micromodule_light_attached": [
+        light_attached_device(device_id="hdm:ZigBee:lightcontrol1#2", name="Kitchen"),
+        light_attached_device(device_id="hdm:ZigBee:lightcontrol1#3", name="Lounge"),
+    ]
+}
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_per_channel(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Both channels of a two-channel Light Control II get their own child lock."""
+    await setup_integration(hass, mock_config_entry)
+    kitchen, lounge = mock_session.device_helper.micromodule_light_attached
+
+    kitchen_entry = entity_registry.async_get("switch.kitchen_child_lock")
+    lounge_entry = entity_registry.async_get("switch.lounge_child_lock")
+    assert kitchen_entry is not None
+    assert lounge_entry is not None
+    assert kitchen_entry.unique_id == "serial-lightcontrol1_2_child_lock"
+    assert lounge_entry.unique_id == "serial-lightcontrol1_3_child_lock"
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.lounge_child_lock"},
+        blocking=True,
+    )
+    assert lounge.child_lock is True
+    assert kitchen.child_lock is False
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.parametrize(
+    ("registered_channel", "expected_unique_id"),
+    [
+        ("hdm:ZigBee:lightcontrol1#2", "serial-lightcontrol1_2_child_lock"),
+        ("hdm:ZigBee:lightcontrol1#3", "serial-lightcontrol1_3_child_lock"),
+    ],
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_migration(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    registered_channel: str,
+    expected_unique_id: str,
+) -> None:
+    """A child lock registered under the shared unique ID moves to its channel."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, registered_channel)},
+        model="MICROMODULE_LIGHT_ATTACHED",
+    )
+    entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        "serial-lightcontrol1_child_lock",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="old_child_lock",
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.version == 2
+    entry = entity_registry.async_get("switch.old_child_lock")
+    assert entry is not None
+    assert entry.unique_id == expected_unique_id
+    assert entry.device_id == device.id
+    assert {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entity.domain == SWITCH_DOMAIN
+    } == {"serial-lightcontrol1_2_child_lock", "serial-lightcontrol1_3_child_lock"}
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_child_lock_migration_skips_other_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Child locks of other device models keep their unique ID."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "hdm:ZigBee:relay1#2")},
+        model="MICROMODULE_RELAY",
+    )
+    entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        "serial-relay1_child_lock",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="relay_child_lock",
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.version == 2
+    entry = entity_registry.async_get("switch.relay_child_lock")
+    assert entry is not None
+    assert entry.unique_id == "serial-relay1_child_lock"
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_stable_when_channel_missing(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A channel keeps its unique ID when another channel stops being reported."""
+    await setup_integration(hass, mock_config_entry)
+    _, lounge = mock_session.device_helper.micromodule_light_attached
+
+    mock_session.device_helper.micromodule_light_attached = [lounge]
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    lounge_entry = entity_registry.async_get("switch.lounge_child_lock")
+    assert lounge_entry is not None
+    assert lounge_entry.unique_id == "serial-lightcontrol1_3_child_lock"
+    assert (state := hass.states.get("switch.lounge_child_lock")) is not None
+    assert state.state != STATE_UNAVAILABLE
+    assert {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entity.domain == SWITCH_DOMAIN
+    } == {"serial-lightcontrol1_2_child_lock", "serial-lightcontrol1_3_child_lock"}
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "micromodule_light_attached": [
+                light_attached_device(device_id="hdm:ZigBee:lightcontrol1")
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_without_channel(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device ID without a channel number keeps the plain unique ID."""
+    await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("switch.light_channel_child_lock")
+    assert entry is not None
+    assert entry.unique_id == "serial-lightcontrol1_child_lock"
 
 
 @pytest.mark.parametrize(
@@ -239,7 +417,7 @@ async def test_presence_simulation_system(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.presence_simulation"},
+        {TargetKey.ENTITY_ID: "switch.presence_simulation"},
         blocking=True,
     )
     assert device.enabled is True
@@ -247,7 +425,7 @@ async def test_presence_simulation_system(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.presence_simulation"},
+        {TargetKey.ENTITY_ID: "switch.presence_simulation"},
         blocking=True,
     )
     assert device.enabled is False
@@ -342,7 +520,7 @@ async def test_shutter_contact2_bypass(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_break_function"},
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_break_function"},
         blocking=True,
     )
     assert device.bypass is True
@@ -350,7 +528,7 @@ async def test_shutter_contact2_bypass(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_break_function"},
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_break_function"},
         blocking=True,
     )
     assert device.bypass is False
@@ -378,9 +556,7 @@ async def test_shutter_contact2_bypass_infinite(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {
-            CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_break_function_never_expires"
-        },
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_break_function_never_expires"},
         blocking=True,
     )
     device.set_bypass_configuration.assert_called_once_with(infinite=True)
@@ -388,9 +564,7 @@ async def test_shutter_contact2_bypass_infinite(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {
-            CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_break_function_never_expires"
-        },
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_break_function_never_expires"},
         blocking=True,
     )
     device.set_bypass_configuration.assert_called_with(infinite=False)
@@ -441,7 +615,7 @@ async def test_shutter_contact2_plus_vibration_enabled(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_vibration_detection"},
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_vibration_detection"},
         blocking=True,
     )
     assert device.enabled is True
@@ -449,7 +623,7 @@ async def test_shutter_contact2_plus_vibration_enabled(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.shutter_contact_vibration_detection"},
+        {TargetKey.ENTITY_ID: "switch.shutter_contact_vibration_detection"},
         blocking=True,
     )
     assert device.enabled is False
@@ -493,7 +667,7 @@ async def test_motion_detector2_pet_immunity(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.motion_detector_pet_immunity"},
+        {TargetKey.ENTITY_ID: "switch.motion_detector_pet_immunity"},
         blocking=True,
     )
     assert device.pet_immunity_enabled is True
@@ -501,7 +675,7 @@ async def test_motion_detector2_pet_immunity(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.motion_detector_pet_immunity"},
+        {TargetKey.ENTITY_ID: "switch.motion_detector_pet_immunity"},
         blocking=True,
     )
     assert device.pet_immunity_enabled is False
@@ -529,7 +703,7 @@ async def test_motion_detector2_tamper_protection(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.motion_detector_sabotage_detection"},
+        {TargetKey.ENTITY_ID: "switch.motion_detector_sabotage_detection"},
         blocking=True,
     )
     assert device.tamper_protection_enabled is True
@@ -537,7 +711,7 @@ async def test_motion_detector2_tamper_protection(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.motion_detector_sabotage_detection"},
+        {TargetKey.ENTITY_ID: "switch.motion_detector_sabotage_detection"},
         blocking=True,
     )
     assert device.tamper_protection_enabled is False
@@ -565,18 +739,19 @@ async def test_smoke_detector_intrusion_alarm(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
+        {TargetKey.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
         blocking=True,
     )
-    assert device.intrusion_alarm is True
+    device.async_set_intrusion_alarm.assert_awaited_once_with(True)
+    device.async_set_intrusion_alarm.reset_mock()
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
+        {TargetKey.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
         blocking=True,
     )
-    assert device.intrusion_alarm is False
+    device.async_set_intrusion_alarm.assert_awaited_once_with(False)
 
 
 @pytest.mark.parametrize(
@@ -625,7 +800,7 @@ async def test_twinguard_nightly_promise(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.twinguard_heartbeat"},
+        {TargetKey.ENTITY_ID: "switch.twinguard_heartbeat"},
         blocking=True,
     )
     assert device.nightly_promise_enabled is True
@@ -633,7 +808,7 @@ async def test_twinguard_nightly_promise(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.twinguard_heartbeat"},
+        {TargetKey.ENTITY_ID: "switch.twinguard_heartbeat"},
         blocking=True,
     )
     assert device.nightly_promise_enabled is False
@@ -686,7 +861,7 @@ async def test_thermostat_gen2_humidity_warning(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_gen2_humidity_warning"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_gen2_humidity_warning"},
         blocking=True,
     )
     assert device.humidity_warning_enabled is True
@@ -694,7 +869,7 @@ async def test_thermostat_gen2_humidity_warning(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.thermostat_gen2_humidity_warning"},
+        {TargetKey.ENTITY_ID: "switch.thermostat_gen2_humidity_warning"},
         blocking=True,
     )
     assert device.humidity_warning_enabled is False
@@ -749,7 +924,7 @@ async def test_roomthermostat_gen2_humidity_warning(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.room_thermostat_2_humidity_warning"},
+        {TargetKey.ENTITY_ID: "switch.room_thermostat_2_humidity_warning"},
         blocking=True,
     )
     assert device.humidity_warning_enabled is True
@@ -757,7 +932,7 @@ async def test_roomthermostat_gen2_humidity_warning(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.room_thermostat_2_humidity_warning"},
+        {TargetKey.ENTITY_ID: "switch.room_thermostat_2_humidity_warning"},
         blocking=True,
     )
     assert device.humidity_warning_enabled is False
@@ -793,7 +968,7 @@ async def test_smart_plug_energy_saving_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.smart_plug_energy_saving_mode"},
+        {TargetKey.ENTITY_ID: "switch.smart_plug_energy_saving_mode"},
         blocking=True,
     )
     assert device.energy_saving_mode_enabled is True
@@ -801,7 +976,7 @@ async def test_smart_plug_energy_saving_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.smart_plug_energy_saving_mode"},
+        {TargetKey.ENTITY_ID: "switch.smart_plug_energy_saving_mode"},
         blocking=True,
     )
     assert device.energy_saving_mode_enabled is False
@@ -853,9 +1028,7 @@ async def test_smart_plug_compact_energy_saving_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {
-            CommonServiceArgument.ENTITY_ID: "switch.smart_plug_compact_energy_saving_mode"
-        },
+        {TargetKey.ENTITY_ID: "switch.smart_plug_compact_energy_saving_mode"},
         blocking=True,
     )
     assert device.energy_saving_mode_enabled is True
@@ -891,9 +1064,7 @@ async def test_motion_detector2_smart_sensitivity(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {
-            CommonServiceArgument.ENTITY_ID: "switch.motion_detector_automatic_sensitivity"
-        },
+        {TargetKey.ENTITY_ID: "switch.motion_detector_automatic_sensitivity"},
         blocking=True,
     )
     assert device.smart_sensitivity_enabled is True
@@ -901,9 +1072,7 @@ async def test_motion_detector2_smart_sensitivity(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {
-            CommonServiceArgument.ENTITY_ID: "switch.motion_detector_automatic_sensitivity"
-        },
+        {TargetKey.ENTITY_ID: "switch.motion_detector_automatic_sensitivity"},
         blocking=True,
     )
     assert device.smart_sensitivity_enabled is False
@@ -961,7 +1130,7 @@ async def test_micromodule_relay_swap_inputs(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.relay_swap_inputs"},
+        {TargetKey.ENTITY_ID: "switch.relay_swap_inputs"},
         blocking=True,
     )
     assert device.swap_inputs is True
@@ -969,7 +1138,7 @@ async def test_micromodule_relay_swap_inputs(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.relay_swap_inputs"},
+        {TargetKey.ENTITY_ID: "switch.relay_swap_inputs"},
         blocking=True,
     )
     assert device.swap_inputs is False
@@ -1005,7 +1174,7 @@ async def test_micromodule_relay_swap_outputs(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.relay_swap_outputs"},
+        {TargetKey.ENTITY_ID: "switch.relay_swap_outputs"},
         blocking=True,
     )
     assert device.swap_outputs is True
@@ -1013,7 +1182,7 @@ async def test_micromodule_relay_swap_outputs(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.relay_swap_outputs"},
+        {TargetKey.ENTITY_ID: "switch.relay_swap_outputs"},
         blocking=True,
     )
     assert device.swap_outputs is False
@@ -1064,7 +1233,7 @@ async def test_camera_eyes_cameralight(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_eyes_camera_light"},
+        {TargetKey.ENTITY_ID: "switch.camera_eyes_camera_light"},
         blocking=True,
     )
     assert device.cameralight is True
@@ -1072,7 +1241,7 @@ async def test_camera_eyes_cameralight(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_eyes_camera_light"},
+        {TargetKey.ENTITY_ID: "switch.camera_eyes_camera_light"},
         blocking=True,
     )
     assert device.cameralight is False
@@ -1108,7 +1277,7 @@ async def test_camera_360_notification(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_360_notifications"},
+        {TargetKey.ENTITY_ID: "switch.camera_360_notifications"},
         blocking=True,
     )
     assert device.cameranotification is False
@@ -1116,7 +1285,7 @@ async def test_camera_360_notification(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_360_notifications"},
+        {TargetKey.ENTITY_ID: "switch.camera_360_notifications"},
         blocking=True,
     )
     assert device.cameranotification is True
@@ -1152,7 +1321,7 @@ async def test_camera_eyes_notification(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_eyes_notifications"},
+        {TargetKey.ENTITY_ID: "switch.camera_eyes_notifications"},
         blocking=True,
     )
     assert device.cameranotification is False
@@ -1160,7 +1329,7 @@ async def test_camera_eyes_notification(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.camera_eyes_notifications"},
+        {TargetKey.ENTITY_ID: "switch.camera_eyes_notifications"},
         blocking=True,
     )
     assert device.cameranotification is True
@@ -1194,7 +1363,7 @@ async def test_camera_outdoor_gen2_privacy_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera"},
         blocking=True,
     )
     assert device.privacymode is True
@@ -1202,7 +1371,7 @@ async def test_camera_outdoor_gen2_privacy_mode(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera"},
         blocking=True,
     )
     assert device.privacymode is False
@@ -1238,7 +1407,7 @@ async def test_camera_outdoor_gen2_ambient_light(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera_ambient_light"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera_ambient_light"},
         blocking=True,
     )
     assert device.cameraambientlight is True
@@ -1246,7 +1415,7 @@ async def test_camera_outdoor_gen2_ambient_light(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera_ambient_light"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera_ambient_light"},
         blocking=True,
     )
     assert device.cameraambientlight is False
@@ -1282,7 +1451,7 @@ async def test_camera_outdoor_gen2_front_light(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera_front_light"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera_front_light"},
         blocking=True,
     )
     assert device.camerafrontlight is True
@@ -1290,7 +1459,141 @@ async def test_camera_outdoor_gen2_front_light(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: "switch.outdoor_camera_front_light"},
+        {TargetKey.ENTITY_ID: "switch.outdoor_camera_front_light"},
         blocking=True,
     )
     assert device.camerafrontlight is False
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smoke_detectors": [
+                smoke_detector_device(
+                    supports_smoke_sensitivity=True, pre_alarm_enabled=True
+                )
+            ],
+            "twinguards": [
+                twinguard_device(supports_smoke_sensitivity=True),
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_pre_alarm_switch(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Smoke detectors and Twinguards expose a pre-alarm configuration switch."""
+    await setup_integration(hass, mock_config_entry)
+    smoke_detector = mock_session.device_helper.smoke_detectors[0]
+    twinguard = mock_session.device_helper.twinguards[0]
+
+    assert hass.states.get("switch.smoke_detector_pre_alarm").state == "on"
+    assert hass.states.get("switch.twinguard_pre_alarm").state == "off"
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.smoke_detector_pre_alarm"},
+        blocking=True,
+    )
+    assert smoke_detector.pre_alarm_enabled is False
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.twinguard_pre_alarm"},
+        blocking=True,
+    )
+    assert twinguard.pre_alarm_enabled is True
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"smoke_detectors": [smoke_detector_device(supports_smoke_sensitivity=False)]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_no_pre_alarm_without_support(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """No pre-alarm switch is created for a device without smoke sensitivity."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("switch.smoke_detector_pre_alarm") is None
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smart_plugs": [
+                smart_plug_device(supports_power_switch_warning=True),
+            ],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(
+                    supports_power_switch_warning=True, warning_suppressed=True
+                )
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_plug_rcd_warning(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The RCD warning is on unless the plug has suppressed it."""
+    await setup_integration(hass, mock_config_entry)
+    plug = mock_session.device_helper.smart_plugs[0]
+    compact = mock_session.device_helper.smart_plugs_compact[0]
+
+    assert hass.states.get("switch.smart_plug_rcd_warning").state == "on"
+    assert hass.states.get("switch.smart_plug_compact_rcd_warning").state == "off"
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.smart_plug_rcd_warning"},
+        blocking=True,
+    )
+    assert plug.warning_suppressed is True
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.smart_plug_compact_rcd_warning"},
+        blocking=True,
+    )
+    assert compact.warning_suppressed is False
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smart_plugs": [smart_plug_device(supports_power_switch_warning=False)],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(supports_power_switch_warning=False)
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_plug_no_rcd_warning_support(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """No switch is created for a plug without a power switch warning."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("switch.smart_plug_rcd_warning") is None
+    assert hass.states.get("switch.smart_plug_compact_rcd_warning") is None

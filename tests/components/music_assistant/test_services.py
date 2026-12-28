@@ -11,16 +11,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.music_assistant.const import (
-    ATTR_FAVORITE,
-    ATTR_MEDIA_TYPE,
-    DOMAIN,
-)
+from homeassistant.components.music_assistant.const import DOMAIN
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
 )
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -46,7 +42,7 @@ async def test_search_action(
         DOMAIN,
         MusicAssistantService.SEARCH,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
             MusicAssistantServiceArgument.NAME: "test",
         },
         blocking=True,
@@ -73,7 +69,7 @@ async def test_search_action_with_username(
         DOMAIN,
         MusicAssistantService.SEARCH,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
             MusicAssistantServiceArgument.NAME: "test",
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
@@ -130,7 +126,7 @@ async def test_search_action_acts_as_calling_user(
         DOMAIN,
         MusicAssistantService.SEARCH,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
             MusicAssistantServiceArgument.NAME: "test",
             **extra_data,
         },
@@ -159,7 +155,7 @@ async def test_search_action_with_unknown_username(
             DOMAIN,
             MusicAssistantService.SEARCH,
             {
-                ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
                 MusicAssistantServiceArgument.NAME: "test",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
@@ -207,7 +203,7 @@ async def test_search_action_invalid_config_entry(
             DOMAIN,
             MusicAssistantService.SEARCH,
             {
-                ATTR_CONFIG_ENTRY_ID: config_entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: config_entry_id,
                 MusicAssistantServiceArgument.NAME: "test",
             },
             blocking=True,
@@ -240,8 +236,8 @@ async def test_get_library_action(
         DOMAIN,
         MusicAssistantService.GET_LIBRARY,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
         },
         blocking=True,
         return_response=True,
@@ -261,9 +257,12 @@ async def test_get_library_action_favorite_filter(
 ) -> None:
     """Test the favorite filter is forwarded as given: a like, a dislike or absent."""
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
-    data = {ATTR_CONFIG_ENTRY_ID: entry.entry_id, ATTR_MEDIA_TYPE: "album"}
+    data = {
+        CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+        MusicAssistantServiceArgument.MEDIA_TYPE: "album",
+    }
     if favorite is not None:
-        data[ATTR_FAVORITE] = favorite
+        data[MusicAssistantServiceArgument.FAVORITE] = favorite
 
     await hass.services.async_call(
         DOMAIN,
@@ -306,8 +305,8 @@ async def test_get_library_action_with_username(
         DOMAIN,
         MusicAssistantService.GET_LIBRARY,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -332,8 +331,8 @@ async def test_get_library_action_with_unknown_username(
             DOMAIN,
             MusicAssistantService.GET_LIBRARY,
             {
-                ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-                ATTR_MEDIA_TYPE: "track",
+                CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+                MusicAssistantServiceArgument.MEDIA_TYPE: "track",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
             blocking=True,

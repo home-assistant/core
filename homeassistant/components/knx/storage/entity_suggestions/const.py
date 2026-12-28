@@ -27,8 +27,9 @@ class SuggestionFilter:
         default=None,
         metadata={
             "description": (
-                "Only suggestions of this group - for suggestions from project data "
-                'the individual address of the device, e.g. "1.1.5".'
+                "Only suggestions of this group - for suggestions from functional "
+                'blocks the individual address of the device, e.g. "1.1.5", for '
+                "suggestions from building functions the identifier of their space."
             )
         },
     )
@@ -50,16 +51,48 @@ class SuggestedGroupAddress(TypedDict):
     name: str
 
 
+class SuggestedRegistryOptions(TypedDict, total=False):
+    """One-time registry options suggested for a new entity of one platform."""
+
+    # only for platforms taking a device class as registry option
+    device_class: str
+
+
 class PlatformSuggestion(TypedDict):
     """Suggested entity configuration for one platform."""
 
     # `knx` options of EntityData
     knx: dict[str, Any]
+    # `registry` options to create the entity with - only what the source tells;
+    # the area is the same for all platforms, see `EntitySuggestion`
+    registry: SuggestedRegistryOptions
     # group addresses used in `knx` - for duplicate detection and display
     matched_group_addresses: list[SuggestedGroupAddress]
     # informative: references of the source that could not be assigned to a
     # config key - eg. datapoint applications or config keys of a template
     unmatched: list[str]
+
+
+class SuggestedArea(TypedDict):
+    """Area of the building structure the entity of a suggestion belongs to."""
+
+    # name of the area to get or create - unique within the project
+    name: str
+    # name of the floor of the area - unique within the project; None if not on a floor
+    floor: str | None
+    # id of an existing area of this name; None if it has to be created
+    area_id: str | None
+    # id of an existing floor named like `floor`, or else like the floor space
+    # itself (eg. "House / Ground floor", then "Ground floor") - a new area is
+    # put on it; None if there is no such floor
+    floor_id: str | None
+
+
+class ProjectArea(SuggestedArea):
+    """An area of the building structure, as listed for an area picker."""
+
+    # identifier of the room, corridor, stairway or area space
+    space_id: str
 
 
 class ProviderSuggestion(TypedDict):
@@ -72,6 +105,9 @@ class ProviderSuggestion(TypedDict):
     # is for display - callers compose their own title from both
     group_id: str
     group_name: str
+    # identifier of the space of the building structure the suggestion is placed
+    # in; None if it isn't placed in one
+    space_id: str | None
     # additional info for the suggestion, eg. a channel name
     secondary_info: str
     # platforms able to represent this suggestion - first item is the default
@@ -92,6 +128,9 @@ class EntitySuggestion(ProviderSuggestion):
     source: str
     # entities already using one of the matched group addresses
     existing_entity_ids: list[str]
+    # area of `space_id`; None if it isn't within a room or is within a
+    # distribution board
+    suggested_area: SuggestedArea | None
 
 
 class ProviderResult(TypedDict):

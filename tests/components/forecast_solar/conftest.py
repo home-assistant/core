@@ -53,6 +53,7 @@ def mock_config_entry(api_key_present: bool) -> MockConfigEntry:
     return MockConfigEntry(
         title="Green House",
         unique_id="unique",
+        entry_id="01JTESTFORECASTSOLARENTRY01",
         version=3,
         domain=DOMAIN,
         data={
