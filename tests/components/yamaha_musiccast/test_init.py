@@ -50,10 +50,17 @@ async def test_device_configuration_url(
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that devices link to the web page of the MusicCast device."""
+    """Test that devices link to the web page of the MusicCast device.
+
+    Only the switch platform is loaded, so the setup sets the URL of the main
+    device and the zone's switch that of the zone device.
+    """
     mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.yamaha_musiccast.PLATFORMS", [Platform.SWITCH]
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
     devices = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
