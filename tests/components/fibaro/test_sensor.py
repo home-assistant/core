@@ -1,11 +1,11 @@
 """Test the Fibaro sensor platform."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -129,3 +129,33 @@ async def test_battery_sensor_value_updates(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "50"
+
+
+async def test_battery_sensor_invalid_value(
+    hass: HomeAssistant,
+    mock_fibaro_client: Mock,
+    mock_config_entry: MockConfigEntry,
+    mock_thermostat_parent: Mock,
+    mock_room: Mock,
+) -> None:
+    """Test that the battery sensor value initial value is set and it updates."""
+    mock_fibaro_client.read_rooms.return_value = [mock_room]
+    mock_fibaro_client.read_devices.return_value = [mock_thermostat_parent]
+
+    with patch("homeassistant.components.fibaro.PLATFORMS", [Platform.SENSOR]):
+        await init_integration(hass, mock_config_entry)
+
+    update_handler = mock_fibaro_client.register_update_handler.call_args.args[0]
+    type(mock_thermostat_parent).battery_level = PropertyMock(side_effect=ValueError)
+    update_handler(
+        {
+            "changes": [
+                {"id": mock_thermostat_parent.fibaro_id, "battery_level": "invalid"}
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_climate_battery")
+    assert state
+    assert state.state == STATE_UNAVAILABLE

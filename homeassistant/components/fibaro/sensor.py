@@ -1,8 +1,9 @@
 """Support for Fibaro sensors."""
 
+from collections.abc import Mapping
 from contextlib import suppress
 import logging
-from typing import override
+from typing import Any, override
 
 from pyfibaro.fibaro_device import DeviceModel
 
@@ -22,8 +23,8 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import Undefined
 from homeassistant.util import convert
 
 from . import FibaroConfigEntry, FibaroController
@@ -143,12 +144,17 @@ async def async_setup_entry(
 
     # Battery sensors are reported sometimes on main device and sometimes on child device
     # Ensure each device gets only one battery sensor
-    battery_added: list[DeviceInfo] = []
+    battery_added: list[frozenset[tuple[str, str]]] = []
     sorted_devices = sorted(controller.get_all_devices(), key=lambda d: d.fibaro_id)
     for device in sorted_devices:
         device_info = controller.get_device_info(device)
-        if device.has_battery_level and device_info not in battery_added:
-            battery_added.append(device_info)
+        identifiers = device_info.identifiers
+        if (
+            device.has_battery_level
+            and identifiers is not Undefined
+            and identifiers not in battery_added
+        ):
+            battery_added.append(frozenset(identifiers))
             entities.append(
                 FibaroBatterySensor(device, BATTERY_SENSOR_TYPE, controller)
             )
@@ -241,13 +247,23 @@ class FibaroBatterySensor(FibaroEntity, SensorEntity):
         # to get different unique id
         self._attr_unique_id = f"{self._attr_unique_id}_{entity_description.key}"
 
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Return the state attributes of the device."""
+        return {"fibaro_id": self.fibaro_device.fibaro_id}
+
     @override
     def _async_update_data(self) -> None:
         """Update the state."""
         super()._async_update_data()
         try:
             self._attr_native_value = self.fibaro_device.battery_level
+            self._attr_available = (
+                not self.fibaro_device.has_dead or not self.fibaro_device.dead
+            )
         except (TypeError, ValueError) as ex:
+            self._attr_available = False
             _LOGGER.debug(
                 "Value update for battery sensor %s failed: %s", self.entity_id, ex
             )
