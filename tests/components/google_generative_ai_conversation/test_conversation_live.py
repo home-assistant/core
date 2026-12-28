@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from contextlib import asynccontextmanager
+import json
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, Mock, _Call, call, patch
 
@@ -671,3 +672,38 @@ async def test_converse_error(
 
     assert result.response.response_type is intent.IntentResponseType.ERROR
     assert result.response.speech["plain"]["speech"] == "Error preparing LLM API"
+
+
+@pytest.mark.usefixtures("mock_init_live_component", "mock_chat_log")
+async def test_live_api_ws_uri(hass: HomeAssistant) -> None:
+    """Verify real Live API WebSocket connection uses v1beta endpoint."""
+    captured_uris: list[str] = []
+    mock_ws = AsyncMock()
+    mock_ws.send = AsyncMock()
+    mock_ws.recv = AsyncMock(
+        side_effect=[
+            json.dumps({"setupComplete": {"sessionId": "test-session"}}).encode(),
+            json.dumps(
+                {
+                    "serverContent": {
+                        "outputTranscription": {"text": "Hi!"},
+                        "turnComplete": True,
+                    }
+                }
+            ).encode(),
+        ]
+    )
+
+    @asynccontextmanager
+    async def fake_ws_connect(uri: str, **kwargs: object) -> AsyncIterator[AsyncMock]:
+        captured_uris.append(uri)
+        yield mock_ws
+
+    with patch("google.genai.live.ws_connect", side_effect=fake_ws_connect):
+        result = await conversation.async_converse(
+            hass, "hello", CONVERSATION_ID, Context(), agent_id=AGENT_ID
+        )
+
+    assert len(captured_uris) == 1
+    assert "v1beta.GenerativeService.BidiGenerateContent" in captured_uris[0]
+    assert result.response.speech["plain"]["speech"] == "Hi!"

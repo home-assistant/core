@@ -132,13 +132,15 @@
         "init": {
           "data": {
             "model": "[%key:common::generic::model%]",
+            "preferred_format": "Preferred audio format",
             "voice": "Voice"
           },
           "data_description": {
             "model": "The model to use to generate speech",
+            "preferred_format": "The audio format to request from the speech backend. Some backends only accept a subset of formats.",
             "voice": "The voice to speak with. The listed voices are OpenAI voices; enter the voice name of your backend for other models."
           },
-          "description": "Select the text-to-speech model and voice. LiteLLM does not report language capabilities for individual backend models."
+          "description": "Select the text-to-speech model, voice, and audio format. LiteLLM does not report language capabilities for individual backend models."
         }
       }
     }

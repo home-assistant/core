@@ -8,6 +8,7 @@ import aiohttp
 import attr
 from google.genai import Client
 from google.genai.errors import ClientError, ServerError
+from google.genai.types import HttpOptions
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -49,7 +50,7 @@ async def test_setup_entry(
         patch(
             "homeassistant.components.google_generative_ai_conversation.Client",
             return_value=client,
-        ),
+        ) as mock_client,
         patch.object(client.aio.models, "get", new_callable=AsyncMock),
         patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
     ):
@@ -58,6 +59,9 @@ async def test_setup_entry(
 
         assert mock_config_entry.state is ConfigEntryState.LOADED
         assert mock_config_entry.runtime_data is client
+        mock_client.assert_called_once_with(
+            api_key="bla", http_options=HttpOptions(api_version="v1beta")
+        )
         mock_aclose.assert_not_awaited()
 
     await client.aio.aclose()

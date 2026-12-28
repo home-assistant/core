@@ -22,8 +22,11 @@ from homeassistant.components.teslemetry.const import (
     DOMAIN,
     LABS_CHARGE_ON_SOLAR_FEATURE,
 )
-from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
-from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.components.teslemetry.coordinator import (
+    ENERGY_CONFIG_INTERVAL,
+    VEHICLE_INTERVAL,
+)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -34,9 +37,17 @@ from . import (
     assert_entities_alt,
     mock_config_entry,
     reload_platform,
+    setup_paired_platform,
     setup_platform,
 )
-from .const import COMMAND_ERRORS, COMMAND_OK, METADATA, VEHICLE_DATA_ALT, VIN
+from .const import (
+    COMMAND_ERRORS,
+    COMMAND_OK,
+    CONFIG_JSON_APPLIED,
+    METADATA,
+    VEHICLE_DATA_ALT,
+    VIN,
+)
 
 
 async def _async_enable_charge_on_solar_preview_feature(hass: HomeAssistant) -> None:
@@ -742,3 +753,97 @@ async def test_switch_defrost_streaming(
     await hass.async_block_till_done()
 
     assert hass.states.get("switch.test_defrost").state == expected_state
+
+
+SOLAR_CURTAILMENT_ENTITY_ID = "switch.energy_site_solar_curtailment"
+
+
+async def test_solar_curtailment_switch_unknown_from_cloud(hass: HomeAssistant) -> None:
+    """Test solar curtailment is unknown when only cloud site_info reports the site."""
+    await setup_platform(hass, [Platform.SWITCH])
+
+    assert hass.states.get(SOLAR_CURTAILMENT_ENTITY_ID).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("service", "enabled", "expected_state"),
+    [
+        pytest.param(SwitchService.TURN_ON, True, STATE_ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, STATE_OFF, id="turn_off"),
+    ],
+)
+async def test_solar_curtailment_switch_cloud(
+    hass: HomeAssistant, service: str, enabled: bool, expected_state: str
+) -> None:
+    """Test solar curtailment is sent through Teslemetry for a paired site."""
+    await setup_platform(hass, [Platform.SWITCH])
+
+    with patch(
+        "tesla_fleet_api.teslemetry.EnergySite.set_on_grid_solar_curtailment",
+        return_value=CONFIG_JSON_APPLIED,
+    ) as call:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: SOLAR_CURTAILMENT_ENTITY_ID},
+            blocking=True,
+        )
+    call.assert_awaited_once_with(enabled)
+    assert hass.states.get(SOLAR_CURTAILMENT_ENTITY_ID).state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("service", "enabled", "expected_state"),
+    [
+        pytest.param(SwitchService.TURN_ON, True, STATE_ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, STATE_OFF, id="turn_off"),
+    ],
+)
+async def test_solar_curtailment_switch_local(
+    hass: HomeAssistant, service: str, enabled: bool, expected_state: str
+) -> None:
+    """Test solar curtailment is sent to the local gateway of a site with local control."""
+    await setup_paired_platform(hass, [Platform.SWITCH])
+
+    with (
+        patch(
+            "tesla_fleet_api.tesla.powerwall.PowerwallEnergySite.set_on_grid_solar_curtailment",
+            return_value=CONFIG_JSON_APPLIED,
+        ) as local,
+        patch(
+            "tesla_fleet_api.teslemetry.EnergySite.set_on_grid_solar_curtailment"
+        ) as cloud,
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: SOLAR_CURTAILMENT_ENTITY_ID},
+            blocking=True,
+        )
+    local.assert_awaited_once_with(enabled)
+    cloud.assert_not_called()
+    assert hass.states.get(SOLAR_CURTAILMENT_ENTITY_ID).state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("enabled", "expected_state"),
+    [pytest.param(True, STATE_ON, id="on"), pytest.param(False, STATE_OFF, id="off")],
+)
+async def test_solar_curtailment_switch_from_local_config(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_powerwall_local_config: AsyncMock,
+    enabled: bool,
+    expected_state: str,
+) -> None:
+    """Test solar curtailment follows the local gateway's config.json."""
+    mock_powerwall_local_config.return_value = {
+        "on_grid_solar_curtailment_enabled": enabled
+    }
+    await setup_paired_platform(hass, [Platform.SWITCH])
+
+    freezer.tick(ENERGY_CONFIG_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(SOLAR_CURTAILMENT_ENTITY_ID).state == expected_state
