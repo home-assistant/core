@@ -1,6 +1,7 @@
 """Tests for Tessie Fleet Telemetry streaming setup and lock entities."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 import logging
@@ -914,6 +915,23 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
+async def _refresh_door_lock(hass: HomeAssistant, _stream: TessieStreamVehicle) -> None:
+    """Request a cached reading through the entity update service."""
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: DOOR_LOCK},
+        blocking=True,
+    )
+
+
+async def _reconnect_stream(hass: HomeAssistant, stream: TessieStreamVehicle) -> None:
+    """Reconnect and wait for the vehicle snapshot."""
+    set_stream_connected(stream, False)
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 @pytest.mark.parametrize(
     ("result", "error"),
     [
@@ -921,7 +939,13 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
         pytest.param(asyncio.CancelledError(), asyncio.CancelledError, id="cancelled"),
     ],
 )
-@pytest.mark.parametrize("recovery", ["manual", "reconnect"])
+@pytest.mark.parametrize(
+    "recover",
+    [
+        pytest.param(_refresh_door_lock, id="manual"),
+        pytest.param(_reconnect_stream, id="reconnect"),
+    ],
+)
 async def test_failed_command_preserves_lock_recovery(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -929,7 +953,7 @@ async def test_failed_command_preserves_lock_recovery(
     mock_get_state: AsyncMock,
     result: dict[str, bool] | asyncio.CancelledError,
     error: type[BaseException],
-    recovery: str,
+    recover: Callable[[HomeAssistant, TessieStreamVehicle], Awaitable[None]],
 ) -> None:
     """A failed lock command must not hide a poll newer than the last unlock."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
@@ -965,17 +989,7 @@ async def test_failed_command_preserves_lock_recovery(
         )
 
     mock_get_state.reset_mock()
-    if recovery == "manual":
-        await hass.services.async_call(
-            HOMEASSISTANT_DOMAIN,
-            HomeAssistantService.UPDATE_ENTITY,
-            target,
-            blocking=True,
-        )
-    else:
-        set_stream_connected(stream, False)
-        set_stream_connected(stream, True)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await recover(hass, stream)
     mock_get_state.assert_awaited_once_with(use_cache=True)
     assert hass.states.is_state(DOOR_LOCK, LockState.LOCKED)
 
