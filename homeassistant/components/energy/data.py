@@ -2,9 +2,9 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 import math
-from typing import Any, Literal, NotRequired, TypedDict, override
+from typing import Any, Final, Literal, NotRequired, TypedDict, cast, override
 
 import probatio
 
@@ -22,11 +22,14 @@ from .const import (
     BATTERY_DIRECTIONS,
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
+    LEGACY_DEVICE_CONSUMPTION_KEYS,
+    LEGACY_FIXED_COST_TYPES,
+    LEGACY_SOURCE_TYPES,
 )
 from .helpers import power_transform_sensors
 
-STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 8
+STORAGE_VERSION = 2
+STORAGE_MINOR_VERSION = 1
 STORAGE_KEY = DOMAIN
 
 
@@ -70,8 +73,8 @@ class FlowToGridSourceType(TypedDict):
     number_energy_price: float | None  # Price for energy ($/kWh)
 
 
-class PowerConfig(TypedDict, total=False):
-    """Dictionary holding power sensor configuration options.
+class RateConfig(TypedDict, total=False):
+    """Dictionary holding rate sensor configuration options.
 
     Users can configure power sensors in four ways:
     1. Standard: single sensor (positive=discharge/from_grid, negative=charge/to_grid)
@@ -107,7 +110,7 @@ class GridPowerSourceType(TypedDict, total=False):
     stat_rate: str
 
     # User's original power sensor configuration
-    power_config: PowerConfig
+    power_config: RateConfig
 
 
 class LegacyGridSourceType(TypedDict):
@@ -130,7 +133,8 @@ class GridSourceType(TypedDict):
     optional power tracking. Multiple grid sources are allowed.
     """
 
-    type: Literal["grid"]
+    resource: Literal["electricity"]
+    type: Literal["meter"]
 
     # Import meter - kWh consumed from grid
     # Can be None for export-only or power-only grids migrated from legacy format
@@ -152,7 +156,7 @@ class GridSourceType(TypedDict):
     # Power measurement (optional)
     # positive when consuming from grid, negative when exporting
     stat_rate: NotRequired[str]
-    power_config: NotRequired[PowerConfig]
+    rate_config: NotRequired[RateConfig]
 
     # An optional custom name for display in energy graphs
     name: NotRequired[str]
@@ -161,7 +165,8 @@ class GridSourceType(TypedDict):
 class SolarSourceType(TypedDict):
     """Dictionary holding the source of energy production."""
 
-    type: Literal["solar"]
+    resource: Literal["electricity"]
+    type: Literal["production"]
 
     stat_energy_from: str
     stat_rate: NotRequired[str]
@@ -178,6 +183,7 @@ class HomeSourceType(TypedDict):
     and is intended to be used with a main panel sensor.
     """
 
+    resource: Literal["electricity"]
     type: Literal["home"]
     stat_energy_to: str
     stat_rate: NotRequired[str]
@@ -191,7 +197,8 @@ class BatterySourceType(TypedDict):
     or per direction (at least one charge and one discharge direction).
     """
 
-    type: Literal["battery"]
+    resource: Literal["electricity"]
+    type: Literal["storage"]
 
     # Total energy out of and into the battery
     stat_energy_from: NotRequired[str]
@@ -208,7 +215,7 @@ class BatterySourceType(TypedDict):
     stat_rate: NotRequired[str]
 
     # User's original power sensor configuration
-    power_config: NotRequired[PowerConfig]
+    rate_config: NotRequired[RateConfig]
 
     # statistic_id of a sensor (unit %) reporting the battery state of charge
     stat_soc: NotRequired[str]
@@ -223,70 +230,25 @@ class BatterySourceType(TypedDict):
     name: NotRequired[str]
 
 
-class GasSourceType(TypedDict):
-    """Dictionary holding the source of gas consumption."""
+class MeterSourceType(TypedDict):
+    """Dictionary holding a meter of a resource, like gas, water or heat."""
 
-    type: Literal["gas"]
+    resource: Literal["gas", "water", "heat"]
+    type: Literal["meter"]
 
     stat_energy_from: str
 
-    # Instantaneous flow rate: m³/h, L/min, etc.
+    # Instantaneous rate: m³/h, L/min or kW, depending on the resource
     stat_rate: NotRequired[str]
 
-    # statistic_id of costs ($) incurred from the gas meter
+    # statistic_id of costs ($) incurred from the meter
     # If set to None and entity_energy_price or number_energy_price are configured,
     # an EnergyCostSensor will be automatically created
     stat_cost: str | None
 
     # Used to generate costs if stat_cost is set to None
     entity_energy_price: str | None  # entity_id of an entity providing price ($/m³)
-    number_energy_price: float | None  # Price for energy ($/m³)
-
-    # An optional custom name for display in energy graphs
-    name: NotRequired[str]
-
-
-class HeatSourceType(TypedDict):
-    """Dictionary holding the source of heat consumption."""
-
-    type: Literal["heat"]
-
-    stat_energy_from: str
-
-    # Instantaneous heat power
-    stat_rate: NotRequired[str]
-
-    # statistic_id of costs ($) incurred from the heat meter
-    # If set to None and entity_energy_price or number_energy_price are configured,
-    # an EnergyCostSensor will be automatically created
-    stat_cost: str | None
-
-    # Used to generate costs if stat_cost is set to None
-    entity_energy_price: str | None  # entity_id of an entity providing price ($/kWh)
-    number_energy_price: float | None  # Price for energy ($/kWh)
-
-    # An optional custom name for display in energy graphs
-    name: NotRequired[str]
-
-
-class WaterSourceType(TypedDict):
-    """Dictionary holding the source of water consumption."""
-
-    type: Literal["water"]
-
-    stat_energy_from: str
-
-    # Instantaneous flow rate: L/min, gal/min, m³/h, etc.
-    stat_rate: NotRequired[str]
-
-    # statistic_id of costs ($) incurred from the water meter
-    # If set to None and entity_energy_price or number_energy_price are configured,
-    # an EnergyCostSensor will be automatically created
-    stat_cost: str | None
-
-    # Used to generate costs if stat_cost is set to None
-    entity_energy_price: str | None  # entity_id of an entity providing price ($/m³)
-    number_energy_price: float | None  # Price for energy ($/m³)
+    number_energy_price: float | None  # Price per meter unit ($/m³)
 
     # An optional custom name for display in energy graphs
     name: NotRequired[str]
@@ -297,14 +259,56 @@ type SourceType = (
     | SolarSourceType
     | HomeSourceType
     | BatterySourceType
-    | GasSourceType
-    | WaterSourceType
-    | HeatSourceType
+    | MeterSourceType
 )
+
+_SOURCE_TO_LEGACY_TYPE: Final = {
+    resource_type: legacy_type
+    for legacy_type, resource_type in LEGACY_SOURCE_TYPES.items()
+}
+
+
+def is_source(source: SourceType, resource: str, source_type: str) -> bool:
+    """Return if a source is of a resource and type."""
+    return source["resource"] == resource and source["type"] == source_type
+
+
+def source_id_prefix(source: Mapping[str, Any]) -> str:
+    """Return the prefix of the IDs of a source, its type before storage version 2."""
+    resource, source_type = source["resource"], source["type"]
+    if (legacy_type := _SOURCE_TO_LEGACY_TYPE.get((resource, source_type))) is not None:
+        return legacy_type
+    return resource if source_type == "meter" else f"{resource}_{source_type}"
+
+
+def source_from_legacy(source: dict[str, Any]) -> dict[str, Any]:
+    """Return a source of before storage version 2 with its resource and type."""
+    resource, source_type = LEGACY_SOURCE_TYPES[source["type"]]
+    migrated = {**source, "resource": resource, "type": source_type}
+    if "power_config" in migrated:
+        migrated["rate_config"] = migrated.pop("power_config")
+    return migrated
+
+
+def source_to_legacy(source: SourceType) -> dict[str, Any] | None:
+    """Return a source in the format of before storage version 2, if it has one."""
+    legacy_type = _SOURCE_TO_LEGACY_TYPE.get((source["resource"], source["type"]))
+    if legacy_type is None:
+        return None
+    legacy: dict[str, Any] = {
+        key: value for key, value in source.items() if key != "resource"
+    }
+    legacy["type"] = legacy_type
+    if "rate_config" in legacy:
+        legacy["power_config"] = legacy.pop("rate_config")
+    return legacy
 
 
 class DeviceConsumption(TypedDict):
     """Dictionary holding the source of individual device consumption."""
+
+    # The key of the resource the device uses, like electricity or gas
+    resource: str
 
     # This is an ever increasing value
     stat_consumption: str
@@ -324,7 +328,8 @@ class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
 
     id: str
-    type: Literal["grid", "gas", "water", "heat"]
+    # The key of the resource the cost is for, like electricity or gas
+    resource: str
     name: str
 
     # Charged at the start of each period, exactly one of these is set
@@ -337,12 +342,9 @@ class FixedCostType(TypedDict):
 class EnergyPreferences(TypedDict):
     """Dictionary holding the energy data."""
 
-    energy_sources: list[SourceType]
-    device_consumption: list[DeviceConsumption]
-    device_consumption_water: NotRequired[list[DeviceConsumption]]
-    device_consumption_gas: NotRequired[list[DeviceConsumption]]
-    device_consumption_heat: NotRequired[list[DeviceConsumption]]
-    fixed_costs: NotRequired[list[FixedCostType]]
+    sources: list[SourceType]
+    devices: list[DeviceConsumption]
+    fixed_costs: list[FixedCostType]
 
 
 class EnergyPreferencesUpdate(EnergyPreferences, total=False):
@@ -434,9 +436,9 @@ FLOW_TO_GRID_SOURCE_SCHEMA = probatio.All(
 
 
 def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
-    """Validate power_config has exactly one configuration method."""
+    """Validate rate_config has exactly one configuration method."""
     if not val:
-        raise probatio.Invalid("power_config must have at least one option")
+        raise probatio.Invalid("rate_config must have at least one option")
 
     # Ensure only one configuration method is used
     has_single = "stat_rate" in val
@@ -447,7 +449,7 @@ def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
     methods_count = sum([has_single, has_inverted, has_combined, has_directions])
     if methods_count > 1:
         raise probatio.Invalid(
-            "power_config must use only one configuration method: "
+            "rate_config must use only one configuration method: "
             "stat_rate, stat_rate_inverted, stat_rate_from/stat_rate_to, "
             "or battery direction sensors"
         )
@@ -514,7 +516,7 @@ GRID_POWER_SOURCE_SCHEMA = probatio.All(
 )
 
 
-def _generate_unique_value_validator(key: str) -> Callable[[list[dict]], list[dict]]:
+def generate_unique_value_validator(key: str) -> Callable[[list[dict]], list[dict]]:
     """Generate a validator that ensures a value is only used once."""
 
     def validate_uniqueness(
@@ -568,7 +570,7 @@ def _grid_ensure_at_least_one_stat(
         val.get("stat_energy_from") is None
         and val.get("stat_energy_to") is None
         and val.get("stat_rate") is None
-        and val.get("power_config") is None
+        and val.get("rate_config") is None
     ):
         raise probatio.Invalid(
             "Grid must have at least one of: import meter,"
@@ -580,7 +582,8 @@ def _grid_ensure_at_least_one_stat(
 GRID_SOURCE_SCHEMA = probatio.All(
     probatio.Schema(
         {
-            probatio.Required("type"): "grid",
+            probatio.Required("resource"): "electricity",
+            probatio.Required("type"): "meter",
             # Import meter (can be None for export-only grids from legacy migration)
             probatio.Optional("stat_energy_from", default=None): probatio.Any(
                 str, None
@@ -607,7 +610,7 @@ GRID_SOURCE_SCHEMA = probatio.All(
             ),
             # Power measurement (optional)
             probatio.Optional("stat_rate"): str,
-            probatio.Optional("power_config"): POWER_CONFIG_SCHEMA,
+            probatio.Optional("rate_config"): POWER_CONFIG_SCHEMA,
             # cost_adjustment_day was removed in HA Core 2026.12
             probatio.Remove("cost_adjustment_day"): probatio.Coerce(float),
             probatio.Optional("name"): str,
@@ -626,7 +629,8 @@ GRID_SOURCE_SCHEMA = probatio.All(
 )
 SOLAR_SOURCE_SCHEMA = probatio.Schema(
     {
-        probatio.Required("type"): "solar",
+        probatio.Required("resource"): "electricity",
+        probatio.Required("type"): "production",
         probatio.Required("stat_energy_from"): str,
         probatio.Optional("stat_rate"): str,
         probatio.Optional("config_entry_solar_forecast"): probatio.Any([str], None),
@@ -635,6 +639,7 @@ SOLAR_SOURCE_SCHEMA = probatio.Schema(
 )
 HOME_SOURCE_SCHEMA = probatio.Schema(
     {
+        probatio.Required("resource"): "electricity",
         probatio.Required("type"): "home",
         probatio.Required("stat_energy_to"): str,
         probatio.Optional("stat_rate"): str,
@@ -645,9 +650,9 @@ HOME_SOURCE_SCHEMA = probatio.Schema(
 
 def _validate_battery_measurement(val: dict[str, Any]) -> dict[str, Any]:
     """Validate a battery is measured either in total or per direction."""
-    power_config: dict[str, str] = val.get("power_config", {})
+    rate_config: dict[str, str] = val.get("rate_config", {})
     power_directions = [
-        power_key for _, power_key in BATTERY_DIRECTIONS if power_key in power_config
+        power_key for _, power_key in BATTERY_DIRECTIONS if power_key in rate_config
     ]
 
     if "stat_energy_from" in val:
@@ -668,20 +673,20 @@ def _validate_battery_measurement(val: dict[str, Any]) -> dict[str, Any]:
             "Battery needs stat_energy_from and stat_energy_to, or at least one"
             " charge and one discharge direction"
         )
-    if power_config and not power_directions:
+    if rate_config and not power_directions:
         raise probatio.Invalid("Battery measured per direction needs direction power")
     # stat_rate is generated from the direction power sensors
-    if "stat_rate" in val and not power_config:
+    if "stat_rate" in val and not rate_config:
         raise probatio.Invalid(
-            "Battery measured per direction needs its power sensors in power_config"
+            "Battery measured per direction needs its power sensors in rate_config"
         )
     for energy_key, power_key in BATTERY_DIRECTIONS:
-        if power_key in power_config and energy_key not in val:
+        if power_key in rate_config and energy_key not in val:
             raise probatio.Invalid(f"{power_key} needs {energy_key}")
 
     stats = [
         *(val[energy_key] for energy_key, _ in BATTERY_DIRECTIONS if energy_key in val),
-        *(power_config[power_key] for power_key in power_directions),
+        *(rate_config[power_key] for power_key in power_directions),
     ]
     if len(stats) != len(set(stats)):
         raise probatio.Invalid("A statistic can only be used once in a battery")
@@ -691,18 +696,19 @@ def _validate_battery_measurement(val: dict[str, Any]) -> dict[str, Any]:
 BATTERY_SOURCE_SCHEMA = probatio.All(
     probatio.Schema(
         {
-            probatio.Required("type"): "battery",
+            probatio.Required("resource"): "electricity",
+            probatio.Required("type"): "storage",
             probatio.Inclusive("stat_energy_from", "total_energy"): str,
             probatio.Inclusive("stat_energy_to", "total_energy"): str,
             **{
                 probatio.Optional(energy_key): str
                 for energy_key, _ in BATTERY_DIRECTIONS
             },
-            # Both stat_rate and power_config are optional
-            # If power_config is provided, it takes precedence and stat_rate is
+            # Both stat_rate and rate_config are optional
+            # If rate_config is provided, it takes precedence and stat_rate is
             # overwritten
             probatio.Optional("stat_rate"): str,
-            probatio.Optional("power_config"): BATTERY_POWER_CONFIG_SCHEMA,
+            probatio.Optional("rate_config"): BATTERY_POWER_CONFIG_SCHEMA,
             probatio.Optional("stat_soc"): str,
             probatio.Exclusive("capacity", "battery_capacity"): probatio.All(
                 probatio.Coerce(float), probatio.Range(min=0, min_included=False)
@@ -717,79 +723,51 @@ BATTERY_SOURCE_SCHEMA = probatio.All(
 )
 
 
-GAS_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "gas",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            # entity_energy_from was removed in HA Core 2022.10
-            probatio.Remove("entity_energy_from"): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
-WATER_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "water",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
-HEAT_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "heat",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
+def build_meter_source_schema(resource: str) -> probatio.All:
+    """Return the schema of a meter source of a resource."""
+    return probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("resource"): resource,
+                probatio.Required("type"): "meter",
+                probatio.Required("stat_energy_from"): str,
+                probatio.Optional("stat_rate"): str,
+                probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
+                # entity_energy_from was removed in HA Core 2022.10
+                probatio.Remove("entity_energy_from"): probatio.Any(str, None),
+                probatio.Optional("entity_energy_price", default=None): probatio.Any(
+                    str, None
+                ),
+                probatio.Optional("number_energy_price", default=None): probatio.Any(
+                    probatio.Coerce(float), None
+                ),
+                probatio.Optional("name"): str,
+            }
+        ),
+        _reject_price_for_external_stat(stat_key="stat_energy_from"),
+    )
+
+
+GAS_SOURCE_SCHEMA = build_meter_source_schema("gas")
+WATER_SOURCE_SCHEMA = build_meter_source_schema("water")
+HEAT_SOURCE_SCHEMA = build_meter_source_schema("heat")
 
 
 def check_type_limits(value: list[SourceType]) -> list[SourceType]:
     """Validate that we don't have too many of certain types."""
-    if sum(1 for source in value if source["type"] == "home") > 1:
+    if sum(1 for source in value if is_source(source, "electricity", "home")) > 1:
         raise probatio.Invalid("Only one home source is allowed")
     return value
 
 
-def _validate_grid_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
+def validate_grid_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
     """Validate that grid statistics are unique across all sources."""
     seen_import: set[str] = set()
     seen_export: set[str] = set()
     seen_rate: set[str] = set()
 
     for source in value:
-        if source.get("type") != "grid":
+        if not is_source(source, "electricity", "meter"):
             continue
 
         # Cast to GridSourceType since we've filtered for grid type
@@ -824,40 +802,44 @@ def _validate_grid_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
 
 def _battery_direction_stats(source: BatterySourceType) -> set[str]:
     """Return the statistics a battery measured per direction uses."""
-    power_config: PowerConfig = source.get("power_config") or {}
+    rate_config: RateConfig = source.get("rate_config") or {}
     return {
         stat
         for energy_key, power_key in BATTERY_DIRECTIONS
-        for stat in (source.get(energy_key), power_config.get(power_key))
+        for stat in (source.get(energy_key), rate_config.get(power_key))
         if stat is not None
     }
 
 
 def _battery_stats(source: BatterySourceType) -> set[str]:
     """Return all statistics a battery uses."""
-    power_config: PowerConfig = source.get("power_config") or {}
+    rate_config: RateConfig = source.get("rate_config") or {}
     stats = {
         stat
         for stat in (
             source.get("stat_energy_from"),
             source.get("stat_energy_to"),
             source.get("stat_rate"),
-            power_config.get("stat_rate"),
-            power_config.get("stat_rate_inverted"),
-            power_config.get("stat_rate_from"),
-            power_config.get("stat_rate_to"),
+            rate_config.get("stat_rate"),
+            rate_config.get("stat_rate_inverted"),
+            rate_config.get("stat_rate_from"),
+            rate_config.get("stat_rate_to"),
         )
         if stat is not None
     }
     return stats | _battery_direction_stats(source)
 
 
-def _validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
+def validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
     """Validate that battery direction statistics are not used by other batteries.
 
     Only direction statistics are checked, so existing configurations still save.
     """
-    batteries = [source for source in value if source["type"] == "battery"]
+    batteries = [
+        cast(BatterySourceType, source)
+        for source in value
+        if is_source(source, "electricity", "storage")
+    ]
     for index, battery in enumerate(batteries):
         if not (direction_stats := _battery_direction_stats(battery)):
             continue
@@ -869,29 +851,7 @@ def _validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceTyp
     return value
 
 
-ENERGY_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        [
-            probatio.TaggedUnion(
-                "type",
-                {
-                    "grid": GRID_SOURCE_SCHEMA,
-                    "solar": SOLAR_SOURCE_SCHEMA,
-                    "home": HOME_SOURCE_SCHEMA,
-                    "battery": BATTERY_SOURCE_SCHEMA,
-                    "gas": GAS_SOURCE_SCHEMA,
-                    "water": WATER_SOURCE_SCHEMA,
-                    "heat": HEAT_SOURCE_SCHEMA,
-                },
-            )
-        ]
-    ),
-    check_type_limits,
-    _validate_grid_stat_uniqueness,
-    _validate_battery_stat_uniqueness,
-)
-
-DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
+LEGACY_DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
     {
         probatio.Required("stat_consumption"): str,
         probatio.Optional("stat_rate"): str,
@@ -924,27 +884,26 @@ def _fixed_cost_ensure_single_amount(val: dict[str, Any]) -> dict[str, Any]:
     return val
 
 
-FIXED_COST_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Required("type"): probatio.In(("grid", "gas", "water", "heat")),
-            probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Optional("number_amount", default=None): probatio.Any(
-                None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
-            ),
-            probatio.Optional("entity_amount", default=None): probatio.Any(
-                None, probatio.All(str, _fixed_cost_entity_id)
-            ),
-            probatio.Required("period"): probatio.In(("day", "month", "year")),
-        }
-    ),
-    _fixed_cost_ensure_single_amount,
-)
-
-FIXED_COSTS_SCHEMA = probatio.All(
-    [FIXED_COST_SCHEMA], _generate_unique_value_validator("id")
-)
+def build_fixed_cost_schema(key: str, values: tuple[str, ...]) -> probatio.All:
+    """Return the schema of a fixed cost with one of the values in key."""
+    return probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
+                probatio.Required(key): probatio.In(values),
+                probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
+                probatio.Optional("number_amount", default=None): probatio.Any(
+                    None,
+                    probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount),
+                ),
+                probatio.Optional("entity_amount", default=None): probatio.Any(
+                    None, probatio.All(str, _fixed_cost_entity_id)
+                ),
+                probatio.Required("period"): probatio.In(("day", "month", "year")),
+            }
+        ),
+        _fixed_cost_ensure_single_amount,
+    )
 
 
 def _migrate_legacy_grid_to_unified(
@@ -1078,6 +1037,21 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         if old_major_version == 1 and old_minor_version < 8:
             data.setdefault("device_consumption_heat", [])
 
+        if old_major_version < 2:
+            data["sources"] = [
+                source_from_legacy(source) for source in data.pop("energy_sources", [])
+            ]
+            data["devices"] = [
+                {"resource": resource, **device}
+                for key, resource in LEGACY_DEVICE_CONSUMPTION_KEYS.items()
+                for device in data.pop(key, [])
+            ]
+            for fixed_cost in data.setdefault("fixed_costs", []):
+                fixed_cost_type = fixed_cost.pop("type")
+                fixed_cost["resource"] = LEGACY_FIXED_COST_TYPES.get(
+                    fixed_cost_type, fixed_cost_type
+                )
+
         return data
 
 
@@ -1129,25 +1103,18 @@ class EnergyManager:
         """Point stat_rate of power transform configs at the actual entity_id."""
         if self.data is None:
             return
-        energy_sources = self._process_energy_sources(self.data["energy_sources"])
-        if energy_sources == self.data["energy_sources"]:
+        sources = self._process_sources(self.data["sources"])
+        if sources == self.data["sources"]:
             return
         data = self.data.copy()
-        data["energy_sources"] = energy_sources
+        data["sources"] = sources
         self.data = data
         self._store.async_delay_save(lambda: data, 60)
 
     @staticmethod
     def default_preferences() -> EnergyPreferences:
         """Return default preferences."""
-        return {
-            "energy_sources": [],
-            "device_consumption": [],
-            "device_consumption_water": [],
-            "device_consumption_gas": [],
-            "device_consumption_heat": [],
-            "fixed_costs": [],
-        }
+        return {"sources": [], "devices": [], "fixed_costs": []}
 
     async def async_update(self, update: EnergyPreferencesUpdate) -> None:
         """Update the preferences."""
@@ -1156,22 +1123,12 @@ class EnergyManager:
         else:
             data = self.data.copy()
 
-        for key in (
-            "energy_sources",
-            "device_consumption",
-            "device_consumption_water",
-            "device_consumption_gas",
-            "device_consumption_heat",
-            "fixed_costs",
-        ):
-            if key in update:
-                data[key] = update[key]
-
-        # Process energy sources and set stat_rate for power configs
-        if "energy_sources" in update:
-            data["energy_sources"] = self._process_energy_sources(
-                data["energy_sources"]
-            )
+        if "sources" in update:
+            data["sources"] = self._process_sources(update["sources"])
+        if "devices" in update:
+            data["devices"] = update["devices"]
+        if "fixed_costs" in update:
+            data["fixed_costs"] = update["fixed_costs"]
 
         self.data = data
         self._store.async_delay_save(lambda: data, 60)
@@ -1181,7 +1138,7 @@ class EnergyManager:
 
         await asyncio.gather(*(listener() for listener in self._update_listeners))
 
-    def _power_sensor_entity_id(self, source_type: str, config: PowerConfig) -> str:
+    def _power_sensor_entity_id(self, id_prefix: str, config: RateConfig) -> str:
         """Return the entity_id of a power transform sensor.
 
         The generated entity_id is only a suggestion, the sensor may have been
@@ -1192,61 +1149,27 @@ class EnergyManager:
             generate_power_sensor_unique_id,
         )
 
-        unique_id = generate_power_sensor_unique_id(source_type, config)
+        unique_id = generate_power_sensor_unique_id(id_prefix, config)
         if entity_id := er.async_get(self._hass).async_get_entity_id(
             Platform.SENSOR, DOMAIN, unique_id
         ):
             return entity_id
-        return generate_power_sensor_entity_id(source_type, config)
+        return generate_power_sensor_entity_id(id_prefix, config)
 
-    def _process_energy_sources(self, sources: list[SourceType]) -> list[SourceType]:
-        """Process energy sources and set stat_rate for power configs."""
-        processed: list[SourceType] = []
-        for source in sources:
-            if source["type"] == "battery":
-                source = self._process_battery_power(
-                    source, self._power_sensor_entity_id
-                )
-            elif source["type"] == "grid":
-                source = self._process_grid_power(source, self._power_sensor_entity_id)
-            processed.append(source)
-        return processed
+    def _process_sources(self, sources: list[SourceType]) -> list[SourceType]:
+        """Process energy sources and set stat_rate for rate configs."""
+        return [self._process_source_rate(source) for source in sources]
 
-    def _process_battery_power(
-        self,
-        source: BatterySourceType,
-        generate_entity_id: Callable[[str, PowerConfig], str],
-    ) -> BatterySourceType:
-        """Set stat_rate for battery if power_config is specified."""
-        if "power_config" not in source:
+    def _process_source_rate(self, source: SourceType) -> SourceType:
+        """Set stat_rate of a source with a rate_config."""
+        if (config := cast(RateConfig | None, source.get("rate_config"))) is None:
             return source
-
-        config = source["power_config"]
-
-        # If power_config has stat_rate (standard), just use it directly
-        if "stat_rate" in config:
-            return {**source, "stat_rate": config["stat_rate"]}
-
-        # For inverted or two-sensor config, set stat_rate to the power sensor
-        return {**source, "stat_rate": generate_entity_id("battery", config)}
-
-    def _process_grid_power(
-        self,
-        source: GridSourceType,
-        generate_entity_id: Callable[[str, PowerConfig], str],
-    ) -> GridSourceType:
-        """Set stat_rate for grid if power_config is specified."""
-        if "power_config" not in source:
-            return source
-
-        config = source["power_config"]
-
-        # If power_config has stat_rate (standard), just use it directly
-        if "stat_rate" in config:
-            return {**source, "stat_rate": config["stat_rate"]}
-
-        # For inverted or two-sensor config, set stat_rate to the power sensor
-        return {**source, "stat_rate": generate_entity_id("grid", config)}
+        stat_rate = (
+            config["stat_rate"]
+            if "stat_rate" in config
+            else self._power_sensor_entity_id(source_id_prefix(source), config)
+        )
+        return cast(SourceType, {**source, "stat_rate": stat_rate})
 
     @callback
     def async_listen_updates(self, update_listener: Callable[[], Awaitable]) -> None:

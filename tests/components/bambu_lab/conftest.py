@@ -9,14 +9,19 @@ from aiobambulab import (
     AmsFeature,
     AmsInfo,
     AmsModel,
+    AmsTray,
+    ExternalSpool,
     Extruder,
     ExtruderPosition,
+    Filament,
     PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
+    PrintStage,
     PrintState,
     SpeedProfile,
+    TrayState,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -93,19 +98,20 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     )
     client.state = PrinterState(
         print_state=PrintState.PRINTING,
+        stage=PrintStage.PRINTING,
         job_name="Benchy",
         progress=42,
         remaining_minutes=73,
         current_layer=96,
         total_layers=240,
-        extruders=(
-            Extruder(
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
                 position=ExtruderPosition.RIGHT,
                 temperature=220,
                 target_temperature=220,
                 active=True,
             ),
-        ),
+        },
         bed_temperature=60,
         bed_target_temperature=60,
         chamber_temperature=38,
@@ -118,34 +124,93 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
 
 @pytest.fixture
 def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
-    """Return the client of a printer with an AMS 2 Pro and an AMS HT."""
+    """Return the client of a printer with an AMS 2 Pro, and an AMS HT that dries."""
     mock_bambu_lab_client.info = replace(
         mock_bambu_lab_client.info,
-        ams=(
-            AmsInfo(
+        ams={
+            0: AmsInfo(
                 id=0,
                 model=AmsModel.AMS_2_PRO,
                 serial=AMS_SERIAL,
                 firmware_version="04.00.22.04",
                 hardware_version="N3F05",
             ),
-            AmsInfo(
+            128: AmsInfo(
                 id=128,
                 model=AmsModel.AMS_HT,
                 serial=AMS_HT_SERIAL,
                 firmware_version="04.00.21.94",
                 hardware_version="N3S05",
             ),
-        ),
+        },
     )
     mock_bambu_lab_client.ams_features.return_value = (
-        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE | AmsFeature.DRYING
     )
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state,
-        ams=(
-            Ams(id=0, model=AmsModel.AMS_2_PRO, humidity=17, temperature=20.6),
-            Ams(id=128, model=AmsModel.AMS_HT, humidity=15, temperature=18.5),
-        ),
+        ams={
+            0: Ams(
+                id=0,
+                model=AmsModel.AMS_2_PRO,
+                humidity=17,
+                temperature=20.6,
+                drying_remaining_minutes=0,
+                trays={
+                    0: AmsTray(
+                        id=0,
+                        filament=Filament(
+                            type="PLA",
+                            name="PLA Basic",
+                            color="00AE42FF",
+                            remaining=80,
+                        ),
+                        state=TrayState.LOADED,
+                    ),
+                    1: AmsTray(
+                        id=1,
+                        filament=Filament(type="PETG", color="FFFFFFFF"),
+                        state=TrayState.READY,
+                    ),
+                    2: AmsTray(id=2, filament=Filament(), state=TrayState.READY),
+                    3: AmsTray(id=3),
+                },
+            ),
+            128: Ams(
+                id=128,
+                model=AmsModel.AMS_HT,
+                humidity=15,
+                temperature=18.5,
+                drying_remaining_minutes=90,
+                trays={
+                    0: AmsTray(
+                        id=0,
+                        filament=Filament(
+                            type="TPU",
+                            name="TPU for AMS",
+                            color="000000FF",
+                            remaining=45,
+                        ),
+                        state=TrayState.READY,
+                    ),
+                },
+            ),
+        },
+    )
+    return mock_bambu_lab_client
+
+
+@pytest.fixture
+def mock_external_spool(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with a tagged external spool."""
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT,
+                filament=Filament(type="PETG", name="PETG HF", color="FF6A13FF"),
+                state=TrayState.READY,
+            )
+        },
     )
     return mock_bambu_lab_client

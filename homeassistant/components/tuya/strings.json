@@ -871,6 +871,9 @@
       "coil_temperature": {
         "name": "Coil temperature"
       },
+      "combined_active_energy": {
+        "name": "Combined active energy"
+      },
       "compressor_strength": {
         "name": "Compressor strength"
       },
@@ -929,6 +932,9 @@
       },
       "formaldehyde": {
         "name": "[%key:component::tuya::entity::binary_sensor::formaldehyde::name%]"
+      },
+      "forward_energy": {
+        "name": "Imported energy"
       },
       "gas": {
         "name": "Gas"
@@ -1129,6 +1135,9 @@
       },
       "remaining_time": {
         "name": "Remaining time"
+      },
+      "reverse_energy": {
+        "name": "Exported energy"
       },
       "rolling_brush_life": {
         "name": "Rolling brush lifetime"

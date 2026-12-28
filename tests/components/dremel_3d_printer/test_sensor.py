@@ -71,7 +71,7 @@ async def test_completion_time_ignores_variance(
     with patch.object(Dremel3DPrinter, "refresh", autospec=True, side_effect=_refresh):
         freezer.tick(timedelta(seconds=10))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(entity_id)
     assert state is not None

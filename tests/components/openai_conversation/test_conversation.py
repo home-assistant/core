@@ -263,10 +263,9 @@ async def test_conversation_agent(
 
 
 @freeze_time("2025-10-31 12:00:00")
+@pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
 async def test_function_call(
     hass: HomeAssistant,
-    mock_config_entry_with_reasoning_model: MockConfigEntry,
-    mock_init_component,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
     snapshot: SnapshotAssertion,
@@ -482,10 +481,10 @@ async def test_missing_or_incomplete_empty_response(
 
 
 @freeze_time("2025-10-31 18:00:00")
+@pytest.mark.usefixtures("mock_init_component")
 async def test_reasoning_summary_off_omits_summary_key(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
@@ -499,7 +498,7 @@ async def test_reasoning_summary_off_omits_summary_key(
         mock_config_entry,
         conversation_subentry,
         data={
-            CONF_CHAT_MODEL: "o4-mini",
+            CONF_CHAT_MODEL: "gpt-6-luna",
             CONF_REASONING_SUMMARY: "off",
         },
     )
@@ -754,11 +753,11 @@ async def test_web_search(
     assert mock_create_stream.mock_calls[1][2]["input"][1:] == snapshot
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_web_search_remove_citations_gpt5(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
-    mock_create_stream,
+    mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
     """Test that citations are stripped for GPT-5 models with inline_citations disabled."""
@@ -768,7 +767,7 @@ async def test_web_search_remove_citations_gpt5(
         subentry,
         data={
             **subentry.data,
-            CONF_CHAT_MODEL: "gpt-5-mini",
+            CONF_CHAT_MODEL: "gpt-5.4-mini",
             CONF_WEB_SEARCH: True,
             CONF_WEB_SEARCH_INLINE_CITATIONS: False,
         },

@@ -119,6 +119,7 @@
       "cook_phase": {
         "name": "Cook phase",
         "state": {
+          "collecting": "Collecting data",
           "cooling": "Cooling",
           "done": "Done",
           "heating": "Heating",

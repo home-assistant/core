@@ -562,7 +562,10 @@ def temperature_to_homekit(temperature: float, unit: str) -> float:
 
 def temperature_to_states(temperature: float, unit: str) -> float:
     """Convert temperature back from Celsius to Home Assistant unit."""
-    return TemperatureConverter.convert(temperature, UnitOfTemperature.CELSIUS, unit)
+    # HomeKit steps by 0.1 °C, so two decimals keep the converted value exact
+    return round(
+        TemperatureConverter.convert(temperature, UnitOfTemperature.CELSIUS, unit), 2
+    )
 
 
 def density_to_air_quality(density: float) -> int:

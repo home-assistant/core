@@ -6,6 +6,7 @@ from unittest.mock import patch
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
     Generic6KeyCode,
+    Generic8KeyCode,
     Generic10KeyCode,
     Generic13KeyCode,
     Generic21KeyCode,
@@ -46,6 +47,7 @@ def button_only() -> Generator[None]:
     "config_entry",
     [
         LEDIrDeviceType.GENERIC_6_KEY,
+        LEDIrDeviceType.GENERIC_8_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
@@ -80,6 +82,12 @@ _BUTTON_PRESSES: dict[LEDIrDeviceType, list[tuple[str, list[BaseGenericLEDCode]]
         ("timer_6h", [Generic6KeyCode.TIMER_6H]),
         ("timer_8h", [Generic6KeyCode.TIMER_8H]),
         ("timer_10h", [Generic6KeyCode.TIMER_10H]),
+    ],
+    LEDIrDeviceType.GENERIC_8_KEY: [
+        ("brightness_up", [Generic8KeyCode.BRIGHTNESS_UP]),
+        ("brightness_down", [Generic8KeyCode.BRIGHTNESS_DOWN]),
+        ("timer_4h", [Generic8KeyCode.TIMER_4H]),
+        ("timer_8h", [Generic8KeyCode.TIMER_8H]),
     ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         ("brightness_up", [Generic10KeyCode.BRIGHTNESS_UP]),

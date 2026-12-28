@@ -145,8 +145,11 @@ class AsusWrtDevInfo:
         """Update AsusWrt device info."""
         utc_point_in_time = dt_util.utcnow()
         if dev_info:
-            if not self._name:
-                self._name = dev_info.name or None
+            # AsusRouter reports the MAC address of a client the router has no name for
+            if dev_info.name and (
+                not self._name or format_mac(dev_info.name) != self._mac
+            ):
+                self._name = dev_info.name
             self._ip_address = dev_info.ip
             self._last_activity = utc_point_in_time
             self._connected = True

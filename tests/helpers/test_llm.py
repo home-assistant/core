@@ -161,10 +161,10 @@ async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> N
     """Test an API made from a prompt and tools."""
 
     class MyTool(llm.Tool):
-        name = "test_tool"
+        name = "test_domain__test_tool"
         description = "Test tool"
         parameters = probatio.Schema({})
-        integration = "test"
+        integration = "test_domain"
 
         async def async_call(
             self,
@@ -174,18 +174,52 @@ async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> N
         ) -> llm.ToolResult:
             return llm.ToolResult(data={"called": True})
 
+    tool = MyTool()
     api = llm.StaticAPI(
-        hass=hass, id="test", name="Test", api_prompt="Test prompt", tools=[MyTool()]
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
     )
     instance = await llm.async_get_api(hass, [api], llm_context)
 
     assert instance.api is api
     assert instance.api_prompt == "Test prompt"
-    assert [tool.name for tool in instance.tools] == ["test_tool"]
+    assert instance.tools == [tool]
     result = await instance.async_call_tool(
-        llm.ToolInput(tool_name="test_tool", tool_args={})
+        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
     )
     assert result.data == {"called": True}
+
+
+@pytest.mark.parametrize("name", ["test_tool", "test-api__test_tool"])
+def test_static_api_rejects_unprefixed_tool_name(
+    hass: HomeAssistant, name: str
+) -> None:
+    """A tool name has to start with the domain of its integration."""
+    tool = llm.Tool()
+    tool.name = name
+    tool.integration = "test_domain"
+
+    with pytest.raises(ValueError, match="has to start with 'test_domain__'"):
+        llm.StaticAPI(
+            hass=hass,
+            id="test-api",
+            name="Test",
+            api_prompt="Test prompt",
+            tools=[tool],
+        )
+
+
+async def test_static_api_tool_without_integration(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """A tool that no integration provides keeps its name."""
+    tool = llm.Tool()
+    tool.name = "test_tool"
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.tools == [tool]
 
 
 async def test_get_api_requires_admin(

@@ -188,9 +188,6 @@
     "album_not_found": {
       "message": "Album not found"
     },
-    "album_type_not_specified": {
-      "message": "Album type not specified"
-    },
     "cannot_connect": {
       "message": "An error occurred while connecting to iCloud: {error}"
     },
@@ -202,9 +199,6 @@
     },
     "incomplete_media_source_identifier": {
       "message": "Incomplete media source identifier"
-    },
-    "invalid_media_source": {
-      "message": "Invalid media source"
     },
     "invalid_view_type": {
       "message": "Invalid album view type"

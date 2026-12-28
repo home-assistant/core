@@ -28,7 +28,6 @@ from homeassistant.components.recorder import (
 )
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import (
-    ATTR_DOMAIN,
     BASE_PLATFORMS,
     EntityStateAttribute,
     __version__ as HA_VERSION,
@@ -70,6 +69,7 @@ from .const import (
     ATTR_CONFIGURED,
     ATTR_CUSTOM_INTEGRATIONS,
     ATTR_DIAGNOSTICS,
+    ATTR_DOMAIN,
     ATTR_ENERGY,
     ATTR_ENGINE,
     ATTR_HEALTHY,

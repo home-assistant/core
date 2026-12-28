@@ -57,12 +57,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"get_get_border_agent_id_unsupported_{otbrdata.entry_id}",
+            f"get_border_agent_id_unsupported_{otbrdata.entry_id}",
             config_entry_id=otbrdata.entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="get_get_border_agent_id_unsupported",
+            translation_key="get_border_agent_id_unsupported",
         )
         raise ConfigEntryError(
             translation_domain=DOMAIN,

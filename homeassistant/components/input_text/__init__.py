@@ -56,6 +56,13 @@ MODE_PASSWORD = "password"
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 
+
+def _valid_pattern(value: str) -> str:
+    """Validate that the pattern is a regular expression, and keep it as text."""
+    cv.is_regex(value)
+    return value
+
+
 STORAGE_FIELDS: VolDictType = {
     probatio.Required(CONF_NAME): probatio.All(str, probatio.NonEmpty()),
     probatio.Optional(CONF_MIN, default=CONF_MIN_VALUE): probatio.All(
@@ -67,7 +74,7 @@ STORAGE_FIELDS: VolDictType = {
     probatio.Optional(CONF_INITIAL, ""): cv.string,
     probatio.Optional(CONF_ICON): cv.icon,
     probatio.Optional(CONF_UNIT_OF_MEASUREMENT): cv.string,
-    probatio.Optional(CONF_PATTERN): cv.string,
+    probatio.Optional(CONF_PATTERN): probatio.All(cv.string, _valid_pattern),
     probatio.Optional(CONF_MODE, default=MODE_TEXT): probatio.In(
         [MODE_TEXT, MODE_PASSWORD]
     ),
@@ -195,7 +202,7 @@ class InputTextStorageCollection(collection.DictStorageCollection):
     ) -> dict[str, Any]:
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
-        return {CONF_ID: item[CONF_ID]} | update_data
+        return {CONF_ID: item[CONF_ID]} | update_data  # type: ignore[no-any-return]
 
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
