@@ -1,0 +1,1174 @@
+"""Coordinator for the image settings of a Hikvision camera."""
+
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine
+from datetime import datetime, timedelta
+from functools import partial
+import logging
+from typing import TYPE_CHECKING, Any, override
+
+from pyhik.image import PRIVILEGE_SUB_STATUSES, ImageSetting, ImageWriteResult
+from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError
+
+from homeassistant.const import (
+    ATTR_DEVICE_ID,
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
+    EVENT_HOMEASSISTANT_STOP,
+)
+from homeassistant.core import Context, Event, HassJob, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.translation import async_get_cached_translations
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.async_ import create_eager_task
+from homeassistant.util.hass_dict import HassKey
+
+from .const import (
+    ATTR_MESSAGE,
+    DOMAIN,
+    EVENT_IMAGE_SETTING_CHANGED,
+    IMAGE_SELECT_SETTINGS,
+    IMAGE_SWITCH_SETTINGS,
+    SIGNAL_CREDENTIALS_REJECTED,
+)
+from .tasks import async_complete, async_run_to_end
+
+if TYPE_CHECKING:
+    from . import HikvisionConfigEntry, HikvisionData
+
+_LOGGER = logging.getLogger(__name__)
+
+SCAN_INTERVAL = timedelta(seconds=30)
+# Seconds before a failed stop that nothing else would try again is tried again.
+STOP_RETRY_INTERVAL = 30
+# The cameras of an NVR share one client and one lock, so they are polled one after
+# the other. A slower poll keeps a write from waiting behind dozens of reads.
+NVR_SCAN_INTERVAL = timedelta(minutes=5)
+
+# The codes of a refusal because highlight compensation cannot be on together with
+# WDR or defog, and for each message the settings whose turning on it explains
+# (see _conflict_key).
+_CONFLICT_KEYS = {
+    "WDROrDehazeMutexHLC": (
+        "image_setting_conflict_wdr",
+        frozenset({"hlc/enabled", "hlc/hlcmode"}),
+    ),
+    "HLCMutexWDROrDehaze": (
+        "image_setting_conflict_hlc",
+        frozenset({"wdr/mode", "dehaze/dehazemode"}),
+    ),
+}
+# The sub status of a change the camera made, but that only takes effect once it
+# restarts, such as the power line frequency.
+REBOOT_REQUIRED = "rebootRequired"
+# What the camera writes to turn one of them off: the flag, or the mode.
+_OFF_VALUES = frozenset({"false", "close", "off"})
+
+# The platform and translation key of each known setting, by its lowercase path:
+# what names a setting that has no entity in the logbook, rather than its path.
+# A select over a switch, for a path that is either: the camera's mode with its
+# flag is shown as the select.
+_KNOWN_SETTINGS: dict[str, tuple[str, str]] = {
+    **{s.path.lower(): ("switch", s.key) for s in IMAGE_SWITCH_SETTINGS},
+    **{s.path.lower(): ("select", s.key) for s in IMAGE_SELECT_SETTINGS},
+}
+
+
+def _conflict_key(sub_status: str | None, writes: dict[str, str]) -> str | None:
+    """Return the message for a conflict the writes ran into, if one fits.
+
+    Firmware does not agree on which of the two codes it sends: the message is
+    chosen from the setting that was turned on, whichever code came with it.
+    """
+    if sub_status not in _CONFLICT_KEYS:
+        return None
+    for key, paths in _CONFLICT_KEYS.values():
+        if any(
+            path.lower() in paths and value.lower() not in _OFF_VALUES
+            for path, value in writes.items()
+        ):
+            return key
+    return None
+
+
+async def async_stop_stream(hass: HomeAssistant, data: HikvisionData) -> None:
+    """Stop the event stream of a setup, once.
+
+    Several paths stop it (a rejected password, a failed setup, the unload, Home
+    Assistant stopping), and they can overlap: they all wait for the same stop,
+    which runs to its end even if one of them is cancelled. Only a stop that
+    failed, or was cancelled before the disconnect could run, is tried again.
+    """
+
+    async def _async_disconnect() -> None:
+        # Until the thread of the stream has really been joined.
+        await async_run_to_end(hass, data.camera.disconnect)
+
+    # Once more if cancelled from within: Home Assistant cancels the queued executor
+    # jobs as it stops, and the stream thread would keep the process running.
+    for attempt in range(2):
+        task = data.stream_stop
+        if task is None or (
+            task.done() and (task.cancelled() or task.exception() is not None)
+        ):
+            task = data.stream_stop = create_eager_task(_async_disconnect())
+        try:
+            await async_complete(task)
+        except asyncio.CancelledError:
+            if attempt == 1 or not task.cancelled():
+                raise
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                # This caller is cancelled too: passed on once the stop started
+                # again has ended, by this caller or another.
+                if (restarted := data.stream_stop) is task or restarted is None:
+                    restarted = data.stream_stop = create_eager_task(
+                        _async_disconnect()
+                    )
+                try:
+                    await async_complete(restarted)
+                except Exception:
+                    _LOGGER.exception("Error stopping the event stream")
+                raise
+            continue
+        return
+
+
+@callback
+def async_stop_later(
+    hass: HomeAssistant, what: str, stop: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    """Try a failed stop again, until it works, and once more as Home Assistant stops.
+
+    Nothing else may try it before the restart, and the device may reject the
+    credentials it still sends; an external go2rtc server goes on preloading after
+    Home Assistant exits. Tries that overlap wait for the same stop of the stream.
+    The caller logged the first failure: the next ones are only debugged.
+    """
+    stopping = False
+    # The timed try under way: the stop waits for it, and tries again if it failed.
+    attempt: asyncio.Task[bool] | None = None
+
+    async def _async_try(when: str) -> bool:
+        try:
+            await async_complete(stop())
+        except asyncio.CancelledError:
+            if (current := asyncio.current_task()) is not None and current.cancelling():
+                raise
+            # Cancelled within, as the queued executor jobs are at shutdown: failed.
+            _LOGGER.debug("Still unable to stop %s%s: cancelled", what, when)
+            return False
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Still unable to stop %s%s: %s", what, when, err)
+            return False
+        return True
+
+    if hass.is_stopping:
+        # The stop event is gone: tried once more now, as Home Assistant waits for
+        # the tasks it tracks.
+        hass.async_create_task(_async_try(" as Home Assistant stops"))
+        return
+
+    async def _async_at_stop(_event: Event) -> None:
+        nonlocal stopping
+        stopping = True
+        cancel_timer()
+        if attempt is not None and await asyncio.shield(attempt):
+            return
+        await _async_try(" as Home Assistant stops")
+
+    async def _async_try_again(_now: datetime) -> None:
+        nonlocal attempt
+        # The timer is not cancelled at shutdown: async_call_later's job is not the
+        # HassJob that tells it to be. The stop listener tries it then.
+        if hass.is_stopping or stopping:
+            return
+        # The stop listener stays while it runs: Home Assistant may begin to stop.
+        attempt = create_eager_task(_async_try(""))
+        if not await asyncio.shield(attempt) and not (hass.is_stopping or stopping):
+            remove_listener()
+            async_stop_later(hass, what, stop)
+        elif not stopping:
+            remove_listener()
+
+    remove_listener = hass.bus.async_listen_once(
+        EVENT_HOMEASSISTANT_STOP, _async_at_stop
+    )
+    cancel_timer = async_call_later(
+        hass,
+        STOP_RETRY_INTERVAL,
+        HassJob(_async_try_again, cancel_on_shutdown=True),
+    )
+
+
+async def async_close_client(hass: HomeAssistant, close: Callable[[], None]) -> None:
+    """Close an image settings client in a worker, once and to its end.
+
+    Once more if the queued job was cancelled before it ran, as Home Assistant
+    cancels the queued executor jobs when it stops. Not when the caller itself is
+    cancelled: that is passed on.
+    """
+    try:
+        await async_run_to_end(hass, close)
+    except asyncio.CancelledError:
+        if (current := asyncio.current_task()) is not None and current.cancelling():
+            raise
+        await async_run_to_end(hass, close)
+
+
+class ClientCloser:
+    """Close an image settings client once, to its end, whatever path asks first.
+
+    A close that fails, or whose caller is cancelled while it closes, is tried
+    again until it works: what asked, such as a failed setup, may not come back.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        name: str,
+        client: ISAPIClient,
+        lock: asyncio.Lock | None = None,
+    ) -> None:
+        """Initialize, with the lock that requests hold, if any."""
+        self._hass = hass
+        self._name = name
+        self.client = client
+        self.lock = lock
+        self.closed = False
+        # Set while a failed close is tried again: one retry at a time.
+        self._retrying = False
+
+    async def async_close(self) -> None:
+        """Close the client; raise if it fails, and try again later."""
+        try:
+            await self._async_close_once()
+        except BaseException:
+            if not self.closed and not self._retrying:
+                self._retrying = True
+                async_stop_later(
+                    self._hass,
+                    f"the image settings client of {self._name}",
+                    self._async_close_again,
+                )
+            raise
+
+    async def _async_close_once(self) -> None:
+        """Close the client unless it is closed, once no request is using it."""
+        if self.lock is None:
+            await self._async_close_if_open()
+            return
+        async with self.lock:
+            await self._async_close_if_open()
+
+    async def _async_close_if_open(self) -> None:
+        if self.closed:
+            return
+
+        async def _async_close_now() -> None:
+            await async_close_client(self._hass, self.client.close)
+            # Only once closed: a close cancelled before it ran is owed.
+            self.closed = True
+
+        # The caller's cancellation is waited out.
+        await async_complete(_async_close_now())
+
+    async def _async_close_again(self) -> None:
+        """Try a failed close again; raise if it fails once more."""
+        await self._async_close_once()
+        self._retrying = False
+
+
+def run_marking_rejection[_T](
+    data: HikvisionData, job: Callable[..., _T], *args: Any
+) -> _T:
+    """Run a request in a worker; a 401 is marked before the worker is released."""
+    try:
+        return job(*args)
+    except ISAPIAuthError as err:
+        if err.status_code == 401:
+            data.rejected_in_a_worker = True
+        raise
+
+
+# The settings whose credentials the device rejected, by entry, until a setup with
+# them works: kept apart from the runtime data, which a failed setup has none of.
+_REJECTED: HassKey[dict[str, dict[str, object]]] = HassKey(f"{DOMAIN}_rejected")
+
+
+@callback
+def async_note_rejected(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, connection: dict[str, object]
+) -> None:
+    """Note the settings the device rejected the credentials of.
+
+    Home Assistant starts no reauthentication while a form of the entry is open:
+    the form asks for one as it closes (see the config flow's async_remove).
+    """
+    hass.data.setdefault(_REJECTED, {})[entry.entry_id] = dict(connection)
+
+
+@callback
+def async_forget_rejected(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Forget the settings noted as rejected: a setup with the entry's worked."""
+    hass.data.get(_REJECTED, {}).pop(entry.entry_id, None)
+
+
+@callback
+def async_take_rejected(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> dict[str, object] | None:
+    """Return, and forget, the settings noted as rejected for the entry."""
+    return hass.data.get(_REJECTED, {}).pop(entry.entry_id, None)
+
+
+@callback
+def async_mark_login_rejected(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Record that the credentials of the entry's setup must not be sent again.
+
+    The device rejected them, or the entry has others now that only a restart can
+    apply. Before anything is awaited: what runs meanwhile, such as a snapshot,
+    must not send them. The cameras are told, to stop their video.
+    """
+    data = entry.runtime_data
+    if data.login_rejected:
+        return
+    data.login_rejected = True
+    async_note_rejected(hass, entry, data.connection)
+    async_dispatcher_send(hass, SIGNAL_CREDENTIALS_REJECTED.format(entry.entry_id))
+
+
+def log_credentials_rejected(entry: HikvisionConfigEntry) -> None:
+    """Say that nothing is retried: the next request is the user's to make."""
+    _LOGGER.warning(
+        "%s rejected the username or password: nothing more is sent to it until "
+        "it is reauthenticated",
+        entry.title,
+    )
+
+
+class HikvisionImageClient(ClientCloser):
+    """The image settings client of a setup, and what its coordinators share.
+
+    A standalone camera has one coordinator. An NVR has one per attached camera,
+    all reached with the same client and the same login.
+    """
+
+    lock: asyncio.Lock
+
+    def __init__(self, hass: HomeAssistant, name: str, client: ISAPIClient) -> None:
+        """Initialize, with a lock of its own."""
+        # A write sends back the whole document it read: no other request between.
+        super().__init__(hass, name, client, asyncio.Lock())
+        # Set under the lock, for the life of this client.
+        self.credentials_rejected = False
+        # One poll waits for the lock at a time: a write that comes meanwhile goes
+        # before the polls of the other cameras, which can each wait for a timeout.
+        self.poll_turn = asyncio.Lock()
+
+    async def async_send[_T](
+        self,
+        hass: HomeAssistant,
+        entry: HikvisionConfigEntry,
+        job: Callable[..., _T],
+        *args: Any,
+        on_result: Callable[[_T], Awaitable[None]] | None = None,
+        on_error: Callable[[BaseException], Awaitable[None]] | None = None,
+    ) -> _T:
+        """Send a request to the device. The caller holds the lock.
+
+        Checked again when a worker starts it, which a busy executor can delay: not
+        sent once new settings were saved, or Home Assistant began to stop
+        (ConnectionReplacedError). Run to its end even if the caller is cancelled,
+        which on_result or on_error are then given what it did. A 401 is recorded
+        before the lock is released, in both cases: what waits for the lock must
+        not send the rejected password again.
+        """
+
+        def _send(*job_args: Any) -> _T:
+            if hass.is_stopping or connection_replaced(entry):
+                raise ConnectionReplacedError
+            return run_marking_rejection(entry.runtime_data, job, *job_args)
+
+        async def _async_failed(err: BaseException) -> None:
+            self._async_record_rejection(hass, entry, err)
+            if on_error is not None:
+                await on_error(err)
+
+        try:
+            return await async_run_to_end(
+                hass, _send, *args, on_error=_async_failed, on_result=on_result
+            )
+        except ISAPIAuthError as err:
+            self._async_record_rejection(hass, entry, err)
+            raise
+
+    @callback
+    def _async_record_rejection(
+        self, hass: HomeAssistant, entry: HikvisionConfigEntry, err: BaseException
+    ) -> None:
+        """Record a 401: the device rejects the credentials, not just the request."""
+        if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+            self.credentials_rejected = True
+            async_mark_login_rejected(hass, entry)
+
+
+def connection_replaced(entry: HikvisionConfigEntry) -> bool:
+    """Return whether the entry no longer has the settings its setup connects with.
+
+    Its credentials, or where and how it connects: a flow saved others, which only
+    the reload that follows, or a restart after a failed unload, applies. Nothing
+    more is sent with these meanwhile.
+    """
+    data = entry.runtime_data
+    stored = entry.data
+    return any(stored.get(key) != value for key, value in data.connection.items())
+
+
+def _describe(updates: dict[str, str]) -> str:
+    """Return the settings of a write as the logs give them."""
+    return ", ".join(f"{path} to {value}" for path, value in updates.items())
+
+
+class ConnectionReplacedError(Exception):
+    """New settings were saved, or Home Assistant began to stop, before it was sent."""
+
+
+class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
+    """Poll the current image settings and write changes to the camera.
+
+    A standalone camera has one coordinator (``channel`` is None). An NVR has one
+    per attached camera, reached through the NVR's proxy endpoints, and they share
+    its client.
+    """
+
+    config_entry: HikvisionConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: HikvisionConfigEntry,
+        client: ISAPIClient | HikvisionImageClient,
+        settings: list[ImageSetting],
+        channel: int | None = None,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=(
+                f"{DOMAIN} image settings"
+                if channel is None
+                else f"{DOMAIN} image settings channel {channel}"
+            ),
+            update_interval=SCAN_INTERVAL if channel is None else NVR_SCAN_INTERVAL,
+        )
+        self.shared = (
+            client
+            if isinstance(client, HikvisionImageClient)
+            else HikvisionImageClient(hass, config_entry.title, client)
+        )
+        # Told of every refresh and write, without keeping the polling on as a
+        # listener does: what is kept for the next setup.
+        self.on_update: Callable[[], None] | None = None
+        self.settings = settings
+        self.channel = channel
+        # What to pass to the client to reach this camera: nothing for a
+        # standalone camera, the NVR's channel ID and its proxy for an attached one.
+        self._target: dict[str, Any] = (
+            {} if channel is None else {"channel": channel, "proxy": True}
+        )
+        # The camera may spell a path in its values otherwise than in its
+        # capabilities, which the entities and the writes use: the values are
+        # stored under that spelling, so that each setting has one value.
+        self._spellings: dict[str, str] = {}
+        for setting in settings:
+            for path in (setting.path, setting.linked_enabled_path):
+                if path is not None:
+                    self._spellings.setdefault(path.lower(), path)
+        # The settings, in lowercase, that this setup made an entity for, with the
+        # entity's platform and unique ID. Not what is left in the entity registry
+        # from an earlier setup: a setting that is no longer accepted, or now has
+        # an entity of another platform, may still have an entry there.
+        self.setting_entities: set[tuple[str, str, str]] = set()
+        # The entity this setup has added for a setting, by lowercase path, while it
+        # is in Home Assistant. A disabled entity is not, nor one left in the
+        # registry by an earlier setup.
+        self.entity_ids: dict[str, str] = {}
+        # Set by the unload before its first await, and cleared if it fails.
+        self.unloading = False
+
+    @callback
+    @override
+    def async_update_listeners(self) -> None:
+        """Update the listeners, and what is kept of the camera for the next setup."""
+        super().async_update_listeners()
+        if self.on_update is not None:
+            self.on_update()
+
+    @property
+    def client(self) -> ISAPIClient:
+        """Return the client, shared with the other cameras of an NVR."""
+        return self.shared.client
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the lock of the client: one request at a time on it."""
+        return self.shared.lock
+
+    @property
+    def credentials_rejected(self) -> bool:
+        """Return whether the device rejected the password of this client.
+
+        The cameras of an NVR share the login, so they share this too.
+        """
+        return self.shared.credentials_rejected
+
+    @credentials_rejected.setter
+    def credentials_rejected(self, rejected: bool) -> None:
+        self.shared.credentials_rejected = rejected
+
+    @property
+    def closed(self) -> bool:
+        """Return whether the client is closed."""
+        return self.shared.closed
+
+    @closed.setter
+    def closed(self, closed: bool) -> None:
+        self.shared.closed = closed
+
+    @property
+    def unique_id_prefix(self) -> str:
+        """Return what the unique IDs of this camera's entities start with."""
+        device_id = self.config_entry.runtime_data.device_id
+        if self.channel is None:
+            return f"{device_id}_image_"
+        return f"{device_id}_{self.channel}_image_"
+
+    @override
+    async def _async_update_data(self) -> dict[str, str]:
+        """Fetch the current values."""
+        try:
+            async with self.shared.poll_turn, self.lock:
+                # A poll that was queued must not run once the entry is unloading,
+                # nor raise ConfigEntryAuthFailed for a rejection found meanwhile:
+                # that would start a reauthentication during the reload.
+                if self.closed or self._stopping:
+                    raise UpdateFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="image_settings_closed",
+                    )
+                if self.credentials_rejected:
+                    raise ConfigEntryAuthFailed(
+                        translation_domain=DOMAIN, translation_key="invalid_auth"
+                    )
+                return self._as_settings_spell(
+                    await self._async_send(
+                        partial(self.client.get_image_values, **self._target)
+                    )
+                )
+        except ISAPIError as err:
+            if (
+                isinstance(err, ISAPIAuthError)
+                and err.status_code == 401
+                # Unloading: the reload may bring new credentials.
+                and not self._stopping
+            ):
+                # Even if cancelled: a stopped stream must still get its reauth.
+                await async_complete(self._async_poll_rejected())
+                if not self._stopping:
+                    raise ConfigEntryAuthFailed(
+                        translation_domain=DOMAIN, translation_key="invalid_auth"
+                    ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="image_settings_update_failed",
+            ) from err
+
+    def _as_settings_spell(self, values: dict[str, str]) -> dict[str, str]:
+        """Return the values with each path spelled as its setting spells it.
+
+        A path no setting has is kept as the camera sends it. If the camera sends a
+        path both ways, the setting's own spelling wins.
+        """
+        spelled: dict[str, str] = {}
+        for path, value in values.items():
+            key = self._spellings.get(path.lower(), path)
+            if path == key or key not in spelled:
+                spelled[key] = value
+        return spelled
+
+    @property
+    def _stopping(self) -> bool:
+        """Return whether this client is stopping, or its credentials were replaced.
+
+        A 401 it gets then is about credentials a reload replaces: none are asked.
+        """
+        # Home Assistant stopping does not shut the coordinator down first.
+        if self.hass.is_stopping or self.unloading or self._shutdown_requested:
+            return True
+        return self._connection_replaced
+
+    @property
+    def _recovery_called_off(self) -> bool:
+        """Return whether a deferred rejection no longer needs dealing with.
+
+        Home Assistant is stopping, or new credentials were saved: the reload that
+        applies them makes a new client and a new stream.
+        """
+        return self.hass.is_stopping or self._connection_replaced
+
+    @property
+    def _connection_replaced(self) -> bool:
+        """Return whether the entry no longer has the settings of this client."""
+        return connection_replaced(self.config_entry)
+
+    async def _async_send[_T](
+        self,
+        job: Callable[..., _T],
+        *args: Any,
+        on_result: Callable[[_T], Awaitable[None]] | None = None,
+        on_error: Callable[[BaseException], Awaitable[None]] | None = None,
+    ) -> _T:
+        """Send a request to the camera. The caller holds the lock.
+
+        See HikvisionImageClient.async_send: a request whose caller was cancelled
+        that gets a 401 still stops what uses the password, and asks for another.
+        """
+        try:
+            return await self.shared.async_send(
+                self.hass,
+                self.config_entry,
+                job,
+                *args,
+                on_error=on_error or self._async_cancelled_request_failed,
+                on_result=on_result,
+            )
+        except ConnectionReplacedError as err:
+            # What the caller raises when it finds it before the request: a
+            # restart once settings saved after a failed unload retired these.
+            data = getattr(self.config_entry, "runtime_data", None)
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key=(
+                    "restart_required"
+                    if data is not None and data.connection_retired
+                    else "image_settings_closed"
+                ),
+            ) from err
+
+    async def _async_cancelled_request_failed(self, err: BaseException) -> None:
+        """Deal with the error of a request whose caller was cancelled."""
+        if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+            await self._async_reject_credentials()
+
+    async def _async_poll_rejected(self) -> None:
+        """Stop the stream after a poll got a 401, and ask for new credentials.
+
+        Raising ConfigEntryAuthFailed would do the rest too, but not if the poll is
+        cancelled meanwhile: so the entities are made unavailable and the credentials
+        asked for here. Asking twice opens a single flow.
+        """
+        await self._async_stop_stream()
+        # The unload may have begun while the stream was stopping.
+        if not self._stopping:
+            await self._async_stop_the_others()
+            # Published here too: a cancelled poll raises nothing.
+            self._async_show_rejected()
+            log_credentials_rejected(self.config_entry)
+            self.config_entry.async_start_reauth(self.hass)
+
+    @callback
+    def _async_show_rejected(self) -> None:
+        """Make the entities unavailable, with the rejection as the error."""
+        self.async_show_error(
+            ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            )
+        )
+
+    @callback
+    def async_show_error(self, err: Exception) -> None:
+        """Make the entities unavailable, with this error.
+
+        Also when the last refresh already failed: one that was cancelled records
+        that without telling the entities.
+        """
+        failed_before = not self.last_update_success
+        self.async_set_update_error(err)
+        if failed_before:
+            self.async_update_listeners()
+
+    async def _async_reject_credentials(
+        self, *, after_failed_unload: bool = False
+    ) -> None:
+        """Stop everything that would send the rejected password, and ask for one.
+
+        Not left to the next poll, which would send it again. Once the coordinator is
+        stopping, only recorded: new credentials may be on their way. After a failed
+        unload, only Home Assistant stopping or replaced credentials call it off.
+        """
+        self.credentials_rejected = True
+        async_mark_login_rejected(self.hass, self.config_entry)
+
+        def _called_off() -> bool:
+            if after_failed_unload:
+                return self._recovery_called_off
+            return self._stopping
+
+        if _called_off():
+            # The unload, or the reload, stops the stream right after.
+            return
+        await self._async_stop_stream()
+        if _called_off():
+            # The unload began while the stream was stopping.
+            return
+        await self._async_stop_the_others()
+        await self.async_shutdown()
+        self._async_show_rejected()
+        log_credentials_rejected(self.config_entry)
+        self.config_entry.async_start_reauth(self.hass)
+
+    async def _async_stop_the_others(self) -> None:
+        """Stop the polling of the other cameras of an NVR, which share the login.
+
+        They would send the rejected password again. The reload that applies new
+        credentials starts them again.
+        """
+        for coordinator in self.config_entry.runtime_data.image_coordinators:
+            if coordinator is self:
+                continue
+            await coordinator.async_shutdown()
+            # Told even if its last refresh failed already: one that was cancelled
+            # records that without telling the entities.
+            coordinator.async_show_error(
+                ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="invalid_auth"
+                )
+            )
+
+    async def async_unload_failed(self) -> None:
+        """Carry on after an unload that failed, and left the entry loaded.
+
+        A 401 that came while it was unloading was only recorded: what it calls for
+        is done now. With credentials replaced meanwhile, only the stream is stopped,
+        as the reload that would replace it failed with this unload.
+        """
+        self.unloading = False
+        # Not _stopping: the unload may have shut the coordinator down before it
+        # failed, with the stream still sending the rejected password.
+        if not self.credentials_rejected or self.hass.is_stopping:
+            return
+        if self._connection_replaced:
+            await async_complete(self._async_stop_stream())
+            return
+        await async_complete(self._async_reject_credentials(after_failed_unload=True))
+
+    async def async_close(self) -> None:
+        """Stop the polling and close the client, once no request is using it.
+
+        A close that fails is tried again until it works, as for the setup's own
+        client: what failed, such as a setup's clean-up, may not come back to it.
+        """
+        await self.async_shutdown()
+        await self.shared.async_close()
+
+    async def _async_stop_stream(self) -> None:
+        """Stop the event stream, which would keep using the rejected password.
+
+        Repeated attempts with a wrong password can lock the account. An error here
+        does not stop the rest of the recovery: without new credentials the entry
+        would stay stuck. The stop is tried again later, as polling no longer runs,
+        and by the reload that applies them.
+        """
+        data = self.config_entry.runtime_data
+        try:
+            await async_stop_stream(self.hass, data)
+        except Exception:
+            _LOGGER.exception(
+                "Error stopping the event stream after rejected credentials"
+            )
+            # This connection's: not a replacement a reload connected since.
+            async_stop_later(
+                self.hass,
+                f"the event stream of {self.config_entry.title}",
+                partial(async_stop_stream, self.hass, data),
+            )
+
+    async def async_diagnostics_request[_T](
+        self, job: Callable[..., _T], *args: Any, deadline: float | None = None
+    ) -> _T:
+        """Send a request for the diagnostics, as a poll or a write is sent.
+
+        One request at a time on the client, waited for to its end even if the
+        download is cancelled, and not sent once this client is closing, or its
+        credentials were rejected or replaced. Raises HomeAssistantError then.
+        Nor past the deadline, which the wait for the client can reach: raises
+        TimeoutError then.
+
+        A 401 the job raises as an ISAPIAuthError is dealt with as for a write:
+        the stream is stopped and new credentials are asked for.
+        """
+        lock = self.lock
+        if deadline is None:
+            await lock.acquire()
+        else:
+            # Only the wait for the client: a request sent keeps it to its end.
+            async with asyncio.timeout_at(deadline):
+                await lock.acquire()
+        try:
+            try:
+                if self.closed or self.credentials_rejected or self._stopping:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="image_settings_closed",
+                    )
+                if deadline is not None and self.hass.loop.time() >= deadline:
+                    raise TimeoutError
+                return await self._async_send(job, *args)
+            finally:
+                lock.release()
+        except ISAPIAuthError as err:
+            if err.status_code == 401:
+                await async_complete(self._async_reject_credentials())
+            raise
+
+    async def async_read_values(self, deadline: float | None = None) -> dict[str, str]:
+        """Read the current values for the diagnostics, spelled as a poll spells them.
+
+        Sent as async_diagnostics_request sends a request, not past the deadline: the
+        cached values are stale when no entity listens, as the coordinator does not
+        poll then.
+        """
+        return self._as_settings_spell(
+            await self.async_diagnostics_request(
+                partial(self.client.get_image_values, **self._target),
+                deadline=deadline,
+            )
+        )
+
+    @property
+    def _device_name(self) -> str:
+        """Return the name of the camera, as the logs give it."""
+        if self.channel is None:
+            return self.config_entry.title
+        return f"{self.config_entry.title} channel {self.channel}"
+
+    async def async_set_setting(
+        self, path: str, value: str, context: Context | None = None
+    ) -> None:
+        """Write one setting and update the stored values.
+
+        The context is that of the action that asked for the change.
+        """
+        await self._async_write(
+            partial(self.client.set_image_setting, **self._target),
+            (path, value),
+            path,
+            {path: value},
+            context,
+        )
+
+    async def async_set_linked_setting(
+        self, setting: ImageSetting, value: str, context: Context | None = None
+    ) -> None:
+        """Write a mode that also controls an enabled flag, such as BLC."""
+        off = (
+            setting.off_value is not None and value.lower() == setting.off_value.lower()
+        )
+        # The off option that pyHik adds to a mode without one, such as the flip
+        # direction, is not written: the camera only has its flag turned off.
+        updates = {} if off and not setting.off_value_written else {setting.path: value}
+        if setting.linked_enabled_path:
+            updates[setting.linked_enabled_path] = "false" if off else "true"
+        await self._async_write(
+            partial(self.client.set_image_linked_setting, **self._target),
+            (setting, value),
+            setting.path,
+            updates,
+            context,
+        )
+
+    async def _async_write(
+        self,
+        method: Callable[..., ImageWriteResult],
+        args: tuple[Any, ...],
+        path: str,
+        updates: dict[str, str],
+        context: Context | None,
+    ) -> None:
+        """Send a write to the camera and store what it changed."""
+        try:
+            async with self.lock:
+                # Gone once an unload worked: refused below, as closed.
+                data = getattr(self.config_entry, "runtime_data", None)
+                if data is not None and data.connection_retired:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="restart_required"
+                    )
+                if self.credentials_rejected:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="invalid_auth"
+                    )
+                # Also once a close failed: the client is no longer used.
+                if (
+                    self.closed
+                    or self._shutdown_requested
+                    or self.hass.is_stopping
+                    or self._connection_replaced
+                ):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="image_settings_closed",
+                    )
+                _LOGGER.debug("%s: setting %s", self._device_name, _describe(updates))
+                result = await self._async_send(
+                    method,
+                    *args,
+                    on_result=partial(
+                        self._async_cancelled_write_done, path, updates, context
+                    ),
+                    on_error=partial(self._async_cancelled_write_failed, path, context),
+                )
+        except ISAPIError as err:
+            self._async_store_changed_before(path, err, context)
+            raise await self._async_write_error(err) from err
+        if error := self._apply_write_result(path, updates, context, result):
+            raise error
+        if not self._stopping:
+            # Not while unloading: the poll would only be refused.
+            await self.async_request_refresh()
+
+    @callback
+    def _async_store_changed_before(
+        self, path: str, err: ISAPIError, context: Context | None
+    ) -> None:
+        """Show, and tell the user about, what a failed write changed first.
+
+        The camera may have switched other settings off to make room, before the
+        request that failed: it is in that state, whether the write worked or not.
+        """
+        if not err.also_changed:
+            return
+        others = self._as_settings_spell(err.also_changed)
+        self._async_log_also_changed(path, others, context)
+        self._async_store_known(others)
+
+    @callback
+    def _async_store_known(self, values: dict[str, str]) -> None:
+        """Store the values a write is known to have set, and show them.
+
+        Not async_set_updated_data: the other values are not read again, and after
+        a failed poll they are stale. It would count as a successful refresh, make
+        the entities available again, and reschedule the polling. The refresh that
+        follows a write does that, once it works.
+        """
+        self.data = {**self.data, **values}
+        self.async_update_listeners()
+
+    async def _async_cancelled_write_failed(
+        self, path: str, context: Context | None, err: BaseException
+    ) -> None:
+        """Deal with the error of a write whose action was cancelled while it ran."""
+        if isinstance(err, ISAPIError):
+            self._async_store_changed_before(path, err, context)
+        await self._async_cancelled_request_failed(err)
+
+    async def _async_cancelled_write_done(
+        self,
+        path: str,
+        updates: dict[str, str],
+        context: Context | None,
+        result: ImageWriteResult,
+    ) -> None:
+        """Show what a write did when the action that asked for it was cancelled.
+
+        The device made the change anyway, and with polling disabled nothing else
+        would ever show it. The lock is still held here, so the refresh that
+        follows a write is only started, to run once it is released.
+        """
+        if (
+            not self._apply_write_result(path, updates, context, result)
+            and not self._stopping
+        ):
+            self.config_entry.async_create_background_task(
+                self.hass, self.async_request_refresh(), f"{self.name} refresh"
+            )
+
+    def _apply_write_result(
+        self,
+        path: str,
+        updates: dict[str, str],
+        context: Context | None,
+        result: ImageWriteResult,
+    ) -> HomeAssistantError | None:
+        """Store what a write changed, and return the error to raise if refused."""
+        _LOGGER.debug(
+            "%s: %s %s (status %s, %s)%s",
+            self._device_name,
+            "set" if result.success else "not set",
+            _describe(updates),
+            result.status_code,
+            result.sub_status,
+            f", also changed {result.also_changed}" if result.also_changed else "",
+        )
+        # The camera may have had to switch other settings off first, even when it
+        # then refused the change itself: show them as they are on the camera, and
+        # tell the user.
+        others = self._as_settings_spell(result.also_changed)
+        self._async_log_also_changed(path, others, context)
+        if result.success and result.sub_status == REBOOT_REQUIRED:
+            # Applied, but only in effect once the camera restarts.
+            self._async_tell(
+                path,
+                "was changed, and takes effect once the camera restarts",
+                context,
+            )
+        if not result.success:
+            if others:
+                self._async_store_known(others)
+            # The English description from the library is not part of the message,
+            # only the code of the device is.
+            placeholders = {"code": result.sub_status}
+            if not others and (
+                # A linked write also sets the enabled flag of its mode.
+                conflict := _conflict_key(result.sub_status, updates)
+            ):
+                # If the camera switched the blocker off first, and still refused,
+                # the blocker is no longer the reason.
+                key = conflict
+            elif (
+                result.status_code == 403
+                and result.sub_status in PRIVILEGE_SUB_STATUSES
+            ):
+                key = "image_setting_not_allowed"
+            else:
+                key = "image_setting_refused"
+            return HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=key,
+                translation_placeholders=placeholders,
+            )
+        self._async_store_known({**others, **updates})
+        return None
+
+    def _async_log_also_changed(
+        self, path: str, others: dict[str, str], context: Context | None
+    ) -> None:
+        """Tell the user about each setting changed to make room for another."""
+        requested = self._async_entity_name(path)[0]
+        for other_path, value in others.items():
+            action = "turned off" if value.lower() in _OFF_VALUES else f"set to {value}"
+            self._async_tell(
+                other_path,
+                f"was {action} automatically so that {requested} could be changed",
+                context,
+                # The entry is about this action when the setting has no entity.
+                fallback=path,
+            )
+
+    @callback
+    def _async_tell(
+        self,
+        path: str,
+        message: str,
+        context: Context | None,
+        fallback: str | None = None,
+    ) -> None:
+        """Log what happened to a setting, and put it in the logbook.
+
+        The logbook entry belongs to the action that asked for the change, and to
+        the device; it links to the entity of the setting, or else to the entity
+        of the fallback setting, so that the views of either show it.
+        """
+        name, entity_id = self._async_entity_name(path)
+        if entity_id is None and fallback is not None:
+            entity_id = self._async_entity_name(fallback)[1]
+        _LOGGER.info("%s %s", name, message)
+        data: dict[str, str] = {ATTR_NAME: name, ATTR_MESSAGE: message}
+        if (device_id := self._async_device_id()) is not None:
+            data[ATTR_DEVICE_ID] = device_id
+        if entity_id is not None:
+            data[ATTR_ENTITY_ID] = entity_id
+        self.hass.bus.async_fire(EVENT_IMAGE_SETTING_CHANGED, data, context=context)
+
+    def _async_device(self) -> dr.DeviceEntry | None:
+        """Return the camera's device in the device registry."""
+        identifier = self.config_entry.runtime_data.device_id
+        if self.channel is not None:
+            # A camera attached to an NVR is the device of its channel.
+            identifier = f"{identifier}_{self.channel}"
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        return registry.async_get_device_by_identifier((DOMAIN, identifier), entry_id)
+
+    def _async_device_id(self) -> str | None:
+        """Return the ID of the camera's device in the device registry."""
+        device = self._async_device()
+        return device.id if device else None
+
+    def _async_entity_name(self, path: str) -> tuple[str, str | None]:
+        """Return the name and entity ID of the entity for a setting, if any.
+
+        A mode that comes with an enabled flag, such as BLC, has one entity, for the
+        mode: the camera reports the flag when it turns the feature off. Without an
+        entity of this setup, disabled or not offered, a known setting gets the name
+        its entity would have, and only another one its path.
+        """
+        # Looked up in lower case; a path no setting has is shown as it is.
+        key = path.lower()
+        for setting in self.settings:
+            if (flag := setting.linked_enabled_path) and flag.lower() == key:
+                path = setting.path
+                key = path.lower()
+                break
+        if (entity_id := self.entity_ids.get(key)) is None or (
+            state := self.hass.states.get(entity_id)
+        ) is None:
+            return self._async_setting_name(key, path), None
+        return state.name, entity_id
+
+    @callback
+    def _async_setting_name(self, key: str, path: str) -> str:
+        """Return the name the entity of a setting would have, else its path.
+
+        The key is the path in lower case.
+        """
+        if (known := _KNOWN_SETTINGS.get(key)) is not None:
+            platform, key = known
+            translations = async_get_cached_translations(
+                self.hass, self.hass.config.language, "entity", DOMAIN
+            )
+            if name := translations.get(
+                f"component.{DOMAIN}.entity.{platform}.{key}.name"
+            ):
+                return f"{self._async_device_name()} {name}"
+        return self._spellings.get(key, path)
+
+    @callback
+    def _async_device_name(self) -> str:
+        """Return the name of the camera's device, as its entities are named.
+
+        The device of its channel for a camera attached to an NVR.
+        """
+        device = self._async_device()
+        if device is not None and (name := device.name_by_user or device.name):
+            return name
+        return self.config_entry.runtime_data.device_name
+
+    async def _async_write_error(self, err: ISAPIError) -> HomeAssistantError:
+        """Return the translated error for a write the device did not take."""
+        if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+            await async_complete(self._async_reject_credentials())
+            key = "invalid_auth"
+        elif isinstance(err, ISAPIAuthError):
+            key = "image_setting_not_allowed"
+        elif isinstance(err, ISAPIConnectionError):
+            key = "cannot_connect"
+        else:
+            key = "image_setting_error"
+        return HomeAssistantError(translation_domain=DOMAIN, translation_key=key)
