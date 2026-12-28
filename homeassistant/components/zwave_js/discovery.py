@@ -28,8 +28,6 @@ from .const import (
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
-    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .entity import NewZwaveDiscoveryInfo
@@ -56,6 +54,8 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
 # so the current lock mode select also discovers the value, but the select
 # schema consumes it.
+# COVER must come after FAN and SELECT: their device specific Multilevel Switch CC
+# schemas must win over the generic cover schema.
 # LIGHT must come before SWITCH: the ZWA-2 on/off LED light must consume its
 # Binary Switch CC value before the generic Binary Switch CC switch schema.
 # BUTTON must come last: notification schemas without allow_multi and the event
@@ -63,7 +63,6 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
-    Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
@@ -71,6 +70,7 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
+    Platform.COVER: COVER_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
     Platform.SIREN: SIREN_SCHEMAS,
     Platform.SWITCH: SWITCH_SCHEMAS,
@@ -132,23 +132,6 @@ class ZWaveDiscoverySchema:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # cover
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="multilevel_switch",
-        device_class_generic={"Multilevel Switch"},
-        device_class_specific={
-            "Motor Control Class A",
-            "Motor Control Class B",
-            "Motor Control Class C",
-            "Multiposition Motor",
-        },
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-            WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
     # fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
@@ -447,45 +430,8 @@ def async_discover_single_value(
 def async_discover_single_configuration_value(
     value: ConfigurationValue,
 ) -> Generator[ZwaveDiscoveryInfo]:
-    """Run discovery on single Z-Wave configuration value and return schema matches."""
-    if value.metadata.writeable and value.metadata.readable:
-        if value.configuration_value_type == ConfigurationValueType.ENUMERATED:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.SELECT,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-        elif value.configuration_value_type in (
-            ConfigurationValueType.RANGE,
-            ConfigurationValueType.MANUAL_ENTRY,
-        ):
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.NUMBER,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-        elif value.configuration_value_type == ConfigurationValueType.BOOLEAN:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.SWITCH,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-    elif not value.metadata.writeable and value.metadata.readable:
+    """Run discovery on a single read-only Z-Wave configuration value."""
+    if not value.metadata.writeable and value.metadata.readable:
         if value.configuration_value_type == ConfigurationValueType.BOOLEAN:
             yield ZwaveDiscoveryInfo(
                 node=value.node,
