@@ -167,7 +167,7 @@
     },
     "sensor": {
       "signal_format": {
-        "name": "Signal format"
+        "name": "Audio format"
       },
       "wifi_signal": {
         "name": "Wi-Fi signal"

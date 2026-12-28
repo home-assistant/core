@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_entities[sensor.main_signal_format-entry]
+# name: test_entities[sensor.main_audio_format-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -13,7 +13,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.main_signal_format',
+    'entity_id': 'sensor.main_audio_format',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -21,12 +21,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Signal format',
+    'object_id_base': 'Audio format',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Signal format',
+    'original_name': 'Audio format',
     'platform': 'yamaha_musiccast',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -36,13 +36,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[sensor.main_signal_format-state]
+# name: test_entities[sensor.main_audio_format-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Signal format',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Audio format',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_signal_format',
+    'entity_id': 'sensor.main_audio_format',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

@@ -76,14 +76,14 @@ async def test_no_sensors_without_features(
         pytest.param(MusicCastSignalInfo(format="---"), id="no_signal"),
     ],
 )
-async def test_signal_format_unknown(
+async def test_audio_format_unknown(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     sensor_device: MagicMock,
     mock_config_entry: MockConfigEntry,
     signal_info: MusicCastSignalInfo | None,
 ) -> None:
-    """Test the signal format becomes unknown when the signal is gone."""
+    """Test the audio format becomes unknown when the signal is gone."""
     mock_config_entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.yamaha_musiccast.PLATFORMS", [Platform.SENSOR]
@@ -91,7 +91,7 @@ async def test_signal_format_unknown(
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-    entity_id = "sensor.main_signal_format"
+    entity_id = "sensor.main_audio_format"
     assert (state := hass.states.get(entity_id))
     assert state.state == "PCM"
 
