@@ -383,27 +383,23 @@ async def test_update_clears_media_attributes_when_idle(
         assert attribute not in state.attributes
 
 
-@pytest.mark.parametrize("reconnect", [False, True])
-@pytest.mark.usefixtures("setup_integration")
-async def test_idle_clears_media_attributes_when_status_fails(
+@pytest.fixture
+async def playing(
     hass: HomeAssistant,
     vlc_mock: MagicMock,
     freezer: FrozenDateTimeFactory,
-    reconnect: bool,
+    setup_integration: None,
 ) -> None:
-    """Test that a stop or a reconnect clears the media attributes without a status."""
-
-    async def poll() -> None:
-        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-
+    """Poll a player that plays an item and has all media attributes."""
     vlc_mock.host = "1.1.1.1"
     vlc_mock.status.return_value.state = "playing"
     vlc_mock.status.return_value.input_loc = "file:///tmp/w/c.wav"
     vlc_mock.get_length.return_value.length = 120
     vlc_mock.get_time.return_value.time = 30
-    await poll()
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
     assert state
@@ -411,19 +407,41 @@ async def test_idle_clears_media_attributes_when_status_fails(
     for attribute in MEDIA_ATTRIBUTES:
         assert attribute in state.attributes
 
-    if reconnect:
-        vlc_mock.status.side_effect = ConnectError("test error")
-        await poll()
-        vlc_mock.status.side_effect = CommandError("test error")
-        await poll()
-    else:
-        vlc_mock.status.side_effect = CommandError("test error")
-        await hass.services.async_call(
-            MEDIA_PLAYER_DOMAIN,
-            MediaPlayerService.MEDIA_STOP,
-            target={TargetKey.ENTITY_ID: ENTITY_ID},
-            blocking=True,
-        )
+
+@pytest.mark.usefixtures("playing")
+async def test_stop_clears_media_attributes_when_status_fails(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test that a stop clears the media attributes without a status."""
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.MEDIA_STOP,
+        target={TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "idle"
+    for attribute in MEDIA_ATTRIBUTES:
+        assert attribute not in state.attributes
+
+
+@pytest.mark.usefixtures("playing")
+async def test_reconnect_clears_media_attributes_when_status_fails(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a reconnect clears the media attributes without a status."""
+    for error in (ConnectError("test error"), CommandError("test error")):
+        vlc_mock.status.side_effect = error
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
