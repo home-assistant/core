@@ -1669,6 +1669,13 @@ async def test_history_stream_for_entity_with_no_possible_changes(
             "type": "event",
         }
 
+        await client.send_json(
+            {"id": 2, "type": "unsubscribe_events", "subscription": 1}
+        )
+        response = await client.receive_json()
+        assert response["id"] == 2
+        assert response["success"]
+
 
 @pytest.mark.usefixtures("recorder_mock")
 async def test_overflow_queue(
@@ -2427,3 +2434,9 @@ async def test_history_stream_filters_unauthorized_entities(
     response = await client.receive_json()
     assert response["type"] == "event"
     assert response["event"]["states"] == {}
+
+    await client.send_json_auto_id(
+        {"type": "unsubscribe_events", "subscription": response["id"]}
+    )
+    response = await client.receive_json()
+    assert response["success"]
