@@ -157,6 +157,9 @@
       "air_quality": {
         "default": "mdi:air-filter"
       },
+      "auxiliary_load_required_state": {
+        "default": "mdi:electric-switch"
+      },
       "battery_charge_state": {
         "default": "mdi:battery-charging"
       },

@@ -374,6 +374,11 @@
         "name": "[%key:component::lock::title%]"
       }
     },
+    "notify": {
+      "messages": {
+        "name": "Messages"
+      }
+    },
     "number": {
       "all_buttons_led_off_white_tone": {
         "name": "All buttons LED off white tone"
@@ -482,6 +487,12 @@
       },
       "travel_time_up": {
         "name": "Travel time up"
+      },
+      "unoccupied_cooling_setpoint": {
+        "name": "Unoccupied cooling setpoint"
+      },
+      "unoccupied_heating_setpoint": {
+        "name": "Unoccupied heating setpoint"
       },
       "user_code_temporary_disable_time": {
         "name": "User code temporary disable time"
@@ -879,6 +890,14 @@
       },
       "auto_close_time": {
         "name": "Auto-close time"
+      },
+      "auxiliary_load_required_state": {
+        "name": "Required auxiliary load state",
+        "state": {
+          "not_required": "No requirement",
+          "off": "[%key:common::state::off%]",
+          "on": "[%key:common::state::on%]"
+        }
       },
       "battery_charge_state": {
         "name": "Battery charge state",
@@ -1373,6 +1392,9 @@
     "lock_failed_door_open": {
       "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
+    "message_too_long": {
+      "message": "The message is too long: the device accepts at most {max_bytes} bytes of text."
+    },
     "schedule_date_out_of_range": {
       "message": "Invalid schedule date: start and end time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
     },
@@ -1381,6 +1403,12 @@
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
+    },
+    "setpoint_out_of_range": {
+      "message": "The device rejected the value for {name} because it is outside the range the device accepts."
+    },
+    "setpoint_write_failed": {
+      "message": "Failed to change {name}: the device returned status {status}."
     },
     "thermostat_schedule_data_missing": {
       "message": "The thermostat did not report all required schedule data."

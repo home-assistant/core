@@ -70,8 +70,8 @@ class LyricHoldUntilTime(LyricDeviceEntity, TimeEntity):
             return None
         # Right after a hold is set, nextPeriodTime is still the next schedule
         # change. holdUntil is already right, but isn't a time on every device.
-        return dt_util.parse_time(values.hold_until) or dt_util.parse_time(
-            values.next_period_time
+        return dt_util.parse_time(values.hold_until or "") or dt_util.parse_time(
+            values.next_period_time or ""
         )
 
     @override
