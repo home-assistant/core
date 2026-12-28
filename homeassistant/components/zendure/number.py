@@ -13,9 +13,11 @@ from homeassistant.components.number import (
     NumberMode,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import ZendureConfigEntry, ZendureDataUpdateCoordinator
 from .entity import ZendureEntity
 
@@ -79,6 +81,7 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
         """Initialize the number."""
         super().__init__(coordinator, description)
         self._limits = limits
+        self._last_upper_bound = self._upper_bound
         if limits.native_min is not None:
             self._attr_native_min_value = limits.native_min
         if limits.step is not None:
@@ -94,13 +97,21 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
             return None
         return self._limits.native_max
 
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Remember the latest reported upper bound."""
+        if (bound := self._upper_bound) is not None:
+            self._last_upper_bound = bound
+        super()._handle_coordinator_update()
+
     @property
     @override
     def native_max_value(self) -> float:
         """Return the maximum the device currently accepts."""
-        if (bound := self._upper_bound) is None:
-            return super().native_max_value
-        return bound
+        if (bound := self._last_upper_bound) is not None:
+            return bound
+        return super().native_max_value
 
     @property
     @override
@@ -116,6 +127,11 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Change the setting."""
+        if not math.isfinite(value):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_value",
+            )
         rounded = round(value)
         normalized: int | float = (
             rounded

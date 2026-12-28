@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import timedelta
+import math
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -153,9 +154,29 @@ async def test_set_value_fractional_watts_not_rounded(
 
 
 @pytest.mark.usefixtures("init_integration")
+async def test_set_value_nan_rejected(
+    hass: HomeAssistant,
+    mock_zendure: MagicMock,
+) -> None:
+    """Test a non-finite NaN value raises a translated validation error."""
+    with pytest.raises(ServiceValidationError) as excinfo:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: math.nan},
+            blocking=True,
+        )
+
+    assert excinfo.value.translation_domain == DOMAIN
+    assert excinfo.value.translation_key == "invalid_value"
+    mock_zendure.async_set.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
 async def test_dynamic_maximum(
     hass: HomeAssistant,
     mock_read: AsyncMock,
+    mock_zendure: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a power limit follows the maximum the device reports."""
@@ -182,6 +203,57 @@ async def test_dynamic_maximum(
 
     assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
     assert state.state == STATE_UNKNOWN
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 600
+
+    mock_zendure.async_set.return_value = replace(
+        snapshot,
+        properties={
+            **snapshot.properties,
+            "outputLimit": 300,
+            "inverseMaxPower": 600,
+        },
+    )
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: 300},
+        blocking=True,
+    )
+
+    mock_zendure.async_set.assert_awaited_once_with("outputLimit", 300)
+    assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
+    assert state.state == "300.0"
+
+
+@pytest.mark.usefixtures("mock_zendure")
+async def test_missing_initial_upper_bound(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_read: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a power limit with no initial upper bound reports unknown."""
+    snapshot = build_snapshot()
+    mock_read.return_value = replace(
+        snapshot, properties={**snapshot.properties, "inverseMaxPower": None}
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
+    assert state.state == STATE_UNKNOWN
+
+    mock_read.return_value = replace(
+        snapshot, properties={**snapshot.properties, "inverseMaxPower": 600}
+    )
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
+    assert state.state == "200.0"
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 600
 
 
 @pytest.mark.usefixtures("init_integration")
