@@ -29,7 +29,7 @@
     'object_id_base': 'Charge limit',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.BATTERY: 'battery'>,
     'original_icon': None,
     'original_name': 'Charge limit',
     'platform': 'zendure',
@@ -44,6 +44,7 @@
 # name: test_entities[number.solarflow_2400_ac_charge_limit-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SolarFlow 2400 AC+ Charge limit',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 70,

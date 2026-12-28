@@ -1,5 +1,6 @@
 """Number platform for Zendure devices."""
 
+import math
 from typing import override
 
 from zendure import ControlDescription
@@ -42,6 +43,7 @@ NUMBERS: tuple[NumberEntityDescription, ...] = (
     NumberEntityDescription(
         key="socSet",
         translation_key="charge_limit",
+        device_class=NumberDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         mode=NumberMode.SLIDER,
         entity_category=EntityCategory.CONFIG,
@@ -94,12 +96,6 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
 
     @property
     @override
-    def available(self) -> bool:
-        """Return if the setting can be shown and changed."""
-        return super().available and self._upper_bound is not None
-
-    @property
-    @override
     def native_max_value(self) -> float:
         """Return the maximum the device currently accepts."""
         if (bound := self._upper_bound) is None:
@@ -110,6 +106,8 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @override
     def native_value(self) -> float | None:
         """Return the current setting."""
+        if self._upper_bound is None:
+            return None
         value = self.raw_value
         if isinstance(value, int | float) and not isinstance(value, bool):
             return float(value)
@@ -118,6 +116,10 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Change the setting."""
-        await self.coordinator.async_set(
-            self.entity_description.key, int(value) if value.is_integer() else value
+        rounded = round(value)
+        normalized: int | float = (
+            rounded
+            if math.isclose(value, rounded, rel_tol=0.0, abs_tol=1e-9)
+            else value
         )
+        await self.coordinator.async_set(self.entity_description.key, normalized)

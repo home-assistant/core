@@ -29,7 +29,7 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.zendure.const import DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -108,6 +108,51 @@ async def test_set_value(
 
 
 @pytest.mark.usefixtures("init_integration")
+async def test_set_value_kw_conversion_noise(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_zendure: MagicMock,
+) -> None:
+    """Test unit conversion float noise rounds to an integer watt value."""
+    entity_registry.async_update_entity_options(
+        OUTPUT_LIMIT, NUMBER_DOMAIN, {"unit_of_measurement": UnitOfPower.KILO_WATT}
+    )
+    await hass.async_block_till_done()
+
+    snapshot = build_snapshot()
+    mock_zendure.async_set.return_value = replace(
+        snapshot, properties={**snapshot.properties, "outputLimit": 43}
+    )
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: 0.043},
+        blocking=True,
+    )
+
+    mock_zendure.async_set.assert_awaited_once_with("outputLimit", 43)
+    assert type(mock_zendure.async_set.await_args.args[1]) is int
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_set_value_fractional_watts_not_rounded(
+    hass: HomeAssistant,
+    mock_zendure: MagicMock,
+) -> None:
+    """Test genuinely fractional watt values are passed through without rounding."""
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: 42.5},
+        blocking=True,
+    )
+
+    mock_zendure.async_set.assert_awaited_once_with("outputLimit", 42.5)
+    assert type(mock_zendure.async_set.await_args.args[1]) is float
+
+
+@pytest.mark.usefixtures("init_integration")
 async def test_dynamic_maximum(
     hass: HomeAssistant,
     mock_read: AsyncMock,
@@ -136,7 +181,7 @@ async def test_dynamic_maximum(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("init_integration")
