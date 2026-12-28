@@ -147,6 +147,33 @@ async def test_alert_expires(
     assert "event" not in state.attributes
 
 
+async def test_next_alert_after_first_expires(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the sensor stays on with the next alert once the first one expires."""
+    next_alert = ALERT | {
+        "event": "Moderate rain warning",
+        "expires": "2026-01-01T20:00:00+00:00",
+    }
+    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, next_alert]
+    await _setup(hass, mock_config_entry)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes["event"] == ALERT["event"]
+
+    freezer.move_to("2026-01-01T18:00:01+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes["event"] == next_alert["event"]
+
+
 async def test_alert_withdrawn(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

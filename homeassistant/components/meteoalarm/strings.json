@@ -43,6 +43,11 @@
       }
     }
   },
+  "exceptions": {
+    "warnings_unknown": {
+      "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."
+    }
+  },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
       "description": "Configuring MeteoAlarm using YAML is being removed, but your configuration for {province} ({country}) could not be imported because MeteoAlarm could not be reached.\n\nCheck your internet connection and restart Home Assistant to try again, or remove the `meteoalarm` binary sensor from your configuration.yaml and add the integration in the UI.",

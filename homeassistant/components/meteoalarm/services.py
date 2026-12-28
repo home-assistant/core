@@ -12,6 +12,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, service
 
 from .const import DOMAIN
@@ -31,11 +32,21 @@ GET_WARNINGS_SCHEMA = probatio.Schema(
 
 @callback
 def _get_warnings(call: ServiceCall) -> ServiceResponse:
-    """Return the current warnings from the last successful update."""
+    """Return the current warnings from the last successful update.
+
+    Raises an error when the last update failed and no known warning is still
+    current, as an empty list would mean there are no warnings.
+    """
     entry: MeteoAlarmConfigEntry = service.async_get_config_entry(
         call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
-    return {"warnings": [*entry.runtime_data.current_alerts()]}
+    coordinator = entry.runtime_data
+    warnings = coordinator.current_alerts()
+    if not warnings and not coordinator.last_update_success:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="warnings_unknown"
+        )
+    return {"warnings": [*warnings]}
 
 
 @callback

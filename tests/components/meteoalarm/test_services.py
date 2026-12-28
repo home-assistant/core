@@ -14,7 +14,7 @@ from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
 from homeassistant.components.meteoalarm.services import MeteoAlarmService
 from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import ALERT
@@ -155,6 +155,25 @@ async def test_get_warnings_while_unreachable(
     assert await _get_warnings(hass, mock_config_entry.entry_id) == {
         "warnings": [ALERT]
     }
+
+
+async def test_get_warnings_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an error is raised if the known warnings expired while unreachable."""
+    await _setup(hass, mock_config_entry)
+
+    mock_meteoalert.return_value.async_get_alerts.side_effect = ServerError("500")
+    freezer.move_to("2026-01-01T18:00:00+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _get_warnings(hass, mock_config_entry.entry_id)
+    assert err.value.translation_key == "warnings_unknown"
 
 
 @pytest.mark.usefixtures("mock_meteoalert")
