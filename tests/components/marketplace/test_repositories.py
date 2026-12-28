@@ -4198,12 +4198,10 @@ async def test_update_repository_object_rate_limited(
                     ignore_issues=ignore_issues, force=False
                 )
         else:
-            assert (
+            with pytest.raises(GitHubRateLimitError):
                 await repository._async_update_repository_object(
                     ignore_issues=ignore_issues, force=False
                 )
-                is True
-            )
 
 
 async def test_update_of_an_unchanged_repository_is_not_an_update(

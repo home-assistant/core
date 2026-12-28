@@ -1698,9 +1698,9 @@ class Repository:
         except GitHubAnonymousRateLimitError:
             raise
         except GitHubRateLimitError:
-            if not ignore_issues:
-                raise
-            return True
+            # Stop the refresh: continuing would make more GitHub requests.
+            # common_update decides whether the caller sees the error.
+            raise
         except MarketplaceError as exception:
             self._not_reached(exception)
             if not ignore_issues:
