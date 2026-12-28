@@ -98,7 +98,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'oven_target_temperature_upper',
-    'unique_id': 'said_oven_dual-target_temperature_upper',
+    'unique_id': 'said_oven_dual-target_temperature',
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---

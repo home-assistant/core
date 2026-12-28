@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from whirlpool.auth import AccountLockedError
 from whirlpool.backendselector import Brand, Region
+from whirlpool.oven import Cavity
 
 from homeassistant.components.whirlpool.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -15,12 +16,20 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_REGION,
     CONF_USERNAME,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import init_integration, init_integration_with_entry, trigger_attr_callback
+from . import (
+    create_mock_entry,
+    init_integration,
+    init_integration_with_entry,
+    trigger_attr_callback,
+)
 
 
 async def test_setup(
@@ -151,6 +160,75 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
 
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not hass.data.get(DOMAIN)
+
+
+@pytest.mark.parametrize("said", ["said_oven_single", "said_oven_dual"])
+async def test_migrate_upper_oven_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    said: str,
+) -> None:
+    """Test the upper cavity suffix is removed from existing unique IDs."""
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    upper = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, f"{said}-light_upper", config_entry=entry
+    )
+    lower = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, f"{said}-light_lower", config_entry=entry
+    )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
+    assert entity_registry.async_get(upper.entity_id).unique_id == f"{said}-light"
+    assert entity_registry.async_get(lower.entity_id).unique_id == f"{said}-light_lower"
+    assert hass.states.get(upper.entity_id).state == STATE_ON
+
+
+async def test_migrate_upper_oven_unique_id_replaces_stale_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the migration removes a stale entity that has the new unique ID."""
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    stale = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_dual-light", config_entry=entry
+    )
+    upper = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_dual-light_upper", config_entry=entry
+    )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert entity_registry.async_get(stale.entity_id) is None
+    assert (
+        entity_registry.async_get(upper.entity_id).unique_id == "said_oven_dual-light"
+    )
+    assert hass.states.get(upper.entity_id).state == STATE_ON
+
+
+async def test_undetected_upper_oven_keeps_its_entities(
+    hass: HomeAssistant, mock_oven_dual_cavity_api: MagicMock
+) -> None:
+    """Test the lower oven does not take over the entities of an undetected upper."""
+    entry = await init_integration(hass)
+    assert hass.states.get("light.dual_cavity_oven_upper_oven_light").state == STATE_ON
+    assert hass.states.get("light.dual_cavity_oven_lower_oven_light").state == STATE_OFF
+
+    mock_oven_dual_cavity_api.get_oven_cavity_exists.side_effect = lambda cavity: (
+        cavity == Cavity.Lower
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("light.dual_cavity_oven_upper_oven_light").state
+        == STATE_UNAVAILABLE
+    )
+    assert hass.states.get("light.dual_cavity_oven_lower_oven_light").state == STATE_OFF
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

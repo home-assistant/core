@@ -7,8 +7,9 @@ from whirlpool.backendselector import BackendSelector
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_REGION, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import BRANDS_CONF_MAP, CONF_BRAND, DOMAIN, REGIONS_CONF_MAP
@@ -67,3 +68,28 @@ async def async_unload_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) -
     """Unload a config entry."""
     await entry.runtime_data.disconnect()
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        entity_registry = er.async_get(hass)
+
+        @callback
+        def _migrate_unique_id(
+            entity_entry: er.RegistryEntry,
+        ) -> dict[str, str] | None:
+            """Remove the upper oven cavity suffix from the unique ID."""
+            if not entity_entry.unique_id.endswith("_upper"):
+                return None
+            new_unique_id = entity_entry.unique_id.removesuffix("_upper")
+            # Make sure a conflicting entity is removed. It can exist if the oven was
+            # reported as single-cavity in the past and later as dual-cavity.
+            if stale_entity_id := entity_registry.async_get_entity_id(
+                entity_entry.domain, DOMAIN, new_unique_id
+            ):
+                entity_registry.async_remove(stale_entity_id)
+            return {"new_unique_id": new_unique_id}
+
+        await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)

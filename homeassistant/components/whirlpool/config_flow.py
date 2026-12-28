@@ -88,6 +88,7 @@ class WhirlpoolConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Whirlpool Sixth Sense."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
