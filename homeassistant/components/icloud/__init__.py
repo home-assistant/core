@@ -89,6 +89,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     entry.async_create_background_task(
         hass, _async_first_refresh(account), "icloud calendars and reminders refresh"
     )
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
+    )
 
 
 async def _async_first_refresh(account: IcloudAccount) -> None:
@@ -102,7 +105,6 @@ async def _async_first_refresh(account: IcloudAccount) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Unload a config entry."""
     account = getattr(entry, "runtime_data", None)
-    ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     if account is None:
         # The entry never finished setup, so there is nothing to stop.

@@ -1,7 +1,7 @@
 """Tests for the iCloud to-do platform."""
 
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import logging
 import threading
 from unittest.mock import MagicMock, patch
@@ -1183,6 +1183,46 @@ async def test_pcs_access_error_stops_polling(
 
     assert reminders.lists.call_count == fetches
     assert caplog.text.count("was not granted") == 1
+
+
+async def test_pcs_access_error_stops_explicit_refresh(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a post-write refresh does not retry refused PCS consent."""
+    await _setup(hass, config_entry)
+    assert hass.states.get(ENTITY_ID) is not None
+
+    reminders.lists.side_effect = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.ADD_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs"},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    fetches = reminders.lists.call_count
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.ADD_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert reminders.lists.call_count == fetches
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is not None
+    )
+    assert hass.states.get(ENTITY_ID) is not None
 
 
 async def test_pcs_access_error_keeps_existing_entities(

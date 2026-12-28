@@ -403,7 +403,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         total = len(lists)
         if not total:
             self._fetch_offset = 0
-            self._handle_available()
+            self._handle_zone_restored()
             self._warn_if_undecoded()
             return result
 
@@ -429,13 +429,16 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 list_id=list_id, name=name, reminders=reminders
             )
 
-        self._handle_available()
+        self._handle_zone_restored()
         self._warn_if_undecoded()
         return result
 
     @override
     async def _async_update_data(self) -> dict[str, IcloudReminderList]:
         """Fetch reminders from iCloud, one bounded list at a time."""
+        if self._pcs_unavailable:
+            # Consent was refused; only a reload retries so no prompt is sent.
+            return self.data_or_none or {}
         if not self._reminders_needed():
             # Requesting the Reminders service asks Apple for PCS access,
             # which prompts the user's devices. With nothing showing the
@@ -510,13 +513,7 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         self.update_interval = MISSING_ZONE_SCAN_INTERVAL
 
     def _handle_pcs_unavailable(self) -> None:
-        """Stop retrying PCS access that only the user can grant.
-
-        Reading Reminders needs Protected Cloud Storage access, which Apple
-        only grants after the owner approves a prompt on a trusted device.
-        Retrying sends that prompt again, so pause polling and leave the retry
-        to a reload once the user has approved access.
-        """
+        """Pause polling after PCS consent is refused."""
         if not self._pcs_unavailable:
             self._pcs_unavailable = True
             _LOGGER.warning(
@@ -536,16 +533,11 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             )
         self.update_interval = None
 
-    def _handle_available(self) -> None:
+    def _handle_zone_restored(self) -> None:
         """Return to normal polling after a successful fetch."""
-        if not self._zone_missing and not self._pcs_unavailable:
+        if not self._zone_missing:
             return
         self._zone_missing = False
-        if self._pcs_unavailable:
-            self._pcs_unavailable = False
-            ir.async_delete_issue(
-                self.hass, DOMAIN, f"pcs_access_{self._entry.entry_id}"
-            )
         self.update_interval = REMINDERS_SCAN_INTERVAL
 
     def _warn_if_undecoded(self) -> None:
