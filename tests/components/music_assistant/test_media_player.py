@@ -58,6 +58,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
 
 from .common import (
@@ -2527,16 +2528,28 @@ async def test_concurrent_browse_thumbnails(
 @patch(
     "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
 )
+@pytest.mark.parametrize(
+    ("upstream_status", "error", "expected_status", "expected_body"),
+    [
+        pytest.param(200, None, 200, b"cover", id="configured-https"),
+        pytest.param(302, None, 404, b"", id="no-redirect"),
+        pytest.param(200, TimeoutError(), 404, b"", id="timeout"),
+    ],
+)
 async def test_search_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
     hass_client: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
+    upstream_status: int,
+    error: Exception | None,
+    expected_status: int,
+    expected_body: bytes,
 ) -> None:
     """Test search proxies only Music Assistant artwork."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
-    music_assistant_client.server_url = "http://ma.local:8095/music/"
+    music_assistant_client.server_url = "https://ma.local:8095/music/"
     public = "https://example.com/imageproxy/public"
     music_assistant_client.get_media_item_image_url.side_effect = [
         f"{music_assistant_client.server_info.base_url}/imageproxy?path=cover&size=0",
@@ -2566,14 +2579,20 @@ async def test_search_thumbnails(
 
     # The advertised host can be unreachable from Home Assistant.
     aioclient_mock.get(
-        "http://ma.local:8095/music/imageproxy?path=cover&size=0",
+        "https://ma.local:8095/music/imageproxy?path=cover&size=0",
         content=b"cover",
-        headers={"Content-Type": "image/png"},
+        status=upstream_status,
+        exc=error,
+        headers={"Content-Type": "image/png", "Location": public},
     )
     client = await hass_client()
-    response = await client.get(local["thumbnail"])
-    assert response.status == 200
-    assert await response.read() == b"cover"
+    session = async_get_clientsession(hass, verify_ssl=False)
+    with patch.object(session, "get", wraps=session.get) as get:
+        response = await client.get(local["thumbnail"])
+    assert response.status == expected_status
+    assert await response.read() == expected_body
+    get.assert_called_once()
+    assert get.call_args.kwargs["allow_redirects"] is False
 
 
 async def test_websocket_search_media_acts_as_calling_user(

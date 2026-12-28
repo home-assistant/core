@@ -6,10 +6,13 @@ from collections.abc import Mapping
 from contextlib import suppress
 from datetime import timedelta
 import hashlib
+from http import HTTPStatus
 from ipaddress import ip_address
 import os
 from typing import TYPE_CHECKING, Any, override
 
+import aiohttp
+from aiohttp.hdrs import CONTENT_TYPE
 from lru import LRU
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
@@ -75,6 +78,7 @@ from .const import (
 )
 from .entity import MusicAssistantDashboardEntity, MusicAssistantEntity
 from .helpers import (
+    async_get_mass_session,
     catch_musicassistant_error,
     catch_user_not_found,
     dashboard_identifier,
@@ -87,6 +91,8 @@ if TYPE_CHECKING:
     from music_assistant_client.client import MusicAssistantClient
     from music_assistant_models.dashboard import DashboardDevice
     from music_assistant_models.player import Player
+
+_ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=30, sock_connect=10)
 
 SUPPORTED_FEATURES_BASE = (
     MediaPlayerEntityFeature.STOP
@@ -987,7 +993,25 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         """Fetch artwork for a previously returned browse or search result."""
         if (url := self._browse_images.get(media_content_id)) is None:
             return None, None
-        return await self._async_fetch_image(url)
+        # Only the configured server may use the integration's TLS settings.
+        # A redirect could send the request to an unrelated host.
+        session = async_get_mass_session(self.hass)
+        try:
+            async with session.get(
+                url,
+                allow_redirects=False,
+                timeout=_ARTWORK_TIMEOUT,
+            ) as response:
+                if response.status != HTTPStatus.OK:
+                    return None, None
+                content_type = response.headers.get(CONTENT_TYPE)
+                content = await response.read()
+                return content, content_type.split(";")[0] if content_type else None
+        except (TimeoutError, aiohttp.ClientError) as err:
+            LOGGER.debug(
+                "Could not retrieve Music Assistant artwork: %s", type(err).__name__
+            )
+            return None, None
 
     def _update_media_image_url(self, player: Player) -> None:
         """Update image URL."""
