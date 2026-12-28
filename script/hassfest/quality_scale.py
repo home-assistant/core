@@ -695,7 +695,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pioneer",
     "plaato",
     "plant",
-    "plex",
     "plum_lightpad",
     "pocketcasts",
     "point",
