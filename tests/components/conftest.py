@@ -1200,8 +1200,10 @@ async def _check_config_flow_result_translations(
     translation_errors: dict[str, str],
     ignore_translations_for_mock_domains: set[str],
 ) -> None:
-    if result["type"] is FlowResultType.CREATE_ENTRY:
-        # No need to check translations for a completed flow
+    if result["type"] is FlowResultType.CREATE_ENTRY and not result.get(
+        "description_placeholders"
+    ):
+        # The description of a completed flow is optional
         return
 
     key_prefix = ""
@@ -1283,11 +1285,18 @@ async def _check_config_flow_result_translations(
             )
         return
 
-    if result["type"] in (FlowResultType.EXTERNAL_STEP, FlowResultType.SHOW_PROGRESS):
-        if result["type"] is FlowResultType.EXTERNAL_STEP:
-            key = f"step.{result.get('step_id')}"
-        else:
+    if result["type"] in (
+        FlowResultType.CREATE_ENTRY,
+        FlowResultType.EXTERNAL_STEP,
+        FlowResultType.MENU,
+        FlowResultType.SHOW_PROGRESS,
+    ):
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            key = f"create_entry.{result.get('description') or 'default'}"
+        elif result["type"] is FlowResultType.SHOW_PROGRESS:
             key = f"progress.{result['progress_action']}"
+        else:
+            key = f"step.{result.get('step_id')}"
         await _validate_unused_translation_placeholders(
             flow.hass,
             translation_errors,
