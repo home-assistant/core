@@ -154,7 +154,7 @@
   },
   "services": {
     "get_recording_frame": {
-      "description": "Returns a JPEG image from the last recording as Base64 text.",
+      "description": "Returns a JPEG image from the last recording as Base64 text. Requires administrator privileges.",
       "fields": {
         "offset_ms": {
           "description": "Time in milliseconds from the start of the recording.",

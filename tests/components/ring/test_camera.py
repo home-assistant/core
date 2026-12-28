@@ -9,7 +9,11 @@ from aiohttp.test_utils import make_mocked_request
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 import ring_doorbell
 from ring_doorbell.webrtcstream import RingWebRtcMessage
@@ -29,8 +33,12 @@ from homeassistant.components.ring.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.ring.services import RingService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.aiohttp import MockStreamReader
@@ -370,9 +378,40 @@ async def recording_camera(
     return "camera.front_last_recording"
 
 
+async def test_recording_frame_requires_admin(
+    hass: HomeAssistant, recording_camera: str, hass_read_only_user: MockUser
+) -> None:
+    """Camera control alone must not grant access to recorded frames."""
+    hass_read_only_user.mock_policy({"entities": {"all": {"control": True}}})
+
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image",
+            return_value=SMALLEST_VALID_JPEG_BYTES,
+        ) as get_frame,
+        pytest.raises(Unauthorized),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": recording_camera,
+                "recording_id": "7330963245622279025",
+                "offset_ms": 0,
+            },
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    get_frame.assert_not_awaited()
+
+
 @pytest.mark.parametrize("offset_ms", [0, 2500])
 async def test_get_recording_frame(
-    hass: HomeAssistant, recording_camera: str, offset_ms: int
+    hass: HomeAssistant,
+    recording_camera: str,
+    offset_ms: int,
+    hass_admin_user: MockUser,
 ) -> None:
     """Return a full-size JPEG from the requested position without caching it as a still."""
     state = hass.states.get(recording_camera)
@@ -392,6 +431,7 @@ async def test_get_recording_frame(
             },
             blocking=True,
             return_response=True,
+            context=Context(user_id=hass_admin_user.id),
         )
         assert b64decode(result[recording_camera]["image"]) == SMALLEST_VALID_JPEG_BYTES
         get_frame.assert_awaited_once_with(

@@ -32,6 +32,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         RingService.GET_RECORDING_FRAME,
         entity_domain=CAMERA_DOMAIN,
+        admin_only=True,
         schema={
             probatio.Required(RingServiceArgument.RECORDING_ID): probatio.All(
                 cv.string, probatio.Match(r"^[0-9]+\Z")
