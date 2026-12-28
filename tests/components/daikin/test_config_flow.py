@@ -13,7 +13,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
-from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
+from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -409,3 +409,30 @@ async def test_discovery_zeroconf_keeps_host_with_credentials(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_HOST] == "10.0.0.9"
+
+
+@pytest.mark.usefixtures("mock_daikin", "mock_daikin_discovery")
+@pytest.mark.parametrize("credential", [CONF_API_KEY, CONF_PASSWORD])
+async def test_discovery_zeroconf_reloads_retrying_entry_with_credentials(
+    hass: HomeAssistant, credential: str
+) -> None:
+    """Test a retrying unit with credentials is reloaded when rediscovered."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC, credential: "secret"},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as async_schedule_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST
+    async_schedule_reload.assert_called_once_with(entry.entry_id)
