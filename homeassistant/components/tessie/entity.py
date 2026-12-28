@@ -347,20 +347,18 @@ class TessieStreamEntity(Entity):
             if parsed_value is not None and snapshot_ts is not None:
                 self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
             return False
-        if parsed_value is None:
-            return self._last_live_update_at >= connected_at and self._last_stream_valid
-        last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
-        if (
-            self._last_live_update_at >= connected_at
+        has_live_update = (
+            not self._command_pending
+            and self._last_live_update_at >= connected_at
             and self._last_stream_valid
-            and (
-                snapshot_ts is None
-                or self._undated_live_update
-                or (
-                    self._last_stream_ts_ms > 0
-                    and snapshot_ts <= self._last_stream_ts_ms
-                )
-            )
+        )
+        if parsed_value is None:
+            return has_live_update
+        last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+        if has_live_update and (
+            snapshot_ts is None
+            or self._undated_live_update
+            or (self._last_stream_ts_ms > 0 and snapshot_ts <= self._last_stream_ts_ms)
         ):
             self._restore_available()
             return True
@@ -478,7 +476,7 @@ class TessieStreamEntity(Entity):
 
     async def run(
         self,
-        command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
+        command: Callable[..., Awaitable[dict[str, Any]]],
         **kargs: Any,
     ) -> bool:
         """Run commands in order and preserve live telemetry."""
@@ -486,21 +484,18 @@ class TessieStreamEntity(Entity):
             live_before = self._live_updates
             coordinator = self.vehicle.data_coordinator
             data_before = coordinator.data
-            if isawaitable(command):
-                await handle_command(command)
-            else:
-                await handle_legacy_command(
-                    command(
-                        session=self._session,
-                        vin=self.vin,
-                        api_key=self._api_key,
-                        **kargs,
-                    ),
-                    name=getattr(self, "name", self.entity_id),
-                )
+            self._record_snapshot_timestamp(data_before)
+            await handle_legacy_command(
+                command(
+                    session=self._session,
+                    vin=self.vin,
+                    api_key=self._api_key,
+                    **kargs,
+                ),
+                name=getattr(self, "name", self.entity_id),
+            )
             if self._live_updates != live_before:
                 return False
-            self._record_snapshot_timestamp(data_before)
             if coordinator.data is not data_before:
                 self._record_snapshot_timestamp(coordinator.data)
             self._last_command_at = time.monotonic()

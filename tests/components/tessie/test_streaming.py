@@ -914,6 +914,50 @@ async def test_streaming_lock_skips_optimistic_write_on_mid_command_telemetry(
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
 
+async def test_streaming_lock_ignores_frame_older_than_pre_command_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """A delayed frame older than the latest poll cannot suppress a lock command."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"]["timestamp"] += 10_000
+    mock_get_state.return_value = snapshot
+    mock_get_state.reset_mock()
+    await _advance_poll_interval(hass, freezer)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+
+    async def _lock(**kwargs: Any) -> dict[str, bool]:
+        created_at = datetime.fromtimestamp(
+            (snapshot["vehicle_state"]["timestamp"] - 5_000) / 1000, tz=UTC
+        )
+        stream.handle_message(
+            {
+                "createdAt": created_at.isoformat(),
+                "data": [{"key": "Locked", "value": {"booleanValue": False}}],
+            }
+        )
+        return {"result": True}
+
+    with patch("homeassistant.components.tessie.lock.lock", side_effect=_lock) as lock:
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.LOCK,
+            {TargetKey.ENTITY_ID: [DOOR_LOCK]},
+            blocking=True,
+        )
+    lock.assert_awaited_once()
+    assert hass.states.is_state(DOOR_LOCK, LockState.LOCKED)
+
+
 async def test_streaming_restores_availability_on_equal_timestamp_reconnect(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -1802,6 +1846,10 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     set_stream_connected(vehicle.stream_vehicle, True)
     await asyncio.sleep(0)
 
+    vehicle.stream_vehicle.handle_message(
+        {"data": [{"key": "Locked", "value": {"booleanValue": True}}]}
+    )
+
     # User unlocks while the pre-command reconnect /state is still in flight
     freezer.tick(timedelta(seconds=1))
     with patch("homeassistant.components.tessie.lock.unlock"):
@@ -1818,8 +1866,15 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
 
-    # Next cached retry returning the identical T+5s snapshot must also not revert unlock
+    # The undated live frame predates the command and cannot complete recovery.
+    partial = deepcopy(intermediate_state)
+    del partial["vehicle_state"]["locked"]
     mock_get_state.side_effect = None
+    mock_get_state.return_value = partial
+    await _advance_poll_interval(hass, freezer)
+    assert hass.states.is_state(DOOR_LOCK, LockState.UNLOCKED)
+
+    # Next cached retry returning the identical T+5s snapshot must also not revert unlock
     mock_get_state.return_value = intermediate_state
     await _advance_poll_interval(hass, freezer)
     assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
