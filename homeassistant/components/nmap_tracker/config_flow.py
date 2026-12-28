@@ -101,9 +101,9 @@ def _normalize_mac_addresses(mac_addresses: list[str]) -> list[str] | None:
     normalized_mac_addresses = []
 
     for mac_address in sorted(_without_blank(mac_addresses)):
-        mac_address = mac_address.replace(":", "").replace("-", "").upper().strip()
-        if not mac_address:
+        if not mac_address.strip():
             continue
+        mac_address = mac_address.replace(":", "").replace("-", "").upper().strip()
         if not _is_valid_mac(mac_address):
             return None
 

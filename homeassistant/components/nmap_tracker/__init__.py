@@ -58,7 +58,7 @@ def short_hostname(hostname: str) -> str:
 
 def _without_blank(values: list[str]) -> list[str]:
     """Drop empty host or exclude entries."""
-    return [value for value in values if value]
+    return [value for value in values if value.strip()]
 
 
 def human_readable_name(hostname: str, vendor: str, mac_address: str) -> str:
