@@ -11,6 +11,11 @@ from zwave_js_server.const.command_class.sound_switch import (
     ToneID,
 )
 from zwave_js_server.model.driver import Driver
+from zwave_js_server.model.value import (
+    ConfigurationValue,
+    ConfigurationValueType,
+    Value as ZwaveValue,
+)
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
@@ -23,6 +28,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
     DOMAIN,
     DOOR_LOCK_CURRENT_MODE_SCHEMA,
     EVENT_METADATA_UPDATED,
@@ -34,7 +40,6 @@ from .models import (
     BaseDiscoverySchemaDataTemplate,
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -54,18 +59,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_select(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_select(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave select entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint == "config_parameter":
-            entities.append(
-                ZWaveConfigParameterSelectEntity(config_entry, driver, info)
-            )
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -79,13 +77,11 @@ async def async_setup_entry(
 class ZwaveSelectEntity(ZWaveBaseEntity, SelectEntity):
     """Representation of a Z-Wave select entity."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveSelectEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -178,10 +174,11 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
 class ZWaveConfigParameterSelectEntity(ZwaveSelectEntity):
     """Representation of a Z-Wave config parameter select."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterSelect entity."""
         super().__init__(config_entry, driver, info)
@@ -286,6 +283,14 @@ class ZwaveMultilevelSwitchSelectEntity(ZWaveBaseEntity, SelectEntity):
         await self._async_set_value(self._target_value, int(key))
 
 
+def _is_enumerated_config_parameter(value: ZwaveValue) -> bool:
+    """Return if the Configuration CC value is an enumerated parameter."""
+    return (
+        cast(ConfigurationValue, value).configuration_value_type
+        == ConfigurationValueType.ENUMERATED
+    )
+
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # FortrezZ SSA1/SSA2/SSA3
     NewZWaveDiscoverySchema(
@@ -316,7 +321,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 type={ValueType.NUMBER},
             )
         ],
-        entity_description=SelectEntityDescription(key="door_lock_mode"),
+        entity_description=SelectEntityDescription(
+            key="door_lock_mode", entity_category=EntityCategory.CONFIG
+        ),
         entity_class=ZWaveDoorLockSelectEntity,
     ),
     # Merten 507801 Connect Roller Shutter.
@@ -333,7 +340,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.NUMBER},
         ),
         entity_description=SelectEntityDescription(
-            key="protection", entity_registry_enabled_default=False
+            key="protection",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
         ),
         entity_class=ZwaveSelectEntity,
     ),
@@ -345,7 +354,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             property={LOCAL_PROPERTY, RF_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_description=SelectEntityDescription(key="protection"),
+        entity_description=SelectEntityDescription(
+            key="protection", entity_category=EntityCategory.CONFIG
+        ),
         entity_class=ZwaveSelectEntity,
     ),
     # Sound Switch CC default tone
@@ -359,5 +370,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         required_values=[SIREN_TONE_SCHEMA],
         entity_description=SelectEntityDescription(key="default_tone"),
         entity_class=ZwaveDefaultToneSelectEntity,
+    ),
+    # Configuration CC parameters
+    NewZWaveDiscoverySchema(
+        platform=Platform.SELECT,
+        primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
+        primary_value_filter=_is_enumerated_config_parameter,
+        entity_description=SelectEntityDescription(
+            key="config_parameter",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveConfigParameterSelectEntity,
     ),
 ]
