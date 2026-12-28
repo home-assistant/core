@@ -13,6 +13,31 @@
     "deprecated_integration": {
       "description": "The Alert integration is deprecated and will be removed in Home Assistant 2027.7.0. After removal, alerts will no longer send notifications.\n\nTo keep receiving your notifications:\n\n1. [Replace your alerts with automations]({docs_url}) that reproduce the notification behavior you need.\n2. Update any automations, scripts, and dashboards that use `alert` entities or actions.\n3. Remove `alert` from your YAML configuration.\n4. Restart Home Assistant to resolve this issue.",
       "title": "The Alert integration is deprecated"
+    },
+    "remove_alert": {
+      "description": "Your alert `{entity_id}` was replaced by [an automation]({automation_url}) and no longer sends notifications.\n\n1. Update any automations, scripts, and dashboards that use `{entity_id}`.\n2. Remove the alert from your YAML configuration.\n3. Restart Home Assistant to resolve this issue.",
+      "title": "Remove the \"{name}\" alert from your YAML configuration"
+    },
+    "suggested_automation": {
+      "fix_flow": {
+        "abort": {
+          "invalid_automation": "The automation was not created, because the configuration of your alert `{entity_id}` can't be used in an automation. Your alert still works.\n\nCreate an automation yourself, and check the names of the notification actions:\n\n```yaml\n{automation}\n```",
+          "not_loaded": "The automation was not created, because Home Assistant does not load the automations from `automations.yaml`. Your alert `{entity_id}` still works.\n\nCheck that your configuration is valid and contains `automation: !include automations.yaml`, and try again. Or add the following automation to your YAML configuration:\n\n```yaml\n{automation}\n```"
+        },
+        "step": {
+          "confirm": {
+            "description": "This creates the following automation, which replaces your alert `{entity_id}`. The alert stops when the automation is created.\n\nThe automation uses your current notification actions. If one of them is deprecated, replace it with the new action of that integration.\n\n```yaml\n{automation}\n```",
+            "submit": "Create automation",
+            "title": "[%key:component::alert::issues::suggested_automation::title%]"
+          },
+          "confirm_acknowledge": {
+            "description": "This creates the following automation, which replaces your alert `{entity_id}`. The alert stops when the automation is created.\n\nTo acknowledge the notifications, the automation uses a toggle helper that you need to create yourself. Name it `{helper_name}` and check that its entity ID is `{helper_entity_id}`. Turn it on to acknowledge the notifications. Without the helper, you still receive all notifications.\n\nThe automation uses your current notification actions. If one of them is deprecated, replace it with the new action of that integration.\n\n```yaml\n{automation}\n```",
+            "submit": "[%key:component::alert::issues::suggested_automation::fix_flow::step::confirm::submit%]",
+            "title": "[%key:component::alert::issues::suggested_automation::title%]"
+          }
+        }
+      },
+      "title": "Replace the \"{name}\" alert with an automation"
     }
   },
   "services": {

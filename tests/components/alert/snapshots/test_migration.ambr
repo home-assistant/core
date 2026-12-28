@@ -1,0 +1,177 @@
+# serializer version: 1
+# name: test_issue[acknowledge][automation]
+  '''
+  id: alert_garage_door
+  alias: Garage is open
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.garage_door
+    to: 'on'
+  - trigger: homeassistant
+    event: start
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.garage_door
+    state: 'on'
+  actions:
+  - action: homeassistant.turn_off
+    target:
+      entity_id: input_boolean.garage_door_acknowledged
+  - repeat:
+      while:
+      - condition: state
+        entity_id: binary_sensor.garage_door
+        state: 'on'
+      sequence:
+      - if: '{{ not is_state(''input_boolean.garage_door_acknowledged'', ''on'') }}'
+        then:
+        - action: notify.phone
+          data:
+            message: Garage is open
+          continue_on_error: true
+      - wait_template: '{{ not is_state(''binary_sensor.garage_door'', ''on'') }}'
+        timeout:
+          minutes: 30
+  - action: notify.phone
+    data:
+      message: Garage is closed
+    continue_on_error: true
+  mode: restart
+  '''
+# ---
+# name: test_issue[acknowledge][data]
+  dict({
+    'helper_entity_id': 'input_boolean.garage_door_acknowledged',
+    'helper_name': 'Garage door acknowledged',
+    'name': 'Garage is open',
+    'object_id': 'garage_door',
+  })
+# ---
+# name: test_issue[all_options][automation]
+  '''
+  id: alert_garage_door
+  alias: Garage is open
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.garage_door
+    to: it's open
+  - trigger: homeassistant
+    event: start
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.garage_door
+    state: it's open
+  actions:
+  - action: homeassistant.turn_off
+    target:
+      entity_id: input_boolean.garage_door_acknowledged
+  - wait_template: '{{ not is_state(''binary_sensor.garage_door'', "it''s open") }}'
+    timeout:
+      minutes: 15
+  - condition: state
+    entity_id: binary_sensor.garage_door
+    state: it's open
+  - repeat:
+      while:
+      - condition: state
+        entity_id: binary_sensor.garage_door
+        state: it's open
+      sequence:
+      - if: '{{ not is_state(''input_boolean.garage_door_acknowledged'', ''on'') }}'
+        then:
+        - action: notify.phone
+          data:
+            message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
+              }}
+            title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
+              }}'
+            data:
+              actions:
+              - action: CLOSE
+                title: Close
+          continue_on_error: true
+        - action: notify.tablet
+          data:
+            message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
+              }}
+            title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
+              }}'
+            data:
+              actions:
+              - action: CLOSE
+                title: Close
+          continue_on_error: true
+      - wait_template: '{{ not is_state(''binary_sensor.garage_door'', "it''s open")
+          }}'
+        timeout:
+          minutes: '{{ [30, 0.5][[repeat.index, 2] | min - 1] }}'
+  - action: notify.phone
+    data:
+      message: Garage is closed
+      title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+      data:
+        actions:
+        - action: CLOSE
+          title: Close
+    continue_on_error: true
+  - action: notify.tablet
+    data:
+      message: Garage is closed
+      title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+      data:
+        actions:
+        - action: CLOSE
+          title: Close
+    continue_on_error: true
+  mode: restart
+  '''
+# ---
+# name: test_issue[all_options][data]
+  dict({
+    'helper_entity_id': 'input_boolean.garage_door_acknowledged',
+    'helper_name': 'Garage door acknowledged',
+    'name': 'Garage is open',
+    'object_id': 'garage_door',
+  })
+# ---
+# name: test_issue[no_acknowledge][automation]
+  '''
+  id: alert_garage_door
+  alias: Garage is open
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.garage_door
+    to: 'on'
+  - trigger: homeassistant
+    event: start
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.garage_door
+    state: 'on'
+  actions:
+  - repeat:
+      while:
+      - condition: state
+        entity_id: binary_sensor.garage_door
+        state: 'on'
+      sequence:
+      - action: notify.phone
+        data:
+          message: Garage is open
+        continue_on_error: true
+      - wait_template: '{{ not is_state(''binary_sensor.garage_door'', ''on'') }}'
+        timeout:
+          minutes: 30
+  - action: notify.phone
+    data:
+      message: Garage is closed
+    continue_on_error: true
+  mode: restart
+  '''
+# ---
+# name: test_issue[no_acknowledge][data]
+  dict({
+    'name': 'Garage is open',
+    'object_id': 'garage_door',
+  })
+# ---

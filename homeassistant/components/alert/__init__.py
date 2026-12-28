@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    BREAKS_IN_HA_VERSION,
     CONF_ALERT_MESSAGE,
     CONF_CAN_ACK,
     CONF_DATA,
@@ -33,6 +34,11 @@ from .const import (
     AlertService,
 )
 from .entity import AlertEntity
+from .migration import (
+    async_create_automation_issue,
+    async_create_remove_issue,
+    async_get_automation,
+)
 from .services import async_setup_services
 
 ALERT_SCHEMA = probatio.Schema(
@@ -77,7 +83,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass,
         DOMAIN,
         "deprecated_integration",
-        breaks_in_ha_version="2027.7.0",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_integration",
@@ -108,6 +114,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         title_template = cfg.get(CONF_TITLE)
         data = cfg.get(CONF_DATA)
 
+        if async_get_automation(hass, object_id) is not None:
+            async_create_remove_issue(hass, object_id, name)
+            continue
+
+        if notifiers:
+            async_create_automation_issue(hass, object_id, cfg)
+
         entities.append(
             AlertEntity(
                 hass,
@@ -126,7 +139,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         )
 
-    if not entities:
+    if not config[DOMAIN]:
         return False
 
     async_setup_services(hass)
