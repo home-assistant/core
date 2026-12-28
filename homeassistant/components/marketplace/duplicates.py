@@ -6,7 +6,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
-from .exceptions import GitHubRateLimitError, MarketplaceError, RepositoryBusyError
+from .exceptions import MarketplaceError, RepositoryBusyError
 from .repositories.integration import IntegrationRepository
 
 if TYPE_CHECKING:
@@ -97,7 +97,8 @@ async def async_resolve_duplicate_install(
     # of the kept one are written, a failed install changes nothing for them.
     marketplace.domains_in_repair.add(domain)
     try:
-        await _async_install_again(keep)
+        # Only the version stored as installed, an error is left to the user
+        await _async_install(keep, keep.data.installed_version)
     finally:
         marketplace.domains_in_repair.discard(domain)
 
@@ -112,31 +113,6 @@ async def async_resolve_duplicate_install(
         other.async_withdraw_restart()
     await marketplace.data.async_write()
     return keep
-
-
-async def _async_install_again(repository: IntegrationRepository) -> None:
-    """Install the version stored as installed, the newest when it is gone."""
-    version = repository.data.installed_version
-    try:
-        await _async_install(repository, version)
-    except GitHubRateLimitError, RepositoryBusyError:
-        raise
-    except MarketplaceError as exception:
-        # The backup that could not be removed is put back at the next start,
-        # over what another install would write. A rate limit says nothing
-        # about the version, some calls raise it without its own class.
-        if version is None or exception.translation_key in (
-            "backup_cleanup_failed",
-            "rate_limited",
-        ):
-            raise
-        repository.logger.info(
-            "%s Could not install %s again, installing the newest version: %s",
-            repository.string,
-            version,
-            exception,
-        )
-        await _async_install(repository, None)
 
 
 async def _async_install(

@@ -615,14 +615,13 @@ async def test_duplicate_install_fix_flow(
 @pytest.mark.parametrize(
     ("exception", "error", "refs"),
     [
-        # The version stored as installed first, then the newest one
+        # Only the version stored as installed is tried
         pytest.param(
             MarketplaceError("no network"),
             "install_failed",
-            ["2.0.0", None],
+            ["2.0.0"],
             id="failed",
         ),
-        # The backup it left is put back at the next start, nothing more is written
         pytest.param(
             MarketplaceError(
                 translation_domain=DOMAIN,
@@ -636,19 +635,11 @@ async def test_duplicate_install_fix_flow(
         pytest.param(
             GitHubAnonymousRateLimitError(), "rate_limited", ["2.0.0"], id="rate_limit"
         ),
-        # With a GitHub connection too, the newest version is not what was asked for
         pytest.param(
             GitHubRateLimitError(),
             "rate_limited",
             ["2.0.0"],
             id="rate_limit_with_a_connection",
-        ),
-        # The repository lookup of a connected account raises it this way
-        pytest.param(
-            MarketplaceError(translation_domain=DOMAIN, translation_key="rate_limited"),
-            "install_failed",
-            ["2.0.0"],
-            id="rate_limit_without_its_class",
         ),
         pytest.param(RepositoryBusyError("a/b"), "busy", ["2.0.0"], id="busy"),
     ],
