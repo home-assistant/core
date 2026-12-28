@@ -1368,19 +1368,84 @@ async def test_set_temperature_service_converts_to_native_unit(
         call(temperature=expected_temperature)
     ]
 
+
 @pytest.mark.parametrize(
-    ("step", "expected_temperature"),
+    (
+        "unit_system",
+        "native_unit",
+        "service_temperature",
+        "step",
+        "min_temp",
+        "max_temp",
+        "expected_temperature",
+    ),
     [
-        pytest.param(0.5, 24.5, id="step-halves"),
-        pytest.param(0.1, 24.4, id="step-tenths"),
-        pytest.param(None, 24.444444444444443, id="no-step"),
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            UnitOfTemperature.CELSIUS,
+            76.0,
+            0.5,
+            0.0,
+            100.0,
+            24.5,
+            id="step-halves",
+        ),
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            UnitOfTemperature.CELSIUS,
+            76.0,
+            0.1,
+            0.0,
+            100.0,
+            24.4,
+            id="step-tenths",
+        ),
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            UnitOfTemperature.CELSIUS,
+            76.0,
+            None,
+            0.0,
+            100.0,
+            24.444444444444443,
+            id="no-step",
+        ),
+        # A converted fallback minimum (44.6 °F) must not shift the grid:
+        # 20 °C is exactly 68 °F and stays 68 °F with a step of 1.
+        pytest.param(
+            METRIC_SYSTEM,
+            UnitOfTemperature.FAHRENHEIT,
+            20.0,
+            1.0,
+            44.6,
+            95.0,
+            68.0,
+            id="fallback-minimum-does-not-shift-grid",
+        ),
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            UnitOfTemperature.CELSIUS,
+            131.0,
+            0.5,
+            0.0,
+            100.0,
+            55.0,
+            id="exact-multiple-unchanged",
+        ),
     ],
 )
 async def test_set_temperature_service_snaps_converted_to_step(
-    hass: HomeAssistant, step: float | None, expected_temperature: float
+    hass: HomeAssistant,
+    unit_system: UnitSystem,
+    native_unit: UnitOfTemperature,
+    service_temperature: float,
+    step: float | None,
+    min_temp: float,
+    max_temp: float,
+    expected_temperature: float,
 ) -> None:
     """Test a converted setpoint is snapped to target_temperature_step."""
-    hass.config.units = US_CUSTOMARY_SYSTEM
+    hass.config.units = unit_system
 
     class TargetTemperatureClimateEntity(MockClimateEntity):
         """Climate entity supporting a target temperature."""
@@ -1389,7 +1454,9 @@ async def test_set_temperature_service_snaps_converted_to_step(
 
     entity = TargetTemperatureClimateEntity()
     entity.hass = hass
-    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_native_temperature_unit = native_unit
+    entity._attr_min_temp = min_temp
+    entity._attr_max_temp = max_temp
     entity._attr_target_temperature_step = step
     entity.async_set_temperature = AsyncMock()
 
@@ -1399,7 +1466,7 @@ async def test_set_temperature_service_snaps_converted_to_step(
             hass,
             DOMAIN,
             ClimateService.SET_TEMPERATURE,
-            {ClimateServiceArgument.TEMPERATURE: 76.0},
+            {ClimateServiceArgument.TEMPERATURE: service_temperature},
         ),
     )
 

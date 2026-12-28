@@ -5,13 +5,15 @@ from typing import TYPE_CHECKING
 import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.temperature import snap_temperature_to_step
+from homeassistant.helpers.temperature import display_temp, snap_temperature_to_step
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     DATA_COMPONENT,
+    DOMAIN,
     WaterHeaterEntityFeature,
     WaterHeaterService,
     WaterHeaterServiceArgument,
@@ -57,19 +59,41 @@ async def _async_service_temperature_set(
     """Handle set temperature service."""
     hass = entity.hass
     kwargs = {}
+    min_temp = entity.min_temp
+    max_temp = entity.max_temp
+    temp_unit = entity.native_temperature_unit
+
+    # min_temp and max_temp are shown converted to the configured unit and
+    # rounded to the precision, so a limit picked in the UI can be slightly
+    # outside the native range. Accept the shown limits and clamp to the
+    # native range, but reject requests beyond the shown limits.
+    shown_min_temp = display_temp(hass, min_temp, temp_unit, entity.precision)
+    shown_max_temp = display_temp(hass, max_temp, temp_unit, entity.precision)
 
     for value, temp in service.data.items():
         if value in CONVERTIBLE_ATTRIBUTE:
             converted = TemperatureConverter.convert(
                 temp,
                 hass.config.units.temperature_unit,
-                entity.native_temperature_unit,
+                temp_unit,
             )
-            if hass.config.units.temperature_unit != entity.native_temperature_unit:
-                converted = snap_temperature_to_step(
-                    converted, entity.target_temperature_step, entity.min_temp
+            if (converted < min_temp and temp < shown_min_temp) or (
+                converted > max_temp and temp > shown_max_temp
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="temp_out_of_range",
+                    translation_placeholders={
+                        "check_temp": str(temp),
+                        "min_temp": str(shown_min_temp),
+                        "max_temp": str(shown_max_temp),
+                    },
                 )
-            kwargs[value] = min(max(converted, entity.min_temp), entity.max_temp)
+            if hass.config.units.temperature_unit != temp_unit:
+                converted = snap_temperature_to_step(
+                    converted, entity.target_temperature_step
+                )
+            kwargs[value] = min(max(converted, min_temp), max_temp)
         else:
             kwargs[value] = temp
 

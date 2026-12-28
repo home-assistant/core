@@ -182,12 +182,8 @@ class AprilaireClimate(BaseAprilaireEntity, ClimateEntity):
     @property
     @override
     def target_temperature_step(self) -> float | None:
-        """Get the step for the target temperature based on the unit."""
-        return (
-            0.5
-            if self.hass.config.units.temperature_unit == UnitOfTemperature.CELSIUS
-            else 1
-        )
+        """Get the step for the target temperature, in the native unit."""
+        return 0.5
 
     @property
     @override

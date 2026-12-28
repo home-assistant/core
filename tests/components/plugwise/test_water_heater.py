@@ -187,8 +187,10 @@ async def test_adam_water_heater_setpoint_error_uses_configured_unit(
             blocking=True,
         )
 
+    assert exc_info.value.translation_domain == WATER_HEATER_DOMAIN
+    assert exc_info.value.translation_key == "temp_out_of_range"
     assert exc_info.value.translation_placeholders == {
-        "max_temp": "140.0",
-        "min_temp": "104.0",
-        "temperature_unit": "°F",
+        "check_temp": "145.0",
+        "max_temp": "140",
+        "min_temp": "104",
     }

@@ -667,6 +667,8 @@ async def test_set_temperature_service_converts_to_native_unit(
     entity = MockWaterHeaterEntity()
     entity.hass = hass
     entity._attr_native_temperature_unit = native_unit
+    entity._attr_min_temp = 0.0
+    entity._attr_max_temp = 100.0
     entity.async_set_temperature = AsyncMock()
 
     await _async_service_temperature_set(
@@ -682,6 +684,7 @@ async def test_set_temperature_service_converts_to_native_unit(
     assert entity.async_set_temperature.mock_calls == [
         call(temperature=expected_temperature)
     ]
+
 
 @pytest.mark.parametrize(
     ("step", "expected_temperature"),
@@ -717,6 +720,38 @@ async def test_set_temperature_service_snaps_converted_to_step(
     assert entity.async_set_temperature.mock_calls == [
         call(temperature=expected_temperature)
     ]
+
+
+async def test_set_temperature_service_rejects_out_of_range(
+    hass: HomeAssistant,
+) -> None:
+    """Test an out-of-range setpoint is rejected instead of clamped."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockWaterHeaterEntity()
+    entity.hass = hass
+    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_min_temp = 40.0
+    entity._attr_max_temp = 60.0
+    entity.async_set_temperature = AsyncMock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await _async_service_temperature_set(
+            entity,
+            ServiceCall(
+                hass,
+                DOMAIN,
+                WaterHeaterService.SET_TEMPERATURE,
+                {WaterHeaterServiceArgument.TEMPERATURE: 145.0},
+            ),
+        )
+
+    assert exc_info.value.translation_key == "temp_out_of_range"
+    assert exc_info.value.translation_placeholders == {
+        "check_temp": "145.0",
+        "min_temp": "104",
+        "max_temp": "140",
+    }
+    entity.async_set_temperature.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -175,7 +175,7 @@ async def _async_service_temperature_set(
                 )
             if hass.config.units.temperature_unit != temp_unit:
                 check_temp = snap_temperature_to_step(
-                    check_temp, entity.target_temperature_step, min_temp
+                    check_temp, entity.target_temperature_step
                 )
             kwargs[value] = min(max(check_temp, min_temp), max_temp)
         else:
