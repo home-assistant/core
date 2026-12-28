@@ -22,7 +22,7 @@ from homeassistant.components.stream.const import (
     OUTPUT_IDLE_TIMEOUT,
     RECORDER_PROVIDER,
 )
-from homeassistant.components.stream.core import Orientation, Part
+from homeassistant.components.stream.core import IdleTimer, Orientation, Part
 from homeassistant.components.stream.fmp4utils import find_box
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -440,6 +440,9 @@ async def test_recorder_late_segment_after_cleanup(
     segment_2 = Segment(sequence=2, stream_id=0)
     add_parts_to_segment(segment_2, h264_video)
     segment_2.duration = 4
+    segment_3 = Segment(sequence=3, stream_id=0)
+    add_parts_to_segment(segment_3, h264_video)
+    segment_3.duration = 4
 
     provider_ready = asyncio.Event()
     provider_removed = asyncio.Event()
@@ -475,7 +478,7 @@ async def test_recorder_late_segment_after_cleanup(
             future = dt_util.utcnow() + timedelta(seconds=30)
             async_fire_time_changed(hass, future)
             await provider_removed.wait()
-            recorder_output.put(segment_2)
+            recorder_output.put(segment_3)
             await asyncio.sleep(0)
         return result
 
@@ -492,9 +495,31 @@ async def test_recorder_late_segment_after_cleanup(
 
         recorder_output = stream.outputs()[RECORDER_PROVIDER]
         recorder_output.put(segment_1)
+        await asyncio.sleep(0)
+        recorder_output.put(segment_2)
 
         await asyncio.wait_for(make_recording, timeout=5)
 
     assert late_segment_queued
     assert recorder_output.idle
+    assert recorder_output.idle_timer._unsub is None
     assert os.path.exists(filename)
+
+
+async def test_idle_timer_restart_after_clear(hass: HomeAssistant) -> None:
+    """Test IdleTimer can be restarted after clear() cancels a pending timer."""
+    fired = asyncio.Event()
+
+    async def on_idle() -> None:
+        fired.set()
+
+    timer = IdleTimer(hass, 30, on_idle)
+    timer.start()
+    timer.clear()
+    timer.start()
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+
+    assert timer.idle
+    assert fired.is_set()

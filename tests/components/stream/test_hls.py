@@ -638,3 +638,27 @@ async def test_hls_stream_rotate(
 
     # Stop stream, if it hasn't quit already
     await stream.stop()
+
+
+async def test_hls_ignores_late_segment_after_cleanup(
+    hass: HomeAssistant, setup_component, stream_worker_sync
+) -> None:
+    """Test HLS output ignores late segments and keeps target_duration after cleanup."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream_worker_sync.pause()
+    await stream.start()
+    hls = stream.add_provider(HLS_PROVIDER)
+
+    hls.put(Segment(sequence=0, stream_id=0, duration=SEGMENT_DURATION))
+    await hass.async_block_till_done()
+    assert hls.target_duration == SEGMENT_DURATION
+
+    hls.cleanup()
+    hls.put(Segment(sequence=1, stream_id=0, duration=SEGMENT_DURATION * 2))
+    await hass.async_block_till_done()
+
+    assert len(hls._segments) == 0
+    assert hls.target_duration == SEGMENT_DURATION
+
+    stream_worker_sync.resume()
+    await stream.stop()
