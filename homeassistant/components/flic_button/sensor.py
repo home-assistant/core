@@ -5,7 +5,7 @@ import logging
 from math import isfinite
 from typing import override
 
-from pyflic_ble import DeviceType
+from pyflic_ble import DeviceType, FlicState
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
@@ -180,6 +180,16 @@ class FlicSignalStrengthSensor(FlicSensor):
                 self.hass, self._handle_unavailable, address, connectable=True
             )
         )
+
+    @callback
+    @override
+    def _handle_state_update(self, state: FlicState) -> None:
+        """Only write the state when the connection changes the availability.
+
+        The signal strength itself is written by the debouncer.
+        """
+        if not self._advertising:
+            self.async_write_ha_state()
 
     @callback
     def _handle_advertisement(self, service_info: BluetoothServiceInfoBleak) -> None:

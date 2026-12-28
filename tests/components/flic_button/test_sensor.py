@@ -256,7 +256,9 @@ async def test_signal_strength_availability(
     "mock_no_ble_device_from_address",
 )
 async def test_signal_strength_is_debounced(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_flic_client: MagicMock,
 ) -> None:
     """Do not write every advertisement of a button that wakes up."""
     # The first discovery adds its key to the entry, which reloads the entry
@@ -270,6 +272,11 @@ async def test_signal_strength_is_debounced(
 
     _inject_advertisement(hass, -75, "local")
     _inject_advertisement(hass, -72, "local")
+    assert hass.states.get(SIGNAL_ENTITY_ID).state == "-70"
+
+    # A connection state update does not write the pending value early
+    for call in mock_flic_client.register_state_callback.call_args_list:
+        call.args[0](mock_flic_client.state)
     assert hass.states.get(SIGNAL_ENTITY_ID).state == "-70"
 
     async_fire_time_changed(
