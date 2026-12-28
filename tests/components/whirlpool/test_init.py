@@ -162,52 +162,90 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
     assert not hass.data.get(DOMAIN)
 
 
-@pytest.mark.parametrize("said", ["said_oven_single", "said_oven_dual"])
-async def test_migrate_upper_oven_unique_id(
+@pytest.mark.parametrize(
+    ("cavity", "expected_unique_id"),
+    [
+        pytest.param(Cavity.Upper, "said_oven_single-light_upper", id="upper"),
+        pytest.param(Cavity.Lower, "said_oven_single-light_lower", id="lower"),
+    ],
+)
+async def test_migrate_single_oven_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_oven_single_cavity_api: MagicMock,
+    cavity: Cavity,
+    expected_unique_id: str,
+) -> None:
+    """Test the cavity suffix is added to the unique IDs of a single oven."""
+    mock_oven_single_cavity_api.get_oven_cavity_exists.side_effect = lambda c: (
+        c == cavity
+    )
+    entry = create_mock_entry()
+    entry.add_to_hass(hass)
+    light = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_single-light", config_entry=entry
+    )
+
+    await init_integration_with_entry(hass, entry)
+
+    assert entity_registry.async_get(light.entity_id).unique_id == expected_unique_id
+    assert hass.states.get(light.entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("said", "existing_unique_ids"),
+    [
+        pytest.param("said_oven_dual", [], id="unknown_cavity"),
+        pytest.param(
+            "said_oven_single", ["said_oven_single-light_upper"], id="both_exist"
+        ),
+    ],
+)
+async def test_unused_oven_unique_id_is_not_migrated(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     said: str,
+    existing_unique_ids: list[str],
 ) -> None:
-    """Test the upper cavity suffix is removed from existing unique IDs."""
+    """Test a unique ID without a suffix is left alone when it can't be migrated."""
     entry = create_mock_entry()
     entry.add_to_hass(hass)
-    upper = entity_registry.async_get_or_create(
-        Platform.LIGHT, DOMAIN, f"{said}-light_upper", config_entry=entry
+    unused = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, f"{said}-light", config_entry=entry
     )
-    lower = entity_registry.async_get_or_create(
-        Platform.LIGHT, DOMAIN, f"{said}-light_lower", config_entry=entry
-    )
+    for unique_id in existing_unique_ids:
+        entity_registry.async_get_or_create(
+            Platform.LIGHT, DOMAIN, unique_id, config_entry=entry
+        )
 
     await init_integration_with_entry(hass, entry)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
-    assert entity_registry.async_get(upper.entity_id).unique_id == f"{said}-light"
-    assert entity_registry.async_get(lower.entity_id).unique_id == f"{said}-light_lower"
-    assert hass.states.get(upper.entity_id).state == STATE_ON
+    assert entity_registry.async_get(unused.entity_id).unique_id == f"{said}-light"
+    assert hass.states.get(unused.entity_id) is None
+    upper_entity_id = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, f"{said}-light_upper"
+    )
+    assert hass.states.get(upper_entity_id).state == STATE_ON
 
 
-async def test_migrate_upper_oven_unique_id_replaces_stale_entity(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
+async def test_oven_no_longer_reported_as_dual_keeps_upper_entities(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Test the migration removes a stale entity that has the new unique ID."""
+    """Test the upper entities are kept when the lower oven is no longer reported."""
     entry = create_mock_entry()
     entry.add_to_hass(hass)
-    stale = entity_registry.async_get_or_create(
-        Platform.LIGHT, DOMAIN, "said_oven_dual-light", config_entry=entry
-    )
     upper = entity_registry.async_get_or_create(
-        Platform.LIGHT, DOMAIN, "said_oven_dual-light_upper", config_entry=entry
+        Platform.LIGHT, DOMAIN, "said_oven_single-light_upper", config_entry=entry
+    )
+    lower = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, "said_oven_single-light_lower", config_entry=entry
     )
 
     await init_integration_with_entry(hass, entry)
 
-    assert entity_registry.async_get(stale.entity_id) is None
-    assert (
-        entity_registry.async_get(upper.entity_id).unique_id == "said_oven_dual-light"
-    )
     assert hass.states.get(upper.entity_id).state == STATE_ON
+    assert hass.states.get(lower.entity_id) is None
 
 
 async def test_undetected_upper_oven_keeps_its_entities(

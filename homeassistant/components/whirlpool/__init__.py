@@ -4,6 +4,7 @@ from aiohttp import ClientError
 from whirlpool.appliancesmanager import AppliancesManager
 from whirlpool.auth import AccountLockedError as WhirlpoolAccountLocked, Auth
 from whirlpool.backendselector import BackendSelector
+from whirlpool.oven import Cavity as OvenCavity
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_REGION, CONF_USERNAME, Platform
@@ -13,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import BRANDS_CONF_MAP, CONF_BRAND, DOMAIN, REGIONS_CONF_MAP
+from .entity import WhirlpoolOvenEntity
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -61,6 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) ->
 
     entry.runtime_data = appliances_manager
 
+    _async_migrate_single_oven_unique_ids(hass, entry)
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
@@ -70,26 +74,33 @@ async def async_unload_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) -
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) -> None:
-    """Migrate an old config entry."""
-    if entry.version == 1 and entry.minor_version < 2:
-        entity_registry = er.async_get(hass)
-
-        @callback
-        def _migrate_unique_id(
-            entity_entry: er.RegistryEntry,
-        ) -> dict[str, str] | None:
-            """Remove the upper oven cavity suffix from the unique ID."""
-            if not entity_entry.unique_id.endswith("_upper"):
-                return None
-            new_unique_id = entity_entry.unique_id.removesuffix("_upper")
-            # Make sure a conflicting entity is removed. It can exist if the oven was
-            # reported as single-cavity in the past and later as dual-cavity.
-            if stale_entity_id := entity_registry.async_get_entity_id(
+@callback
+def _async_migrate_single_oven_unique_ids(
+    hass: HomeAssistant, entry: WhirlpoolConfigEntry
+) -> None:
+    """Add the cavity suffix to the unique IDs of single-cavity ovens."""
+    entity_registry = er.async_get(hass)
+    entity_entries = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    for oven in entry.runtime_data.ovens:
+        cavities = [
+            cavity for cavity in OvenCavity if oven.get_oven_cavity_exists(cavity)
+        ]
+        # With two cavities, an ID without a suffix could belong to either of them
+        if len(cavities) != 1:
+            continue
+        suffix = WhirlpoolOvenEntity.unique_id_cavity_suffix(cavities[0])
+        for entity_entry in entity_entries:
+            unique_id = entity_entry.unique_id
+            if not unique_id.startswith(f"{oven.said}-") or unique_id.endswith(
+                ("_upper", "_lower")
+            ):
+                continue
+            new_unique_id = f"{unique_id}{suffix}"
+            # Both can exist if the oven was reported as dual-cavity in the past
+            if entity_registry.async_get_entity_id(
                 entity_entry.domain, DOMAIN, new_unique_id
             ):
-                entity_registry.async_remove(stale_entity_id)
-            return {"new_unique_id": new_unique_id}
-
-        await er.async_migrate_entries(hass, entry.entry_id, _migrate_unique_id)
-        hass.config_entries.async_update_entry(entry, minor_version=2)
+                continue
+            entity_registry.async_update_entity(
+                entity_entry.entity_id, new_unique_id=new_unique_id
+            )

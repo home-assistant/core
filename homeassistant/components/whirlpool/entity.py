@@ -81,11 +81,10 @@ class WhirlpoolOvenEntity(WhirlpoolEntity):
     def unique_id_cavity_suffix(cavity: OvenCavity) -> str:
         """Return the unique-id suffix for an oven cavity.
 
-        The upper cavity has no suffix for backwards compatibility with single
-        ovens. The suffix must not depend on which cavities the oven reports,
-        since that can change between starts.
+        The suffix must not depend on which cavities the oven reports, since that
+        can change between starts.
         """
-        return "_lower" if cavity is OvenCavity.Lower else ""
+        return "_upper" if cavity is OvenCavity.Upper else "_lower"
 
     @staticmethod
     def _translation_key_cavity_suffix(oven: Oven, cavity: OvenCavity) -> str:
