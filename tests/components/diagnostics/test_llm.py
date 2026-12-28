@@ -470,10 +470,17 @@ async def test_next_page_of_changed_diagnostics(
     """Test an offset is rejected when the diagnostics before it changed."""
     args = {"entry_id": config_entry.entry_id, "pointer": pointer}
     first = await _call(hass, llm_context, args)
+    page = first.get("outline", first)
 
     with pytest.raises(HomeAssistantError, match="The checksum does not match"):
         await _call(
-            hass, llm_context, {**args, "offset": 1, "checksum": first["checksum"]}
+            hass,
+            llm_context,
+            {
+                **args,
+                "offset": page["next_offset"],
+                "checksum": first["checksum"],
+            },
         )
 
 
