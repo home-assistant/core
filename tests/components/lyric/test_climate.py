@@ -2,11 +2,14 @@
 
 import asyncio
 from collections.abc import Generator
+from copy import deepcopy
 from datetime import timedelta
 from typing import Any
 from unittest.mock import ANY, MagicMock, call, patch
 
 from aiolyric.exceptions import LyricException
+from aiolyric.objects.device import LyricDevice
+from aiolyric.objects.location import LyricLocation
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -416,6 +419,68 @@ async def test_set_temperature_with_hvac_mode_old_mode_read(
     ]
 
 
+async def test_set_temperature_with_hvac_mode_left_out_of_read(
+    hass: HomeAssistant, mock_lyric: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the new mode's setpoint is used if a read leaves the thermostat out."""
+    # A read since setup, so the thermostat isn't the one from setup anymore
+    location = LyricLocation(MagicMock(), deepcopy(mock_lyric.locations[0].attributes))
+    mock_lyric.locations = [location]
+    mock_lyric.locations_dict = {location.location_id: location}
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    async def update_thermostat(
+        _: LyricLocation, device: LyricDevice, **__: Any
+    ) -> None:
+        device.attributes["changeableValues"]["mode"] = "Cool"
+        mock_lyric.locations_dict = {}
+
+    mock_lyric.update_thermostat.side_effect = update_thermostat
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: LCC_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            ClimateServiceArgument.TEMPERATURE: 25,
+        },
+        blocking=True,
+    )
+
+    assert mock_lyric.update_thermostat.await_args_list == [
+        call(ANY, ANY, mode="Cool", auto_changeover_active=None),
+        call(ANY, ANY, cool_setpoint=25),
+    ]
+
+
+@pytest.mark.parametrize("mode", ["Heat", "Cool"])
+async def test_set_temperature_range_with_hvac_mode_tcc(
+    hass: HomeAssistant, mock_lyric: MagicMock, mode: str
+) -> None:
+    """Test the range is set and the mode kept when auto is turned on with it."""
+    set_changeable_values(mock_lyric, TCC_MAC_ID, mode=mode)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: TCC_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 20,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 25,
+        },
+        blocking=True,
+    )
+
+    assert mock_lyric.update_thermostat.await_args_list == [
+        call(ANY, ANY, auto_changeover_active=True),
+        call(ANY, ANY, cool_setpoint=77, heat_setpoint=68, mode=None),
+    ]
+
+
 async def test_set_temperature_during_hvac_mode_change(
     hass: HomeAssistant, mock_lyric: MagicMock
 ) -> None:
@@ -501,6 +566,8 @@ async def test_set_hvac_mode_heat_keeps_emergency_heat(
     )
 
     mock_lyric.update_thermostat.assert_not_awaited()
+    # Only the read at setup
+    mock_lyric.get_locations.assert_awaited_once()
 
 
 async def test_set_hvac_mode_tcc(hass: HomeAssistant, mock_lyric: MagicMock) -> None:
