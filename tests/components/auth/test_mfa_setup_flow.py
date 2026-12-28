@@ -163,6 +163,7 @@ async def test_ws_setup_mfa_selector(
     assert result["success"]
     flow = result["result"]
     assert flow["step_id"] == "init"
+    assert not flow["errors"]
     assert flow["data_schema"] == [
         {
             "name": "entity_ids",
