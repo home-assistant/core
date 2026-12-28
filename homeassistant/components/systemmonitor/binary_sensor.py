@@ -27,6 +27,8 @@ from .coordinator import SystemMonitorCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 CONF_ARG = "arg"
 
 
