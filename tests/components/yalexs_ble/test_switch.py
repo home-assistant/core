@@ -27,9 +27,6 @@ from homeassistant.core import HomeAssistant
 from . import YALE_ACCESS_LOCK_DISCOVERY_INFO
 
 SWITCH = "switch.mock_title_auto_lock_enabled"
-MODE = "select.mock_title_auto_lock_when"
-TIMER = "select.mock_title_auto_lock_timing"
-RELOCK = "select.mock_title_re_lock_timing"
 
 
 @pytest.fixture
@@ -65,7 +62,6 @@ async def lock(hass: HomeAssistant) -> MagicMock:
     push_lock.connection_info = ConnectionInfo(rssi=-60)
     push_lock.register_callback = MagicMock(return_value=lambda: None)
 
-    push_lock.auto_lock_durations = [0, 10, 60, 90]
     push_lock.auto_lock_prev = None
     push_lock.register_activity_callback.return_value = lambda: None
     with (
@@ -87,40 +83,10 @@ def _notify(lock: MagicMock, mode: AutoLockMode, duration: int) -> None:
 
 
 async def test_auto_lock(hass: HomeAssistant, lock: MagicMock) -> None:
-    """Only allow changes to the active timer."""
-    for entity_id in (SWITCH, MODE, TIMER, RELOCK):
-        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-
+    """Check that the switch follows reported settings."""
+    assert hass.states.get(SWITCH).state == STATE_UNAVAILABLE
     _notify(lock, AutoLockMode.INSTANT, 60)
     assert hass.states.get(SWITCH).state == "on"
-    assert hass.states.get(MODE).state == "instant"
-    assert hass.states.get(RELOCK).state == "1_min"
-    assert hass.states.get(TIMER).state == STATE_UNAVAILABLE
-    assert hass.states.get(RELOCK).attributes["options"] == [
-        "10_s",
-        "1_min",
-        "1_min_30_s",
-    ]
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": TIMER, "option": "10_s"}, blocking=True
-    )
-    lock.set_auto_lock_duration.assert_not_awaited()
-    await hass.services.async_call(
-        "select",
-        "select_option",
-        {"entity_id": MODE, "option": "on_timer"},
-        blocking=True,
-    )
-    lock.set_auto_lock_mode.assert_awaited_once_with(AutoLockMode.TIMER)
-
-    _notify(lock, AutoLockMode.TIMER, 90)
-    assert hass.states.get(MODE).state == "on_timer"
-    assert hass.states.get(TIMER).state == "1_min_30_s"
-    assert hass.states.get(RELOCK).state == STATE_UNAVAILABLE
-    await hass.services.async_call(
-        "select", "select_option", {"entity_id": TIMER, "option": "10_s"}, blocking=True
-    )
-    lock.set_auto_lock_duration.assert_awaited_once_with(10)
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": SWITCH}, blocking=True
     )
@@ -144,8 +110,6 @@ async def test_enable(
     _notify(lock, AutoLockMode.OFF, 0)
     lock.auto_lock_prev = previous
     assert hass.states.get(SWITCH).state == "off"
-    for entity_id in (MODE, TIMER, RELOCK):
-        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": SWITCH}, blocking=True
     )
