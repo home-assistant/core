@@ -356,7 +356,9 @@ class MatterEntity(Entity):
     @callback
     def _on_matter_event(self, event: EventType, data: Any = None) -> None:
         """Call on update from the device."""
-        if event is EventType.NODE_UPDATED and self._required_attribute_removed():
+        if event is EventType.NODE_UPDATED and (
+            self._required_attribute_removed() or self._absent_attribute_added()
+        ):
             self._async_remove_unsupported()
             return
         self._attr_available = (
@@ -405,12 +407,24 @@ class MatterEntity(Entity):
         )
 
     @callback
+    def _absent_attribute_added(self) -> bool:
+        """Return if the node data now has an attribute that must be absent."""
+        return any(
+            self._endpoint.has_attribute(None, attribute)
+            for attribute in self._entity_info.discovery_schema.absent_attributes or ()
+        )
+
+    @callback
     def _unsupported(self) -> bool:
         """Return if the device no longer supports this entity."""
-        return self._required_attribute_removed() or self._feature_removed(
-            self._endpoint.get_attribute_value(
-                self._entity_info.primary_attribute.cluster_id,
-                FEATUREMAP_ATTRIBUTE_ID,
+        return (
+            self._required_attribute_removed()
+            or self._absent_attribute_added()
+            or self._feature_removed(
+                self._endpoint.get_attribute_value(
+                    self._entity_info.primary_attribute.cluster_id,
+                    FEATUREMAP_ATTRIBUTE_ID,
+                )
             )
         )
 

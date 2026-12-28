@@ -1256,3 +1256,37 @@ async def test_entity_removed_when_one_feature_removed(
 
     assert entity_registry.async_get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is None
     assert hass.states.get(THERMOSTAT_OCCUPANCY_ENTITY_ID) is None
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
+async def test_video_player_power_follows_media_playback(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the Power switch and media player replace each other on node updates."""
+    media_player_id = "media_player.mock_basic_video_player"
+    switch_id = "switch.mock_basic_video_player_power"
+    full = copy.deepcopy(matter_node.node_data)
+    partial = copy.deepcopy(full)
+    partial.attributes = {
+        path: value
+        for path, value in full.attributes.items()
+        if not path.startswith(f"1/{clusters.MediaPlayback.id}/")
+    }
+
+    matter_node.update(partial)
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    assert entity_registry.async_get(media_player_id) is None
+    assert hass.states.get(switch_id) is not None
+
+    matter_node.update(full)
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    assert entity_registry.async_get(switch_id) is None
+    assert hass.states.get(switch_id) is None
+    assert hass.states.get(media_player_id) is not None
