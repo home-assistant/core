@@ -55,6 +55,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
 
     entry.runtime_data = coordinator
 
+    # Keep updating for the get_warnings action if the binary sensor is disabled
+    entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

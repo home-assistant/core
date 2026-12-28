@@ -8,12 +8,14 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.meteoalarm.const import DOMAIN
 from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
 from homeassistant.components.meteoalarm.services import MeteoAlarmService
 from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import ALERT
 
@@ -102,6 +104,36 @@ async def test_get_warnings_replaces_surrogates(
 
     assert await _get_warnings(hass, mock_config_entry.entry_id) == {
         "warnings": [ALERT | {"headline": "Wind ?"}]
+    }
+
+
+async def test_get_warnings_updated_with_sensor_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the warnings are kept up to date while the binary sensor is disabled."""
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        mock_config_entry.entry_id,
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)
+
+    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+        "warnings": [ALERT, RAIN_ALERT]
     }
 
 
