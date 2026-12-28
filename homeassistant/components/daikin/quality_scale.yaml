@@ -1,0 +1,116 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage:
+    status: todo
+    comment: The zeroconf flow is never completed to a config entry, and the API key and password paths are untested.
+  config-flow: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: The integration does not provide any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions:
+    status: todo
+    comment: The documentation has no removal instructions.
+  docs-triggers:
+    status: exempt
+    comment: The integration does not provide any triggers.
+  entity-event-setup:
+    status: exempt
+    comment: Entities do not subscribe to events.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup:
+    status: todo
+    comment: A rejected API key or password (HTTPForbidden) is not handled in async_setup_entry.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: set_demand_control does not convert device errors, and invalid climate values are only logged.
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: The integration has no options flow.
+  docs-installation-parameters:
+    status: todo
+    comment: The documentation does not describe the host.
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: pydaikin logs an error on every failed poll.
+  parallel-updates:
+    status: todo
+    comment: PARALLEL_UPDATES is not set on the platforms.
+  reauthentication-flow:
+    status: todo
+    comment: Missing, although some adapters use an API key or password.
+  test-coverage:
+    status: todo
+    comment: climate.py and switch.py are below 95% coverage.
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery-update-info:
+    status: todo
+    comment: Zeroconf discovery does not update the host of a configured entry.
+  discovery: done
+  docs-data-update:
+    status: todo
+    comment: The documentation does not describe how data is updated.
+  docs-examples:
+    status: todo
+    comment: The documentation has no automation examples.
+  docs-known-limitations:
+    status: todo
+    comment: The documentation has no known limitations section.
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting:
+    status: todo
+    comment: The documentation has no troubleshooting section.
+  docs-use-cases:
+    status: todo
+    comment: The documentation does not describe use cases.
+  dynamic-devices:
+    status: exempt
+    comment: Each config entry is a single device.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations:
+    status: todo
+    comment: The streamer switch and zone climate entity names are hardcoded in English.
+  exception-translations:
+    status: todo
+    comment: Raw error text is used as a placeholder, and set_demand_control device errors are untranslated.
+  icon-translations: done
+  reconfiguration-flow:
+    status: todo
+    comment: There is no reconfigure step in the config flow.
+  repair-issues:
+    status: exempt
+    comment: There are no user-actionable issues to raise.
+  stale-devices:
+    status: exempt
+    comment: Each config entry is a single device.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: pydaikin's UDP discovery uses blocking sockets.
+  inject-websession: done
+  strict-typing:
+    status: todo
+    comment: The integration is not in .strict-typing, and pydaikin has no py.typed marker.
