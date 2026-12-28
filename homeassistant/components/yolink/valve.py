@@ -44,7 +44,7 @@ class YoLinkValveEntityDescription(ValveEntityDescription):
 
 def sprinkler_valve_available(device: YoLinkDevice, data: dict[str, Any]) -> bool:
     """Check if sprinkler valve is available."""
-    if device.device_type == ATTR_DEVICE_SPRINKLER_V2:
+    if device.type == ATTR_DEVICE_SPRINKLER_V2:
         return True
     if (state := data.get("state")) is not None:
         if (mode := state.get("mode")) is not None:
@@ -59,8 +59,8 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_WATER_METER_CONTROLLER
-            and not device.device_model_name.startswith(DEV_MODEL_WATER_METER_YS5007)
+            device.type == ATTR_DEVICE_WATER_METER_CONTROLLER
+            and not (device.model_name or "").startswith(DEV_MODEL_WATER_METER_YS5007)
         ),
         should_update_entity=lambda value: value is not None,
     ),
@@ -70,7 +70,7 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            device.type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
         ),
         should_update_entity=lambda value: value is not None,
         channel_index=0,
@@ -81,7 +81,7 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value != "open" if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
+            device.type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
         ),
         should_update_entity=lambda value: value is not None,
         channel_index=1,
@@ -92,7 +92,7 @@ DEVICE_TYPES: tuple[YoLinkValveEntityDescription, ...] = (
         device_class=ValveDeviceClass.WATER,
         value=lambda value: value is False if value is not None else None,
         exists_fn=lambda device: (
-            device.device_type in [ATTR_DEVICE_SPRINKLER, ATTR_DEVICE_SPRINKLER_V2]
+            device.type in [ATTR_DEVICE_SPRINKLER, ATTR_DEVICE_SPRINKLER_V2]
         ),
         should_update_entity=lambda value: value is not None,
         is_available=sprinkler_valve_available,
@@ -117,7 +117,7 @@ async def async_setup_entry(
     valve_device_coordinators = [
         device_coordinator
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in DEVICE_TYPE
+        if device_coordinator.device.type in DEVICE_TYPE
     ]
     async_add_entities(
         YoLinkValveEntity(config_entry, valve_device_coordinator, description)
@@ -144,9 +144,7 @@ class YoLinkValveEntity(YoLinkEntity, ValveEntity):
             ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE
         )
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device.device_id} {self.entity_description.key}"
-        )
+        self._attr_unique_id = f"{coordinator.device.id} {self.entity_description.key}"
 
     @callback
     @override
@@ -174,22 +172,19 @@ class YoLinkValveEntity(YoLinkEntity, ValveEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="valve_inoperable_currently"
             )
-        if (
-            self.coordinator.device.device_type
-            == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER
-        ):
+        if self.coordinator.device.type == ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER:
             channel_index = self.entity_description.channel_index
             if channel_index is not None:
                 await self.call_device(
                     ClientRequest("setState", {"valves": {str(channel_index): state}})
                 )
-        if self.coordinator.device.device_type == ATTR_DEVICE_SPRINKLER:
+        if self.coordinator.device.type == ATTR_DEVICE_SPRINKLER:
             await self.call_device(
                 ClientRequest(
                     "setManualWater", {"state": "start" if state == "open" else "stop"}
                 )
             )
-        if self.coordinator.device.device_type == ATTR_DEVICE_SPRINKLER_V2:
+        if self.coordinator.device.type == ATTR_DEVICE_SPRINKLER_V2:
             await self.call_device(
                 ClientRequest("setState", {"running": state == "open"})
             )

@@ -79,6 +79,9 @@ def mock_ring_devices():
             + devices["doorbots"]
             + devices["authorized_doorbots"]
         )
+        live_view_devices = video_devices + [
+            device for device in devices["other"] if device.has_capability("video")
+        ]
         stickup_cams = devices["stickup_cams"]
         other = devices["other"]
         chimes = devices["chimes"]
@@ -90,6 +93,9 @@ def mock_ring_devices():
             return filter_devices(
                 id, {"stickup_cams", "doorbots", "authorized_doorbots"}
             )
+
+        def get_live_view_device(self, id):
+            return next(device for device in self.live_view_devices if device.id == id)
 
         def get_stickup_cam(self, id):
             return filter_devices(id, {"stickup_cams"})
@@ -151,4 +157,5 @@ def mock_ring_event_listener_class():
         "homeassistant.components.ring.coordinator.RingEventListener", autospec=True
     ) as mock_ring_listener:
         mock_ring_listener.return_value.started = True
+        mock_ring_listener.return_value.connected = True
         yield mock_ring_listener

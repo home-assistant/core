@@ -28,7 +28,6 @@ from homeassistant.components.recorder import (
 )
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import (
-    ATTR_DOMAIN,
     BASE_PLATFORMS,
     EntityStateAttribute,
     __version__ as HA_VERSION,
@@ -70,6 +69,7 @@ from .const import (
     ATTR_CONFIGURED,
     ATTR_CUSTOM_INTEGRATIONS,
     ATTR_DIAGNOSTICS,
+    ATTR_DOMAIN,
     ATTR_ENERGY,
     ATTR_ENGINE,
     ATTR_HEALTHY,
@@ -945,9 +945,7 @@ async def _async_snapshot_payload(hass: HomeAssistant) -> dict:  # noqa: C901
                 "entity_category": entity_entry.entity_category,
                 "has_entity_name": entity_entry.has_entity_name,
                 "original_device_class": entity_entry.original_device_class,
-                # LIMITATION: `unit_of_measurement` can be overridden by users;
-                # we should replace it with the original value in the future.
-                "unit_of_measurement": entity_entry.unit_of_measurement,
+                "unit_of_measurement": entity_entry.original_unit_of_measurement,
             }
 
             if (device_id_ := entity_entry.device_id) is not None:

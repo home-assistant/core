@@ -340,9 +340,11 @@ class FreeboxDiskSensor(FreeboxSensor):
     def async_update_state(self) -> None:
         """Update the Freebox disk sensor."""
         value = None
-        disk: dict[str, Any] = self._router.disks[self._disk_id]
-        partition: dict[str, Any] = disk["partitions"][self._partition_id]
-        if partition.get("total_bytes"):
+        disk = self._router.disks.get(self._disk_id)
+        partition = disk["partitions"].get(self._partition_id) if disk else None
+        # The Freebox can renumber its partitions, e.g. after a firmware update
+        self._attr_available = partition is not None
+        if partition and partition.get("total_bytes"):
             value = round(partition["free_bytes"] * 100 / partition["total_bytes"], 2)
         self._attr_native_value = value
 
