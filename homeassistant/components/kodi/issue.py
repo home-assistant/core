@@ -27,6 +27,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
+from .connection import host_key
 from .const import DEFAULT_PORT, DOMAIN
 
 BREAKS_IN_HA_VERSION = "2027.7.0"
@@ -64,8 +65,8 @@ class YamlNotifyConfig:
     def matches(self, data: Mapping[str, Any]) -> bool:
         """Return if a config entry is for the same Kodi host, port and credentials."""
         return (
-            data[CONF_HOST] == self.host
-            and data[CONF_PORT] == self.port
+            data[CONF_PORT] == self.port
+            and host_key(data[CONF_HOST], self.port) == host_key(self.host, self.port)
             and (data.get(CONF_USERNAME) or None) == self.username
             and (data.get(CONF_PASSWORD) or None) == self.password
         )

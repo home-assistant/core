@@ -22,7 +22,7 @@ from homeassistant.components.kodi.const import DOMAIN
 from homeassistant.components.kodi.services import KodiService
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN, NotifyService
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntryDisabler
-from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import CONF_HOST, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -310,6 +310,37 @@ async def test_yaml_notify_linked_to_entry(
         "entity_id": entity_id,
         "title": "name",
     }
+
+
+@pytest.mark.parametrize(
+    ("entry_host", "yaml_host"),
+    [
+        pytest.param("kodi.local", "KODI.local.", id="host_name"),
+        pytest.param("fd12::ab", "[fd12:0:0:0:0:0:0:ab]", id="ipv6"),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+async def test_yaml_notify_linked_to_entry_by_other_spelling(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    entry_host: str,
+    yaml_host: str,
+) -> None:
+    """Test a YAML notify platform matches an entry with another host spelling."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title=mock_config_entry.title,
+        unique_id=mock_config_entry.unique_id,
+        data={**mock_config_entry.data, CONF_HOST: entry_host},
+    ).add_to_hass(hass)
+
+    await setup_yaml_notify(hass, [{**YAML_NOTIFY, "host": yaml_host}])
+
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
+    assert issue
+    assert issue.translation_key == "deprecated_yaml_notify_entity"
+    assert hass.states.get("notify.living_room")
 
 
 @pytest.mark.usefixtures("mock_connection", "mock_kodi")

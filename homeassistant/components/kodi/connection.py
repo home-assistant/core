@@ -16,6 +16,7 @@ from pykodi import (
     is_error_response,
 )
 from pykodi.kodi import KodiHTTPConnection, KodiWSConnection
+from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
@@ -45,6 +46,20 @@ def _version_text(version: dict[str, Any]) -> str:
     if (tag := version["tag"]) == "stable":
         return text
     return f"{text}-{VERSION_SUFFIXES[tag]}{version.get('tagversion', '')}"
+
+
+def host_key(host: str, port: int) -> str:
+    """Return a normalized host for the address comparisons."""
+    # PyKodi puts a bare IPv6 address in brackets in the same way
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    # yarl raises IndexError for some malformed hosts
+    try:
+        key = URL(f"http://{url_host}:{port}/").raw_host
+    except IndexError, ValueError:
+        key = None
+    if key is None:
+        return host
+    return key if ":" in key else key.rstrip(".")
 
 
 WEBSOCKET_WATCHDOG_INTERVAL = timedelta(seconds=10)
