@@ -208,13 +208,19 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
 
             device, errors, description_placeholders = await self._async_validate(data)
             probed = device.serial_number if device is not None else None
+            # A new generation would leave the other one's entities behind.
+            other_generation = device is not None and isinstance(
+                device, SofarLegacyInverter
+            ) != bool(entry.data.get(CONF_LEGACY))
 
-            if relinking and probed != entry.unique_id:
+            if relinking and (probed != entry.unique_id or other_generation):
                 await self.hass.config_entries.async_setup(entry.entry_id)
 
             if device is not None:
                 await self.async_set_unique_id(probed)
                 self._abort_if_unique_id_mismatch()
+                if other_generation:
+                    return self.async_abort(reason="generation_mismatch")
                 return self.async_update_reload_and_abort(
                     entry,
                     data={

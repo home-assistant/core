@@ -404,6 +404,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -
 
 async def async_unload_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Unload a config entry."""
+    legacy = isinstance(entry.runtime_data, SofarLegacyRuntimeData)
     await hass.config_entries.async_unload_platforms_or_raise(
-        entry, LEGACY_PLATFORMS if entry.data.get(CONF_LEGACY) else PLATFORMS
+        entry, LEGACY_PLATFORMS if legacy else PLATFORMS
     )

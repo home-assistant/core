@@ -2,6 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "generation_mismatch": "This inverter now answers as another inverter generation. Remove it and add it again.",
       "unique_id_mismatch": "Please reconfigure the same inverter you originally set up."
     },
     "error": {

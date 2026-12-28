@@ -19,7 +19,6 @@ from homeassistant.components.sofar.config_flow import (
 )
 from homeassistant.components.sofar.const import (
     CONF_BAUDRATE,
-    CONF_LEGACY,
     CONF_UNIT_ID,
     DEFAULT_NAME,
     DOMAIN,
@@ -831,33 +830,58 @@ async def test_user_step_rejects_an_older_storage_inverter(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.parametrize(
-    ("seed", "expected_data"),
-    [
-        pytest.param(
-            seed_legacy_inverter,
-            {**MOCK_SERIAL_ENTRY_DATA, CONF_LEGACY: True},
-            id="still_older",
-        ),
-        pytest.param(
-            lambda unit: seed_pv_inverter(unit, serial=MOCK_LEGACY_SERIAL),
-            MOCK_SERIAL_ENTRY_DATA,
-            id="now_current",
-        ),
-    ],
-)
-async def test_reconfigure_stores_the_generation_it_finds(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    seed: Callable[[MockModbusUnit], None],
-    expected_data: dict[str, Any],
-) -> None:
-    """Test reconfigure marks the entry with the generation it detects."""
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_keeps_an_older_inverter_older(hass: HomeAssistant) -> None:
+    """Test reconfigure keeps the generation mark of an older inverter."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         minor_version=2,
         unique_id=MOCK_LEGACY_SERIAL,
         data=MOCK_LEGACY_ENTRY_DATA,
+    )
+    entry.add_to_hass(hass)
+    result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_SERIAL)
+
+    mock_conn = MockModbusConnection()
+    seed_legacy_inverter(mock_conn.for_unit(1))
+
+    with _patch_temporary_unit(mock_conn):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**MOCK_SERIAL_INPUT, CONF_BAUDRATE: 19200}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {**MOCK_LEGACY_ENTRY_DATA, CONF_BAUDRATE: 19200}
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "seed"),
+    [
+        pytest.param(
+            MOCK_LEGACY_ENTRY_DATA,
+            lambda unit: seed_pv_inverter(unit, serial=MOCK_LEGACY_SERIAL),
+            id="older_now_current",
+        ),
+        pytest.param(
+            MOCK_SERIAL_ENTRY_DATA,
+            seed_legacy_inverter,
+            id="current_now_older",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_rejects_another_generation(
+    hass: HomeAssistant,
+    entry_data: dict[str, Any],
+    seed: Callable[[MockModbusUnit], None],
+) -> None:
+    """Test reconfigure aborts if the inverter answers as another generation."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        minor_version=2,
+        unique_id=MOCK_LEGACY_SERIAL,
+        data=entry_data,
     )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_SERIAL)
@@ -871,5 +895,38 @@ async def test_reconfigure_stores_the_generation_it_finds(
         )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.data == expected_data
+    assert result["reason"] == "generation_mismatch"
+    assert entry.data == entry_data
+
+
+async def test_reconfigure_new_line_settings_another_generation(
+    hass: HomeAssistant,
+    init_legacy_integration: MockConfigEntry,
+    mock_legacy_connection: MockModbusConnection,
+) -> None:
+    """Test another generation on the new line settings restores the entry."""
+    entry = init_legacy_integration
+    assert entry.state is ConfigEntryState.LOADED
+
+    current_conn = MockModbusConnection()
+    seed_pv_inverter(current_conn.for_unit(1), serial=MOCK_LEGACY_SERIAL)
+
+    result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_SERIAL)
+    with (
+        patch(
+            "homeassistant.components.sofar.async_get_unit",
+            side_effect=lambda hass, entry, params, unit_id: (
+                mock_legacy_connection.for_unit(unit_id)
+            ),
+        ),
+        _patch_temporary_unit(current_conn),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**MOCK_SERIAL_INPUT, CONF_BAUDRATE: 19200}
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "generation_mismatch"
+    assert entry.data == MOCK_LEGACY_ENTRY_DATA
+    assert entry.state is ConfigEntryState.LOADED
