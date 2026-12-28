@@ -43,7 +43,7 @@ PLATFORMS: list[str] = [
 
 
 @callback
-def _async_resolve_legacy_entry_from_device(
+def _async_try_resolve_legacy_entry_from_device(
     hass: HomeAssistant, entry: ValloxConfigEntry
 ) -> None:
     """Try to set the unique ID of a legacy entry without connecting to the unit.
@@ -128,7 +128,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ValloxConfigEntry) -> No
     if entry.unique_id is None:
         # Do this before connecting. If the unit's address has changed, the entry needs
         # a unique ID to be reconfigured.
-        _async_resolve_legacy_entry_from_device(hass, entry)
+        _async_try_resolve_legacy_entry_from_device(hass, entry)
 
     client = Vallox(host)
     coordinator = ValloxDataUpdateCoordinator(hass, entry, client)
