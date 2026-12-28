@@ -1222,6 +1222,7 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test a skipped BLU TRV is set up once the blocking device is removed."""
@@ -1235,6 +1236,8 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
     assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
 
     device_registry.async_remove_device(other_trv.id)
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (
@@ -1264,6 +1267,8 @@ async def test_blu_trv_reloaded_when_owner_gateway_disabled(
     await hass.config_entries.async_set_disabled_by(
         other_entry.entry_id, ConfigEntryDisabler.USER
     )
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (
@@ -1276,6 +1281,34 @@ async def test_blu_trv_reloaded_when_owner_gateway_disabled(
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
     assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_reload_debounced_when_blocking_devices_removed(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing several blocking devices reloads the skipping entry once."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    other_trvs = [
+        _register_blu_trv_device(device_registry, other_entry, OTHER_MAC),
+        _register_blu_trv_device(
+            device_registry, other_entry, OTHER_MAC, "f8:44:77:25:f0:de"
+        ),
+    ]
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        for other_trv in other_trvs:
+            device_registry.async_remove_device(other_trv.id)
+        freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_reload.assert_called_once_with(entry.entry_id)
 
 
 async def test_blu_trv_issue_deleted_when_entry_removed(

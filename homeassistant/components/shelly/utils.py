@@ -949,9 +949,14 @@ def get_blu_trv_device_info(
         manufacturer="Shelly",
         model=BLU_TRV_MODEL_NAME.get(model_id) if model_id else None,
         model_id=config.get("local_name"),
-        name=config["name"] or f"shellyblutrv-{ble_addr.replace(':', '')}",
+        name=get_blu_trv_name(config, ble_addr),
         sw_version=fw_ver,
     )
+
+
+def get_blu_trv_name(config: dict[str, Any], ble_addr: str) -> str:
+    """Return the display name of a BLU TRV."""
+    return config["name"] or f"shellyblutrv-{ble_addr.replace(':', '')}"
 
 
 def get_ir_device_info(
@@ -1047,22 +1052,18 @@ def async_claim_blu_trv_devices(
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
+    trv_keys = get_rpc_key_instances(config, BLU_TRV_IDENTIFIER)
     blockers = {
         key: async_get_blu_trv_blocking_device_ids(
             hass, entry.entry_id, config[key]["addr"]
         )
-        for key in config
-        if key.startswith(f"{BLU_TRV_IDENTIFIER}:")
+        for key in trv_keys
     }
     skipped = {key: device_ids for key, device_ids in blockers.items() if device_ids}
-    skipped_keys = set(skipped)
-    for key in skipped_keys:
+    for key in skipped:
         LOGGER.debug("BLU TRV %s is handled by another gateway", config[key]["addr"])
-    trv_addrs = [
-        config[key]["addr"]
-        for key in config
-        if key.startswith(f"{BLU_TRV_IDENTIFIER}:") and key not in skipped_keys
-    ]
+    claimed_keys = [key for key in trv_keys if key not in skipped]
+    claimed_addrs = [config[key]["addr"] for key in claimed_keys]
 
     for device in devices:
         if not device.via_device_id:
@@ -1076,7 +1077,7 @@ def async_claim_blu_trv_devices(
             continue
 
         if any(
-            identifier[0] == DOMAIN and identifier[1] in trv_addrs
+            identifier[0] == DOMAIN and identifier[1] in claimed_addrs
             for identifier in device.identifiers
         ):
             continue
@@ -1085,23 +1086,20 @@ def async_claim_blu_trv_devices(
         dev_reg.async_remove_device(device.id)
 
     live_owners = hass.data.setdefault(BLU_TRV_LIVE_OWNERS, {})
-    claimed_addrs: list[str] = []
     # Registering here reserves the TRVs before setup yields to another gateway
-    for key in config:
-        if key.startswith(f"{BLU_TRV_IDENTIFIER}:") and key not in skipped_keys:
-            live_owners[config[key]["addr"]] = entry.entry_id
-            claimed_addrs.append(config[key]["addr"])
-            dev_reg.async_get_or_create_from_info(
-                config_entry_id=entry.entry_id,
-                device_info=get_blu_trv_device_info(
-                    hass,
-                    entry.entry_id,
-                    config[key],
-                    config[key]["addr"],
-                    cast(str, entry.unique_id),
-                    rpc_device.status[key].get("fw_ver"),
-                ),
-            )
+    for key in claimed_keys:
+        live_owners[config[key]["addr"]] = entry.entry_id
+        dev_reg.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=get_blu_trv_device_info(
+                hass,
+                entry.entry_id,
+                config[key],
+                config[key]["addr"],
+                cast(str, entry.unique_id),
+                rpc_device.status[key].get("fw_ver"),
+            ),
+        )
 
     @callback
     def _async_release_live_owners() -> None:
@@ -1111,7 +1109,7 @@ def async_claim_blu_trv_devices(
 
     entry.async_on_unload(_async_release_live_owners)
 
-    if blocking_ids := set().union(*(blockers[key] for key in skipped_keys)):
+    if blocking_ids := set().union(*(blockers[key] for key in skipped)):
 
         @callback
         def _async_blocking_device_updated(
@@ -1121,7 +1119,9 @@ def async_claim_blu_trv_devices(
             if data["action"] == "remove" or (
                 data["action"] == "update" and "disabled_by" in data["changes"]
             ):
-                hass.config_entries.async_schedule_reload(entry.entry_id)
+                if TYPE_CHECKING:
+                    assert entry.runtime_data.rpc is not None
+                entry.runtime_data.rpc.async_schedule_reload()
 
         entry.async_on_unload(
             async_track_device_registry_updated_event(

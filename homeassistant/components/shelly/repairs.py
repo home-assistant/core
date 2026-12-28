@@ -43,6 +43,7 @@ from .const import (
 )
 from .utils import (
     format_ble_addr,
+    get_blu_trv_name,
     get_coiot_port,
     get_device_entry_gen,
     get_rpc_key_id,
@@ -654,8 +655,7 @@ def async_manage_blu_trv_multiple_gateways_issues(
             severity=ir.IssueSeverity.WARNING,
             translation_key="blu_trv_multiple_gateways",
             translation_placeholders={
-                "trv_name": config[key]["name"]
-                or f"shellyblutrv-{addr.replace(':', '')}",
+                "trv_name": get_blu_trv_name(config[key], addr),
                 "gateway_name": entry.title,
                 "other_gateway_name": other_entry.title,
             },

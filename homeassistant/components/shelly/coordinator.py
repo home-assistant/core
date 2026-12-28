@@ -687,10 +687,10 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
         return _unsubscribe
 
     @callback
-    def _async_schedule_reload(self) -> None:
+    def async_schedule_reload(self) -> None:
         """Schedule a debounced reload of the config entry."""
         LOGGER.info(
-            "Config for %s changed, reloading entry in %s seconds",
+            "Reloading entry for %s in %s seconds",
             self.name,
             ENTRY_RELOAD_COOLDOWN,
         )
@@ -705,7 +705,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             or (component_type := get_rpc_key(component)[1])
             not in RPC_CONFIG_STATE_KEYS
         ):
-            self._async_schedule_reload()
+            self.async_schedule_reload()
             return
 
         self.config_entry.async_create_background_task(
@@ -733,7 +733,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             return
 
         if state_keys is not None and changed - state_keys:
-            self._async_schedule_reload()
+            self.async_schedule_reload()
             return
 
         self.async_update_listeners()
@@ -758,7 +758,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             if event_type == "config_changed":
                 self._async_handle_config_changed(component)
             elif event_type in ("component_added", "component_removed"):
-                self._async_schedule_reload()
+                self.async_schedule_reload()
             elif event_type in RPC_INPUTS_EVENTS_TYPES:
                 for event_callback in self._input_event_listeners:
                     event_callback(event)
@@ -867,7 +867,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 self.hass, self.config_entry.entry_id, self.mac, self.device.status
             )
         ):
-            self._async_schedule_reload()
+            self.async_schedule_reload()
 
     async def _async_run_connected_events(self) -> None:
         """Run connected events.
