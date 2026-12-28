@@ -197,6 +197,9 @@
     "config_entry_not_loaded": {
       "message": "Config entry not loaded"
     },
+    "device_session_changed": {
+      "message": "The iCloud session changed. Wait for the device list to refresh, then try again."
+    },
     "incomplete_media_source_identifier": {
       "message": "Incomplete media source identifier"
     },
@@ -214,6 +217,9 @@
     },
     "unsupported_media_type": {
       "message": "Unsupported media type"
+    },
+    "verification_required": {
+      "message": "Complete iCloud verification in Settings > Devices & services, then try again."
     }
   },
   "options": {

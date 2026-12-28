@@ -276,6 +276,7 @@ class IcloudAccount:
         self.api: PyiCloudService | None = None
         # Read by the reauth flow when api.requires_2fa cannot be trusted.
         self.requires_verification_code = False
+        self._passive_challenge = False
         self._owner_fullname: str | None = None
         self._family_members_fullname: dict[str, str] = {}
         self._devices: dict[str, IcloudDevice] = {}
@@ -749,6 +750,7 @@ class IcloudAccount:
         # Cached devices alone do not prove a pending challenge was answered.
         if refreshed:
             self.requires_verification_code = False
+            self._passive_challenge = False
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
@@ -1015,30 +1017,35 @@ class IcloudAccount:
 
         def run() -> bool:
             api = self.api
-            if (
-                api is None
-                or self.requires_verification_code
-                or api.requires_2fa
-                or api.requires_2sa
-            ):
+            if api is None:
                 return False
+            if self.requires_verification_code or api.requires_2fa or api.requires_2sa:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="verification_required"
+                )
             if isinstance(target, str):
                 devices = self.get_devices_with_name(target)
             else:
                 if (device := self._devices.get(target.unique_id)) is None:
-                    return False
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="no_device_found"
+                    )
                 devices = [device]
             # A failed or partial read can leave devices from the old session
             # visible until the next complete poll.
             if not all(device.is_current for device in devices):
-                return False
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="device_session_changed"
+                )
             api.authenticate()
             if not self.is_current_session(api):
                 return False
             if api.requires_2fa or api.requires_2sa:
                 self.requires_verification_code = api.requires_2fa
                 self._require_reauth()
-                return False
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="verification_required"
+                )
             for device in devices:
                 action(device)
             return True
@@ -1064,6 +1071,7 @@ class IcloudAccount:
         ):
             return False
         retry = True
+        challenge = False
         try:
             api.devices.refresh(locate=False)
         except PyiCloudConnectionException, ConnectionError, TimeoutError:
@@ -1084,14 +1092,18 @@ class IcloudAccount:
         ) as err:
             _LOGGER.debug("Could not keep Find My active: %s", type(err).__name__)
             retry = is_server_error(err)
+            challenge = _is_setup_mfa_challenge(err)
 
         # Find My can sign in internally and establish a challenge without
         # raising. A rejection alone can still recover on the regular poll.
         if (
             self._timer_is_current(timer)
             and self.is_current_session(api)
-            and api.requires_2fa
+            and (challenge or api.requires_2fa)
         ):
+            # A challenge reported only by the request has no pyicloud flag
+            # that a later poll can use to detect completion.
+            self._passive_challenge = challenge and not api.requires_2fa
             self._handle_auth_required(two_factor=True, keep_session=True)
             return False
         return retry
@@ -1227,10 +1239,10 @@ class IcloudAccount:
             return
 
         if (
-            self.requires_verification_code
-            and self.api.requires_2fa
-            and self._reauth_pending()
-        ):
+            self.api.requires_2sa
+            or self.api.requires_2fa
+            or (self.requires_verification_code and self._passive_challenge)
+        ) and self._reauth_pending():
             self._fetch_interval = self._max_interval
             self._schedule_next_fetch()
             return
@@ -1281,7 +1293,9 @@ class IcloudAccount:
             if slugify(device.name.replace(" ", "", 99)) == name_slug
         ]
         if not result:
-            raise ValueError(f"No device with name {name}")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_device_found"
+            )
         return result
 
     @property

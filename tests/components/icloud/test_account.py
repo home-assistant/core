@@ -833,18 +833,6 @@ async def test_find_my_session_disabled_polling(
             HTTPError(response=Mock(status_code=429)), False, id="rate-limited"
         ),
         pytest.param(PyiCloudAPIResponseException("expired", 421), False, id="expired"),
-        pytest.param(
-            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
-            False,
-            id="verification-challenge",
-        ),
-        pytest.param(
-            PyiCloudAPIResponseException(
-                "Challenge", AppleAuthError.TWO_FACTOR_REQUIRED
-            ),
-            False,
-            id="verification-status",
-        ),
         pytest.param(KeyError("id"), False, id="malformed-device"),
         pytest.param(
             PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
@@ -947,27 +935,52 @@ async def _scheduled_poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -
 
 
 @pytest.mark.parametrize(
-    "start_poll",
+    ("start_poll", "error", "resume", "challenge"),
     [
-        pytest.param(_manual_poll, id="manual"),
-        pytest.param(_scheduled_poll, id="scheduled"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("error", "resume"),
-    [
-        pytest.param(None, True, id="success"),
+        pytest.param(_manual_poll, None, True, False, id="success-manual"),
+        pytest.param(_scheduled_poll, None, True, False, id="success-scheduled"),
         pytest.param(
+            _manual_poll,
             PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
             True,
-            id="challenge",
+            False,
+            id="challenge-manual",
         ),
         pytest.param(
+            _scheduled_poll,
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            False,
+            True,
+            id="challenge-scheduled",
+        ),
+        pytest.param(
+            _manual_poll,
             PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
             False,
-            id="locked",
+            False,
+            id="locked-manual",
         ),
-        pytest.param(PyiCloudAcceptTermsException(), False, id="terms"),
+        pytest.param(
+            _scheduled_poll,
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            False,
+            False,
+            id="locked-scheduled",
+        ),
+        pytest.param(
+            _manual_poll,
+            PyiCloudAcceptTermsException(),
+            False,
+            False,
+            id="terms-manual",
+        ),
+        pytest.param(
+            _scheduled_poll,
+            PyiCloudAcceptTermsException(),
+            False,
+            False,
+            id="terms-scheduled",
+        ),
     ],
 )
 async def test_find_my_session_poll_during_refresh(
@@ -976,6 +989,7 @@ async def test_find_my_session_poll_during_refresh(
     freezer: FrozenDateTimeFactory,
     error: Exception | None,
     resume: bool,
+    challenge: bool,
     start_poll: Callable[[HomeAssistant, FrozenDateTimeFactory], Awaitable[None]],
 ) -> None:
     """Queue polls on time but wait for Find My to finish before signing in."""
@@ -1008,9 +1022,9 @@ async def test_find_my_session_poll_during_refresh(
 
         replacement.assert_not_called()
         assert len(_reauth_flows(hass)) == int(not resume)
-        assert not account.requires_verification_code
-        assert (account.api is service) is resume
-        assert (account.api is None) is not resume
+        assert account.requires_verification_code is challenge
+        assert (account.api is service) is (resume or challenge)
+        assert (account.api is None) is not (resume or challenge)
         assert service.authenticate.call_args_list == [call()] * resume
         assert (
             refresh.call_args_list
@@ -1178,14 +1192,22 @@ async def test_find_my_session_locked(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "flag"),
     [
         pytest.param(
-            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)), id="exception"
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            False,
+            id="exception",
         ),
-        pytest.param(None, id="internal-login"),
-        pytest.param(PyiCloudAPIResponseException("expired", 421), id="expired"),
-        pytest.param(PyiCloudAPIResponseException("Challenge", 409), id="status"),
+        pytest.param(None, True, id="internal-login"),
+        pytest.param(PyiCloudAPIResponseException("expired", 421), True, id="expired"),
+        pytest.param(
+            PyiCloudAPIResponseException(
+                "Challenge", AppleAuthError.TWO_FACTOR_REQUIRED
+            ),
+            False,
+            id="status",
+        ),
     ],
 )
 async def test_find_my_session_confirmed_challenge(
@@ -1193,6 +1215,7 @@ async def test_find_my_session_confirmed_challenge(
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
     error: Exception | None,
+    flag: bool,
 ) -> None:
     """Preserve a challenge established by Find My across subsequent polls."""
     service, _ = polling_service
@@ -1201,7 +1224,7 @@ async def test_find_my_session_confirmed_challenge(
     response = Mock(side_effect=[error])
 
     def challenge(*, locate: bool) -> None:
-        service.requires_2fa = True
+        service.requires_2fa = flag
         response()
 
     with patch.object(service.devices, "refresh", side_effect=challenge) as refresh:
@@ -1215,13 +1238,14 @@ async def test_find_my_session_confirmed_challenge(
         await hass.services.async_call(
             DOMAIN, "update", {"account": USERNAME}, blocking=True
         )
-        with pytest.raises(HomeAssistantError):
+        with pytest.raises(HomeAssistantError) as err:
             await hass.services.async_call(
                 DOMAIN,
                 "play_sound",
                 {"account": USERNAME, "device_name": "iPhone"},
                 blocking=True,
             )
+        assert err.value.translation_key == "verification_required"
         await _poll(hass, freezer)
         refresh.assert_called_once_with(locate=False)
         service.authenticate.assert_not_called()
@@ -1353,13 +1377,14 @@ async def test_device_action_after_incomplete_recovery(
         patch.object(next(iter(service.devices)), "play_sound") as old_sound,
     ):
         await _poll(hass, freezer)
-        with pytest.raises(HomeAssistantError):
+        with pytest.raises(HomeAssistantError) as err:
             await hass.services.async_call(
                 DOMAIN,
                 "play_sound",
                 {"account": USERNAME, "device_name": "iPhone"},
                 blocking=True,
             )
+        assert err.value.translation_key == "device_session_changed"
         old_sound.assert_not_called()
 
 
@@ -1413,6 +1438,47 @@ async def test_reauth_during_refresh(
             release.set()
         assert (await flow)["step_id"] == step
         reload_entry.assert_not_called()
+
+
+async def test_unknown_action_device(
+    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
+) -> None:
+    """Missing devices are distinct from accounts that need verification."""
+    await _set_up_entry(hass)
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "play_sound",
+            {"account": USERNAME, "device_name": "Missing"},
+            blocking=True,
+        )
+    assert err.value.translation_key == "no_device_found"
+
+
+async def test_trusted_device_read_retry(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A failed trusted device lookup can retry on the same session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = True
+    with patch.object(
+        type(service),
+        "trusted_devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=[PyiCloudAPIResponseException("offline", 503), TRUSTED_DEVICES],
+    ):
+        flow = await entry.start_reauth_flow(hass)
+        assert flow["step_id"] == "reauth_confirm"
+        assert flow["errors"] == {"base": "cannot_connect"}
+        result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert result["step_id"] == CONF_TRUSTED_DEVICE
+    await _poll(hass, freezer)
+    service.authenticate.assert_not_called()
+    assert entry.runtime_data.api is service
 
 
 async def test_find_my_session_waits_for_reauth(
@@ -1620,6 +1686,8 @@ async def test_lock_with_open_challenge(
     flow = await entry.start_reauth_flow(hass)
     assert flow["step_id"] == step
 
+    # The server no longer reports the challenge, but its form is still open.
+    service.requires_2fa = service.requires_2sa = False
     service.authenticate.side_effect = PyiCloudAccountLockedException(
         -20209, Mock(spec=Response)
     )

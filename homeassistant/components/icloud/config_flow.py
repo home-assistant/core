@@ -420,22 +420,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         try:
             devices = await self._async_session_job(getattr, self.api, "devices")
-            if form := self._reset_stale_challenge():
-                return form
-            # A refresh ahead of this read can establish a challenge while
-            # pyicloud still returns the cached devices.
-            if self._session_entry is not None and self._verification_code is None:
-                self._forced_2fa = (
-                    self._session_entry.runtime_data.requires_verification_code
-                )
-            if form := await self._async_verification_step():
-                return form
-            if not devices:
-                raise PyiCloudNoDevicesException  # noqa: TRY301
         except PyiCloudServiceNotActivatedException, PyiCloudNoDevicesException:
-            _LOGGER.error("No device found in the iCloud account: %s", self._username)
-            self.api = None
-            return self.async_abort(reason="no_device")
+            devices = None
         except (PyiCloudConnectionException, HTTPError) as error:
             # Unreachable rather than refusing, so the session is kept as it is
             # for an outage.
@@ -489,6 +475,21 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 # without it. An outage leaves it alone.
                 self.api = None
             return self._show_setup_form(user_input, {"base": "unknown"}, step_id)
+
+        if form := self._reset_stale_challenge():
+            return form
+        # A refresh ahead of this read can establish a challenge while
+        # pyicloud still returns the cached devices.
+        if self._session_entry is not None and self._verification_code is None:
+            self._forced_2fa = (
+                self._session_entry.runtime_data.requires_verification_code
+            )
+        if form := await self._async_verification_step():
+            return form
+        if not devices:
+            _LOGGER.error("No device found in the iCloud account: %s", self._username)
+            self.api = None
+            return self.async_abort(reason="no_device")
 
         data = self._credentials_input()
 
@@ -654,9 +655,25 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if TYPE_CHECKING:
             assert self.api is not None
-        trusted_devices = await self._async_session_job(
-            getattr, self.api, "trusted_devices"
-        )
+        try:
+            trusted_devices = await self._async_session_job(
+                getattr, self.api, "trusted_devices"
+            )
+        except (
+            PyiCloudConnectionException,
+            PyiCloudServiceUnavailable,
+            HTTPError,
+            PyiCloudAPIResponseException,
+        ) as err:
+            if isinstance(err, PyiCloudAPIResponseException) and not is_server_error(
+                err
+            ):
+                raise
+            return self._show_setup_form(
+                self._credentials_input(),
+                {"base": "cannot_connect"},
+                self._resume_step_id,
+            )
         if form := self._reset_stale_challenge():
             return form
         trusted_devices_for_form = {}
