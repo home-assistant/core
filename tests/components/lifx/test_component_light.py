@@ -828,7 +828,11 @@ async def test_main_entity_writes_every_zone(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
-        {TargetKey.ENTITY_ID: MAIN_ENTITY_ID, "brightness": 255},
+        {
+            TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+            ATTR_BRIGHTNESS: 255,
+            ATTR_COLOR_TEMP_KELVIN: 3500,
+        },
         blocking=True,
     )
 
