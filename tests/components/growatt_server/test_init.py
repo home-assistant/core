@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import json
+from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import growattServer
@@ -688,6 +689,63 @@ async def test_v1_api_unsupported_device_type(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     # Verify warning was logged for unsupported device
     assert "Device UNK999999 with type 3 not supported in Open API V1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("devices", "expected_types"),
+    [
+        pytest.param(
+            [{"device_sn": "DUP123456", "type": 1}],
+            {"DUP123456": "inverter"},
+            id="classic_only",
+        ),
+        pytest.param(
+            [
+                {"device_sn": "DUP123456", "type": 7},
+                {"device_sn": "DUP123456", "type": 1},
+            ],
+            {"DUP123456": "min"},
+            id="classic_and_supported_type",
+        ),
+        pytest.param(
+            [
+                {"device_sn": "DUP123456", "type": 1},
+                {"device_sn": "DUP123456", "type": 4},
+            ],
+            {},
+            id="classic_and_unsupported_type",
+        ),
+    ],
+)
+async def test_v1_api_classic_inverter_listed_twice(
+    hass: HomeAssistant,
+    mock_growatt_v1_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    devices: list[dict[str, str | int]],
+    expected_types: dict[str, str],
+) -> None:
+    """Test the classic entry is ignored for a serial listed under another type."""
+    mock_growatt_v1_api.device_list.return_value = {"devices": devices}
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    def device_types() -> dict[str, str]:
+        return {
+            serial: coordinator.device_type
+            for serial, coordinator in mock_config_entry.runtime_data.devices.items()
+        }
+
+    assert device_types() == expected_types
+
+    # The periodic device scan applies the same rule
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_types() == expected_types
 
 
 async def test_migrate_version_bump(
