@@ -3553,13 +3553,20 @@ async def test_addon_running_already_configured(
     assert entry.data["lr_s2_authenticated_key"] == "old321"
 
 
-@pytest.mark.usefixtures("supervisor", "addon_installed", "addon_info")
+@pytest.mark.usefixtures("supervisor", "addon_installed")
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     set_addon_options: AsyncMock,
     start_addon: AsyncMock,
+    addon_state: str,
 ) -> None:
     """Test add-on already installed but not running on Supervisor."""
+    addon_info.return_value.state = addon_state
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
