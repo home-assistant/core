@@ -22,6 +22,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 ENTITY_ID = "media_player.vlc_telnet"
+MEDIA_ATTRIBUTES = (
+    MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID,
+    MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+    MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+    MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT,
+)
 
 
 @pytest.mark.parametrize(
@@ -354,12 +360,6 @@ async def test_update_clears_media_attributes_when_idle(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    media_attributes = (
-        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID,
-        MediaPlayerEntityStateAttribute.MEDIA_DURATION,
-        MediaPlayerEntityStateAttribute.MEDIA_POSITION,
-        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT,
-    )
     vlc_mock.status.return_value.state = "playing"
     vlc_mock.status.return_value.input_loc = "file:///tmp/w/c.wav"
     vlc_mock.get_length.return_value.length = 120
@@ -369,7 +369,7 @@ async def test_update_clears_media_attributes_when_idle(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == "playing"
-    for attribute in media_attributes:
+    for attribute in MEDIA_ATTRIBUTES:
         assert attribute in state.attributes
 
     vlc_mock.status.return_value.state = "stopped"
@@ -379,5 +379,55 @@ async def test_update_clears_media_attributes_when_idle(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == "idle"
-    for attribute in media_attributes:
+    for attribute in MEDIA_ATTRIBUTES:
+        assert attribute not in state.attributes
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+@pytest.mark.usefixtures("setup_integration")
+async def test_idle_clears_media_attributes_when_status_fails(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    reconnect: bool,
+) -> None:
+    """Test that a stop or a reconnect clears the media attributes without a status."""
+
+    async def poll() -> None:
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    vlc_mock.host = "1.1.1.1"
+    vlc_mock.status.return_value.state = "playing"
+    vlc_mock.status.return_value.input_loc = "file:///tmp/w/c.wav"
+    vlc_mock.get_length.return_value.length = 120
+    vlc_mock.get_time.return_value.time = 30
+    await poll()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "playing"
+    for attribute in MEDIA_ATTRIBUTES:
+        assert attribute in state.attributes
+
+    if reconnect:
+        vlc_mock.status.side_effect = ConnectError("test error")
+        await poll()
+        vlc_mock.status.side_effect = CommandError("test error")
+        await poll()
+    else:
+        vlc_mock.status.side_effect = CommandError("test error")
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_STOP,
+            target={TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "idle"
+    for attribute in MEDIA_ATTRIBUTES:
         assert attribute not in state.attributes

@@ -155,6 +155,14 @@ class VlcDevice(MediaPlayerEntity):
         )
         self._using_addon = config_entry.source == SOURCE_HASSIO
 
+    def _set_idle(self) -> None:
+        """Set the idle state and clear the attributes of the last media."""
+        self._attr_state = MediaPlayerState.IDLE
+        self._attr_media_content_id = None
+        self._attr_media_duration = None
+        self._attr_media_position = None
+        self._attr_media_position_updated_at = None
+
     @catch_vlc_errors(log=True)
     async def async_update(self) -> None:
         """Get the latest details from the device."""
@@ -174,7 +182,7 @@ class VlcDevice(MediaPlayerEntity):
                 )
                 return
 
-            self._attr_state = MediaPlayerState.IDLE
+            self._set_idle()
             self._attr_available = True
             LOGGER.debug("Connected to vlc host: %s", self._vlc.host)
 
@@ -188,14 +196,9 @@ class VlcDevice(MediaPlayerEntity):
         elif state == "paused":
             self._attr_state = MediaPlayerState.PAUSED
         else:
-            self._attr_state = MediaPlayerState.IDLE
+            self._set_idle()
 
-        if self._attr_state == MediaPlayerState.IDLE:
-            self._attr_media_content_id = None
-            self._attr_media_duration = None
-            self._attr_media_position = None
-            self._attr_media_position_updated_at = None
-        else:
+        if self._attr_state != MediaPlayerState.IDLE:
             self._attr_media_content_id = _strip_auth_sig(status.input_loc)
             self._attr_media_duration = (await self._vlc.get_length()).length
             time_output = await self._vlc.get_time()
@@ -287,7 +290,7 @@ class VlcDevice(MediaPlayerEntity):
     async def async_media_stop(self) -> None:
         """Send stop command."""
         await self._vlc.stop()
-        self._attr_state = MediaPlayerState.IDLE
+        self._set_idle()
 
     @catch_vlc_errors()
     @override
