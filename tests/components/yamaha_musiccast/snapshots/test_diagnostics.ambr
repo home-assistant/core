@@ -69,7 +69,20 @@
     }),
     'zones': dict({
       'main': dict({
+        'actual_volume': None,
+        'actual_volume_mode': None,
+        'actual_volume_mode_list': list([
+        ]),
         'adaptive_drc': None,
+        'adaptive_dsp_level': None,
+        'auro_3d_listening_mode': None,
+        'auro_3d_listening_mode_list': list([
+        ]),
+        'auro_matic_preset': None,
+        'auro_matic_preset_list': list([
+        ]),
+        'auro_matic_strength': None,
+        'balance': None,
         'bass_extension': None,
         'capabilities': list([
         ]),
@@ -110,6 +123,7 @@
         'link_control_list': None,
         'max_volume': 60,
         'min_volume': 0,
+        'mono': None,
         'mute': False,
         'name': 'Main',
         'power': True,
@@ -121,6 +135,7 @@
             'step': 1,
           }),
         }),
+        'scene_num': 0,
         'signal_info': dict({
           'bit_depth': '24 bit',
           'bitrate': 0,
@@ -145,7 +160,20 @@
         'tone_treble': None,
       }),
       'zone2': dict({
+        'actual_volume': None,
+        'actual_volume_mode': None,
+        'actual_volume_mode_list': list([
+        ]),
         'adaptive_drc': None,
+        'adaptive_dsp_level': None,
+        'auro_3d_listening_mode': None,
+        'auro_3d_listening_mode_list': list([
+        ]),
+        'auro_matic_preset': None,
+        'auro_matic_preset_list': list([
+        ]),
+        'auro_matic_strength': None,
+        'balance': None,
         'bass_extension': None,
         'capabilities': list([
           'power',
@@ -177,12 +205,14 @@
         'link_control_list': None,
         'max_volume': 100,
         'min_volume': 0,
+        'mono': None,
         'mute': False,
         'name': 'Zone 2',
         'power': None,
         'pure_direct': None,
         'range_step': dict({
         }),
+        'scene_num': 0,
         'signal_info': None,
         'sleep_time': None,
         'sound_program': None,

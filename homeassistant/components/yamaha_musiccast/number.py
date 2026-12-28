@@ -62,4 +62,5 @@ class NumberCapability(MusicCastCapabilityEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set a new value."""
-        await self.capability.set(value)
+        # aiomusiccast 0.17.0 annotates the setter as int but supports fractional steps.
+        await self.capability.set(value)  # type: ignore[arg-type]

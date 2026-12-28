@@ -27,6 +27,7 @@ class MusicCastDataUpdateCoordinator(DataUpdateCoordinator[MusicCastData]):
     """Class to manage fetching data from the API."""
 
     config_entry: MusicCastConfigEntry
+    device_id: str
 
     def __init__(
         self,

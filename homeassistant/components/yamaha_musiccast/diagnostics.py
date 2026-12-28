@@ -1,8 +1,10 @@
 """Diagnostics support for MusicCast."""
 
+from collections.abc import Iterable
 from dataclasses import asdict
 from typing import Any
 
+from aiomusiccast.capabilities import Capability
 from aiomusiccast.features import Feature
 from aiomusiccast.musiccast_data import MusicCastZoneData
 
@@ -14,6 +16,14 @@ from .coordinator import MusicCastConfigEntry
 def _feature_names(features: Feature) -> list[str]:
     """Return the names of the set feature flags."""
     return sorted(feature.name for feature in features if feature.name)
+
+
+def _capability_ids(capabilities: Iterable[Capability | str]) -> list[str]:
+    """Return IDs from the library's capability list."""
+    return [
+        capability.id if isinstance(capability, Capability) else capability
+        for capability in capabilities
+    ]
 
 
 def _zone_diagnostics(zone: MusicCastZoneData) -> dict[str, Any]:
@@ -29,7 +39,7 @@ def _zone_diagnostics(zone: MusicCastZoneData) -> dict[str, Any]:
         "range_step": {
             key: asdict(range_step) for key, range_step in zone.range_step.items()
         },
-        "capabilities": [capability.id for capability in zone.capabilities],
+        "capabilities": _capability_ids(zone.capabilities),
     }
 
 
@@ -45,7 +55,7 @@ async def async_get_config_entry_diagnostics(
             "system_version": data.system_version,
             "api_version": data.api_version,
             "features": _feature_names(musiccast.features),
-            "capabilities": [capability.id for capability in data.capabilities],
+            "capabilities": _capability_ids(data.capabilities),
         },
         "zones": {
             zone_id: _zone_diagnostics(zone) for zone_id, zone in data.zones.items()

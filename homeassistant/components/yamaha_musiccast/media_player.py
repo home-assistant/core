@@ -223,7 +223,7 @@ class MusicCastMediaPlayer(MusicCastDeviceEntity, MediaPlayerEntity):
     @override
     def unique_id(self) -> str:
         """Return the unique ID for this media_player."""
-        return f"{self.coordinator.data.device_id}_{self._zone_id}"
+        return f"{self.coordinator.device_id}_{self._zone_id}"
 
     @override
     async def async_turn_on(self) -> None:
