@@ -52,6 +52,7 @@ class FakeMeterApi:
         self.first_measurement = COUNTER_START
         self.missing_hours: set[datetime] = set()
         self.volume_reset: datetime | None = None
+        self.delay = timedelta(0)
 
     def _values(
         self, meter_id: str, time: datetime, keys: set[str]
@@ -86,6 +87,7 @@ class FakeMeterApi:
         assert resolution is Resolution.ONE_HOUR
         keys = self.keys & set(field_names)
         assert end_time - start_time <= timedelta(days=93)
+        end_time = min(end_time, dt_util.utcnow() - self.delay)
         start_time = max(start_time, self.first_measurement)
         time = start_time.replace(minute=0, second=0, microsecond=0)
         if time < start_time:
@@ -363,6 +365,61 @@ async def test_counter_reported_later(
     stats = await _statistics(hass, NOW - timedelta(hours=2))
     assert [(row["start"], row["sum"]) for row in stats[ENERGY_OUT]] == [
         (datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC).timestamp(), 0.5)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("first_measurement", "initial_keys", "expected_starts"),
+    [
+        pytest.param(
+            datetime(2026, 12, 3, 14, 30, tzinfo=dt_util.UTC),
+            set(HOURLY_INCREASE),
+            [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)],
+            id="new_meter",
+        ),
+        pytest.param(
+            COUNTER_START,
+            {"energy", "volume"},
+            [
+                datetime(2026, 12, 3, 13, tzinfo=dt_util.UTC),
+                datetime(2026, 12, 3, 14, tzinfo=dt_util.UTC),
+                datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC),
+            ],
+            id="counter_reported_later",
+        ),
+    ],
+)
+async def test_delayed_readings(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
+    fake_api: FakeMeterApi,
+    freezer: FrozenDateTimeFactory,
+    first_measurement: datetime,
+    initial_keys: set[str],
+    expected_starts: list[datetime],
+) -> None:
+    """Test a counter without statistics gets them when readings are published late."""
+    fake_api.delay = timedelta(minutes=50)
+    fake_api.first_measurement = first_measurement
+    fake_api.keys = initial_keys
+    discovergy.meters.return_value = [
+        replace(
+            meter,
+            additional=meter.additional
+            | {"firstMeasurementTime": int(first_measurement.timestamp() * 1000)},
+        )
+        for meter in GET_METERS
+    ]
+    await _setup(hass, config_entry)
+    fake_api.keys = set(HOURLY_INCREASE)
+
+    for _ in range(3):
+        await _next_poll(hass, freezer, timedelta(hours=1))
+
+    stats = await _statistics(hass, NOW - timedelta(hours=2))
+    assert [row["start"] for row in stats[ENERGY_OUT]] == [
+        start.timestamp() for start in expected_starts
     ]
 
 

@@ -235,8 +235,11 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
                 ) from err
             for description in self._descriptions:
                 self._add_statistics(description, states[description.key], readings)
-            self._scan_start = end.replace(minute=0, second=0, microsecond=0)
+            if readings:
+                self._scan_start = readings[-1].time
             start = end
+        if self._scan_start is None:
+            self._scan_start = now.replace(minute=0, second=0, microsecond=0)
 
     def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
         """Return the time of the oldest hourly reading still needed."""
@@ -253,7 +256,7 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
                 ),
             )
         # The statistic of an hour needs the reading at the end of that hour
-        # Counters without statistics refetch the last scanned hour as baseline
+        # Counters without statistics refetch the newest reading as baseline
         return min(
             (self._scan_start or first_import)
             if state.last_start is None
