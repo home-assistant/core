@@ -78,7 +78,7 @@ rules:
     status: exempt
     comment: Integration does not support physical devices.
   docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: Integration does not support physical devices.
