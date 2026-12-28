@@ -756,16 +756,6 @@ async def test_writeable_config_parameter_discovery(
 
 
 @pytest.mark.parametrize(
-    "platform",
-    [
-        Platform.BINARY_SENSOR,
-        Platform.NUMBER,
-        Platform.SELECT,
-        Platform.SENSOR,
-        Platform.SWITCH,
-    ],
-)
-@pytest.mark.parametrize(
     "metadata",
     [
         pytest.param(
@@ -804,14 +794,18 @@ async def test_writeable_config_parameter_no_entity(
     client: MagicMock,
     config_parameter_node: Node,
     integration: MockConfigEntry,
-    platform: Platform,
 ) -> None:
     """Test writeable configuration parameters that must not get an entity."""
-    assert not entity_registry.async_get_entity_id(
-        platform,
-        DOMAIN,
-        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200",
+    unique_id = (
+        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
     )
+    assert not entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, unique_id
+    )
+    assert not entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SELECT, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
 
 
 async def test_nabu_casa_zwa2(

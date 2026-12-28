@@ -77,8 +77,6 @@ async def async_setup_entry(
 class ZwaveSelectEntity(ZWaveBaseEntity, SelectEntity):
     """Representation of a Z-Wave select entity."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
@@ -323,7 +321,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 type={ValueType.NUMBER},
             )
         ],
-        entity_description=SelectEntityDescription(key="door_lock_mode"),
+        entity_description=SelectEntityDescription(
+            key="door_lock_mode", entity_category=EntityCategory.CONFIG
+        ),
         entity_class=ZWaveDoorLockSelectEntity,
     ),
     # Merten 507801 Connect Roller Shutter.
@@ -340,7 +340,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.NUMBER},
         ),
         entity_description=SelectEntityDescription(
-            key="protection", entity_registry_enabled_default=False
+            key="protection",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
         ),
         entity_class=ZwaveSelectEntity,
     ),
@@ -352,7 +354,9 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             property={LOCAL_PROPERTY, RF_PROPERTY},
             type={ValueType.NUMBER},
         ),
-        entity_description=SelectEntityDescription(key="protection"),
+        entity_description=SelectEntityDescription(
+            key="protection", entity_category=EntityCategory.CONFIG
+        ),
         entity_class=ZwaveSelectEntity,
     ),
     # Sound Switch CC default tone
