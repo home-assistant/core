@@ -2661,7 +2661,7 @@ PLATFORM_MQTT_FIELDS: dict[Platform, dict[str, PlatformField]] = {
         CONF_SUPPORTED_COLOR_MODES: PlatformField(
             selector=SUPPORTED_COLOR_MODES_SELECTOR,
             required=False,
-            validator=valid_supported_color_modes,
+            validator=validate(valid_supported_color_modes),
             error="invalid_supported_color_modes",
             conditions=({CONF_SCHEMA: "json"},),
         ),
