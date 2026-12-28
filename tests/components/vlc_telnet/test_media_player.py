@@ -186,12 +186,21 @@ async def test_volume_step(
     )
 
 
+@pytest.mark.parametrize(
+    ("service", "vlc_method"),
+    [
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", id="up"),
+        pytest.param(MediaPlayerService.VOLUME_DOWN, "voldown", id="down"),
+    ],
+)
 @pytest.mark.usefixtures("setup_integration")
-async def test_volume_up_clears_mute(
+async def test_volume_step_clears_mute(
     hass: HomeAssistant,
     vlc_mock: MagicMock,
+    service: str,
+    vlc_method: str,
 ) -> None:
-    """Test that volume up while muted clears the mute state."""
+    """Test that a volume step to an audible volume clears the mute state."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         MediaPlayerService.VOLUME_MUTE,
@@ -205,18 +214,18 @@ async def test_volume_up_clears_mute(
     assert state
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
 
-    vlc_mock.volup.return_value = VolumeOutput(audio_volume=51)
+    getattr(vlc_mock, vlc_method).return_value = VolumeOutput(audio_volume=51)
     # Fail the poll after the action, so the state comes from the action.
     vlc_mock.status.side_effect = CommandError("test error")
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        MediaPlayerService.VOLUME_UP,
+        service,
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
-    vlc_mock.volup.assert_awaited_once_with(4)
+    getattr(vlc_mock, vlc_method).assert_awaited_once_with(4)
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False

@@ -270,17 +270,22 @@ class VlcDevice(MediaPlayerEntity):
     async def async_volume_up(self) -> None:
         """Turn the volume up with VLC volume steps."""
         volume_output = await self._vlc.volup(VOLUME_STEPS)
-        self._set_volume_level_from_vlc(volume_output.audio_volume)
-
-        if self.is_volume_muted and self.volume_level > 0:
-            self._attr_is_volume_muted = False
+        self._handle_volume_step(volume_output.audio_volume)
 
     @catch_vlc_errors()
     @override
     async def async_volume_down(self) -> None:
         """Turn the volume down with VLC volume steps."""
         volume_output = await self._vlc.voldown(VOLUME_STEPS)
-        self._set_volume_level_from_vlc(volume_output.audio_volume)
+        self._handle_volume_step(volume_output.audio_volume)
+
+    def _handle_volume_step(self, audio_volume: int) -> None:
+        """Set the volume level and the mute state after a volume step."""
+        self._set_volume_level_from_vlc(audio_volume)
+
+        if self.is_volume_muted and self.volume_level > 0:
+            # The volume can be raised in VLC while the entity is muted.
+            self._attr_is_volume_muted = False
 
     def _set_volume_level_from_vlc(self, audio_volume: int) -> None:
         """Set the volume level from a VLC volume, range 0..1."""
