@@ -1,5 +1,6 @@
 """Tests for the Discovergy statistics import."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from unittest.mock import AsyncMock
@@ -24,6 +25,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .const import GET_METERS
+
 ELECTRICITY_METER_ID = "f8d610b7a8cc4e73939fa33b990ded54"
 ENERGY = "discovergy:abc123_energy"
 ENERGY_OUT = "discovergy:abc123_energy_out"
@@ -46,6 +49,7 @@ class FakeMeterApi:
         """Initialize the fake API."""
         self.keys = set(HOURLY_INCREASE)
         self.hourly_keys = set(HOURLY_INCREASE)
+        self.first_measurement = COUNTER_START
         self.missing_hours: set[datetime] = set()
         self.volume_reset: datetime | None = None
 
@@ -80,6 +84,7 @@ class FakeMeterApi:
         """Return the hourly readings between start and end, both inclusive."""
         assert resolution is Resolution.ONE_HOUR
         assert end_time - start_time <= timedelta(days=93)
+        start_time = max(start_time, self.first_measurement)
         time = start_time.replace(minute=0, second=0, microsecond=0)
         if time < start_time:
             time += timedelta(hours=1)
@@ -187,6 +192,39 @@ async def test_initial_backfill(
     assert {
         statistic_id: meta for statistic_id, (_, meta) in metadata.items()
     } == snapshot(name="metadata")
+
+
+async def test_backfill_recent_meter(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
+    fake_api: FakeMeterApi,
+) -> None:
+    """Test the backfill of a meter measuring for less than a year."""
+    first_measurement = datetime(2026, 12, 1, 10, 30, tzinfo=dt_util.UTC)
+    fake_api.first_measurement = first_measurement
+    discovergy.meters.return_value = [
+        replace(
+            meter,
+            additional=meter.additional
+            | {"first_measurement_time": int(first_measurement.timestamp() * 1000)},
+        )
+        for meter in GET_METERS
+    ]
+    await _setup(hass, config_entry)
+
+    assert _fetch_starts(discovergy) == [datetime(2026, 12, 1, 10, tzinfo=dt_util.UTC)]
+    stats = await _statistics(hass, first_measurement - timedelta(days=1))
+    # The first hourly reading at 11:00 is the baseline of the following hours
+    first_hour = datetime(2026, 12, 1, 11, tzinfo=dt_util.UTC).timestamp()
+    assert {
+        statistic_id: (rows[0]["start"], rows[0]["sum"], len(rows))
+        for statistic_id, rows in stats.items()
+    } == {
+        ENERGY: (first_hour, 1.0, 51),
+        ENERGY_OUT: (first_hour, 0.5, 51),
+        VOLUME: (first_hour, pytest.approx(0.1), 51),
+    }
 
 
 @pytest.mark.usefixtures("fake_api")
