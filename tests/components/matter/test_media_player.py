@@ -332,8 +332,29 @@ async def test_position(
         MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
     ] == datetime(2026, 10, 13, 13, 6, 40, tzinfo=UTC)
 
-    # The Matter SDK example TV app always reports 0 for updatedAt
-    set_node_attribute(matter_node, 1, 1286, 3, {"0": 0, "1": 95250})
+
+@pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
+@pytest.mark.parametrize(
+    ("updated_at", "position"),
+    [
+        # The Matter SDK example TV app for Linux always reports 0
+        pytest.param(0, 95250, id="no_timestamp"),
+        # The Matter SDK example TV app for Android reports Unix time
+        pytest.param(1794932209234000, 95250, id="unix_epoch"),
+        pytest.param(2**64 - 1, 95250, id="out_of_range"),
+        pytest.param(845212000000000, None, id="no_position"),
+    ],
+)
+async def test_unknown_position(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    updated_at: int,
+    position: int | None,
+) -> None:
+    """Test the position is hidden when the device reports no usable sample."""
+    set_node_attribute(matter_node, 1, 1286, 3, {"0": updated_at, "1": position})
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
@@ -342,12 +363,6 @@ async def test_position(
         MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
         not in state.attributes
     )
-
-    set_node_attribute(matter_node, 1, 1286, 3, {"0": 845212000000000, "1": None})
-    await trigger_subscription_callback_debounced(hass, freezer, matter_client)
-    state = hass.states.get(ENTITY_ID)
-    assert state
-    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])

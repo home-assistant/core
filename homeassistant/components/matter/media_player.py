@@ -28,6 +28,9 @@ from .models import MatterDiscoverySchema
 
 STATE_WRITE_DEBOUNCE_COOLDOWN = 0.1
 
+# Tolerated clock difference with the device, in seconds
+MAX_CLOCK_SKEW = 24 * 60 * 60
+
 PlaybackState = clusters.MediaPlayback.Enums.PlaybackStateEnum
 PlaybackStatus = clusters.MediaPlayback.Enums.StatusEnum
 PlaybackCommands = clusters.MediaPlayback.Commands
@@ -265,14 +268,18 @@ class MatterMediaPlayer(MatterEntity, MediaPlayerEntity):
             # Home Assistant moves the position on at normal speed while playing,
             # which would be wrong during fast forward and rewind
             or speed not in (None, 0, 1)
+            # Some devices wrongly report the time since the Unix epoch
+            or (
+                updated_at := sampled.updatedAt / 1_000_000
+                + MATTER_2000_TO_UNIX_EPOCH_OFFSET
+            )
+            > dt_util.utcnow().timestamp() + MAX_CLOCK_SKEW
         ):
             self._attr_media_position = None
             self._attr_media_position_updated_at = None
             return
         self._attr_media_position = sampled.position / 1000
-        self._attr_media_position_updated_at = dt_util.utc_from_timestamp(
-            sampled.updatedAt / 1_000_000 + MATTER_2000_TO_UNIX_EPOCH_OFFSET
-        )
+        self._attr_media_position_updated_at = dt_util.utc_from_timestamp(updated_at)
 
     @callback
     def _update_sources(self) -> None:
