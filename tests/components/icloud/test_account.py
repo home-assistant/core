@@ -1264,6 +1264,95 @@ async def test_find_my_session_scheduled_before_cancelled_manual_poll(
         refresh.assert_called_once_with(locate=False)
 
 
+async def _await_manual_poll(
+    update: asyncio.Task[None], finish: threading.Event
+) -> None:
+    """Let the manual poll complete normally."""
+    finish.set()
+    await update
+
+
+async def _cancel_manual_poll(
+    update: asyncio.Task[None], finish: threading.Event
+) -> None:
+    """Cancel the caller while authentication is still running."""
+    update.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await update
+    finish.set()
+
+
+@pytest.mark.parametrize(
+    ("auth_error", "refresh_error", "challenge"),
+    [
+        pytest.param(PyiCloudConnectionException("offline"), None, True, id="offline"),
+        pytest.param(None, TimeoutError(), True, id="cached-devices"),
+        pytest.param(None, None, False, id="refreshed"),
+    ],
+)
+@pytest.mark.parametrize(
+    "finish_update",
+    [_await_manual_poll, _cancel_manual_poll],
+    ids=["awaited", "cancelled"],
+)
+async def test_find_my_session_manual_poll_after_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    auth_error: Exception | None,
+    refresh_error: Exception | None,
+    challenge: bool,
+    finish_update: Callable[[asyncio.Task[None], threading.Event], Awaitable[None]],
+) -> None:
+    """Only fresh device data can supersede an earlier verification request."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+    polling = threading.Event()
+    finish = threading.Event()
+    auth = Mock(side_effect=auth_error)
+    responses = Mock(
+        side_effect=[
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            refresh_error,
+        ]
+    )
+
+    def refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+        responses()
+
+    def authenticate() -> None:
+        polling.set()
+        assert finish.wait(10)
+        auth()
+
+    service.authenticate.side_effect = authenticate
+    with patch.object(service.devices, "refresh", side_effect=refresh):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            update = hass.async_create_task(
+                entry.runtime_data.async_update(), eager_start=True
+            )
+            release.set()
+            assert await hass.async_add_executor_job(polling.wait, 3)
+            assert not _reauth_flows(hass)
+            await finish_update(update, finish)
+        finally:
+            release.set()
+            finish.set()
+        await hass.async_block_till_done()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [
+            CONF_VERIFICATION_CODE
+        ] * challenge
+        assert entry.runtime_data.requires_verification_code is challenge
+        service.authenticate.assert_called_once_with()
+
+
 async def test_find_my_session_two_step_challenge(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],

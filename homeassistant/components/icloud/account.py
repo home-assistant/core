@@ -753,6 +753,8 @@ class IcloudAccount:
 
         # Cached devices alone do not prove a pending challenge was answered.
         if refreshed:
+            if not self.api.requires_2sa:
+                self._deferred_challenge = None
             self.requires_verification_code = False
             self._passive_challenge = False
         dispatcher_send(self.hass, self.signal_device_update)
@@ -894,7 +896,8 @@ class IcloudAccount:
     def async_close(self) -> None:
         """Cancel the timer, including when setup fails or a poll is in flight."""
         self._closed = True
-        self._async_cancel_fetch()
+        self._deferred_challenge = None
+        self._async_cancel_timer()
 
     async def async_shutdown(self) -> None:
         """Finish any request that can still write the next account's session."""
@@ -913,12 +916,6 @@ class IcloudAccount:
     def is_current_session(self, api: PyiCloudService | None) -> bool:
         """Check that a borrowed session still belongs to this account."""
         return not self._session_closed and api is not None and self.api is api
-
-    @callback
-    def _async_cancel_fetch(self) -> None:
-        """Cancel queued work and invalidate any passive refresh in flight."""
-        self._deferred_challenge = None
-        self._async_cancel_timer()
 
     @callback
     def _async_cancel_timer(self) -> None:
@@ -980,21 +977,36 @@ class IcloudAccount:
 
     async def async_update(self) -> None:
         """Request a manual location update even when polling is disabled."""
-        # Keep the timer and its result until a manual poll actually gets the
-        # session. A cancelled waiter may never replace the location deadline.
+        submitted = False
+
+        @callback
+        def on_submit(job: asyncio.Future[None]) -> None:
+            nonlocal submitted
+            submitted = True
+            self._async_cancel_timer()
+            # A cancelled caller can leave the worker running. Only its result
+            # tells us whether the deferred challenge has been superseded.
+            job.add_done_callback(lambda _: self._async_manual_update_done())
+
         self._manual_updates += 1
         try:
             await self.async_run_find_my_job(
-                self._poll_account, None, on_start=self._async_cancel_fetch
+                self._poll_account, None, on_submit=on_submit
             )
         finally:
-            self._manual_updates -= 1
-            if not self._manual_updates and self._deferred_challenge is not None:
-                self._async_passive_challenge(self._deferred_challenge)
+            if not submitted:
+                self._async_manual_update_done()
+
+    @callback
+    def _async_manual_update_done(self) -> None:
+        """Deliver a challenge left over after all manual polls finish or cancel."""
+        self._manual_updates -= 1
+        if not self._manual_updates and self._deferred_challenge is not None:
+            self._async_passive_challenge(self._deferred_challenge)
 
     @callback
     def _async_passive_challenge(self, api: PyiCloudService) -> None:
-        """Keep the challenge if all queued manual polls were cancelled."""
+        """Keep the challenge until a manual poll confirms the session is usable."""
         self._deferred_challenge = None
         if not self.is_current_session(api):
             return
@@ -1015,7 +1027,7 @@ class IcloudAccount:
         self,
         target: Callable[[*_Ts], _T],
         *args: *_Ts,
-        on_start: CALLBACK_TYPE | None = None,
+        on_submit: Callable[[asyncio.Future[_T]], None] | None = None,
     ) -> _T | None:
         """Serialize work on the account without tying up executor threads."""
         await self._find_my_lock.acquire()
@@ -1023,9 +1035,9 @@ class IcloudAccount:
         try:
             if self._session_closed:
                 return None
-            if on_start is not None:
-                on_start()
             job = self.hass.async_add_executor_job(target, *args)
+            if on_submit is not None:
+                on_submit(job)
             return await asyncio.shield(job)
         finally:
             # Cancelling the caller cannot stop a running pyicloud request.
@@ -1276,8 +1288,8 @@ class IcloudAccount:
             return
 
         # A scheduled poll can be ahead of the manual waiter in the queue.
-        # Only starting the manual poll supersedes a deferred challenge.
-        if self._deferred_challenge is self.api or (
+        # Only a manual poll can supersede a deferred challenge.
+        if (timer is not None and self._deferred_challenge is self.api) or (
             (
                 self.api.requires_2sa
                 or self.api.requires_2fa
