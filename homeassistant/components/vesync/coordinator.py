@@ -31,6 +31,16 @@ _LOGGER = logging.getLogger(__name__)
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
 
+def _is_active(
+    config_entry: VesyncConfigEntry, coordinator: VeSyncDataCoordinator
+) -> bool:
+    """Return if the entry is loaded and still uses the coordinator."""
+    return (
+        config_entry.state is ConfigEntryState.LOADED
+        and config_entry.runtime_data is coordinator
+    )
+
+
 @callback
 def async_reload_if_list_emptied(
     hass: HomeAssistant,
@@ -44,19 +54,10 @@ def async_reload_if_list_emptied(
     """
     if not known_devices or coordinator.manager.devices:
         return False
-    _LOGGER.info("The VeSync device list came back empty, reloading the entry")
-    hass.config_entries.async_schedule_reload(coordinator.config_entry.entry_id)
+    if _is_active(coordinator.config_entry, coordinator):
+        _LOGGER.info("The VeSync device list came back empty, reloading the entry")
+        hass.config_entries.async_schedule_reload(coordinator.config_entry.entry_id)
     return True
-
-
-def _is_active(
-    config_entry: VesyncConfigEntry, coordinator: VeSyncDataCoordinator
-) -> bool:
-    """Return if the entry is loaded and still uses the coordinator."""
-    return (
-        config_entry.state is ConfigEntryState.LOADED
-        and config_entry.runtime_data is coordinator
-    )
 
 
 async def async_add_new_devices(

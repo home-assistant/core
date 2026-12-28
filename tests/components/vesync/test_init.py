@@ -807,3 +807,37 @@ async def test_remove_device_with_empty_device_list(
             hass, config_entry, device_entry
         )
     reload_mock.assert_called_once_with(config_entry.entry_id)
+
+
+@pytest.mark.parametrize("reload", [False, True])
+async def test_remove_device_while_entry_unloads(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    device_registry: dr.DeviceRegistry,
+    reload: bool,
+) -> None:
+    """Test an empty device list after an unload or reload loads nothing again."""
+    manager._dev_list["fans"].append(fan)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, fan.cid), config_entry.entry_id
+    )
+    assert device_entry
+
+    async def unload_and_empty() -> None:
+        manager.get_devices = AsyncMock()
+        if reload:
+            assert await hass.config_entries.async_reload(config_entry.entry_id)
+        else:
+            assert await hass.config_entries.async_unload(config_entry.entry_id)
+        manager._dev_list["fans"].clear()
+
+    manager.get_devices = AsyncMock(side_effect=unload_and_empty)
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
+        assert not await async_remove_config_entry_device(
+            hass, config_entry, device_entry
+        )
+    schedule_reload.assert_not_called()
