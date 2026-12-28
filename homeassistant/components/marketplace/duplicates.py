@@ -123,8 +123,12 @@ async def _async_install_again(repository: IntegrationRepository) -> None:
         raise
     except MarketplaceError as exception:
         # The backup that could not be removed is put back at the next start,
-        # over what another install would write
-        if version is None or exception.translation_key == "backup_cleanup_failed":
+        # over what another install would write. A rate limit says nothing
+        # about the version, some calls raise it without its own class.
+        if version is None or exception.translation_key in (
+            "backup_cleanup_failed",
+            "rate_limited",
+        ):
             raise
         repository.logger.info(
             "%s Could not install %s again, installing the newest version: %s",

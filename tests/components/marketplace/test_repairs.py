@@ -641,6 +641,13 @@ async def test_duplicate_install_fix_flow(
             ["2.0.0"],
             id="rate_limit_with_a_connection",
         ),
+        # The repository lookup of a connected account raises it this way
+        pytest.param(
+            MarketplaceError(translation_domain=DOMAIN, translation_key="rate_limited"),
+            "install_failed",
+            ["2.0.0"],
+            id="rate_limit_without_its_class",
+        ),
         pytest.param(RepositoryBusyError("a/b"), "busy", ["2.0.0"], id="busy"),
     ],
 )
