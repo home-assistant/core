@@ -184,6 +184,38 @@ async def test_get_warnings_overlapping_calls(
     assert api.async_get_alerts.call_count == (2 if cancel_first else 1)
 
 
+async def test_get_warnings_during_scheduled_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a call during a scheduled update waits for it and uses its result."""
+    api = mock_meteoalert.return_value
+    api.async_get_alerts.return_value = []
+    await _setup(hass, mock_config_entry)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch() -> list[dict[str, Any]]:
+        started.set()
+        await release.wait()
+        return [ALERT]
+
+    api.async_get_alerts.reset_mock()
+    api.async_get_alerts.side_effect = _fetch
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await started.wait()
+    call = hass.async_create_task(_get_warnings(hass, mock_config_entry.entry_id))
+    await asyncio.sleep(0)
+    release.set()
+
+    assert await call == {"warnings": [ALERT]}
+    api.async_get_alerts.assert_called_once()
+
+
 async def test_get_warnings_while_unreachable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

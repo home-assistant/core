@@ -1,6 +1,5 @@
 """DataUpdateCoordinator for the MeteoAlarm integration."""
 
-import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 import logging
@@ -119,7 +118,6 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         )
         self.api = api
         self._last_update = dt_util.utcnow()
-        self._stale_lock = asyncio.Lock()
 
     @override
     async def _async_update_data(self) -> list[dict[str, Any]]:
@@ -151,9 +149,10 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
         Without enabled entities, the coordinator doesn't update on its own.
         """
-        async with self._stale_lock:
+        # Checked under the lock, to use the result of an update in progress
+        async with self._debounced_refresh.async_lock():
             if dt_util.utcnow() - self._last_update > SCAN_INTERVAL:
-                await self.async_refresh()
+                await self._async_refresh()
 
     @callback
     @override
