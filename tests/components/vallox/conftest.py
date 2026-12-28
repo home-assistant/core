@@ -26,7 +26,7 @@ def mock_config_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_old_config_entry() -> MockConfigEntry:
+def mock_legacy_config_entry() -> MockConfigEntry:
     """Return a config entry that was created before entries had a unique ID."""
     return MockConfigEntry(
         domain=DOMAIN,

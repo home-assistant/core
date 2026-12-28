@@ -97,15 +97,15 @@ async def test_setup_unit_offline(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_old_entry_takes_unique_id_from_device(
+async def test_legacy_entry_takes_unique_id_from_device(
     hass: HomeAssistant,
-    mock_old_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test that an old entry can be reconfigured if its unit has a new address."""
-    mock_old_config_entry.add_to_hass(hass)
-    add_devices(device_registry, mock_old_config_entry, [TEST_UUID])
+    """Test that a legacy entry can be reconfigured if its unit has a new address."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_legacy_config_entry, [TEST_UUID])
     # A device of another integration does not make the unit of the entry unclear.
     helper_entry = MockConfigEntry(domain="other_domain")
     helper_entry.add_to_hass(hass)
@@ -114,13 +114,13 @@ async def test_old_entry_takes_unique_id_from_device(
         "Unit offline"
     )
 
-    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
 
-    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_old_config_entry.unique_id == TEST_UUID
+    assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_legacy_config_entry.unique_id == TEST_UUID
 
     mock_vallox_client.fetch_metric_data.side_effect = None
-    result = await mock_old_config_entry.start_reconfigure_flow(hass)
+    result = await mock_legacy_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: OTHER_HOST}
     )
@@ -128,8 +128,8 @@ async def test_old_entry_takes_unique_id_from_device(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert mock_old_config_entry.state is ConfigEntryState.LOADED
-    assert mock_old_config_entry.data[CONF_HOST] == OTHER_HOST
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert mock_legacy_config_entry.data[CONF_HOST] == OTHER_HOST
 
 
 @pytest.mark.usefixtures("mock_vallox_client")
@@ -141,21 +141,21 @@ async def test_old_entry_takes_unique_id_from_device(
         pytest.param([OTHER_UUID, TEST_UUID], id="replaced_unit"),
     ],
 )
-async def test_old_entry_gets_unique_id(
+async def test_legacy_entry_gets_unique_id(
     hass: HomeAssistant,
-    mock_old_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     uuids: list[str],
 ) -> None:
-    """Test that an old entry gets the unique ID and only keeps the device of its unit."""
-    mock_old_config_entry.add_to_hass(hass)
-    add_devices(device_registry, mock_old_config_entry, uuids)
+    """Test that a legacy entry gets the unique ID and only keeps its unit's device."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_legacy_config_entry, uuids)
 
-    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
 
-    assert mock_old_config_entry.state is ConfigEntryState.LOADED
-    assert mock_old_config_entry.unique_id == TEST_UUID
-    assert get_device_uuids(device_registry, mock_old_config_entry) == {TEST_UUID}
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert mock_legacy_config_entry.unique_id == TEST_UUID
+    assert get_device_uuids(device_registry, mock_legacy_config_entry) == {TEST_UUID}
 
 
 @pytest.mark.parametrize(
@@ -165,30 +165,30 @@ async def test_old_entry_gets_unique_id(
         pytest.param([OTHER_UUID, TEST_UUID], id="replaced_unit"),
     ],
 )
-async def test_old_entry_unit_offline(
+async def test_legacy_entry_unit_offline(
     hass: HomeAssistant,
-    mock_old_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
     device_registry: dr.DeviceRegistry,
     uuids: list[str],
 ) -> None:
-    """Test that an old entry without a clear device waits for the unit."""
-    mock_old_config_entry.add_to_hass(hass)
-    add_devices(device_registry, mock_old_config_entry, uuids)
+    """Test that a legacy entry without a clear device waits for the unit."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_legacy_config_entry, uuids)
     mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
         "Unit offline"
     )
 
-    await hass.config_entries.async_setup(mock_old_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
 
-    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_old_config_entry.unique_id is None
-    assert get_device_uuids(device_registry, mock_old_config_entry) == set(uuids)
+    assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_legacy_config_entry.unique_id is None
+    assert get_device_uuids(device_registry, mock_legacy_config_entry) == set(uuids)
 
 
-async def test_old_entries_of_moved_unit(
+async def test_legacy_entries_of_moved_unit(
     hass: HomeAssistant,
-    mock_old_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -196,12 +196,12 @@ async def test_old_entries_of_moved_unit(
 
     The unit got a new address, and the user added it again.
     """
-    mock_old_config_entry.add_to_hass(hass)
+    mock_legacy_config_entry.add_to_hass(hass)
     new_entry = MockConfigEntry(
         domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
     )
     new_entry.add_to_hass(hass)
-    add_devices(device_registry, mock_old_config_entry, [TEST_UUID])
+    add_devices(device_registry, mock_legacy_config_entry, [TEST_UUID])
     add_devices(device_registry, new_entry, [TEST_UUID])
 
     mock_vallox_client.fetch_metric_data.side_effect = [
@@ -211,45 +211,45 @@ async def test_old_entries_of_moved_unit(
     await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    assert mock_old_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_old_config_entry.unique_id is None
+    assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_legacy_config_entry.unique_id is None
     assert new_entry.state is ConfigEntryState.LOADED
     assert new_entry.unique_id == TEST_UUID
 
 
-async def test_old_entry_unit_already_configured(
+async def test_legacy_entry_unit_already_configured(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test that an old entry does not take the unique ID of another entry.
+    """Test that a legacy entry does not take the unique ID of another entry.
 
-    The unit was added again while the old entry was disabled, but never set up.
+    The unit was added again while the legacy entry was disabled, but never set up.
     """
     mock_config_entry.add_to_hass(hass)
-    old_entry = MockConfigEntry(
+    legacy_entry = MockConfigEntry(
         domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
     )
-    old_entry.add_to_hass(hass)
-    add_devices(device_registry, old_entry, [TEST_UUID])
+    legacy_entry.add_to_hass(hass)
+    add_devices(device_registry, legacy_entry, [TEST_UUID])
     mock_vallox_client.fetch_metric_data.side_effect = ValloxApiException(
         "Unit offline"
     )
 
-    await hass.config_entries.async_setup(old_entry.entry_id)
+    await hass.config_entries.async_setup(legacy_entry.entry_id)
 
-    assert old_entry.state is ConfigEntryState.SETUP_RETRY
-    assert old_entry.unique_id is None
+    assert legacy_entry.state is ConfigEntryState.SETUP_RETRY
+    assert legacy_entry.unique_id is None
 
 
-async def test_old_entries_of_same_unit(
+async def test_legacy_entries_of_same_unit(
     hass: HomeAssistant,
-    mock_old_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     mock_vallox_client: AsyncMock,
 ) -> None:
     """Test that only one of two entries that reach the same unit is set up."""
-    mock_old_config_entry.add_to_hass(hass)
+    mock_legacy_config_entry.add_to_hass(hass)
     duplicate_entry = MockConfigEntry(
         domain=DOMAIN, data={CONF_HOST: OTHER_HOST, CONF_NAME: TEST_NAME}
     )
@@ -265,8 +265,8 @@ async def test_old_entries_of_same_unit(
     await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    assert mock_old_config_entry.state is ConfigEntryState.LOADED
-    assert mock_old_config_entry.unique_id == TEST_UUID
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert mock_legacy_config_entry.unique_id == TEST_UUID
     assert duplicate_entry.state is ConfigEntryState.SETUP_ERROR
     assert duplicate_entry.error_reason_translation_key == "duplicate_entry"
     assert duplicate_entry.error_reason_translation_placeholders == {"host": TEST_HOST}
@@ -282,18 +282,18 @@ async def test_old_entries_of_same_unit(
             "mock_config_entry", [TEST_UUID], TEST_UUID, "different_unit", id="entry"
         ),
         pytest.param(
-            "mock_old_config_entry",
+            "mock_legacy_config_entry",
             [TEST_UUID],
             TEST_UUID,
             "different_unit",
-            id="old_entry",
+            id="legacy_entry",
         ),
         pytest.param(
-            "mock_old_config_entry",
+            "mock_legacy_config_entry",
             ["replaced", TEST_UUID],
             None,
             "unknown_unit",
-            id="old_entry_with_replaced_unit",
+            id="legacy_entry_with_replaced_unit",
         ),
     ],
 )
