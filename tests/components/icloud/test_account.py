@@ -809,23 +809,27 @@ async def test_find_my_session_disabled_polling(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "retry"),
     [
-        pytest.param(ConnectionError(), id="offline"),
-        pytest.param(KeyError("id"), id="malformed-device"),
+        pytest.param(ConnectionError(), True, id="offline"),
+        pytest.param(TimeoutError(), True, id="timeout"),
+        pytest.param(PyiCloudConnectionException("offline"), True, id="icloud-offline"),
+        pytest.param(KeyError("id"), False, id="malformed-device"),
         pytest.param(
             PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
+            False,
             id="rejected-session",
         ),
     ],
 )
 async def test_find_my_session_refresh_failure(
     error: Exception,
+    retry: bool,
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Leave transient failures and recoverable rejections to the regular poll."""
+    """Only transport failures should retry before the next location poll."""
     service, _ = polling_service
     await _set_up_entry(hass)
     with patch.object(service.devices, "refresh", side_effect=error) as refresh:
@@ -833,9 +837,20 @@ async def test_find_my_session_refresh_failure(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=False)
-        assert not _reauth_flows(hass)
         refresh.reset_mock(side_effect=True)
-        freezer.tick(timedelta(minutes=25))
+
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        if retry:
+            refresh.assert_called_once_with(locate=False)
+        else:
+            refresh.assert_not_called()
+        service.authenticate.assert_not_called()
+        assert not _reauth_flows(hass)
+
+        refresh.reset_mock()
+        freezer.tick(timedelta(minutes=20))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=True)
@@ -875,6 +890,9 @@ async def test_find_my_session_unloaded_while_queued(
 
 
 @pytest.mark.parametrize(
+    "replace_session", [False, True], ids=["same-session", "replacement"]
+)
+@pytest.mark.parametrize(
     "during_login", [True, False], ids=["during-login", "after-login"]
 )
 @pytest.mark.parametrize(
@@ -899,10 +917,18 @@ async def test_find_my_session_late_failure(
     error: Exception,
     locked: bool,
     during_login: bool,
+    replace_session: bool,
 ) -> None:
     """A manual update supersedes an older challenge but cannot clear a lock."""
     service, _ = polling_service
     entry = await _set_up_entry(hass)
+    target = service
+    if replace_session:
+        service.authenticate.side_effect = PyiCloudAuthRequiredException(
+            USERNAME, Mock(spec=Response)
+        )
+        target = MagicMock(requires_2fa=False, devices=service.devices)
+
     started = threading.Event()
     release = threading.Event()
     login_started = threading.Event()
@@ -920,7 +946,11 @@ async def test_find_my_session_late_failure(
 
     with (
         patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh,
-        patch.object(service, "authenticate", side_effect=authenticate),
+        patch(
+            "homeassistant.components.icloud.account.PyiCloudService",
+            return_value=target,
+        ),
+        patch.object(target, "authenticate", side_effect=authenticate),
     ):
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
@@ -939,7 +969,7 @@ async def test_find_my_session_late_failure(
             finish_login.set()
             await poll
         await hass.async_block_till_done()
-        assert (entry.runtime_data.api is None) is locked
+        assert entry.runtime_data.api is (None if locked else target)
         assert bool(_reauth_flows(hass)) is locked
         assert not entry.runtime_data.requires_verification_code
 

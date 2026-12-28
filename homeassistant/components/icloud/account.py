@@ -904,17 +904,22 @@ class IcloudAccount:
                 return
 
             api = self.api
-            refreshed = False
+            allow_next_refresh = False
             try:
-                refreshed = await self.hass.async_add_executor_job(
+                allow_next_refresh = await self.hass.async_add_executor_job(
                     self._refresh_find_my, api, timer, deadline
                 )
+            except PyiCloudConnectionException, ConnectionError, TimeoutError:
+                # No response from Apple. Keep the usual five-minute cadence.
+                allow_next_refresh = True
+            except PyiCloudAccountLockedException as err:
+                # A lock applies to the account, even after session replacement.
+                if not self._closed:
+                    self._ask_to_authenticate(err)
             except PyiCloudException as err:
-                if self.api is not api or self._closed:
-                    return
-                # A newer poll supersedes a stale challenge, but not a lock.
-                if isinstance(err, PyiCloudAccountLockedException) or (
-                    self._unsub_fetch is timer
+                if (
+                    self.api is api
+                    and self._timer_is_current(timer)
                     and (
                         isinstance(err, PyiCloudAcceptTermsException)
                         or _has_verification_challenge(err, api)
@@ -926,7 +931,9 @@ class IcloudAccount:
             finally:
                 # A manual update or unload may have replaced the timer.
                 if self._unsub_fetch is timer:
-                    self._async_schedule_fetch(deadline, allow_refresh=refreshed)
+                    self._async_schedule_fetch(
+                        deadline, allow_refresh=allow_next_refresh
+                    )
 
         when = deadline
         if allow_refresh and self.api is not None:
@@ -1039,9 +1046,13 @@ class IcloudAccount:
                 )
                 return
 
+            if self.api is not rejected or self._closed:
+                return
             try:
                 replacement.authenticate()
             except Exception as login_err:
+                if self.api is not rejected or self._closed:
+                    return
                 if _is_setup_mfa_challenge(login_err):
                     # The new service is the one carrying the challenge; keep
                     # it so the reauth flow can validate the code on it.
@@ -1055,6 +1066,9 @@ class IcloudAccount:
                 # An unreachable iCloud leaves the old session intact.
                 raise
 
+            # A passive refresh may have reported a lock during login.
+            if self.api is not rejected or self._closed:
+                return
             self.api = replacement
             try:
                 self.update_devices()
