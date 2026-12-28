@@ -964,13 +964,17 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         """Route Music Assistant's local artwork through Home Assistant."""
         if not (url := item.thumbnail) or not (server := self.mass.server_info):
             return
-        prefix = f"{server.base_url}/imageproxy"
+        if not (base_url := server.base_url):
+            return
+        prefix = f"{base_url}/imageproxy"
         if not url.startswith((f"{prefix}/", f"{prefix}?")):
             return
 
-        # Only resolve URLs returned by Music Assistant, never a URL from the request.
+        # The advertised host may be unreachable from Home Assistant. Keep the
+        # encoded path and query intact when using the configured endpoint.
+        endpoint = self.mass.server_url.rstrip("/").removesuffix("/ws")
         image_id = hashlib.sha256(url.encode()).hexdigest()
-        self._browse_images[image_id] = url
+        self._browse_images[image_id] = endpoint + url.removeprefix(base_url)
         item.thumbnail = self.get_browse_image_url(HAMediaType.MUSIC, image_id)
 
     @override

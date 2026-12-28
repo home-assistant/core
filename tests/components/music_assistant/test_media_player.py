@@ -2531,9 +2531,12 @@ async def test_search_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test search proxies only Music Assistant artwork."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.server_url = "http://ma.local:8095/music/"
     public = "https://example.com/imageproxy/public"
     music_assistant_client.get_media_item_image_url.side_effect = [
         f"{music_assistant_client.server_info.base_url}/imageproxy?path=cover&size=0",
@@ -2560,6 +2563,17 @@ async def test_search_thumbnails(
     assert local["thumbnail"].startswith("/api/media_player_proxy/")
     assert remote["thumbnail"] == public
     assert missing["thumbnail"] is None
+
+    # The advertised host can be unreachable from Home Assistant.
+    aioclient_mock.get(
+        "http://ma.local:8095/music/imageproxy?path=cover&size=0",
+        content=b"cover",
+        headers={"Content-Type": "image/png"},
+    )
+    client = await hass_client()
+    response = await client.get(local["thumbnail"])
+    assert response.status == 200
+    assert await response.read() == b"cover"
 
 
 async def test_websocket_search_media_acts_as_calling_user(
