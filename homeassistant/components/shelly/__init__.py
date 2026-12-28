@@ -69,6 +69,7 @@ from .coordinator import (
 from .repairs import (
     async_create_issue_unsupported_firmware,
     async_manage_ble_scanner_firmware_unsupported_issue,
+    async_manage_blu_trv_multiple_gateways_issues,
     async_manage_deprecated_firmware_issue,
     async_manage_ir_raw_receive_disabled_issue,
     async_manage_open_wifi_ap_issue,
@@ -396,8 +397,10 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
 
         runtime_data.rpc = ShellyRpcCoordinator(hass, entry, device)
         runtime_data.rpc.async_setup()
-        runtime_data.rpc_blu_trv_skipped_keys = async_claim_blu_trv_devices(
-            hass, device, entry
+        blu_trv_blockers = async_claim_blu_trv_devices(hass, device, entry)
+        runtime_data.rpc_blu_trv_skipped_keys = set(blu_trv_blockers)
+        async_manage_blu_trv_multiple_gateways_issues(
+            hass, entry, device.config, blu_trv_blockers
         )
 
         if (

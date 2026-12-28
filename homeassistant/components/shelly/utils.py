@@ -1039,8 +1039,11 @@ def async_get_blu_trv_blocking_device_ids(
 @callback
 def async_claim_blu_trv_devices(
     hass: HomeAssistant, rpc_device: RpcDevice, entry: ShellyConfigEntry
-) -> set[str]:
-    """Register BLU TRV devices of the gateway and return keys handled by another."""
+) -> dict[str, set[str]]:
+    """Register BLU TRV devices of the gateway.
+
+    Return the blocking device ids per key handled by another gateway.
+    """
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
@@ -1051,13 +1054,10 @@ def async_claim_blu_trv_devices(
         for key in config
         if key.startswith(f"{BLU_TRV_IDENTIFIER}:")
     }
-    skipped_keys = {key for key, device_ids in blockers.items() if device_ids}
+    skipped = {key: device_ids for key, device_ids in blockers.items() if device_ids}
+    skipped_keys = set(skipped)
     for key in skipped_keys:
-        LOGGER.warning(
-            "BLU TRV %s is already set up via another gateway and is skipped for %s",
-            config[key]["addr"],
-            entry.title,
-        )
+        LOGGER.debug("BLU TRV %s is handled by another gateway", config[key]["addr"])
     trv_addrs = [
         config[key]["addr"]
         for key in config
@@ -1126,7 +1126,7 @@ def async_claim_blu_trv_devices(
             )
         )
 
-    return skipped_keys
+    return skipped
 
 
 @callback

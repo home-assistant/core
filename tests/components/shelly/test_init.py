@@ -36,6 +36,7 @@ from homeassistant.components.shelly.const import (
     BLE_SCANNER_MIN_FIRMWARE,
     BLOCK_EXPECTED_SLEEP_PERIOD,
     BLOCK_WRONG_SLEEP_PERIOD,
+    BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
     CONF_SLEEP_PERIOD,
@@ -91,6 +92,9 @@ from . import (
 BLU_TRV_ADDR = "f8:44:77:25:f0:dd"
 OTHER_MAC = "AABBCCDDEEFF"
 FIRMWARE_UNSUPPORTED_ID = FIRMWARE_UNSUPPORTED_ISSUE_ID.format(unique=MOCK_MAC)
+BLU_TRV_MULTIPLE_GATEWAYS_ID = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+    unique=MOCK_MAC, addr="F8447725F0DD"
+)
 
 
 async def test_custom_coap_port(
@@ -1014,7 +1018,7 @@ async def test_blu_trv_handled_by_other_gateway(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test BLU TRV registered under another gateway is not set up."""
     other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
@@ -1032,9 +1036,16 @@ async def test_blu_trv_handled_by_other_gateway(
         is None
     )
     assert device_registry.async_get(other_trv.id) is not None
-    assert (
-        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
-    )
+    issue = issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+    assert issue is not None
+    assert issue.translation_key == "blu_trv_multiple_gateways"
+    assert issue.translation_placeholders == {
+        "trv_name": "TRV-Name",
+        "gateway_name": entry.title,
+        "other_gateway_name": other_entry.title,
+    }
+    assert not issue.is_fixable
+    assert issue.config_entry_id == entry.entry_id
 
 
 @pytest.mark.parametrize(
@@ -1116,7 +1127,7 @@ async def test_blu_trv_concurrent_gateway_setup(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test a BLU TRV paired with two gateways is set up by one gateway only."""
     entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True)
@@ -1147,9 +1158,16 @@ async def test_blu_trv_concurrent_gateway_setup(
     assert trv_entities
     assert {config_entry_id for config_entry_id, _ in trv_entities} == {owner_entry_id}
     assert len({unique_id for _, unique_id in trv_entities}) == len(trv_entities)
-    assert (
-        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
-    )
+    skipping_entries = [
+        config_entry
+        for config_entry in (entry, other_entry)
+        if config_entry.entry_id != owner_entry_id
+    ]
+    assert {
+        issue.config_entry_id
+        for issue in issue_registry.issues.values()
+        if issue.translation_key == "blu_trv_multiple_gateways"
+    } == {skipping_entries[0].entry_id}
 
 
 async def test_blu_trv_own_device_disabled_by_user(
@@ -1197,7 +1215,7 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test a skipped BLU TRV is set up once the blocking device is removed."""
     other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
@@ -1207,9 +1225,7 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
     entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
 
     assert _trv_entities(entity_registry, entry) == []
-    assert (
-        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
-    )
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
 
     device_registry.async_remove_device(other_trv.id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -1221,6 +1237,45 @@ async def test_blu_trv_reloaded_when_blocking_device_removed(
         is not None
     )
     assert _trv_entities(entity_registry, entry)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_issue_deleted_when_entry_removed(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the multiple gateways issue is deleted with the config entry."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_issue_deleted_when_trv_unpaired(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_blu_trv: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the multiple gateways issue is deleted when the TRV is unpaired."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    monkeypatch.delitem(mock_blu_trv.config, "blutrv:200")
+    monkeypatch.delitem(mock_blu_trv.status, "blutrv:200")
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
 
 
 async def test_blu_trv_all_handled_by_other_gateway(
@@ -1499,7 +1554,7 @@ async def test_blu_trv_reenabled_gateway_does_not_take_running_trv(
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
     freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test a re-enabled gateway does not take a BLU TRV another gateway runs."""
     entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
@@ -1514,7 +1569,6 @@ async def test_blu_trv_reenabled_gateway_does_not_take_running_trv(
     )
     assert _trv_entities(entity_registry, other_entry)
 
-    caplog.clear()
     await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -1526,9 +1580,7 @@ async def test_blu_trv_reenabled_gateway_does_not_take_running_trv(
     trv_entities = _trv_entities(entity_registry, other_entry)
     assert trv_entities
     assert len({entity.unique_id for entity in trv_entities}) == len(trv_entities)
-    assert (
-        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
-    )
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
 
 
 async def test_blu_trv_reenabled_device_does_not_take_running_trv(
