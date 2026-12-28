@@ -722,10 +722,10 @@ async def test_set_temperature_service_snaps_converted_to_step(
     ]
 
 
-async def test_set_temperature_service_rejects_out_of_range(
+async def test_set_temperature_service_passes_out_of_range_to_entity(
     hass: HomeAssistant,
 ) -> None:
-    """Test an out-of-range setpoint is rejected instead of clamped."""
+    """Test an out-of-range setpoint reaches the entity, which validates it."""
     hass.config.units = US_CUSTOMARY_SYSTEM
     entity = MockWaterHeaterEntity()
     entity.hass = hass
@@ -734,24 +734,21 @@ async def test_set_temperature_service_rejects_out_of_range(
     entity._attr_max_temp = 60.0
     entity.async_set_temperature = AsyncMock()
 
-    with pytest.raises(ServiceValidationError) as exc_info:
-        await _async_service_temperature_set(
-            entity,
-            ServiceCall(
-                hass,
-                DOMAIN,
-                WaterHeaterService.SET_TEMPERATURE,
-                {WaterHeaterServiceArgument.TEMPERATURE: 145.0},
-            ),
-        )
+    await _async_service_temperature_set(
+        entity,
+        ServiceCall(
+            hass,
+            DOMAIN,
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: 145.0},
+        ),
+    )
 
-    assert exc_info.value.translation_key == "temp_out_of_range"
-    assert exc_info.value.translation_placeholders == {
-        "check_temp": "145.0",
-        "min_temp": "104",
-        "max_temp": "140",
-    }
-    entity.async_set_temperature.assert_not_called()
+    # 145 °F converts to 62.777... °C and is not clamped to max_temp, so
+    # integrations that validate the range themselves still see it.
+    assert entity.async_set_temperature.mock_calls == [
+        call(temperature=62.77777777777778)
+    ]
 
 
 @pytest.mark.parametrize(
