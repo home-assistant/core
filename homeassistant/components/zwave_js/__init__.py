@@ -1568,7 +1568,7 @@ async def _async_reload_when_server_answers(
         except CannotConnect, WSMessageTypeError:
             # The server closes a new connection while its driver is not ready
             continue
-        # A setup retry may have started during the request
+        # The entry may have left the setup retry during the request
         if entry.state is ConfigEntryState.SETUP_RETRY:
             hass.config_entries.async_schedule_reload(entry.entry_id)
         return
