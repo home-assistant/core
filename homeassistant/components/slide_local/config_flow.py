@@ -216,7 +216,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
-        if entry:  # Slide device Config entry already exists
+        if entry:
             if errors := await self.async_test_connection(
                 {CONF_HOST: ip, CONF_PASSWORD: entry.data.get(CONF_PASSWORD, "")}
             ):
@@ -227,7 +227,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 )
 
-            # Edge case where the discovered MAC does not match the stored MAC from async_test_connection
+            # The advertised address may now belong to another Slide.
             if self._mac != discovered_mac:
                 return self.async_abort(
                     reason="discovered_mac_mismatch",
