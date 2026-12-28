@@ -291,6 +291,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Set up Z-Wave JS from a config entry."""
+    # The probe of an earlier failed connect must end when setup runs again
+    if probe := hass.data.get(RECONNECT_PROBES, {}).pop(entry.entry_id, None):
+        probe.cancel()
+
     if use_addon := entry.data.get(CONF_USE_ADDON):
         await async_ensure_addon_running(hass, entry)
 
@@ -1532,8 +1536,6 @@ def _async_start_reconnect_probe(
     if hass.is_stopping:
         return
     probes = hass.data.setdefault(RECONNECT_PROBES, {})
-    if old_probe := probes.get(entry.entry_id):
-        old_probe.cancel()
     # The probe must be a task of Home Assistant because a failed setup cancels
     # the tasks of the entry
     probe = hass.async_create_background_task(

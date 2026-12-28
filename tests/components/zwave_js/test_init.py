@@ -39,7 +39,7 @@ from zwave_js_server.model.version import VersionInfo
 
 from homeassistant.components.persistent_notification import async_dismiss
 from homeassistant.components.usb import USBDevice
-from homeassistant.components.zwave_js import DOMAIN
+from homeassistant.components.zwave_js import DOMAIN, RECONNECT_PROBES
 from homeassistant.components.zwave_js.addon import get_addon_manager
 from homeassistant.components.zwave_js.helpers import (
     async_get_node_from_device_id,
@@ -574,19 +574,25 @@ async def _async_tick(
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    "connect_error",
+    [
+        pytest.param(BaseZwaveJSServerError("Server not up"), id="connect_refused"),
+        pytest.param(TimeoutError(), id="connect_timeout"),
+    ],
+)
 async def test_reconnect_probe_loads_entry_while_home_assistant_starts(
     hass: HomeAssistant,
     client: MagicMock,
     get_server_version: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    connect_error: Exception,
 ) -> None:
     """Test a setup that fails to connect while Home Assistant starts loads once the server answers the reconnect probe."""
     # Fail the setup while Home Assistant starts, which holds the setup retry back
     hass.set_state(CoreState.starting)
     connect = client.connect.side_effect
-    entry = await _async_fail_setup(
-        hass, client, BaseZwaveJSServerError("Server not up")
-    )
+    entry = await _async_fail_setup(hass, client, connect_error)
 
     # Bring the server back and pass one probe interval
     client.connect.side_effect = connect
@@ -597,6 +603,7 @@ async def test_reconnect_probe_loads_entry_while_home_assistant_starts(
         call("ws://test.org", async_get_clientsession(hass))
     ]
     assert client.connect.await_args_list == [call(), call()]
+    assert hass.data[RECONNECT_PROBES] == {}
 
 
 @pytest.mark.parametrize(
@@ -633,24 +640,29 @@ async def test_reconnect_probe_asks_again_while_server_gives_no_answer(
     assert client.connect.await_args_list == [call()]
 
 
-async def test_no_reconnect_probe_for_unsupported_server_version(
+async def test_reconnect_probe_ends_when_next_setup_fails_for_unsupported_server_version(
     hass: HomeAssistant,
     client: MagicMock,
     get_server_version: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a setup that fails for an unsupported server version starts no reconnect probe."""
-    await _async_fail_setup(
-        hass,
-        client,
-        InvalidServerVersion(VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"),
+    """Test a setup that fails for an unsupported server version ends the waiting reconnect probe and starts no new one."""
+    entry = await _async_fail_setup(
+        hass, client, BaseZwaveJSServerError("Server not up")
     )
 
-    # Pass two probe intervals
-    await _async_tick(hass, freezer, 4)
+    # Fail the next setup 1 second later for an unsupported server version
+    await _async_tick(hass, freezer, 1)
+    client.connect.side_effect = InvalidServerVersion(
+        VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    # Pass the times at which the first probe and a new probe would be due
+    await _async_tick(hass, freezer, 2)
 
     get_server_version.assert_not_awaited()
-    assert client.connect.await_args_list == [call()]
+    assert client.connect.await_args_list == [call(), call()]
 
 
 async def test_no_reconnect_probe_while_home_assistant_stops(
@@ -726,6 +738,7 @@ async def test_reconnect_probe_skips_reload_when_setup_retry_starts_during_reque
     async def start_setup_retry(*_: Any) -> Any:
         freezer.tick(timedelta(seconds=3))
         async_fire_time_changed(hass)
+        assert entry.state is ConfigEntryState.SETUP_IN_PROGRESS
         return DEFAULT
 
     # Bring the server back and make the setup retry at 5 seconds start during
@@ -738,7 +751,6 @@ async def test_reconnect_probe_skips_reload_when_setup_retry_starts_during_reque
     async with entry.setup_lock:
         await hass.async_block_till_done()
 
-    # The second connect is the setup retry, and a reload would add a third one
     assert entry.state is ConfigEntryState.LOADED
     assert client.connect.await_args_list == [call(), call()]
 
