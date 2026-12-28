@@ -134,7 +134,6 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
             or entry.disabled
             or entry.platform != DOMAIN
             or entry.config_entry_id is not None
-            or entry.device_id is None
         ):
             return
         if callbacks := linked.get((entry.domain, entry.unique_id)):
@@ -271,6 +270,16 @@ async def async_setup_template_platform(
         async_create_platform_template_not_supported_issue(hass, domain)
         return
 
+    create_trigger_entity = None
+    if "coordinator" in discovery_info:
+        if trigger_entity_cls is None:
+            raise PlatformNotReady(
+                f"The template {domain} platform doesn't support trigger entities"
+            )
+        create_trigger_entity = partial(
+            trigger_entity_cls, hass, discovery_info["coordinator"]
+        )
+
     entities: list[AbstractTemplateEntity] = []
     for entity_config in discovery_info["entities"]:
         if not await validate_actions_and_conditions_config(
@@ -279,14 +288,8 @@ async def async_setup_template_platform(
             continue
 
         create_entity: Callable[[], AbstractTemplateEntity]
-        if "coordinator" in discovery_info:
-            if trigger_entity_cls is None:
-                raise PlatformNotReady(
-                    f"The template {domain} platform doesn't support trigger entities"
-                )
-            create_entity = partial(
-                trigger_entity_cls, hass, discovery_info["coordinator"], entity_config
-            )
+        if create_trigger_entity is not None:
+            create_entity = partial(create_trigger_entity, entity_config)
         else:
             unique_id = entity_config.get(CONF_UNIQUE_ID)
             if unique_id and (prefix := discovery_info["unique_id"]):

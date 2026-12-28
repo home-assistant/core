@@ -1734,12 +1734,14 @@ async def test_device_id(
     assert template_entity.device_id == device_entry.id
 
 
+@pytest.mark.parametrize("remove_device", [False, True], ids=["enable", "remove"])
 async def test_yaml_device_id(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    remove_device: bool,
 ) -> None:
-    """Link a YAML binary sensor to an existing device without taking ownership."""
+    """Restore a YAML binary sensor after enabling or removing its device."""
     hass.states.async_set("sensor.printer", "idle")
     owner = MockConfigEntry()
     owner.add_to_hass(hass)
@@ -1778,7 +1780,7 @@ async def test_yaml_device_id(
     assert state.state == STATE_ON
     assert state.attributes["reason"] == "idle"
 
-    # YAML entities have no config entry to reload when the device is enabled.
+    # YAML entities have no config entry to reload when the entity is enabled.
     device_registry.async_update_device(
         device.id, disabled_by=dr.DeviceEntryDisabler.USER
     )
@@ -1786,7 +1788,10 @@ async def test_yaml_device_id(
     assert hass.states.get(entity_id) is None
 
     hass.states.async_set("sensor.printer", "printing")
-    device_registry.async_update_device(device.id, disabled_by=None)
+    if remove_device:
+        device_registry.async_remove_device(device.id)
+    else:
+        device_registry.async_update_device(device.id, disabled_by=None)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
@@ -1795,7 +1800,10 @@ async def test_yaml_device_id(
     restored = entity_registry.async_get(entity_id)
     assert restored is not None
     assert restored.id == entry.id
-    assert restored.device_id == device.id
+    assert not restored.disabled
+    assert restored.device_id == (None if remove_device else device.id)
+    if remove_device:
+        assert device_registry.async_get(device.id) is None
 
 
 async def test_yaml_device_id_requires_unique_id(
