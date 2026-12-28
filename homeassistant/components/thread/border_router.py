@@ -52,8 +52,12 @@ class ThreadBorderRouter(ABC):
         """Register a pending operational dataset, as TLVs, with the Thread network."""
 
     @abstractmethod
+    async def async_validate_active_dataset_tlvs(self, dataset: bytes) -> None:
+        """Raise HomeAssistantError if the border router can't run a dataset."""
+
+    @abstractmethod
     async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
-        """Make the border router run an operational dataset, given as TLVs."""
+        """Make a border router without a network run a dataset, given as TLVs."""
 
     async def async_reset(self) -> None:
         """Reset the border router, which leaves it without a Thread network."""
@@ -133,6 +137,21 @@ def new_network_dataset_tlvs(channel: int) -> bytes:
     return bytes.fromhex(tlv_parser.encode_tlv(dataset))
 
 
+async def _async_set_active_dataset(
+    border_router: ThreadBorderRouter, dataset: bytes, reset: bool
+) -> None:
+    """Give a border router an active dataset, which needs one without a network."""
+    # Validate first, a reset can't be undone
+    await border_router.async_validate_active_dataset_tlvs(dataset)
+    if reset:
+        await border_router.async_reset()
+    if await border_router.async_get_active_dataset_tlvs() is not None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="border_router_has_dataset"
+        )
+    await border_router.async_set_active_dataset_tlvs(dataset)
+
+
 async def async_create_network(
     hass: HomeAssistant,
     domain: str,
@@ -141,10 +160,13 @@ async def async_create_network(
     channel: int = DEFAULT_CHANNEL,
     reset: bool = False,
 ) -> None:
-    """Make a border router form a new Thread network and store its dataset."""
-    if reset:
-        await border_router.async_reset()
-    await border_router.async_set_active_dataset_tlvs(new_network_dataset_tlvs(channel))
+    """Make a border router form a new Thread network and store its dataset.
+
+    A border router which is part of a network has to be reset.
+    """
+    await _async_set_active_dataset(
+        border_router, new_network_dataset_tlvs(channel), reset
+    )
     if (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()) is None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
@@ -153,14 +175,21 @@ async def async_create_network(
 
 
 async def async_set_network(
-    hass: HomeAssistant, border_router: ThreadBorderRouter, dataset_id: str
+    hass: HomeAssistant,
+    border_router: ThreadBorderRouter,
+    dataset_id: str,
+    *,
+    reset: bool = False,
 ) -> None:
-    """Make a border router run a stored dataset."""
+    """Make a border router run a stored dataset.
+
+    A border router which is part of a network has to be reset.
+    """
     if (dataset_tlvs := await async_get_dataset(hass, dataset_id)) is None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="unknown_dataset"
         )
-    await border_router.async_set_active_dataset_tlvs(bytes.fromhex(dataset_tlvs))
+    await _async_set_active_dataset(border_router, bytes.fromhex(dataset_tlvs), reset)
 
 
 async def async_change_channel(

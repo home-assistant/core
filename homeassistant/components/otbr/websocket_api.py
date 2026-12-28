@@ -175,7 +175,9 @@ async def websocket_set_network(
 ) -> None:
     """Set the Thread network to be used by the OTBR."""
     try:
-        await async_set_network(hass, OTBRBorderRouter(hass, data), msg["dataset_id"])
+        await async_set_network(
+            hass, OTBRBorderRouter(hass, data), msg["dataset_id"], reset=True
+        )
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "set_network_failed", str(exc))
         return

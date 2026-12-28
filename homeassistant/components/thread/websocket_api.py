@@ -282,6 +282,7 @@ async def ws_create_network(
         probatio.Required("type"): "thread/set_network",
         probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
         probatio.Required("dataset_id"): str,
+        probatio.Optional("reset", default=False): bool,
     }
 )
 @websocket_api.async_response
@@ -290,7 +291,7 @@ async def ws_set_network(
 ) -> None:
     """Make a border router run a stored dataset."""
     _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
-    await async_set_network(hass, border_router, msg["dataset_id"])
+    await async_set_network(hass, border_router, msg["dataset_id"], reset=msg["reset"])
     connection.send_result(msg["id"])
 
 

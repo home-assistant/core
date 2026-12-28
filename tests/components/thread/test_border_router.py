@@ -86,6 +86,10 @@ class ReadOnlyBorderRouter(ThreadBorderRouter):
         raise NotImplementedError
 
     @override
+    async def async_validate_active_dataset_tlvs(self, dataset: bytes) -> None:
+        raise NotImplementedError
+
+    @override
     async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
         raise NotImplementedError
 

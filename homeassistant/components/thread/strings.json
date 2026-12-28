@@ -13,6 +13,9 @@
     "border_router_dataset_invalid": {
       "message": "The border router returned a dataset that could not be used"
     },
+    "border_router_has_dataset": {
+      "message": "The border router is already part of a Thread network and has to be reset first"
+    },
     "border_router_has_no_dataset": {
       "message": "The border router is not part of a Thread network"
     },

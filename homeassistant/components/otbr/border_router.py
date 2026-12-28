@@ -29,7 +29,9 @@ class OTBRBorderRouter(ThreadBorderRouter):
 
     @override
     async def async_get_supported_features(self) -> BorderRouterFeature:
-        features = BorderRouterFeature.SET_ACTIVE_DATASET | BorderRouterFeature.RESET
+        features = BorderRouterFeature.RESET
+        if await self._data.get_active_dataset_tlvs() is None:
+            features |= BorderRouterFeature.SET_ACTIVE_DATASET
         if (
             not is_multiprotocol_url(self._data.url)
             and await self._data.registers_pending_dataset_with_leader()
@@ -58,7 +60,7 @@ class OTBRBorderRouter(ThreadBorderRouter):
         await self._data.set_pending_dataset_tlvs(dataset)
 
     @override
-    async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
+    async def async_validate_active_dataset_tlvs(self, dataset: bytes) -> None:
         allowed_channel = await get_allowed_channel(self._hass, self._data.url)
         channel = get_dataset_channel(parse_dataset(dataset))
         if allowed_channel and channel != allowed_channel:
@@ -70,6 +72,9 @@ class OTBRBorderRouter(ThreadBorderRouter):
                     "zha_channel": str(allowed_channel),
                 },
             )
+
+    @override
+    async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
         await self._data.set_enabled(False)
         await self._data.set_active_dataset_tlvs(dataset)
         await self._data.set_enabled(True)

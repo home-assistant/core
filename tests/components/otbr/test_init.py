@@ -411,7 +411,8 @@ async def test_border_router_registered(
                 "can_reset": True,
                 # The radio is shared with ZHA
                 "can_set_pending_dataset": False,
-                "can_set_active_dataset": True,
+                # The router is part of a network
+                "can_set_active_dataset": False,
                 "channel": 16,
                 "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
                 "extended_pan_id": "f642646da209b1c0",
@@ -449,11 +450,39 @@ async def test_border_router_can_set_pending_dataset(
     assert border_router["can_set_pending_dataset"] is can_set_pending_dataset
 
 
+@pytest.mark.parametrize(
+    ("active_dataset", "can_set_active_dataset"),
+    [
+        pytest.param(DATASET_CH16, False, id="has_network"),
+        pytest.param(None, True, id="no_network"),
+    ],
+)
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_border_router_can_set_active_dataset(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    get_active_dataset_tlvs: AsyncMock,
+    active_dataset: bytes | None,
+    can_set_active_dataset: bool,
+) -> None:
+    """Test an active dataset is only offered to a router without a network."""
+    get_active_dataset_tlvs.return_value = active_dataset
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "thread/list_border_routers"})
+    msg = await client.receive_json()
+    border_router = msg["result"]["border_routers"][0]
+    assert border_router["can_set_active_dataset"] is can_set_active_dataset
+
+
 @pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
 async def test_thread_create_network(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    get_active_dataset_tlvs: AsyncMock,
 ) -> None:
-    """Test creating a network through the thread integration, without a reset."""
+    """Test a router without a network forms one through the thread integration."""
+    get_active_dataset_tlvs.side_effect = [None, DATASET_CH16]
     client = await hass_ws_client(hass)
 
     with (
@@ -475,6 +504,31 @@ async def test_thread_create_network(
     assert [call.args[0] for call in set_enabled.mock_calls] == [False, True]
     set_active_dataset.assert_called_once()
     assert_new_network_dataset(set_active_dataset.mock_calls[0].args[0].hex(), 20)
+
+
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_thread_create_network_has_network(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a router which is part of a network is not given a new one."""
+    client = await hass_ws_client(hass)
+
+    with (
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs") as set_active_dataset,
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled,
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "thread/create_network",
+                "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+            }
+        )
+        msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["translation_key"] == "border_router_has_dataset"
+    set_enabled.assert_not_called()
+    set_active_dataset.assert_not_called()
 
 
 @pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_multipan")

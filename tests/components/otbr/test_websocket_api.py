@@ -165,7 +165,8 @@ async def test_create_network(
         patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
         patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
         patch(
-            "python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=DATASET_CH16
+            "python_otbr_api.OTBR.get_active_dataset_tlvs",
+            side_effect=[None, DATASET_CH16],
         ) as get_active_dataset_tlvs_mock,
         patch(
             "python_otbr_api.OTBR.get_extended_address",
@@ -197,7 +198,8 @@ async def test_create_network(
         False,
         True,
     ]
-    get_active_dataset_tlvs_mock.assert_called_once()
+    # Read after the reset and again after writing the dataset
+    assert len(get_active_dataset_tlvs_mock.mock_calls) == 2
     mock_add.assert_called_once_with(otbr.DOMAIN, DATASET_CH16.hex(), None, None)
 
 
@@ -477,6 +479,8 @@ async def test_set_network(
         patch(
             "python_otbr_api.OTBR.set_active_dataset_tlvs"
         ) as set_active_dataset_tlvs_mock,
+        patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
     ):
         await websocket_client.send_json_auto_id(
@@ -491,10 +495,14 @@ async def test_set_network(
         assert msg["success"]
         assert msg["result"] is None
 
+    # The router leaves its network before it is given the other one
+    factory_reset_mock.assert_called_once_with()
     set_active_dataset_tlvs_mock.assert_called_once_with(DATASET_CH15)
-    assert len(set_enabled_mock.mock_calls) == 2
-    assert set_enabled_mock.mock_calls[0][1][0] is False
-    assert set_enabled_mock.mock_calls[1][1][0] is True
+    assert [call.args[0] for call in set_enabled_mock.mock_calls] == [
+        False,
+        False,
+        True,
+    ]
 
 
 async def test_set_network_no_entry(
@@ -533,9 +541,12 @@ async def test_set_network_channel_conflict(
 
     multiprotocol_addon_manager_mock.async_get_channel.return_value = 15
 
-    with patch(
-        "python_otbr_api.OTBR.get_extended_address",
-        return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
     ):
         await websocket_client.send_json_auto_id(
             {
@@ -549,6 +560,8 @@ async def test_set_network_channel_conflict(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "set_network_failed"
+    # The router keeps its network if it can't run the other one
+    factory_reset_mock.assert_not_called()
 
 
 async def test_set_network_unknown_dataset(
@@ -630,6 +643,8 @@ async def test_set_network_fails_2(
         patch(
             "python_otbr_api.OTBR.set_enabled",
         ),
+        patch("python_otbr_api.OTBR.factory_reset"),
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch(
             "python_otbr_api.OTBR.set_active_dataset_tlvs",
             side_effect=python_otbr_api.OTBRError,
@@ -666,8 +681,10 @@ async def test_set_network_fails_3(
         ),
         patch(
             "python_otbr_api.OTBR.set_enabled",
-            side_effect=[None, python_otbr_api.OTBRError],
+            side_effect=[None, None, python_otbr_api.OTBRError],
         ),
+        patch("python_otbr_api.OTBR.factory_reset"),
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch(
             "python_otbr_api.OTBR.set_active_dataset_tlvs",
         ),
