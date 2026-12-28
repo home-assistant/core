@@ -6,11 +6,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
-from .exceptions import (
-    GitHubAnonymousRateLimitError,
-    MarketplaceError,
-    RepositoryBusyError,
-)
+from .exceptions import GitHubRateLimitError, MarketplaceError, RepositoryBusyError
 from .repositories.integration import IntegrationRepository
 
 if TYPE_CHECKING:
@@ -123,7 +119,7 @@ async def _async_install_again(repository: IntegrationRepository) -> None:
     version = repository.data.installed_version
     try:
         await _async_install(repository, version)
-    except GitHubAnonymousRateLimitError, RepositoryBusyError:
+    except GitHubRateLimitError, RepositoryBusyError:
         raise
     except MarketplaceError as exception:
         # The backup that could not be removed is put back at the next start,

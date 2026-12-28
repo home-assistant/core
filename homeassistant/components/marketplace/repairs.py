@@ -23,11 +23,7 @@ from .duplicates import (
     async_resolve_duplicate_install,
     duplicate_installs,
 )
-from .exceptions import (
-    GitHubAnonymousRateLimitError,
-    MarketplaceError,
-    RepositoryBusyError,
-)
+from .exceptions import GitHubRateLimitError, MarketplaceError, RepositoryBusyError
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
 
 CONF_REPOSITORY = "repository"
@@ -190,7 +186,7 @@ class DuplicateInstallFixFlow(RepairsFlow):
                 kept = await async_resolve_duplicate_install(
                     marketplace, self.domain, user_input[CONF_REPOSITORY]
                 )
-            except GitHubAnonymousRateLimitError:
+            except GitHubRateLimitError:
                 errors["base"] = "rate_limited"
             except RepositoryBusyError:
                 errors["base"] = "busy"
@@ -199,6 +195,8 @@ class DuplicateInstallFixFlow(RepairsFlow):
                 placeholders["error"] = str(exception)
             else:
                 self.kept = kept.data.full_name
+                # Solved now, also when the restart step is closed
+                ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
                 if kept.pending_restart:
                     return await self.async_step_restart()
                 return self.async_create_entry(title="", data={})

@@ -388,7 +388,7 @@
         },
         "error": {
           "busy": "An install of one of these repositories is running. Try again when it is done.",
-          "install_failed": "The repository could not be installed, nothing was changed: {error}",
+          "install_failed": "The repository could not be installed: {error}",
           "rate_limited": "GitHub does not accept more requests right now, nothing was changed. Try again later."
         },
         "step": {

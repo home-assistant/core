@@ -2,11 +2,16 @@
 
 import asyncio
 import os
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_mock_service,
+    load_json_object_fixture,
+)
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
@@ -23,6 +28,7 @@ from homeassistant.components.marketplace.duplicates import (
 )
 from homeassistant.components.marketplace.exceptions import (
     GitHubAnonymousRateLimitError,
+    GitHubRateLimitError,
     MarketplaceError,
     NotModifiedError,
     RepositoryBusyError,
@@ -39,7 +45,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from . import get_marketplace, setup_integration
+from . import create_install_folders, get_marketplace, setup_integration
 from .const import REPOSITORY_INTEGRATION, REPOSITORY_INTEGRATION_ID
 
 ISSUE_ID = f"restart_required_{REPOSITORY_INTEGRATION_ID}_1.0.0"
@@ -474,6 +480,33 @@ async def test_critical_repository_waits_for_its_install(
 FORK_ID = "9001"
 
 
+async def test_stored_duplicate_installs_create_an_issue_at_startup(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    config_dir: Path,
+) -> None:
+    """Test two stored installs of one domain get their repair at startup."""
+    repositories = load_json_object_fixture("stored_repositories.json", DOMAIN)
+    repositories[FORK_ID] = repositories[REPOSITORY_INTEGRATION_ID] | {
+        "full_name": "fork/integration-basic"
+    }
+    hass_storage[f"{DOMAIN}.repositories"] = {
+        "version": STORAGE_VERSION,
+        "data": repositories,
+    }
+    create_install_folders(config_dir, repositories)
+    domain = repositories[FORK_ID]["domain"]
+
+    await setup_integration(hass, mock_config_entry)
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"duplicate_install_{domain}")
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.data == {"domain": domain}
+
+
 def _install_twice(marketplace: MarketplaceManager) -> tuple[Any, Any]:
     """Store two installed repositories for the domain of the integration."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
@@ -568,6 +601,8 @@ async def test_duplicate_install_fix_flow(
     assert issue_registry.async_get_issue(DOMAIN, fork_restart_issue) is None
     assert hass.config_entries.async_get_entry(entry.entry_id) is entry
     assert not restarts
+    # Solved, the issue is gone also when the dialog is closed here
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
     data = await process_repair_fix_flow(client, data["flow_id"])
     assert data["type"] == "create_entry"
@@ -598,6 +633,13 @@ async def test_duplicate_install_fix_flow(
         ),
         pytest.param(
             GitHubAnonymousRateLimitError(), "rate_limited", ["2.0.0"], id="rate_limit"
+        ),
+        # With a GitHub connection too, the newest version is not what was asked for
+        pytest.param(
+            GitHubRateLimitError(),
+            "rate_limited",
+            ["2.0.0"],
+            id="rate_limit_with_a_connection",
         ),
         pytest.param(RepositoryBusyError("a/b"), "busy", ["2.0.0"], id="busy"),
     ],
