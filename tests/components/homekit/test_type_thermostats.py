@@ -1129,15 +1129,15 @@ class NativeLimitClimate(ClimateEntity):
 
 
 @pytest.mark.parametrize(
-    ("min_temp", "max_temp", "low", "char", "value"),
+    ("min_temp", "max_temp", "low", "precision", "char", "value"),
     [
         # 25.52 °C shows as 78 °F; the low setpoint is raised past the high one
-        (10.0, 25.52, 20.0, "char_heating_thresh_temp", 25.6),
+        (10.0, 25.52, 20.0, 1.0, "char_heating_thresh_temp", 25.6),
         # 15.58 °C shows as 60 °F; the high setpoint is lowered past the low one
-        (15.58, 30.0, 20.0, "char_cooling_thresh_temp", 15.6),
-        # 67.04-76.2 °F shows as 67.0-76.2 °F; the high setpoint is lowered past
-        # the low one, in a range with little room for the deadband
-        (19.4667, 24.5556, 24.5, "char_cooling_thresh_temp", 24.4),
+        (15.58, 30.0, 20.0, 1.0, "char_cooling_thresh_temp", 15.6),
+        # 67.04-76.2 °F shows as 67.0-76.2 °F with 0.1 precision; the high
+        # setpoint is lowered past the low one, with little room for the deadband
+        (19.4667, 24.5556, 24.5, 0.1, "char_cooling_thresh_temp", 24.4),
     ],
 )
 async def test_thermostat_range_against_native_limit_keeps_deadband(
@@ -1146,6 +1146,7 @@ async def test_thermostat_range_against_native_limit_keeps_deadband(
     min_temp: float,
     max_temp: float,
     low: float,
+    precision: float,
     char: str,
     value: float,
 ) -> None:
@@ -1154,8 +1155,7 @@ async def test_thermostat_range_against_native_limit_keeps_deadband(
     entity = NativeLimitClimate(min_temp, max_temp)
     entity._attr_native_target_temperature_low = low
     entity._attr_native_target_temperature_high = max(24.0, low + 0.1)
-    # Show the limits to a tenth of a degree, as in °F with 0.1 precision
-    entity._attr_precision = 0.1
+    entity._attr_precision = precision
     setup_test_component_platform(hass, CLIMATE_DOMAIN, [entity])
     assert await async_setup_component(
         hass, CLIMATE_DOMAIN, {CLIMATE_DOMAIN: {"platform": "test"}}
