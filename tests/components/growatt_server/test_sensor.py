@@ -19,6 +19,8 @@ from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 
+INVERTER_OUTPUT_POWER = "sensor.inv123456_output_power"
+
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.freeze_time("2024-01-15 12:30:00")
@@ -139,7 +141,7 @@ async def test_inverter_v1_api_error(
     with patch("homeassistant.components.growatt_server.PLATFORMS", [Platform.SENSOR]):
         await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.inv123456_output_power")
+    state = hass.states.get(INVERTER_OUTPUT_POWER)
     assert state is not None
     assert state.state == "1044.3"
 
@@ -153,7 +155,7 @@ async def test_inverter_v1_api_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    state = hass.states.get("sensor.inv123456_output_power")
+    state = hass.states.get(INVERTER_OUTPUT_POWER)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
     flows = hass.config_entries.flow.async_progress()

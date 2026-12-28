@@ -692,11 +692,12 @@ async def test_v1_api_unsupported_device_type(
 
 
 @pytest.mark.parametrize(
-    ("devices", "expected_types"),
+    ("devices", "inverter_fetched", "min_fetched"),
     [
         pytest.param(
             [{"device_sn": "DUP123456", "type": 1}],
-            {"DUP123456": "inverter"},
+            True,
+            False,
             id="classic_only",
         ),
         pytest.param(
@@ -704,7 +705,8 @@ async def test_v1_api_unsupported_device_type(
                 {"device_sn": "DUP123456", "type": 7},
                 {"device_sn": "DUP123456", "type": 1},
             ],
-            {"DUP123456": "min"},
+            False,
+            True,
             id="classic_and_supported_type",
         ),
         pytest.param(
@@ -712,7 +714,8 @@ async def test_v1_api_unsupported_device_type(
                 {"device_sn": "DUP123456", "type": 1},
                 {"device_sn": "DUP123456", "type": 4},
             ],
-            {},
+            False,
+            False,
             id="classic_and_unsupported_type",
         ),
     ],
@@ -723,7 +726,8 @@ async def test_v1_api_classic_inverter_listed_twice(
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     devices: list[dict[str, str | int]],
-    expected_types: dict[str, str],
+    inverter_fetched: bool,
+    min_fetched: bool,
 ) -> None:
     """Test the classic entry is ignored for a serial listed under another type."""
     mock_growatt_v1_api.device_list.return_value = {"devices": devices}
@@ -732,20 +736,16 @@ async def test_v1_api_classic_inverter_listed_twice(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    def device_types() -> dict[str, str]:
-        return {
-            serial: coordinator.device_type
-            for serial, coordinator in mock_config_entry.runtime_data.devices.items()
-        }
-
-    assert device_types() == expected_types
+    assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
+    assert mock_growatt_v1_api.min_energy.called is min_fetched
 
     # The periodic device scan applies the same rule
     freezer.tick(DEVICE_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert device_types() == expected_types
+    assert mock_growatt_v1_api.inverter_energy.called is inverter_fetched
+    assert mock_growatt_v1_api.min_energy.called is min_fetched
 
 
 async def test_migrate_version_bump(
