@@ -53,6 +53,8 @@ class YaleXSBLEAutoLockSwitch(YALEXSBLEEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn auto-lock on."""
+        if self.is_on is not False:
+            return
         mode = AutoLockMode.INSTANT
         if (
             previous := self._device.auto_lock_prev

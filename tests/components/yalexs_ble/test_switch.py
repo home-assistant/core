@@ -114,3 +114,15 @@ async def test_enable(
         "switch", "turn_on", {"entity_id": SWITCH}, blocking=True
     )
     lock.set_auto_lock_mode.assert_awaited_once_with(expected)
+
+
+async def test_turn_on_already_enabled(hass: HomeAssistant, lock: MagicMock) -> None:
+    """Turning on an enabled timer must preserve the lock's current mode."""
+    _notify(lock, AutoLockMode.TIMER, 1200)
+    assert hass.states.get(SWITCH).state == "on"
+
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": SWITCH}, blocking=True
+    )
+
+    lock.set_auto_lock_mode.assert_not_awaited()
