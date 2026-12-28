@@ -1,5 +1,6 @@
 """LLM tools for the diagnostics integration."""
 
+import hashlib
 import json
 import re
 import sys
@@ -30,6 +31,7 @@ from .const import DOMAIN, REDACTED
 
 # The number of characters of JSON that the tool returns at most
 _MAX_SIZE = 20000
+_CHECKSUM_LENGTH = 8
 # Best effort on top of the redaction of the integration
 _SECRET_KEY = re.compile(
     r"token|password|passwd|secret|api[_-]?key|authorization", re.IGNORECASE
@@ -140,21 +142,38 @@ def _resolve_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
     return matches[0]
 
 
-def _text_page(text: str, offset: int) -> JsonObjectType:
-    """Return the part of a text from the offset that fits in the result."""
-    # A page never holds more characters than the limit
-    end = min(len(text), offset + _MAX_SIZE)
+def _checksum(part: JsonValueType, offset: int) -> str:
+    """Return a checksum of what comes before the offset in a part.
+
+    An offset stays valid while the checksum is the same. For an array only the
+    length counts, so items with live values do not stop the paging.
+    """
+    if isinstance(part, str):
+        before: str | list[str] | int = part[:offset]
+    elif isinstance(part, dict):
+        before = list(part)[:offset]
+    else:
+        if TYPE_CHECKING:
+            assert isinstance(part, list)
+        before = len(part)
+    return hashlib.sha256(json_dumps(before).encode()).hexdigest()[:_CHECKSUM_LENGTH]
+
+
+def _text_page(text: str, offset: int, room: int) -> JsonObjectType:
+    """Return the part of a text from the offset that fits in the room."""
+    # A page never holds more characters than the room
+    end = min(len(text), offset + room)
     page: JsonObjectType = {"length": len(text), "text": text[offset:end]}
     if end < len(text):
         page["next_offset"] = end
-    if _size(page) <= _MAX_SIZE:
+    if _size(page) <= room:
         return page
     # Escaped characters take more room, so search the longest part that fits
     low, high = offset, end - 1
     while low < high:
         end = (low + high + 1) // 2
         page = {"length": len(text), "text": text[offset:end], "next_offset": end}
-        if _size(page) <= _MAX_SIZE:
+        if _size(page) <= room:
             low = end
         else:
             high = end - 1
@@ -225,8 +244,9 @@ class GetDiagnosticsTool(Tool):
         "config__get_config_entries and a device_id with search__search. "
         "A part that is too large is returned as an outline with the size of "
         "each key or array item: get a smaller part with the pointer. If "
-        "'next_offset' is set, call the tool again with it as offset to get the "
-        "rest of the outline or the text."
+        "'next_offset' is set, call the tool again with it as offset and with "
+        "the 'checksum' of the result, to get the rest of the outline or the "
+        "text."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=True
@@ -261,6 +281,10 @@ class GetDiagnosticsTool(Tool):
                 ),
                 default=0,
             ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
+            probatio.Optional(
+                "checksum",
+                description="The 'checksum' of the result that gave the offset.",
+            ): str,
         }
     )
 
@@ -330,24 +354,42 @@ class GetDiagnosticsTool(Tool):
         part = _resolve(_mask_secrets(diagnostics), pointer)
         if _size({"diagnostics": part}) <= _MAX_SIZE:
             return ToolResult(data={"diagnostics": part})
+        if offset and args.get("checksum") != _checksum(part, offset):
+            raise HomeAssistantError(
+                "The checksum does not match. Give the checksum of the result "
+                "that gave the offset. If you did, the diagnostics changed: call "
+                "the tool again without offset."
+            )
+        # The checksum with a comma before it
+        checksum_size = _size({"checksum": "0" * _CHECKSUM_LENGTH}) - len("{}") + 1
+        result: JsonObjectType
         if isinstance(part, str):
-            return ToolResult(data=_text_page(part, offset))
-        instructions = (
-            "This part of the diagnostics is too large. Get a part of it: "
-            "add '/<key>' or '/<index>' to the pointer you used."
-        )
-        # The outline takes the place of the empty object
-        room = (
-            _MAX_SIZE - _size({"instructions": instructions, "outline": {}}) + len("{}")
-        )
-        if isinstance(part, dict):
-            outline = _object_outline(part, offset, room)
+            result = _text_page(part, offset, _MAX_SIZE - checksum_size)
+            next_offset = result.get("next_offset")
         else:
-            # Only text, objects and arrays can be too large
-            if TYPE_CHECKING:
-                assert isinstance(part, list)
-            outline = _array_outline(part, offset, room)
-        return ToolResult(data={"outline": outline, "instructions": instructions})
+            instructions = (
+                "This part of the diagnostics is too large. Get a part of it: "
+                "add '/<key>' or '/<index>' to the pointer you used."
+            )
+            # The outline takes the place of the empty object
+            room = (
+                _MAX_SIZE
+                - _size({"instructions": instructions, "outline": {}})
+                - checksum_size
+                + len("{}")
+            )
+            if isinstance(part, dict):
+                outline = _object_outline(part, offset, room)
+            else:
+                # Only text, objects and arrays can be too large
+                if TYPE_CHECKING:
+                    assert isinstance(part, list)
+                outline = _array_outline(part, offset, room)
+            result = {"outline": outline, "instructions": instructions}
+            next_offset = outline.get("next_offset")
+        if isinstance(next_offset, int):
+            result["checksum"] = _checksum(part, next_offset)
+        return ToolResult(data=result)
 
 
 @callback

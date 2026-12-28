@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 import math
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, mock_platform
@@ -359,36 +359,41 @@ async def test_diagnostics_fail(
 
 
 @pytest.mark.parametrize(
-    ("handler", "offset", "expected"),
+    ("handler", "expected"),
     [
         pytest.param(
             AsyncMock(return_value={"log": "x" * 30000}),
-            0,
-            {"length": 30000, "text": "x" * 19954, "next_offset": 19954},
+            {
+                "length": 30000,
+                "text": "x" * 19932,
+                "next_offset": 19932,
+                "checksum": ANY,
+            },
             id="first_page",
         ),
         pytest.param(
-            AsyncMock(return_value={"log": "x" * 30000}),
-            19954,
-            {"length": 30000, "text": "x" * 10046},
-            id="last_page",
-        ),
-        pytest.param(
             AsyncMock(return_value={"log": '\n"\\' * 10000}),
-            0,
-            {"length": 30000, "text": ('\n"\\' * 10000)[:9977], "next_offset": 9977},
+            {
+                "length": 30000,
+                "text": ('\n"\\' * 10000)[:9966],
+                "next_offset": 9966,
+                "checksum": ANY,
+            },
             id="escaped",
         ),
         pytest.param(
             AsyncMock(return_value={"log": "x" * 19982}),
-            0,
             {"diagnostics": "x" * 19982},
             id="fits_with_wrapper",
         ),
         pytest.param(
             AsyncMock(return_value={"log": "x" * 19983}),
-            0,
-            {"length": 19983, "text": "x" * 19954, "next_offset": 19954},
+            {
+                "length": 19983,
+                "text": "x" * 19932,
+                "next_offset": 19932,
+                "checksum": ANY,
+            },
             id="too_large_with_wrapper",
         ),
     ],
@@ -397,17 +402,92 @@ async def test_get_long_text(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     config_entry: MockConfigEntry,
-    offset: int,
     expected: dict[str, Any],
 ) -> None:
     """Test a long text is returned in pages."""
     result = await _call(
-        hass,
-        llm_context,
-        {"entry_id": config_entry.entry_id, "pointer": "/data/log", "offset": offset},
+        hass, llm_context, {"entry_id": config_entry.entry_id, "pointer": "/data/log"}
     )
     assert result == expected
     assert len(json_dumps(result)) <= 20000
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "x" * 30000 + "y" * 100}])],
+)
+async def test_get_long_text_next_page(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test the next page of a text that grew at its end."""
+    args = {"entry_id": config_entry.entry_id, "pointer": "/data/log"}
+    first = await _call(hass, llm_context, args)
+    second = await _call(
+        hass,
+        llm_context,
+        {**args, "offset": first["next_offset"], "checksum": first["checksum"]},
+    )
+
+    assert second == {
+        "length": 30100,
+        "text": "x" * (30000 - first["next_offset"]) + "y" * 100,
+    }
+
+
+@pytest.mark.parametrize(
+    ("handler", "pointer"),
+    [
+        pytest.param(
+            AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "y" + "x" * 30000}]),
+            "/data/log",
+            id="text",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=[
+                    {f"key{i:04}": i for i in range(3000)},
+                    {"new": 1} | {f"key{i:04}": i for i in range(3000)},
+                ]
+            ),
+            "/data",
+            id="object",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=[{"items": ["x" * 10] * 8000}, {"items": ["x" * 10] * 7999}]
+            ),
+            "/data/items",
+            id="array",
+        ),
+    ],
+)
+async def test_next_page_of_changed_diagnostics(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    config_entry: MockConfigEntry,
+    pointer: str,
+) -> None:
+    """Test an offset is rejected when the diagnostics before it changed."""
+    args = {"entry_id": config_entry.entry_id, "pointer": pointer}
+    first = await _call(hass, llm_context, args)
+
+    with pytest.raises(HomeAssistantError, match="The checksum does not match"):
+        await _call(
+            hass, llm_context, {**args, "offset": 1, "checksum": first["checksum"]}
+        )
+
+
+@pytest.mark.parametrize("handler", [AsyncMock(return_value={"log": "x" * 30000})])
+async def test_next_page_without_checksum(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test an offset is rejected without the checksum of the previous result."""
+    with pytest.raises(HomeAssistantError, match="The checksum does not match"):
+        await _call(
+            hass,
+            llm_context,
+            {"entry_id": config_entry.entry_id, "pointer": "/data/log", "offset": 1},
+        )
 
 
 @pytest.mark.parametrize(
@@ -425,43 +505,58 @@ async def test_get_outline_in_pages(
     next_offset = outline["next_offset"]
     assert list(outline["sizes"]) == [f"key{i:04}" for i in range(next_offset)]
 
-    second = await _call(hass, llm_context, {**args, "offset": next_offset})
+    second = await _call(
+        hass,
+        llm_context,
+        {**args, "offset": next_offset, "checksum": first["checksum"]},
+    )
     assert list(second["outline"]["sizes"])[0] == f"key{next_offset:04}"
 
 
 @pytest.mark.parametrize(
     "handler", [AsyncMock(return_value={"k" * 30000: 1, "small": 2})]
 )
-@pytest.mark.parametrize(
-    ("offset", "expected"),
-    [
-        (
-            0,
-            {
-                "type": "object",
-                "keys": 2,
-                "sizes": {},
-                "long_key": {"length": 30000, "size": 1},
-                "next_offset": 1,
-            },
-        ),
-        (1, {"type": "object", "keys": 2, "sizes": {"small": 1}}),
-    ],
-)
 async def test_get_outline_with_long_key(
-    hass: HomeAssistant,
-    llm_context: llm.LLMContext,
-    config_entry: MockConfigEntry,
-    offset: int,
-    expected: dict[str, Any],
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
 ) -> None:
     """Test the outline moves on past a key that does not fit."""
+    args = {"entry_id": config_entry.entry_id, "pointer": "/data"}
+    first = await _call(hass, llm_context, args)
+    second = await _call(
+        hass, llm_context, {**args, "offset": 1, "checksum": first["checksum"]}
+    )
+
+    assert first["outline"] == {
+        "type": "object",
+        "keys": 2,
+        "sizes": {},
+        "long_key": {"length": 30000, "size": 1},
+        "next_offset": 1,
+    }
+    assert len(json_dumps(first)) <= 20000
+    assert second["outline"] == {"type": "object", "keys": 2, "sizes": {"small": 1}}
+    assert "checksum" not in second
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [AsyncMock(return_value={"k" * 25000: {"a": "v" * 12000, "b": "v" * 12000}})],
+)
+async def test_get_outline_with_long_pointer(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test a long pointer to an outline is not in the result."""
     result = await _call(
         hass,
         llm_context,
-        {"entry_id": config_entry.entry_id, "pointer": "/data", "offset": offset},
+        {"entry_id": config_entry.entry_id, "pointer": "/data/" + "k" * 25000},
     )
-    assert result["outline"] == expected
+
+    assert result["outline"] == {
+        "type": "object",
+        "keys": 2,
+        "sizes": {"a": 12002, "b": 12002},
+    }
     assert len(json_dumps(result)) <= 20000
 
 
@@ -475,7 +570,11 @@ async def test_get_array_outline_pages(
     args = {"entry_id": config_entry.entry_id, "pointer": "/data/items"}
     first = await _call(hass, llm_context, args)
     next_offset = first["outline"]["next_offset"]
-    second = await _call(hass, llm_context, {**args, "offset": next_offset})
+    second = await _call(
+        hass,
+        llm_context,
+        {**args, "offset": next_offset, "checksum": first["checksum"]},
+    )
 
     assert first["outline"]["offset"] == 0
     assert first["outline"]["sizes"] == [12] * next_offset
@@ -523,11 +622,11 @@ async def test_secrets_are_masked(
             "position": f"latitude={REDACTED} longitude={REDACTED}",
             "header": f"Authorization: {REDACTED}\nProxy-Authorization={REDACTED}",
             "digest": f"Authorization: {REDACTED}",
-            "digest_json": f'Headers {{"Authorization": "{REDACTED}"}}',
-            "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
-            "digest_list": f'Headers {{"Authorization": [{REDACTED}], "Accept": "*/*"}}',
+            "digest_json": f'Headers {{"Authorization": {REDACTED}',
+            "null_mapping": f'Headers {{"Authorization": {REDACTED}',
+            "digest_list": f'Headers {{"Authorization": {REDACTED}',
             "empty_header": "Authorization:\nContent-Type: application/json",
-            "digest_mapping": f"{{'Authorization': '{REDACTED}', 'Accept': '*/*'}}",
+            "digest_mapping": f"{{'Authorization': {REDACTED}",
             "position_bytes": (
                 f"""b'{{"latitude":{REDACTED},"longitude":{REDACTED}}}'"""
             ),

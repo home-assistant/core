@@ -671,14 +671,12 @@ class MergedAPI(API):
 # Best effort, as text can hold credentials that an LLM does not need. The
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
-# The whole value of an authorization header with another scheme: a list up
-# to its closing bracket, a quoted value up to its closing quote, or a raw
-# header to the end of the line
+# The rest of the line after an authorization header with another scheme.
+# Text can be raw headers, JSON or Python reprs, so mask too much rather than
+# parse quotes, escapes and lists.
 _TEXT_AUTHORIZATION_HEADER = re.compile(
-    r"(\bauthorization([\"'])?[ \t]*+[:=][ \t]*+(\[)?)"
-    r"(?(3)[^\]\r\n]+"
-    r"|(?:([\"'])(?!(?:bearer|basic)\s)(?:\\.|(?!\4)[^\\\r\n])+"
-    r"|(?(2)(?!))(?![\"']|(?:bearer|basic)\s)[^\r\n]+))",
+    r"(\bauthorization[\"']?[ \t]*+[:=][ \t]*+)"
+    r"(?![\"']?(?:bearer|basic)\s)[^\r\n]+",
     re.IGNORECASE,
 )
 # A key is a whole word before : or =, possessive so it is never rescanned
@@ -699,9 +697,7 @@ def mask_secrets_in_text(
 
     Values of keys that match extra_key are masked too.
     """
-    text = _TEXT_AUTHORIZATION_HEADER.sub(
-        lambda match: f"{match[1]}{match[4] or ''}{mask}", text
-    )
+    text = _TEXT_AUTHORIZATION_HEADER.sub(rf"\1{mask}", text)
     text = _TEXT_AUTHORIZATION.sub(rf"\1{mask}", text)
     parts: list[str] = []
     position = 0
