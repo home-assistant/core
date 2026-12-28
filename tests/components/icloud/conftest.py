@@ -127,6 +127,7 @@ def mock_icloud_client() -> Generator[AsyncMock]:
         ),
     ):
         client = mock_client.return_value
+        client.async_close.return_value = None
         client.api = MagicMock()
         client.api.account.refresh_storage.return_value = AccountStorage(STORAGE)
         client.photo_cache = None

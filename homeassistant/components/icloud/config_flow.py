@@ -1,6 +1,6 @@
 """Config flow to configure the iCloud integration."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 import logging
 import os
@@ -80,6 +80,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize iCloud config flow."""
         self.api = None
+        self._session_entry: IcloudConfigEntry | None = None
         self._username = None
         self._password = None
         self._api_login: tuple[str | None, str | None] | None = None
@@ -259,7 +260,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             assert self.api is not None
 
         try:
-            result = await self.hass.async_add_executor_job(self.api.request_2fa_code)
+            result = await self._async_session_job(self.api.request_2fa_code)
         except PyiCloudException as error:
             _LOGGER.error("Failed to request iCloud 2FA verification code: %s", error)
             errors["base"] = "send_verification_code"
@@ -364,6 +365,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
 
         if self.api is None:
+            self._session_entry = None
             try:
                 self.api = await self.hass.async_add_executor_job(
                     partial(
@@ -407,9 +409,9 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return await self.async_step_trusted_device()
 
         try:
-            devices = await self.hass.async_add_executor_job(
-                getattr, self.api, "devices"
-            )
+            devices = await self._async_session_job(getattr, self.api, "devices")
+            if form := self._reset_stale_challenge():
+                return form
             if not devices:
                 raise PyiCloudNoDevicesException  # noqa: TRY301
         except PyiCloudServiceNotActivatedException, PyiCloudNoDevicesException:
@@ -549,7 +551,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         self._description_placeholders = {"username": entry_data[CONF_USERNAME]}
 
         # Get the API from the existing entry runtime data
-        account = self._get_reauth_entry().runtime_data
+        entry = self._get_reauth_entry()
+        account = entry.runtime_data
         self.api = account.api
 
         # If the API is None, it means the existing entry was never successfully authenticated,
@@ -557,8 +560,9 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if self.api is None:
             return self._show_setup_form(step_id="reauth_confirm")
 
-        # Only meaningful together with the session it was raised on, which is
-        # why it is read here rather than before the check above.
+        # A challenge belongs to the session that raised it. Polling can
+        # invalidate that session while the verification form is open.
+        self._session_entry = entry
         self._forced_2fa = account.requires_verification_code
         if self._forced_2fa:
             self._use_existing_code_route()
@@ -577,20 +581,58 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         """
         return await self._validate_and_create_entry(user_input, "reauth_confirm")
 
+    def _session_is_current(self) -> bool:
+        """Only sessions borrowed from an entry can be invalidated by polling."""
+        if self._session_entry is None:
+            return True
+        account = getattr(self._session_entry, "runtime_data", None)
+        return account is not None and account.api is self.api
+
+    async def _async_session_job(self, job: Callable[..., Any], *args: Any) -> Any:
+        """Check again in the executor because a poll can finish while queued."""
+        if self._session_entry is None:
+            return await self.hass.async_add_executor_job(job, *args)
+
+        api = self.api
+
+        def run() -> Any:
+            if self.api is not api or not self._session_is_current():
+                return None
+            return job(*args)
+
+        return await self.hass.async_add_executor_job(run)
+
+    def _reset_stale_challenge(self) -> ConfigFlowResult | None:
+        """Return to the password form if polling discarded this challenge."""
+        if self._session_is_current():
+            return None
+
+        self.api = None
+        self._session_entry = None
+        self._forced_2fa = False
+        self._trusted_device = None
+        self._verification_code = None
+        self._code_from_apple_device = True
+        return self._show_setup_form(step_id="reauth_confirm")
+
     async def async_step_trusted_device(
         self,
         user_input: dict[str, Any] | None = None,
         errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """We need a trusted device."""
+        if form := self._reset_stale_challenge():
+            return form
         if errors is None:
             errors = {}
 
         if TYPE_CHECKING:
             assert self.api is not None
-        trusted_devices = await self.hass.async_add_executor_job(
+        trusted_devices = await self._async_session_job(
             getattr, self.api, "trusted_devices"
         )
+        if form := self._reset_stale_challenge():
+            return form
         trusted_devices_for_form = {}
         for i, device in enumerate(trusted_devices):
             trusted_devices_for_form[i] = device.get(
@@ -604,9 +646,12 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         self._trusted_device = trusted_devices[int(user_input[CONF_TRUSTED_DEVICE])]
 
-        if not await self.hass.async_add_executor_job(
+        sent = await self._async_session_job(
             self.api.send_verification_code, self._trusted_device
-        ):
+        )
+        if form := self._reset_stale_challenge():
+            return form
+        if not sent:
             _LOGGER.error("Failed to send verification code")
             self._trusted_device = None
             errors[CONF_TRUSTED_DEVICE] = "send_verification_code"
@@ -640,6 +685,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Ask the verification code to the user."""
+        if form := self._reset_stale_challenge():
+            return form
         if errors is None:
             errors = {}
 
@@ -672,25 +719,29 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         try:
             if self._requires_2fa:
                 if self._code_from_apple_device:
-                    await self.hass.async_add_executor_job(
+                    await self._async_session_job(
                         self.api.use_existing_trusted_device_code
                     )
+                    if form := self._reset_stale_challenge():
+                        return form
                 elif self.api.two_factor_delivery_method != "sms":
                     errors["base"] = "sms_code_not_requested"
                     return await self._show_verification_code_form(errors)
-                if not await self.hass.async_add_executor_job(
+                if not await self._async_session_job(
                     self.api.validate_2fa_code, self._verification_code
                 ):
                     raise PyiCloudException("The code you entered is not valid.")  # noqa: TRY301
-            elif not await self.hass.async_add_executor_job(
+            elif not await self._async_session_job(
                 self.api.validate_verification_code,
                 self._trusted_device,
                 self._verification_code,
             ):
                 raise PyiCloudException("The code you entered is not valid.")  # noqa: TRY301
-        except PyiCloudAcceptTermsException as error:
-            return await self._async_terms_required(error)
         except PyiCloudException as error:
+            if form := self._reset_stale_challenge():
+                return form
+            if isinstance(error, PyiCloudAcceptTermsException):
+                return await self._async_terms_required(error)
             if _challenge_is_spent(error):
                 # The library has retired this bridge challenge. Submitting the
                 # same code again would fall back to the legacy verifier, so
@@ -715,6 +766,9 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
             return await self.async_step_trusted_device(errors=errors)
 
+        if form := self._reset_stale_challenge():
+            return form
+
         # The challenge is answered; leaving this set would route the login
         # that follows straight back to this form.
         self._forced_2fa = False
@@ -725,7 +779,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         self, errors: dict[str, str]
     ) -> ConfigFlowResult:
         """Show the verification_code form to the user."""
-
+        if form := self._reset_stale_challenge():
+            return form
         return self.async_show_form(
             step_id="verification_code",
             data_schema=probatio.Schema(

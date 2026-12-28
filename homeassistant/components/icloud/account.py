@@ -971,7 +971,7 @@ class IcloudAccount:
             ) as err:
                 # The regular poll can recover a rejected session before prompting.
                 _LOGGER.debug("Could not keep Find My active: %s", type(err).__name__)
-                return False
+                return is_server_error(err)
             return True
 
     def _reauth_pending(self) -> bool:
