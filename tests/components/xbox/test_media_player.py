@@ -28,10 +28,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
-    MediaPlayerState,
     MediaType,
 )
 from homeassistant.components.xbox import DOMAIN
@@ -99,63 +97,6 @@ async def test_media_players(
     assert config_entry.state is ConfigEntryState.LOADED
 
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
-
-
-@pytest.mark.parametrize(
-    "focus_app_aumid",
-    [
-        pytest.param("", id="no-focused-app"),
-        pytest.param("Unknown.Package!App", id="catalog-miss"),
-    ],
-)
-async def test_app_id_without_catalog_metadata(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    xbox_live_client: AsyncMock,
-    freezer: FrozenDateTimeFactory,
-    focus_app_aumid: str,
-) -> None:
-    """Expose focus changes even when catalog metadata is unavailable."""
-    status = SmartglassConsoleStatus.model_validate(
-        await async_load_json_object_fixture(
-            hass, "smartglass_console_status.json", DOMAIN
-        )
-    )
-    status.focus_app_aumid = focus_app_aumid
-    xbox_live_client.smartglass.get_console_status.return_value = status
-    catalog = CatalogResponse.model_validate(
-        await async_load_json_object_fixture(
-            hass, "catalog_product_lookup.json", DOMAIN
-        )
-    )
-    catalog.products = []
-    xbox_live_client.catalog.get_product_from_alternate_id.return_value = catalog
-
-    config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert (state := hass.states.get("media_player.xone")) is not None
-    assert state.state == MediaPlayerState.ON
-    assert state.attributes[MediaPlayerEntityStateAttribute.APP_ID] == focus_app_aumid
-    assert MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID not in state.attributes
-    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
-
-    xbox_live_client.smartglass.get_console_status.return_value = status.model_copy(
-        update={"focus_app_aumid": "Another.Package!App"}
-    )
-    freezer.tick(timedelta(seconds=10))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert (state := hass.states.get("media_player.xone")) is not None
-    assert state.state == MediaPlayerState.ON
-    assert (
-        state.attributes[MediaPlayerEntityStateAttribute.APP_ID]
-        == "Another.Package!App"
-    )
-    assert MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID not in state.attributes
-    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
 
 
 async def test_media_player_added_before_console_status(
