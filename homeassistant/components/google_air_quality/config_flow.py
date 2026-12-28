@@ -179,21 +179,6 @@ def _is_location_name_already_configured(
     return False
 
 
-def _entry_has_location(
-    entry: GoogleAirQualityConfigEntry,
-    location: dict[str, float],
-    epsilon: float = 1e-4,
-) -> bool:
-    """Check if the entry has a subentry with the given location."""
-    for subentry in entry.subentries.values():
-        if (
-            abs(subentry.data[CONF_LATITUDE] - location[CONF_LATITUDE]) <= epsilon
-            and abs(subentry.data[CONF_LONGITUDE] - location[CONF_LONGITUDE]) <= epsilon
-        ):
-            return True
-    return False
-
-
 class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Google AirQuality."""
 
@@ -261,6 +246,20 @@ class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
     """Handle a subentry flow for location."""
 
+    def __init__(self) -> None:
+        """Initialize the subentry flow."""
+        self._needs_reload = False
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Reload the entry if this flow saved a subentry to a non-loaded entry."""
+        if not self._needs_reload:
+            return
+        entry = self.hass.config_entries.async_get_entry(self.handler[0])
+        if entry is not None:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
     def _get_location_schema(self) -> probatio.Schema:
         """Return the schema for a location with a name, for the subentry flow."""
         return probatio.Schema(
@@ -319,30 +318,14 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 custom_options = user_input.get(CUSTOM_LOCAL_AQI_OPTIONS)
                 if custom_options and custom_options.get(CONF_ENABLE_CUSTOM_LAQI):
                     data[CUSTOM_LOCAL_AQI_OPTIONS] = custom_options
-                result = self.async_create_entry(
+                # Non-loaded entries have no reload listener. Decide now, since
+                # the commit's listener-driven reload transiently removes the
+                # listener; async_remove runs only after the subentry is saved.
+                self._needs_reload = not entry.update_listeners
+                return self.async_create_entry(
                     title=user_input[CONF_NAME],
                     data=data,
                 )
-                # The reload listener is only installed once setup succeeds,
-                # so non-loaded entries need an explicit reload. Defer it so
-                # the flow manager commits the new subentry before the reload
-                # builds the coordinator map.
-                if not entry.update_listeners:
-                    new_location = user_input[CONF_LOCATION]
-
-                    def _schedule_reload() -> None:
-                        """Reload the entry once the subentry is committed."""
-                        if (
-                            self.hass.config_entries.async_get_entry(entry.entry_id)
-                            is None
-                        ):
-                            return
-                        if not _entry_has_location(entry, new_location):
-                            return
-                        self.hass.config_entries.async_schedule_reload(entry.entry_id)
-
-                    self.hass.loop.call_soon(_schedule_reload)
-                return result
         else:
             user_input = {}
         return self.async_show_form(
