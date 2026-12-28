@@ -4176,6 +4176,36 @@ async def test_update_rate_limited_with_a_connected_account(
             assert await repository.common_update(ignore_issues=ignore_issues) is False
 
 
+@pytest.mark.parametrize(
+    ("ignore_issues", "raised"),
+    [
+        pytest.param(False, True, id="foreground"),
+        pytest.param(True, False, id="background"),
+    ],
+)
+async def test_update_repository_object_rate_limited(
+    marketplace: MarketplaceManager, ignore_issues: bool, raised: bool
+) -> None:
+    """Test a connected rate limit fetching the repository object."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+
+    with patch.object(
+        repository, "async_get_repository_object", side_effect=GitHubRateLimitError
+    ):
+        if raised:
+            with pytest.raises(GitHubRateLimitError):
+                await repository._async_update_repository_object(
+                    ignore_issues=ignore_issues, force=False
+                )
+        else:
+            assert (
+                await repository._async_update_repository_object(
+                    ignore_issues=ignore_issues, force=False
+                )
+                is True
+            )
+
+
 async def test_update_of_an_unchanged_repository_is_not_an_update(
     marketplace: MarketplaceManager,
 ) -> None:
