@@ -136,6 +136,29 @@ async def test_outside_temperature_while_off(
     assert hass.states.get(entity_id).state == "11.5"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(("energy", "state"), [(1.234, "1.23"), (None, STATE_UNKNOWN)])
+async def test_compressor_energy_today(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+    energy: float | None,
+    state: str,
+) -> None:
+    """Test the compressor energy of today, also when the unit reports none."""
+    zone_device.support_energy_consumption = True
+    zone_device.today_total_energy_consumption = energy
+
+    with patch("homeassistant.components.daikin.PLATFORMS", [Platform.SENSOR]):
+        await async_setup_daikin(hass, zone_device)
+
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{zone_device.mac}-total_energy_today"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == state
+
+
 @pytest.mark.parametrize(
     ("demand_control", "expected_mode", "expected_max_power"),
     [

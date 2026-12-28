@@ -573,11 +573,12 @@ async def test_new_endpoint_callback(
     entities = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     )
-    # Only the Portainer server entities exist without endpoints
-    assert [entity.unique_id for entity in entities] == [
+    # Only the Portainer server entities exist without endpoints. The platforms
+    # set up in parallel, so the order of the entities is not fixed.
+    assert {entity.unique_id for entity in entities} == {
         f"{mock_config_entry.entry_id}_check_image_updates",
         f"{mock_config_entry.entry_id}_server_update",
-    ]
+    }
 
     mock_portainer_client.get_endpoints.return_value = [
         Endpoint.from_dict(endpoint)

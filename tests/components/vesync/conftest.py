@@ -11,7 +11,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync import VeSync
 from pyvesync.auth import VeSyncAuth
-from pyvesync.base_devices.bulb_base import VeSyncBulb
 from pyvesync.base_devices.fan_base import VeSyncFanBase
 from pyvesync.base_devices.humidifier_base import HumidifierState
 from pyvesync.base_devices.outlet_base import VeSyncOutlet
@@ -168,17 +167,6 @@ def fan_fixture():
     )
 
 
-@pytest.fixture(name="bulb")
-def bulb_fixture():
-    """Create a mock VeSync bulb fixture."""
-    return Mock(
-        VeSyncBulb,
-        product_type="bulb",
-        cid="bulb",
-        device_name="Test Bulb",
-    )
-
-
 @pytest.fixture(name="switch")
 def switch_fixture():
     """Create a mock VeSync switch fixture."""
@@ -186,16 +174,6 @@ def switch_fixture():
         VeSyncSwitch,
         product_type="switch",
         is_dimmable=Mock(return_value=False),
-    )
-
-
-@pytest.fixture(name="dimmable_switch")
-def dimmable_switch_fixture():
-    """Create a mock VeSync switch fixture."""
-    return Mock(
-        VeSyncSwitch,
-        product_type="switch",
-        is_dimmable=Mock(return_value=True),
     )
 
 
