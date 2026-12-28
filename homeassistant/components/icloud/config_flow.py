@@ -326,6 +326,20 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return self._show_setup_form(user_input, {"base": "unknown"}, step_id)
         return None
 
+    async def _async_verification_step(self) -> ConfigFlowResult | None:
+        """Route any outstanding challenge before completing sign-in."""
+        if TYPE_CHECKING:
+            assert self.api is not None
+
+        if self._requires_2fa:
+            await self._async_use_existing_code_route()
+            return await self.async_step_verification_code()
+
+        if self.api.requires_2sa:
+            return await self.async_step_trusted_device()
+
+        return None
+
     async def _validate_and_create_entry(self, user_input, step_id):
         """Check if config is valid and create entry if so."""
 
@@ -401,16 +415,20 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 if result is not None:
                     return result
 
-        if self._requires_2fa:
-            await self._async_use_existing_code_route()
-            return await self.async_step_verification_code()
-
-        if self.api.requires_2sa:
-            return await self.async_step_trusted_device()
+        if form := await self._async_verification_step():
+            return form
 
         try:
             devices = await self._async_session_job(getattr, self.api, "devices")
             if form := self._reset_stale_challenge():
+                return form
+            # A refresh ahead of this read can establish a challenge while
+            # pyicloud still returns the cached devices.
+            if self._session_entry is not None and self._verification_code is None:
+                self._forced_2fa = (
+                    self._session_entry.runtime_data.requires_verification_code
+                )
+            if form := await self._async_verification_step():
                 return form
             if not devices:
                 raise PyiCloudNoDevicesException  # noqa: TRY301

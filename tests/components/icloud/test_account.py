@@ -745,6 +745,7 @@ def mock_polling_service_fixture():
     ) as service_mock:
         service_instance = MagicMock()
         service_instance.requires_2fa = False
+        service_instance.requires_2sa = False
         service_instance.devices = MockDevicesWithLocation(
             USER_INFO, [FakeAppleDevice(status)]
         )
@@ -1279,6 +1280,139 @@ async def test_device_action_during_refresh(
         await hass.async_block_till_done()
         service.authenticate.assert_called_once()
         send.assert_called_once()
+
+
+async def test_device_action_during_recovery(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """An action queued behind a rejected poll should reach the reattached device."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+    fresh_device = FakeAppleDevice(_located_device_status(0.5))
+    fresh = MagicMock(
+        requires_2fa=False,
+        requires_2sa=False,
+        devices=MockDevicesWithLocation(USER_INFO, [fresh_device]),
+    )
+
+    def reject() -> None:
+        started.set()
+        assert release.wait(10)
+        raise PyiCloudAPIResponseException("expired", 421)
+
+    service.authenticate.side_effect = reject
+    with (
+        patch(
+            "homeassistant.components.icloud.account.PyiCloudService",
+            return_value=fresh,
+        ),
+        patch.object(next(iter(service.devices)), "play_sound") as old_sound,
+        patch.object(fresh_device, "play_sound") as sound,
+    ):
+        await hass.services.async_call(DOMAIN, "update", {"account": USERNAME})
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            action = hass.async_create_task(
+                hass.services.async_call(
+                    DOMAIN,
+                    "play_sound",
+                    {"account": USERNAME, "device_name": "iPhone"},
+                    blocking=True,
+                ),
+                eager_start=True,
+            )
+            assert not action.done()
+        finally:
+            release.set()
+        await action
+        old_sound.assert_not_called()
+        sound.assert_called_once_with()
+
+
+async def test_device_action_after_incomplete_recovery(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A failed device read leaves the old list visible but unsafe for commands."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    service.authenticate.side_effect = PyiCloudAPIResponseException("expired", 421)
+    fresh = MagicMock(requires_2fa=False, requires_2sa=False)
+    type(fresh).devices = PropertyMock(
+        side_effect=PyiCloudConnectionException("offline")
+    )
+    with (
+        patch(
+            "homeassistant.components.icloud.account.PyiCloudService",
+            return_value=fresh,
+        ),
+        patch.object(next(iter(service.devices)), "play_sound") as old_sound,
+    ):
+        await _poll(hass, freezer)
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                DOMAIN,
+                "play_sound",
+                {"account": USERNAME, "device_name": "iPhone"},
+                blocking=True,
+            )
+        old_sound.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("requires_2fa", "requires_2sa", "forced", "step"),
+    [
+        pytest.param(True, False, False, CONF_VERIFICATION_CODE, id="two-factor"),
+        pytest.param(False, True, False, CONF_TRUSTED_DEVICE, id="two-step"),
+        pytest.param(
+            False, False, True, CONF_VERIFICATION_CODE, id="account-challenge"
+        ),
+    ],
+)
+async def test_reauth_during_refresh(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    requires_2fa: bool,
+    requires_2sa: bool,
+    forced: bool,
+    step: str,
+) -> None:
+    """Cached devices cannot complete reauth after a refresh requests a code."""
+    service, _ = polling_service
+    service.trusted_devices = TRUSTED_DEVICES
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def request_code(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+        service.requires_2fa = requires_2fa
+        service.requires_2sa = requires_2sa
+        entry.runtime_data.requires_verification_code = forced
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=request_code),
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            flow = hass.async_create_task(
+                entry.start_reauth_flow(hass), eager_start=True
+            )
+            await asyncio.sleep(0)
+            assert not flow.done()
+        finally:
+            release.set()
+        assert (await flow)["step_id"] == step
+        reload_entry.assert_not_called()
 
 
 async def test_find_my_session_waits_for_reauth(
@@ -1922,11 +2056,21 @@ async def test_polling_resumes_after_2fa_challenge(
     # The user enters the code; polling has to pick up again on its own.
     service.requires_2fa = False
 
-    freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL + 1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # Reading cached devices during an outage cannot confirm recovery.
+    with patch.object(service.devices, "refresh", side_effect=TimeoutError):
+        await _poll(hass, freezer)
+    assert config_entry.runtime_data.requires_verification_code
 
+    await _poll(hass, freezer)
     assert hass.states.get("sensor.iphone_battery").state == "60"
+    with patch.object(next(iter(service.devices)), "play_sound") as sound:
+        await hass.services.async_call(
+            DOMAIN,
+            "play_sound",
+            {"account": USERNAME, "device_name": "iPhone"},
+            blocking=True,
+        )
+        sound.assert_called_once_with()
 
 
 async def test_rejected_credentials_ask_the_user(
@@ -3135,6 +3279,7 @@ async def test_setup_recovery_handles_a_rejected_replacement(
 )
 async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
     error: Exception,
@@ -3155,6 +3300,7 @@ async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     fresh_apple_device = FakeAppleDevice(_located_device_status(0.5))
     fresh = MagicMock()
     fresh.requires_2fa = False
+    fresh.requires_2sa = False
     fresh.devices = MockDevicesWithLocation(USER_INFO, [fresh_apple_device])
     service.authenticate.side_effect = error
 
@@ -3174,9 +3320,13 @@ async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     assert account.reminders_coordinator is not None
     assert account.reminders_coordinator.reminders is fresh.reminders
 
+    button = entity_registry.async_get_entity_id("button", DOMAIN, "device1_play_sound")
+    assert button is not None
     with patch.object(fresh_apple_device, "play_sound") as play_sound:
-        device.play_sound()
-    play_sound.assert_called_once()
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button}, blocking=True
+        )
+    play_sound.assert_called_once_with()
 
 
 async def test_setup_recovery_propagates_an_unrelated_replacement_error(

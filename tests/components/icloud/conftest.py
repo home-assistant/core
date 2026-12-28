@@ -285,6 +285,7 @@ def icloud_service_fixture() -> Generator[MagicMock]:
         service = service_mock.return_value
         service.account.refresh_storage.return_value = AccountStorage(STORAGE)
         service.requires_2fa = False
+        service.requires_2sa = False
         service.devices = MockDevicesContainer()
         yield service
 

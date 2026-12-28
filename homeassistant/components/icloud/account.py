@@ -621,6 +621,7 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
+        refreshed = not locate
         if locate:
             # Since pyicloud 2.3.0 device reads are cache-only and the library
             # requests an active locate from Apple only at service creation, so
@@ -628,6 +629,7 @@ class IcloudAccount:
             # every poll instead of Apple's cached location.
             try:
                 api_devices.refresh(locate=True)
+                refreshed = True
             except Exception as err:
                 if _is_auth_failure(err):
                     raise
@@ -635,6 +637,12 @@ class IcloudAccount:
                 # fixes iCloud already held, which beats skipping the poll
                 # altogether.
                 _LOGGER.debug("Could not request an iCloud location refresh: %s", err)
+
+        if self.api.requires_2fa:
+            self._handle_auth_required(two_factor=True, keep_session=True)
+            self._fetch_interval = self._max_interval
+            self._schedule_next_fetch()
+            return
 
         if self._owner_fullname is None and api_devices.user_info is not None:
             # setup() returns before reading these when iCloud asks for a
@@ -738,6 +746,9 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
+        # Cached devices alone do not prove a pending challenge was answered.
+        if refreshed:
+            self.requires_verification_code = False
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
@@ -997,14 +1008,39 @@ class IcloudAccount:
         if not job.cancelled() and (error := job.exception()):
             _LOGGER.debug("Cancelled Find My job failed: %s", type(error).__name__)
 
-    async def async_run_device_action(self, action: Callable[[], None]) -> None:
-        """Only send a queued action through the session that owns the device."""
-        api = self.api
+    async def async_run_device_action(
+        self, target: str | IcloudDevice, action: Callable[[IcloudDevice], None]
+    ) -> None:
+        """Resolve a service's device name or a button's device after any recovery."""
 
         def run() -> bool:
-            if not self.is_current_session(api) or self.requires_verification_code:
+            api = self.api
+            if (
+                api is None
+                or self.requires_verification_code
+                or api.requires_2fa
+                or api.requires_2sa
+            ):
                 return False
-            action()
+            if isinstance(target, str):
+                devices = self.get_devices_with_name(target)
+            else:
+                if (device := self._devices.get(target.unique_id)) is None:
+                    return False
+                devices = [device]
+            # A failed or partial read can leave devices from the old session
+            # visible until the next complete poll.
+            if not all(device.is_current for device in devices):
+                return False
+            api.authenticate()
+            if not self.is_current_session(api):
+                return False
+            if api.requires_2fa or api.requires_2sa:
+                self.requires_verification_code = api.requires_2fa
+                self._require_reauth()
+                return False
+            for device in devices:
+                action(device)
             return True
 
         if not await self.async_run_find_my_job(run):
@@ -1236,7 +1272,7 @@ class IcloudAccount:
             self._fetch_interval = 2
         self._schedule_next_fetch()
 
-    def get_devices_with_name(self, name: str) -> list[Any]:
+    def get_devices_with_name(self, name: str) -> list[IcloudDevice]:
         """Get devices by name."""
         name_slug = slugify(name.replace(" ", "", 99))
         result = [
@@ -1298,7 +1334,7 @@ class IcloudDevice:
         """Initialize the iCloud device."""
         self._account = account
 
-        self._device = device
+        self.attach(device)
         self._status = status
 
         self._name = self._status[DEVICE_NAME]
@@ -1326,6 +1362,12 @@ class IcloudDevice:
     def attach(self, device: AppleDevice) -> None:
         """Point the entity at the device object of the current session."""
         self._device = device
+        self._api = self._account.api
+
+    @property
+    def is_current(self) -> bool:
+        """Return whether this device belongs to the active session."""
+        return self._account.is_current_session(self._api)
 
     def update(self, status) -> bool:
         """Update the iCloud device.
@@ -1418,28 +1460,16 @@ class IcloudDevice:
 
     def play_sound(self) -> None:
         """Play sound on the device."""
-        if self._account.api is None:
-            return
-
-        self._account.api.authenticate()
         _LOGGER.debug("Playing sound for %s", self.name)
         self.device.play_sound()
 
     def display_message(self, message: str, sound: bool = False) -> None:
         """Display a message on the device."""
-        if self._account.api is None:
-            return
-
-        self._account.api.authenticate()
         _LOGGER.debug("Displaying message for %s", self.name)
         self.device.display_message("Subject not working", message, sound)
 
     def lost_device(self, number: str, message: str) -> None:
         """Make the device in lost state."""
-        if self._account.api is None:
-            return
-
-        self._account.api.authenticate()
         if self._status[DEVICE_LOST_MODE_CAPABLE]:
             _LOGGER.debug("Make device lost for %s", self.name)
             self.device.lost_device(number, message, None)

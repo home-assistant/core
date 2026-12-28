@@ -8,7 +8,7 @@ import probatio
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
-from .account import IcloudAccount, IcloudConfigEntry
+from .account import IcloudAccount, IcloudConfigEntry, IcloudDevice
 from .const import DOMAIN
 
 
@@ -66,25 +66,22 @@ async def async_device_action(service: ServiceCall) -> None:
     data = service.data
     account = _get_account(service.hass, data[IcloudServiceArgument.ACCOUNT])
 
-    def run() -> None:
-        for device in account.get_devices_with_name(
-            data[IcloudServiceArgument.DEVICE_NAME]
-        ):
-            match service.service:
-                case IcloudService.PLAY_SOUND:
-                    device.play_sound()
-                case IcloudService.DISPLAY_MESSAGE:
-                    device.display_message(
-                        data[IcloudServiceArgument.MESSAGE],
-                        data.get(IcloudServiceArgument.SOUND, False),
-                    )
-                case IcloudService.LOST_DEVICE:
-                    device.lost_device(
-                        data[IcloudServiceArgument.NUMBER],
-                        data[IcloudServiceArgument.MESSAGE],
-                    )
+    def run(device: IcloudDevice) -> None:
+        match service.service:
+            case IcloudService.PLAY_SOUND:
+                device.play_sound()
+            case IcloudService.DISPLAY_MESSAGE:
+                device.display_message(
+                    data[IcloudServiceArgument.MESSAGE],
+                    data.get(IcloudServiceArgument.SOUND, False),
+                )
+            case IcloudService.LOST_DEVICE:
+                device.lost_device(
+                    data[IcloudServiceArgument.NUMBER],
+                    data[IcloudServiceArgument.MESSAGE],
+                )
 
-    await account.async_run_device_action(run)
+    await account.async_run_device_action(data[IcloudServiceArgument.DEVICE_NAME], run)
 
 
 async def async_update_account(service: ServiceCall) -> None:
