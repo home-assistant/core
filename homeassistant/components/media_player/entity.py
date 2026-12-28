@@ -813,15 +813,17 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if url not in cache_images:
             cache_images[url] = {CACHE_LOCK: asyncio.Lock()}
 
-        async with cache_images[url][CACHE_LOCK]:
-            if CACHE_CONTENT in cache_images[url]:
-                return cache_images[url][CACHE_CONTENT]
+        # The entry may be evicted or replaced while the download is in progress.
+        entry = cache_images[url]
+        async with entry[CACHE_LOCK]:
+            if CACHE_CONTENT in entry:
+                return entry[CACHE_CONTENT]
 
         (content, content_type) = await self._async_fetch_image(url)
 
-        async with cache_images[url][CACHE_LOCK]:
+        async with entry[CACHE_LOCK]:
             if content is not None:
-                cache_images[url][CACHE_CONTENT] = content, content_type
+                entry[CACHE_CONTENT] = content, content_type
             while len(cache_images) > cache_maxsize:
                 cache_images.popitem(last=False)
 
