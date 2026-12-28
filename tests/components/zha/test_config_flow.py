@@ -47,7 +47,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_SOURCE, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_MANUFACTURER_URL,
     ATTR_UPNP_SERIAL,
@@ -446,6 +446,8 @@ async def test_legacy_zeroconf_discovery_ip_change_ignored(hass: HomeAssistant) 
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         unique_id="tubeszb-cc2652-poe",
         source=config_entries.SOURCE_IGNORE,
     )
@@ -627,12 +629,11 @@ async def test_discovery_via_usb_already_setup(hass: HomeAssistant) -> None:
 
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_migration_strategy_recommended(
-    hass: HomeAssistant, backup, mock_app
-) -> None:
+async def test_migration_strategy_recommended(hass: HomeAssistant, backup) -> None:
     """Test automatic migration."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -697,7 +698,7 @@ async def test_migration_strategy_recommended(
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
 async def test_migration_strategy_recommended_cannot_write(
-    hass: HomeAssistant, backup, mock_app
+    hass: HomeAssistant, backup
 ) -> None:
     """Test recommended migration with a write failure."""
     MockConfigEntry(
@@ -754,7 +755,7 @@ async def test_migration_strategy_recommended_cannot_write(
 
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_multiple_zha_entries_aborts(hass: HomeAssistant, mock_app) -> None:
+async def test_multiple_zha_entries_aborts(hass: HomeAssistant) -> None:
     """Test flow aborts if there are multiple ZHA config entries."""
     MockConfigEntry(
         domain=DOMAIN, data={CONF_DEVICE: {CONF_DEVICE_PATH: "/dev/ttyUSB1"}}
@@ -915,6 +916,8 @@ async def test_discovery_via_usb_zha_ignored_updates(hass: HomeAssistant) -> Non
     """Test usb flow that was ignored gets updated."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         source=config_entries.SOURCE_IGNORE,
         data={},
         unique_id="AAAA:AAAA_1234_test_zigbee radio",
@@ -1644,11 +1647,11 @@ async def test_hardware_flow_strategy_recommended(hass: HomeAssistant) -> None:
 async def test_hardware_migration_flow_strategy_advanced(
     hass: HomeAssistant,
     backup: zigpy.backups.NetworkBackup,
-    mock_app: AsyncMock,
 ) -> None:
     """Test advanced flow strategy for hardware migration flow."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -1724,11 +1727,11 @@ async def test_hardware_migration_flow_strategy_advanced(
 async def test_hardware_migration_flow_strategy_recommended(
     hass: HomeAssistant,
     backup: zigpy.backups.NetworkBackup,
-    mock_app: AsyncMock,
 ) -> None:
     """Test recommended flow strategy for hardware migration flow."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -2085,7 +2088,6 @@ async def test_formation_strategy_restore_manual_backup_non_ezsp(
 async def test_formation_strategy_restore_manual_backup_overwrite_ieee_ezsp(
     allow_overwrite_ieee_mock,
     advanced_pick_radio: RadioPicker,
-    mock_app: AsyncMock,
     backup,
     hass: HomeAssistant,
 ) -> None:
@@ -2156,7 +2158,6 @@ async def test_formation_strategy_restore_manual_backup_overwrite_ieee_ezsp(
 async def test_formation_strategy_restore_manual_backup_ezsp(
     allow_overwrite_ieee_mock,
     advanced_pick_radio: RadioPicker,
-    mock_app: AsyncMock,
     hass: HomeAssistant,
 ) -> None:
     """Test restoring a manual backup on EZSP coordinators (don't overwrite IEEE)."""
@@ -2728,9 +2729,52 @@ async def test_options_flow_restarts_running_zha_if_cancelled(
     async_setup_entry.assert_called_once_with(hass, entry)
 
 
+async def test_options_flow_retries_failed_zha_if_cancelled(
+    hass: HomeAssistant,
+) -> None:
+    """Test cancelling the options flow sets up ZHA again after a setup error."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "znp",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.zha.async_setup_entry",
+        AsyncMock(side_effect=RuntimeError("setup failed")),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["step_id"] == "init"
+
+    with patch(
+        "homeassistant.components.zha.async_setup_entry",
+        AsyncMock(return_value=None),
+    ) as mock_setup_entry:
+        # Close the flow without changing anything
+        hass.config_entries.options.async_abort(flow["flow_id"])
+        await hass.async_block_till_done()
+
+    mock_setup_entry.assert_called_once_with(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+
+
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
 async def test_options_flow_migration_reset_old_adapter(
-    hass: HomeAssistant, backup, mock_app
+    hass: HomeAssistant, backup
 ) -> None:
     """Test options flow for migrating resets the old radio, not the new one."""
 
@@ -2824,9 +2868,7 @@ async def test_options_flow_migration_reset_old_adapter(
 
 
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_options_flow_reconfigure_no_reset(
-    hass: HomeAssistant, backup, mock_app
-) -> None:
+async def test_options_flow_reconfigure_no_reset(hass: HomeAssistant, backup) -> None:
     """Test options flow for reconfiguring does not require the old adapter."""
 
     entry = MockConfigEntry(
@@ -2915,6 +2957,86 @@ async def test_options_flow_reconfigure_no_reset(
     assert entry.title == "My custom Zigbee name"
 
 
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+async def test_options_flow_reconfigure_setup_error_not_retried(
+    hass: HomeAssistant, backup
+) -> None:
+    """Test a failed setup at the end of the options flow is not retried."""
+
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB_old",
+                CONF_BAUDRATE: 12345,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "znp",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    result_init = await hass.config_entries.options.async_configure(
+        flow["flow_id"], user_input={}
+    )
+    assert result_init["step_id"] == "prompt_migrate_or_reconfigure"
+
+    with (
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.detect_radio_type",
+            return_value=ProbeResult.RADIO_TYPE_DETECTED,
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+            return_value=[backup],
+        ),
+    ):
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"],
+            user_input={"next_step_id": config_flow.OptionsMigrationIntent.RECONFIGURE},
+        )
+        result_port = await hass.config_entries.options.async_configure(
+            flow["flow_id"],
+            user_input={CONF_DEVICE_PATH: "/dev/ttyUSB_new"},
+        )
+
+    assert result_port["step_id"] == "choose_migration_strategy"
+
+    with (
+        patch("homeassistant.components.zha.config_flow.ZhaRadioManager"),
+        patch(
+            "homeassistant.components.zha.async_setup_entry",
+            AsyncMock(side_effect=ConfigEntryError("setup failed")),
+        ) as mock_setup_entry,
+    ):
+        result_migrate_start = await hass.config_entries.options.async_configure(
+            flow["flow_id"],
+            user_input={
+                "next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED,
+            },
+        )
+        result_strategy = await consume_progress_flow(
+            hass,
+            flow_id=result_migrate_start["flow_id"],
+            valid_step_ids=("maybe_reset_old_radio", "restore_backup"),
+            flow_manager=hass.config_entries.options,
+        )
+        await hass.async_block_till_done()
+
+    assert result_strategy["type"] is FlowResultType.ABORT
+    assert result_strategy["reason"] == "reconfigure_successful"
+
+    # The flow set ZHA up once and closing it does not try again
+    mock_setup_entry.assert_called_once_with(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+
 async def test_probe_wrong_firmware_installed(hass: HomeAssistant) -> None:
     """Test auto-probing failing because the wrong firmware is installed."""
 
@@ -2987,12 +3109,11 @@ async def test_migration_ti_cc_to_znp(
 
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_migration_resets_old_radio(
-    hass: HomeAssistant, backup, mock_app
-) -> None:
+async def test_migration_resets_old_radio(hass: HomeAssistant, backup) -> None:
     """Test that the old radio is reset during migration."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -3099,7 +3220,6 @@ async def test_config_flow_serial_resolution_oserror(
 async def test_formation_strategy_restore_manual_backup_overwrite_ieee_ezsp_write_fail(
     allow_overwrite_ieee_mock,
     advanced_pick_radio: RadioPicker,
-    mock_app: AsyncMock,
     backup,
     hass: HomeAssistant,
 ) -> None:
@@ -3171,7 +3291,7 @@ async def test_formation_strategy_restore_manual_backup_overwrite_ieee_ezsp_writ
 
 @patch(f"bellows.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 async def test_migrate_setup_options_with_ignored_discovery(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant,
 ) -> None:
     """Test that ignored discovery info is migrated to options."""
 
@@ -3222,7 +3342,6 @@ async def test_migrate_setup_options_with_ignored_discovery(
 async def test_plug_in_new_radio_retry(
     allow_overwrite_ieee_mock,
     advanced_pick_radio: RadioPicker,
-    mock_app: AsyncMock,
     backup,
     hass: HomeAssistant,
 ) -> None:
@@ -3332,10 +3451,11 @@ async def test_plug_in_new_radio_retry(
 
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_plug_in_old_radio_retry(hass: HomeAssistant, backup, mock_app) -> None:
+async def test_plug_in_old_radio_retry(hass: HomeAssistant, backup) -> None:
     """Test plug_in_old_radio step when reset fails due to unplugged adapter."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -3446,7 +3566,7 @@ async def test_plug_in_old_radio_retry(hass: HomeAssistant, backup, mock_app) ->
 @patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
 async def test_plug_in_old_radio_config_entry_removed(
-    hass: HomeAssistant, backup, mock_app
+    hass: HomeAssistant, backup
 ) -> None:
     """Test plug_in_old_radio step when old config entry is removed during reset."""
     entry = MockConfigEntry(

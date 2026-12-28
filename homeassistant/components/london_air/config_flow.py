@@ -7,6 +7,7 @@ import probatio
 from pylondonair import LondonAirClient, LondonAirConnectionError
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -14,7 +15,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
+from .const import (
+    AUTHORITIES,
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+    INTEGRATION_TITLE,
+)
 
 SCHEMA = probatio.Schema(
     {
@@ -33,12 +40,30 @@ SCHEMA = probatio.Schema(
 class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a London Air config flow."""
 
-    VERSION = 1
+    VERSION = CONFIG_ENTRY_VERSION
 
     async def _async_test_connection(self) -> None:
         """Verify the API is reachable, raising on failure."""
         client = LondonAirClient(session=async_get_clientsession(self.hass))
         await client.async_test_connection()
+
+    def _remove_dropped_location_devices(
+        self,
+        entry_id: str,
+        old_locations: list[str],
+        new_locations: list[str],
+    ) -> None:
+        """Remove devices for locations no longer tracked."""
+        removed = set(old_locations) - set(new_locations)
+        if not removed:
+            return
+        device_registry = dr.async_get(self.hass)
+        for location in removed:
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, location), entry_id
+            )
+            if device is not None:
+                device_registry.async_remove_device(device.id)
 
     @override
     async def async_step_user(
@@ -54,7 +79,11 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
         elif not user_input[CONF_LOCATIONS]:
             errors[CONF_LOCATIONS] = "required"
         else:
-            return self.async_create_entry(title=INTEGRATION_TITLE, data=user_input)
+            return self.async_create_entry(
+                title=INTEGRATION_TITLE,
+                data={},
+                options={CONF_LOCATIONS: user_input[CONF_LOCATIONS]},
+            )
 
         return self.async_show_form(
             step_id="user",
@@ -71,6 +100,35 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a reconfiguration flow to change the tracked locations."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            if not user_input[CONF_LOCATIONS]:
+                errors[CONF_LOCATIONS] = "required"
+            else:
+                self._remove_dropped_location_devices(
+                    entry.entry_id,
+                    entry.options[CONF_LOCATIONS],
+                    user_input[CONF_LOCATIONS],
+                )
+                return self.async_update_reload_and_abort(
+                    entry,
+                    options={CONF_LOCATIONS: user_input[CONF_LOCATIONS]},
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                SCHEMA,
+                {CONF_LOCATIONS: entry.options[CONF_LOCATIONS]},
+            ),
+            errors=errors,
+        )
+
     async def async_step_import(
         self, import_config: Mapping[str, Any]
     ) -> ConfigFlowResult:
@@ -81,5 +139,6 @@ class LondonAirConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         return self.async_create_entry(
             title=INTEGRATION_TITLE,
-            data={CONF_LOCATIONS: list(import_config[CONF_LOCATIONS])},
+            data={},
+            options={CONF_LOCATIONS: list(import_config[CONF_LOCATIONS])},
         )

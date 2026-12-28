@@ -47,11 +47,11 @@
     },
     "deprecated_yaml_import_issue_invalid_auth": {
       "description": "Configuring {integration_title} using YAML is being removed but the username or password in your YAML configuration was rejected.\n\nCorrect them and restart Home Assistant to try again, or remove the `{domain}` climate platform from your `configuration.yaml` and set up the integration through the UI.",
-      "title": "The {integration_title} YAML configuration import failed"
+      "title": "[%key:component::ephember::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {
       "description": "Configuring {integration_title} using YAML is being removed but there was an unknown error importing your YAML configuration.\n\nRemove the `{domain}` climate platform from your `configuration.yaml` and set up the integration through the UI.",
-      "title": "The {integration_title} YAML configuration import failed"
+      "title": "[%key:component::ephember::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   }
 }

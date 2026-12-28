@@ -13,6 +13,7 @@ from infrared_protocols.codes.edifier.r2730db import EdifierR2730DBCode
 from infrared_protocols.codes.edifier.rc20g import EdifierRC20GCode
 from infrared_protocols.codes.edifier.rc80b import EdifierRC80BCode
 from infrared_protocols.codes.edifier.s360db import EdifierS360DBCode
+from infrared_protocols.codes.edifier.s1000w import EdifierS1000WCode
 from infrared_protocols.codes.edifier.s3000pro import EdifierS3000ProCode
 
 DOMAIN = "edifier_infrared"
@@ -32,6 +33,7 @@ SUPPORTED_COMMAND_SETS = [
     EdifierCommandSet.RC80B,
     EdifierCommandSet.S3000PRO,
     EdifierCommandSet.S360DB,
+    EdifierCommandSet.S1000W,
 ]
 
 type EdifierCode = (
@@ -48,4 +50,5 @@ type EdifierCode = (
     | EdifierRC20GCode
     | EdifierRC80BCode
     | EdifierS3000ProCode
+    | EdifierS1000WCode
 )

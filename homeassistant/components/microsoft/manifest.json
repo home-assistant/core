@@ -9,6 +9,5 @@
   "integration_type": "service",
   "iot_class": "cloud_push",
   "loggers": ["pycsspeechtts"],
-  "quality_scale": "legacy",
   "requirements": ["pycsspeechtts==1.0.8"]
 }

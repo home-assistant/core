@@ -35,8 +35,13 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, section
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorMode,
+    ObjectSelector,
+)
 
 
 @pytest.mark.parametrize(
@@ -231,3 +236,38 @@ async def test_options_flow(
         state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfTemperature.CELSIUS
     )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_decimal_data_points(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that data point number selectors allow decimal values in the config flow."""
+    source_entry = entity_registry.async_get_or_create(
+        "sensor", "test", "unique_decimal", suggested_object_id="decimal_sensor"
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_NAME: DEFAULT_NAME, CONF_ENTITY_ID: source_entry.entity_id},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "options"
+    assert result["data_schema"] is not None
+
+    polynomial_section = result["data_schema"].schema[CONF_POLYNOMIAL_CONFIG]
+    assert isinstance(polynomial_section, section)
+    datapoints_selector = polynomial_section.schema.schema[CONF_DATAPOINTS]
+    assert isinstance(datapoints_selector, ObjectSelector)
+    fields = datapoints_selector.config.get("fields")
+    assert fields is not None
+    for field_key in (CONF_UNCOMPENSATED_VALUE, CONF_COMPENSATED_VALUE):
+        field_selector = fields[field_key]["selector"]
+        assert isinstance(field_selector, NumberSelector)
+        assert field_selector.config["step"] == "any"
+        assert field_selector.config["mode"] == NumberSelectorMode.BOX

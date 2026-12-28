@@ -10,6 +10,7 @@ from homeassistant import config_entries
 from homeassistant.components.duotecno.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -51,6 +52,8 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     [
         (InvalidPassword, "invalid_auth"),
         (ConnectionError, "cannot_connect"),
+        (TimeoutError, "cannot_connect"),
+        (OSError, "cannot_connect"),
         (Exception, "unknown"),
     ],
 )
@@ -108,3 +111,21 @@ async def test_already_setup(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "single_instance_allowed"
+
+
+async def test_uses_shared_session(hass: HomeAssistant) -> None:
+    """Test the library gets Home Assistant's shared aiohttp session."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.duotecno.config_flow.PyDuotecno", autospec=True
+    ) as mock_controller:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"host": "1.1.1.1", "port": 1234, "password": "test-password"},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    mock_controller.assert_called_once_with(session=async_get_clientsession(hass))

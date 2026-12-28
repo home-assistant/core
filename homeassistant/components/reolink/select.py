@@ -126,6 +126,7 @@ SELECT_ENTITIES = (
     ReolinkSelectEntityDescription(
         key="ptz_preset",
         translation_key="ptz_preset",
+        lens_entity=True,
         get_options=lambda api, ch, sub: list(api.ptz_presets(ch, sub)),
         supported=lambda api, ch, sub: api.supported(ch, "ptz_presets", sub),
         method=lambda api, ch, sub, name: api.set_ptz_command(ch, sub, preset=name),

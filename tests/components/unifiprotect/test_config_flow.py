@@ -1728,6 +1728,7 @@ async def test_reconfigure_same_nvr_updated_credentials(
             CONF_PORT: 443,
             CONF_VERIFY_SSL: False,
         },
+        version=2,
         unique_id=nvr_mac,
     )
     mock_config.add_to_hass(hass)

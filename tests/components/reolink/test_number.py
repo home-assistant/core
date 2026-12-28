@@ -97,7 +97,7 @@ async def test_sub_channel_number(
 ) -> None:
     """Test PTZ guard return time number entity on a sub channel."""
 
-    def mock_supported(ch, capability, sub_channel=None):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability == "ptz_guard":
             return sub_channel == 1
         return sub_channel is None
@@ -114,7 +114,7 @@ async def test_sub_channel_number(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
 
-    entity_id = f"{Platform.NUMBER}.{TEST_CAM_NAME}_guard_return_time"
+    entity_id = f"{Platform.NUMBER}.{TEST_CAM_NAME}_lens_1_guard_return_time"
     guard_ids = [
         eid for eid in hass.states.async_entity_ids(NUMBER_DOMAIN) if "guard" in eid
     ]

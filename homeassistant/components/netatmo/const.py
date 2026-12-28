@@ -80,12 +80,16 @@ DEFAULT_DISCOVERY = True
 DEFAULT_PERSON = "unknown"
 DEFAULT_WEBHOOKS = False
 
+ATTR_DEVICE_ID = "device_id"
 ATTR_EVENT_TYPE = "event_type"
 ATTR_FACE_URL = "face_url"
 ATTR_HEATING_POWER_REQUEST = "heating_power_request"
 ATTR_HOME_ID = "home_id"
 ATTR_HOME_NAME = "home_name"
+ATTR_ID = "id"
 ATTR_IS_KNOWN = "is_known"
+ATTR_NAME = "name"
+ATTR_PERSONS = "persons"
 ATTR_PSEUDO = "pseudo"
 ATTR_SCHEDULE_ID = "schedule_id"
 ATTR_SELECTED_SCHEDULE = "selected_schedule"
@@ -125,6 +129,11 @@ CAMERA_TRIGGERS = [
     EVENT_TYPE_LIGHT_MODE,
     EVENT_TYPE_OFF,
     EVENT_TYPE_ON,
+]
+
+DOORBELL_TRIGGERS = [
+    EVENT_TYPE_CONNECTION,
+    EVENT_TYPE_DISCONNECTION,
 ]
 
 OUTDOOR_CAMERA_TRIGGERS = [
@@ -242,3 +251,6 @@ class NetatmoServiceArgument(StrEnum):
     TIME_PERIOD = "time_period"
     PERSONS = "persons"
     PERSON = "person"
+
+
+NETATMO_DOORBELLS = ["NDB"]

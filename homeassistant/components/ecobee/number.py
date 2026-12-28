@@ -1,9 +1,9 @@
 """Support for using number with ecobee thermostats."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -26,7 +26,7 @@ class EcobeeNumberEntityDescription(NumberEntityDescription):
     """Class describing Ecobee number entities."""
 
     ecobee_setting_key: str
-    set_fn: Callable[[EcobeeData, int, int], Awaitable]
+    set_fn: Callable[[EcobeeData, int, int], None]
 
 
 VENTILATOR_NUMBERS = (
@@ -57,7 +57,8 @@ async def async_setup_entry(
     """Set up the ecobee thermostat number entity."""
     data = config_entry.runtime_data
 
-    assert data is not None
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
 
     entities: list[NumberEntity] = [
         EcobeeVentilatorMinTime(data, index, numbers)
