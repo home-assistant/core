@@ -28,7 +28,7 @@ from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
 from .const import DOMAIN, ELECTRICITY_ENERGY_SCALE, GAS_VOLUME_SCALE
@@ -174,8 +174,7 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
 
     def _statistic_id(self, description: _StatisticDescription) -> str:
         """Return the external statistic id of a counter."""
-        serial = self.meter.full_serial_number.lower().replace("-", "_")
-        return f"{DOMAIN}:{serial}_{description.suffix}"
+        return f"{DOMAIN}:{slugify(self.meter.full_serial_number)}_{description.suffix}"
 
     async def _async_import_statistics(self, reading: Reading) -> None:
         """Import hourly statistics of all counters the meter reports."""
