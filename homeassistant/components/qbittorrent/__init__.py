@@ -48,7 +48,9 @@ async def async_setup_entry(
     except (LoginFailed, Unauthorized401Error) as err:
         raise ConfigEntryNotReady("Invalid credentials") from err
     except Forbidden403Error as err:
-        raise ConfigEntryNotReady("Fail to log in, banned user ?") from err
+        raise ConfigEntryNotReady(
+            "Access to qBittorrent denied; check credentials and WebUI settings"
+        ) from err
     except APIConnectionError as exc:
         raise ConfigEntryNotReady("Fail to connect to qBittorrent") from exc
 

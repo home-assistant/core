@@ -96,6 +96,7 @@ async def test_setup_credentials(
     with patch(
         "homeassistant.components.qbittorrent.helpers.Client", autospec=True
     ) as mock_client:
+        mock_client.return_value.app_version.return_value = "v5.3.2"
         mock_client.return_value.sync_maindata.return_value = sync_maindata
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -133,6 +134,7 @@ async def test_setup_api_key_error(
 @pytest.mark.parametrize("error", [Forbidden403Error, Unauthorized401Error])
 async def test_update_login_error(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
     mock_qbittorrent: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -147,9 +149,7 @@ async def test_update_login_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    coordinator = mock_config_entry.runtime_data
-    assert isinstance(coordinator.last_exception, HomeAssistantError)
-    assert coordinator.last_exception.translation_key == "login_error"
+    assert "A login error occurred. Please check your credentials" in caplog.text
 
 
 @pytest.mark.parametrize("error", [Forbidden403Error, Unauthorized401Error])

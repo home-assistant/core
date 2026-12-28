@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+import re
 from typing import Any, cast
 
 from qbittorrentapi import (
@@ -29,7 +30,7 @@ def setup_client(data: Mapping[str, Any]) -> Client:
             VERIFY_WEBUI_CERTIFICATE=data[CONF_VERIFY_SSL],
         )
         # With an API key, auth_log_in() also raises LoginFailed for connection errors
-        if not client.app_version().startswith("v"):
+        if not re.match(r"v\d", client.app_version()):
             raise APIConnectionError("The server is not qBittorrent")
         return client
 

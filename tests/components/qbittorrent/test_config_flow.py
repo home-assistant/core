@@ -143,6 +143,9 @@ async def test_flow_api_key_auth(hass: HomeAssistant) -> None:
         pytest.param({"status_code": 403}, "invalid_auth", id="forbidden"),
         pytest.param({"exc": RequestException}, "cannot_connect", id="unreachable"),
         pytest.param({"text": "<html></html>"}, "cannot_connect", id="other_server"),
+        pytest.param(
+            {"text": "version unavailable"}, "cannot_connect", id="not_a_version"
+        ),
     ],
 )
 async def test_flow_api_key_auth_errors(
