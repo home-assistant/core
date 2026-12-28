@@ -10,7 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.components.systemmonitor.const import DOMAIN
 from homeassistant.components.systemmonitor.coordinator import VirtualMemory
 from homeassistant.components.systemmonitor.sensor import get_cpu_icon
@@ -110,6 +110,7 @@ async def test_sensor(
     assert state.state == "3.3"
     state = hass.states.get("sensor.system_monitor_cpu_pressure_some_total")
     assert state.state == "12345"
+    assert state.attributes["device_class"] == SensorDeviceClass.DURATION
 
     # Check Memory pressure some
     state = hass.states.get("sensor.system_monitor_memory_pressure_some_10s_average")
@@ -120,6 +121,7 @@ async def test_sensor(
     assert state.state == "6.6"
     state = hass.states.get("sensor.system_monitor_memory_pressure_some_total")
     assert state.state == "54321"
+    assert state.attributes["device_class"] == SensorDeviceClass.DURATION
 
     # Check Memory pressure full
     state = hass.states.get("sensor.system_monitor_memory_pressure_full_10s_average")
@@ -130,6 +132,7 @@ async def test_sensor(
     assert state.state == "0.6"
     state = hass.states.get("sensor.system_monitor_memory_pressure_full_total")
     assert state.state == "432"
+    assert state.attributes["device_class"] == SensorDeviceClass.DURATION
 
     # Check IO pressure some
     state = hass.states.get("sensor.system_monitor_io_pressure_some_10s_average")
@@ -140,6 +143,7 @@ async def test_sensor(
     assert state.state == "9.9"
     state = hass.states.get("sensor.system_monitor_io_pressure_some_total")
     assert state.state == "67890"
+    assert state.attributes["device_class"] == SensorDeviceClass.DURATION
 
     # Check IO pressure full
     state = hass.states.get("sensor.system_monitor_io_pressure_full_10s_average")
@@ -150,6 +154,7 @@ async def test_sensor(
     assert state.state == "0.9"
     state = hass.states.get("sensor.system_monitor_io_pressure_full_total")
     assert state.state == "789"
+    assert state.attributes["device_class"] == SensorDeviceClass.DURATION
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

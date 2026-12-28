@@ -2086,8 +2086,8 @@ AGENTS.md @home-assistant/core
 /tests/components/traccar/ @ludeeus
 /homeassistant/components/trace/ @home-assistant/core
 /tests/components/trace/ @home-assistant/core
-/homeassistant/components/tractive/ @Danielhiversen @zhulik @bieniu
-/tests/components/tractive/ @Danielhiversen @zhulik @bieniu
+/homeassistant/components/tractive/ @Danielhiversen @bieniu
+/tests/components/tractive/ @Danielhiversen @bieniu
 /homeassistant/components/trafikverket_camera/ @gjohansson-ST
 /tests/components/trafikverket_camera/ @gjohansson-ST
 /homeassistant/components/trafikverket_ferry/ @gjohansson-ST
