@@ -601,14 +601,15 @@ async def test_nothing_removed_when_device_list_fails(
     )
 
 
-async def test_async_setup_entry_removes_stale_devices(
+async def test_device_removed_while_stopped_is_deleted_by_first_check(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     manager: VeSync,
     fan: Mock,
     device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test devices removed from the account while stopped are removed at setup."""
+    """Test setup removes no devices, but the first check after it does."""
     manager._dev_list["fans"].append(fan)
     gone = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, "gone")}
@@ -619,6 +620,11 @@ async def test_async_setup_entry_removes_stale_devices(
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
+    assert device_registry.async_get(gone.id)
+
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert device_registry.async_get(gone.id) is None
     assert device_registry.async_get(kept.id)

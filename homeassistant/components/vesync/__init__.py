@@ -31,7 +31,6 @@ from .coordinator import (
     VeSyncDataCoordinator,
     async_add_new_devices,
     async_reload_if_list_emptied,
-    async_remove_stale_devices,
 )
 from .services import async_setup_services
 
@@ -99,8 +98,6 @@ async def async_setup_entry(
         ) from err
 
     config_entry.runtime_data = VeSyncDataCoordinator(hass, config_entry, manager)
-    # Devices removed from the account while Home Assistant was not running
-    async_remove_stale_devices(hass, config_entry)
 
     # Complete version migration now that we have the account_id
     if config_entry.minor_version == 2:
