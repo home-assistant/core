@@ -39,7 +39,7 @@ rules:
   config-entry-unloading:
     status: done
     comment: |
-      Push connection connects in coordinator _async_setup, disconnects in init async_unload_entry.
+      Push connection connects in coordinator _async_setup, disconnects in init using async_on_unload.
   docs-configuration-parameters:
     status: exempt
     comment: |

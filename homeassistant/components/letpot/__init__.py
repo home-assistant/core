@@ -1,6 +1,7 @@
 """The LetPot integration."""
 
 import asyncio
+from functools import partial
 
 from letpot.client import LetPotClient
 from letpot.converters import GARDEN_CONVERTERS
@@ -80,12 +81,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
         )
     ]
 
-    await asyncio.gather(
+    # Also runs when setup fails. The client disconnects after the last unsubscribe.
+    for coordinator in coordinators:
+        entry.async_on_unload(
+            partial(device_client.unsubscribe, coordinator.device.serial_number)
+        )
+
+    # Wait for all devices, as one still subscribing would not be unsubscribed
+    results = await asyncio.gather(
         *[
             coordinator.async_config_entry_first_refresh()
             for coordinator in coordinators
-        ]
+        ],
+        return_exceptions=True,
     )
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
     entry.runtime_data = coordinators
 
@@ -95,5 +107,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
 async def async_unload_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    for coordinator in entry.runtime_data:
-        await coordinator.device_client.unsubscribe(coordinator.device.serial_number)
