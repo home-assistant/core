@@ -43,7 +43,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     EntityStateAttribute,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -814,6 +814,18 @@ async def test_find_my_session_disabled_polling(
         pytest.param(ConnectionError(), True, id="offline"),
         pytest.param(TimeoutError(), True, id="timeout"),
         pytest.param(PyiCloudConnectionException("offline"), True, id="icloud-offline"),
+        pytest.param(
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            False,
+            id="verification-challenge",
+        ),
+        pytest.param(
+            PyiCloudAPIResponseException(
+                "Challenge", AppleAuthError.TWO_FACTOR_REQUIRED
+            ),
+            False,
+            id="verification-status",
+        ),
         pytest.param(KeyError("id"), False, id="malformed-device"),
         pytest.param(
             PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
@@ -831,7 +843,7 @@ async def test_find_my_session_refresh_failure(
 ) -> None:
     """Only transport failures should retry before the next location poll."""
     service, _ = polling_service
-    await _set_up_entry(hass)
+    entry = await _set_up_entry(hass)
     with patch.object(service.devices, "refresh", side_effect=error) as refresh:
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
@@ -848,12 +860,14 @@ async def test_find_my_session_refresh_failure(
             refresh.assert_not_called()
         service.authenticate.assert_not_called()
         assert not _reauth_flows(hass)
+        assert not entry.runtime_data.requires_verification_code
 
         refresh.reset_mock()
         freezer.tick(timedelta(minutes=20))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         refresh.assert_called_once_with(locate=True)
+        assert not _reauth_flows(hass)
 
 
 async def test_find_my_session_unloaded_while_queued(
@@ -889,95 +903,93 @@ async def test_find_my_session_unloaded_while_queued(
         refresh.assert_not_called()
 
 
+@pytest.mark.parametrize("manual", [True, False], ids=["manual", "scheduled"])
 @pytest.mark.parametrize(
-    "replace_session", [False, True], ids=["same-session", "replacement"]
-)
-@pytest.mark.parametrize(
-    "during_login", [True, False], ids=["during-login", "after-login"]
-)
-@pytest.mark.parametrize(
-    ("error", "locked"),
+    ("error", "needs_reauth"),
     [
+        pytest.param(None, False, id="success"),
         pytest.param(
             PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
             False,
-            id="stale-challenge",
+            id="challenge",
         ),
         pytest.param(
             PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
             True,
             id="locked",
         ),
+        pytest.param(PyiCloudAcceptTermsException(), True, id="terms"),
     ],
 )
-async def test_find_my_session_late_failure(
+async def test_find_my_session_poll_during_refresh(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
-    error: Exception,
-    locked: bool,
-    during_login: bool,
-    replace_session: bool,
+    error: Exception | None,
+    needs_reauth: bool,
+    manual: bool,
 ) -> None:
-    """A manual update supersedes an older challenge but cannot clear a lock."""
+    """Queue polls on time but wait for Find My to finish before signing in."""
     service, _ = polling_service
     entry = await _set_up_entry(hass)
-    target = service
-    if replace_session:
-        service.authenticate.side_effect = PyiCloudAuthRequiredException(
-            USERNAME, Mock(spec=Response)
-        )
-        target = MagicMock(requires_2fa=False, devices=service.devices)
-
+    account = entry.runtime_data
     started = threading.Event()
     release = threading.Event()
-    login_started = threading.Event()
-    finish_login = threading.Event()
+    queued = threading.Event()
+    login = threading.Event()
+    scheduled_poll = account._scheduled_poll
 
     def slow_refresh(*, locate: bool) -> None:
         if not locate:
             started.set()
             assert release.wait(10)
-            raise error
+            if error is not None:
+                raise error
 
-    def authenticate() -> None:
-        login_started.set()
-        assert finish_login.wait(10)
+    def poll_at_deadline(timer: CALLBACK_TYPE) -> None:
+        queued.set()
+        scheduled_poll(timer)
 
     with (
         patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh,
-        patch(
-            "homeassistant.components.icloud.account.PyiCloudService",
-            return_value=target,
-        ),
-        patch.object(target, "authenticate", side_effect=authenticate),
+        patch.object(service, "authenticate", side_effect=login.set),
+        patch.object(account, "_scheduled_poll", new=poll_at_deadline),
+        patch("homeassistant.components.icloud.account.PyiCloudService") as replacement,
     ):
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
-        assert await hass.async_add_executor_job(started.wait, 3)
-        # Drain the timer task independently of the manual poll.
-        poll = hass.loop.run_in_executor(None, entry.runtime_data.keep_alive)
         try:
-            assert await hass.async_add_executor_job(login_started.wait, 3)
-            if not during_login:
-                finish_login.set()
-                await poll
-            release.set()
-            await hass.async_block_till_done()
+            assert await hass.async_add_executor_job(started.wait, 3)
+            if manual:
+                poll = hass.async_add_executor_job(account.keep_alive)
+            else:
+                freezer.tick(timedelta(minutes=25))
+                async_fire_time_changed(hass)
+                assert await hass.async_add_executor_job(queued.wait, 3)
+            assert not await hass.async_add_executor_job(login.wait, 0.1)
         finally:
             release.set()
-            finish_login.set()
+        if manual:
             await poll
         await hass.async_block_till_done()
-        assert entry.runtime_data.api is (None if locked else target)
-        assert bool(_reauth_flows(hass)) is locked
-        assert not entry.runtime_data.requires_verification_code
+        replacement.assert_not_called()
+        assert bool(_reauth_flows(hass)) is needs_reauth
+        assert not account.requires_verification_code
+        if needs_reauth:
+            assert account.api is None
+            service.authenticate.assert_not_called()
+            refresh.assert_called_once_with(locate=False)
+        else:
+            assert account.api is service
+            service.authenticate.assert_called_once()
+            assert refresh.call_count == 2
+            refresh.assert_called_with(locate=True)
 
         refresh.reset_mock(side_effect=True)
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        if locked:
+        if needs_reauth:
             refresh.assert_not_called()
         else:
             refresh.assert_called_once_with(locate=False)
