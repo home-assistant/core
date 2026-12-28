@@ -1,14 +1,17 @@
 """deCONZ switch platform tests."""
 
 from collections.abc import Callable
+from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.deconz.const import DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -46,18 +49,18 @@ from .conftest import ConfigEntryFactoryType, WebsocketDataType
         }
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
 async def test_power_plugs(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry_factory: ConfigEntryFactoryType,
     mock_put_request: Callable[[str, str], AiohttpClientMocker],
     light_ws_data: WebsocketDataType,
 ) -> None:
     """Test that all supported switch entities are created."""
-    assert len(hass.states.async_all()) == 4
-    assert hass.states.get("switch.on_off_switch").state == STATE_ON
-    assert hass.states.get("switch.smart_plug").state == STATE_OFF
-    assert hass.states.get("switch.on_off_relay").state == STATE_ON
-    assert hass.states.get("switch.unsupported_switch") is None
+    with patch("homeassistant.components.deconz.PLATFORMS", [Platform.SWITCH]):
+        config_entry = await config_entry_factory()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await light_ws_data({"state": {"on": False}})
     assert hass.states.get("switch.on_off_switch").state == STATE_OFF

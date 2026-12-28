@@ -96,13 +96,19 @@ def _last_update(device: VitesyDevice) -> datetime | None:
     return _parse_timestamp(device, "measurement timestamp", timestamp)
 
 
-def _has_reading(sensor_type: str) -> Callable[[VitesyDevice], bool]:
+def _has_reading(
+    sensor_type: str, *, unitless: bool = False
+) -> Callable[[VitesyDevice], bool]:
     """Return an exists function for a reading of the given sensor type."""
 
     def _exists(device: VitesyDevice) -> bool:
         reading = device.readings.get(sensor_type)
         # Shelfy's fridge temperature is already its own sensor.
-        return reading is not None and reading.sensor_id != _FRIDGE_TEMPERATURE
+        return (
+            reading is not None
+            and reading.sensor_id != _FRIDGE_TEMPERATURE
+            and (reading.unit == "") is unitless
+        )
 
     return _exists
 
@@ -210,6 +216,13 @@ SENSORS: tuple[VitesySensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         state_class=SensorStateClass.MEASUREMENT,
         exists_fn=_has_reading(_VOC),
+        value_fn=_reading_value(_VOC),
+    ),
+    VitesySensorEntityDescription(
+        key="volatile_organic_compounds_index",
+        translation_key="volatile_organic_compounds_index",
+        state_class=SensorStateClass.MEASUREMENT,
+        exists_fn=_has_reading(_VOC, unitless=True),
         value_fn=_reading_value(_VOC),
     ),
     VitesySensorEntityDescription(

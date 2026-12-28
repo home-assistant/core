@@ -12,6 +12,7 @@ from aioshelly.rpc_device import RpcDevice
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
+    SwitchDeviceClass,
     SwitchEntity,
     SwitchEntityDescription,
 )
@@ -47,8 +48,11 @@ from .utils import (
     async_remove_orphaned_entities,
     get_device_entry_gen,
     get_rpc_channel_name,
+    get_rpc_key_id,
     get_virtual_component_ids,
+    is_block_channel_type_socket,
     is_block_exclude_from_relay,
+    is_rpc_channel_type_socket,
     is_rpc_exclude_from_relay,
     is_rpc_ledstrip_control_available,
     is_rpc_wall_display_brightness_supported,
@@ -193,6 +197,8 @@ class RpcRelaySwitch(RpcSwitch):
         """Initialize the switch."""
         super().__init__(coordinator, key, attribute, description)
         self._attr_unique_id: str = f"{coordinator.mac}-{key}"
+        if is_rpc_channel_type_socket(coordinator.device.config, get_rpc_key_id(key)):
+            self._attr_device_class = SwitchDeviceClass.OUTLET
 
 
 class RpcFanBoostSwitch(RpcSwitch):
@@ -715,6 +721,8 @@ class BlockRelaySwitch(ShellyBlockAttributeEntity, SwitchEntity):
         self.control_result: dict[str, Any] | None = None
         self._attr_name = None  # Main device entity
         self._attr_unique_id: str = f"{coordinator.mac}-{block.description}"
+        if is_block_channel_type_socket(coordinator.device.settings, block):
+            self._attr_device_class = SwitchDeviceClass.OUTLET
 
     @property
     @override

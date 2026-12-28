@@ -48,7 +48,7 @@ def mock_config_entry(
         domain=ollama.DOMAIN,
         data=mock_config_entry_data,
         version=3,
-        minor_version=2,
+        minor_version=3,
         subentries_data=[
             {
                 "data": {**TEST_OPTIONS, **mock_config_entry_options},

@@ -8,6 +8,7 @@ import logging
 from typing import Any, Literal, cast
 
 import probatio
+from probatio.humanize import humanize_error
 
 from homeassistant.auth.models import User
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -70,6 +71,7 @@ from homeassistant.helpers.json import (
     find_paths_unserializable_data,
     json_fragment,
 )
+from homeassistant.helpers.redact import async_redact_data
 from homeassistant.helpers.service import (
     async_get_all_descriptions as async_get_all_service_descriptions,
 )
@@ -103,7 +105,7 @@ from .automation import (
     async_get_services_for_target,
     async_get_triggers_for_target,
 )
-from .connection import ActiveConnection
+from .connection import REDACT_KEYS, ActiveConnection
 from .messages import construct_event_message, construct_result_message
 
 ALL_CONDITION_DESCRIPTIONS_JSON_CACHE = "websocket_api_all_condition_descriptions_json"
@@ -1248,7 +1250,7 @@ async def handle_test_condition(
 @decorators.websocket_command(
     {
         probatio.Required("type"): "subscribe_condition",
-        probatio.Required("condition"): cv.CONDITION_SCHEMA,
+        probatio.Required("condition"): probatio.Any(dict, str),
     }
 )
 @decorators.async_response
@@ -1257,7 +1259,16 @@ async def handle_subscribe_condition(
 ) -> None:
     """Handle subscribe condition command."""
     try:
-        condition_config = await async_validate_condition_config(hass, msg["condition"])
+        config = cv.CONDITION_SCHEMA(msg["condition"])
+    except probatio.Invalid as err:
+        err.prepend(["condition"])
+        error = humanize_error(async_redact_data(msg, REDACT_KEYS), err)
+        _LOGGER.debug("Invalid condition subscription: %s", error)
+        connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, error)
+        return
+
+    try:
+        condition_config = await async_validate_condition_config(hass, config)
         condition = await async_condition_from_config(hass, condition_config)
     except probatio.Invalid as err:
         err.prepend(["condition"])

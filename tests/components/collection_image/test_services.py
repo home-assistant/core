@@ -1,4 +1,4 @@
-"""Tests for the Collection Image integration services."""
+"""Tests for the Image Collection integration services."""
 
 import asyncio
 from typing import Any
@@ -13,6 +13,7 @@ from homeassistant.components.collection_image.services import (
     CollectionImageService,
     CollectionImageServiceArgument,
 )
+from homeassistant.components.image import DATA_COMPONENT
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -38,7 +39,7 @@ async def _setup_integration(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Set up the Collection Image integration."""
+    """Set up the Image Collection integration."""
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -246,7 +247,7 @@ async def test_navigation_overlapping_actions(
     media_source_state: MediaSourceState,
     mock_media_source: MediaSourceMocks,
 ) -> None:
-    """Test that the source matches the image when actions overlap."""
+    """Test that the source matches the image when updates overlap."""
     images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
     # Two directories, so the next and last images come from different sources.
     media_source_state.browse_results = {
@@ -287,12 +288,10 @@ async def test_navigation_overlapping_actions(
         )
     )
     await started.wait()
-    await hass.services.async_call(
-        DOMAIN,
-        CollectionImageService.SELECT_LAST,
-        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
-        blocking=True,
-    )
+    # Internal image updates do not pass through the action queue.
+    entity = hass.data[DATA_COMPONENT].get_entity(DEFAULT_ENTITY_ID)
+    assert isinstance(entity, CollectionImageImageEntity)
+    await entity.get_last_image()
     release.set()
     await next_task
 
@@ -487,6 +486,8 @@ async def test_select_image_not_in_list(
     # The selected image overrides the list, so an empty list is fine.
     media_source_state.browse_results[MOCK_MEDIA_DIR_URI_1] = directory("Empty")
     await select_image()
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
     state = hass.states.get(DEFAULT_ENTITY_ID)
     assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
     assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2

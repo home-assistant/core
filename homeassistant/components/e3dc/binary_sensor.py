@@ -7,14 +7,16 @@ from typing import override
 from e3dc_ess_modbus import E3dcPowerStation, EmsStatus
 
 from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import PartKind
 from .coordinator import E3dcConfigEntry
-from .entity import E3dcEntity
+from .entity import E3dcEntity, E3dcPartEntity, async_add_part_entities
 
 PARALLEL_UPDATES = 0
 
@@ -54,6 +56,32 @@ BINARY_SENSORS: tuple[E3dcBinarySensorDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class E3dcPartBinarySensorDescription(BinarySensorEntityDescription):
+    """Describe a binary sensor of a power meter, inverter or wallbox."""
+
+    value_fn: Callable[[E3dcPowerStation, int], bool | None]
+
+
+WALLBOX_BINARY_SENSORS: tuple[E3dcPartBinarySensorDescription, ...] = (
+    E3dcPartBinarySensorDescription(
+        key="charging",
+        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
+        value_fn=lambda device, slot: device.wallboxes.slots[slot].charging,
+    ),
+    E3dcPartBinarySensorDescription(
+        key="type2_plugged",
+        translation_key="type2_plugged",
+        device_class=BinarySensorDeviceClass.PLUG,
+        value_fn=lambda device, slot: device.wallboxes.slots[slot].type2_plugged,
+    ),
+)
+
+PART_BINARY_SENSORS: dict[PartKind, tuple[E3dcPartBinarySensorDescription, ...]] = {
+    PartKind.WALLBOX: WALLBOX_BINARY_SENSORS,
+}
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: E3dcConfigEntry,
@@ -63,6 +91,9 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         E3dcBinarySensor(coordinator, description) for description in BINARY_SENSORS
+    )
+    async_add_part_entities(
+        entry, async_add_entities, PART_BINARY_SENSORS, E3dcPartBinarySensor
     )
 
 
@@ -75,3 +106,16 @@ class E3dcBinarySensor(E3dcEntity, BinarySensorEntity):
     @override
     def is_on(self) -> bool | None:
         return self.entity_description.value_fn(self.coordinator.device)
+
+
+class E3dcPartBinarySensor(E3dcPartEntity, BinarySensorEntity):
+    """Defines a binary sensor of a power meter, inverter or wallbox."""
+
+    entity_description: E3dcPartBinarySensorDescription
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        return self.entity_description.value_fn(
+            self.coordinator.device, self._part.slot
+        )

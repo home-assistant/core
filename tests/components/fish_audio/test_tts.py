@@ -21,9 +21,9 @@ from homeassistant.components.fish_audio.const import (
     DOMAIN,
 )
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.tts import TextToSpeechServiceArgument, TTSAudioRequest
 from homeassistant.config_entries import ConfigSubentryData
@@ -56,7 +56,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
 @pytest.fixture
 async def calls(hass: HomeAssistant) -> list[ServiceCall]:
     """Mock media player calls."""
-    return async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    return async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
 
 async def _failing_stream(error: Exception) -> AsyncGenerator[bytes]:
@@ -357,7 +357,11 @@ async def test_tts_service_speak(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -388,7 +392,11 @@ async def test_tts_service_speak_with_language(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -425,7 +433,11 @@ async def test_tts_service_speak_server_error(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
@@ -462,6 +474,10 @@ async def test_tts_service_speak_rate_limit_error(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )

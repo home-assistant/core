@@ -1,0 +1,2486 @@
+{
+  "nodeId": 34,
+  "index": 0,
+  "installerIcon": 4608,
+  "userIcon": 4608,
+  "status": 4,
+  "ready": true,
+  "isListening": true,
+  "isRouting": true,
+  "isSecure": true,
+  "manufacturerId": 1080,
+  "productId": 53267,
+  "productType": 512,
+  "firmwareVersion": "1.31.0",
+  "zwavePlusVersion": 1,
+  "name": "Namron 16A Touch Thermostat",
+  "location": "",
+  "deviceConfig": {
+    "filename": "/data/db/devices/0x0438/4512744.json",
+    "isEmbedded": true,
+    "manufacturer": "Namron",
+    "manufacturerId": 1080,
+    "label": "4512744",
+    "description": "16A Touch Thermostat - White",
+    "devices": [
+      {
+        "productType": 512,
+        "productId": 53267
+      }
+    ],
+    "firmwareVersion": {
+      "min": "0.0",
+      "max": "255.255"
+    },
+    "preferred": false,
+    "associations": {
+      "1": {
+        "groupId": 1,
+        "label": "Lifeline",
+        "maxNodes": 5,
+        "isLifeline": true,
+        "multiChannel": "auto"
+      },
+      "2": {
+        "groupId": 2,
+        "label": "Heat Set",
+        "maxNodes": 5,
+        "isLifeline": false,
+        "multiChannel": "auto"
+      }
+    },
+    "paramInformation": {
+      "_map": {
+        "{\"parameter\":2}": {
+          "parameterNumber": 2,
+          "label": "Overcurrent Protection",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "value": 0
+            },
+            {
+              "from": 5,
+              "to": 16
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 16,
+          "unsigned": false,
+          "defaultValue": 16,
+          "unit": "A",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":3}": {
+          "parameterNumber": 3,
+          "label": "Button Vibrations & Sounds",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 2
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 2,
+          "unsigned": false,
+          "defaultValue": 1,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            },
+            {
+              "value": 1,
+              "label": "Low"
+            },
+            {
+              "value": 2,
+              "label": "High"
+            }
+          ]
+        },
+        "{\"parameter\":4}": {
+          "parameterNumber": 4,
+          "label": "State After Power Failure",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 1,
+          "unsigned": false,
+          "defaultValue": 1,
+          "allowManualEntry": false,
+          "purpose": "state_after_power_failure",
+          "options": [
+            {
+              "value": 0,
+              "label": "Always off"
+            },
+            {
+              "value": 1,
+              "label": "Previous state"
+            }
+          ]
+        },
+        "{\"parameter\":6}": {
+          "parameterNumber": 6,
+          "label": "Overheat Protection",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "value": 0
+            },
+            {
+              "from": 20,
+              "to": 60
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 60,
+          "unsigned": false,
+          "defaultValue": 45,
+          "unit": "\u00b0C",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":7}": {
+          "parameterNumber": 7,
+          "label": "Temperature Control Hysteresis",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 5,
+              "to": 20
+            }
+          ],
+          "minValue": 5,
+          "maxValue": 20,
+          "unsigned": false,
+          "defaultValue": 5,
+          "unit": "0.1 \u00b0C",
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":8}": {
+          "parameterNumber": 8,
+          "label": "Energy Save Mode",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 1,
+          "unsigned": true,
+          "defaultValue": 0,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            },
+            {
+              "value": 1,
+              "label": "Enable"
+            }
+          ]
+        },
+        "{\"parameter\":9}": {
+          "parameterNumber": 9,
+          "label": "Temperature Sensor Type",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 1,
+              "to": 4
+            }
+          ],
+          "minValue": 1,
+          "maxValue": 4,
+          "unsigned": false,
+          "defaultValue": 1,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 1,
+              "label": "Ntc/10k b(25/50\u2103)=3950"
+            },
+            {
+              "value": 2,
+              "label": "Ntc/15k b(25/50\u2103)=3950"
+            },
+            {
+              "value": 3,
+              "label": "Ntc/50k b(25/50\u2103)=3950"
+            },
+            {
+              "value": 4,
+              "label": "Ntc/100k b(25/50\u2103)=3950"
+            }
+          ]
+        },
+        "{\"parameter\":10}": {
+          "parameterNumber": 10,
+          "label": "Temperature Control Reference",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 1,
+              "to": 3
+            }
+          ],
+          "minValue": 1,
+          "maxValue": 3,
+          "unsigned": false,
+          "defaultValue": 1,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 1,
+              "label": "Room sensor"
+            },
+            {
+              "value": 2,
+              "label": "Floor sensor"
+            },
+            {
+              "value": 3,
+              "label": "Room and floor sensor"
+            }
+          ]
+        },
+        "{\"parameter\":11}": {
+          "parameterNumber": 11,
+          "label": "Room Sensor Offset",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": -10,
+              "to": 10
+            }
+          ],
+          "minValue": -10,
+          "maxValue": 10,
+          "unsigned": false,
+          "defaultValue": 0,
+          "unit": "0.5 \u00b0C",
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":12}": {
+          "parameterNumber": 12,
+          "label": "Floor Sensor Offset",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": -10,
+              "to": 10
+            }
+          ],
+          "minValue": -10,
+          "maxValue": 10,
+          "unsigned": false,
+          "defaultValue": 0,
+          "unit": "0.5 \u00b0C",
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":13}": {
+          "parameterNumber": 13,
+          "label": "Drying Mode Duration",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 5,
+              "to": 100
+            }
+          ],
+          "minValue": 5,
+          "maxValue": 100,
+          "unsigned": false,
+          "defaultValue": 5,
+          "unit": "minutes",
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":14}": {
+          "parameterNumber": 14,
+          "label": "Mode to Set After Drying Mode",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 3
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 3,
+          "unsigned": false,
+          "defaultValue": 2,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Off"
+            },
+            {
+              "value": 1,
+              "label": "Manual/Comfort"
+            },
+            {
+              "value": 2,
+              "label": "Auto/Energy saver"
+            },
+            {
+              "value": 3,
+              "label": "Away"
+            }
+          ]
+        },
+        "{\"parameter\":16}": {
+          "parameterNumber": 16,
+          "label": "Automatic Reporting: Temperature Change Threshold",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "value": 0
+            },
+            {
+              "from": 2,
+              "to": 10
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 10,
+          "unsigned": false,
+          "defaultValue": 2,
+          "unit": "0.1 \u00b0C",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":17}": {
+          "parameterNumber": 17,
+          "label": "Automatic Reporting: Humidity Reporting Interval",
+          "valueSize": 2,
+          "allowed": [
+            {
+              "value": 0
+            },
+            {
+              "from": 30,
+              "to": 28800
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 28800,
+          "unsigned": false,
+          "defaultValue": 300,
+          "unit": "seconds",
+          "allowManualEntry": true,
+          "purpose": "reporting_interval.humidity",
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":18}": {
+          "parameterNumber": 18,
+          "label": "Automatic Reporting: Power Change Threshold",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 100
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 100,
+          "unsigned": false,
+          "defaultValue": 5,
+          "unit": "W",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":19}": {
+          "parameterNumber": 19,
+          "label": "Automatic Reporting: Current Change Threshold",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 10
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 10,
+          "unsigned": false,
+          "defaultValue": 10,
+          "unit": "0.1 A",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":20}": {
+          "parameterNumber": 20,
+          "label": "Automatic Reporting: Voltage Change Threshold",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 10
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 10,
+          "unsigned": false,
+          "defaultValue": 2,
+          "unit": "V",
+          "allowManualEntry": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            }
+          ]
+        },
+        "{\"parameter\":21}": {
+          "parameterNumber": 21,
+          "label": "Automatic Reporting: Meter Report Interval",
+          "valueSize": 4,
+          "allowed": [
+            {
+              "from": 60,
+              "to": 2678400
+            }
+          ],
+          "minValue": 60,
+          "maxValue": 2678400,
+          "unsigned": false,
+          "defaultValue": 600,
+          "unit": "seconds",
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":22}": {
+          "parameterNumber": 22,
+          "label": "Display Brightness",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 2
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 2,
+          "unsigned": false,
+          "defaultValue": 1,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Low"
+            },
+            {
+              "value": 1,
+              "label": "Medium"
+            },
+            {
+              "value": 2,
+              "label": "High"
+            }
+          ]
+        },
+        "{\"parameter\":23}": {
+          "parameterNumber": 23,
+          "label": "Home Page Sensor Display",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 1
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 1,
+          "unsigned": false,
+          "defaultValue": 0,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Indoor air temperature"
+            },
+            {
+              "value": 1,
+              "label": "External temperature (Floor temperature)"
+            }
+          ]
+        },
+        "{\"parameter\":24}": {
+          "parameterNumber": 24,
+          "label": "Time Zone Differential",
+          "description": "Specify the time difference from UTC",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": -12,
+              "to": 12
+            }
+          ],
+          "minValue": -12,
+          "maxValue": 12,
+          "unsigned": false,
+          "defaultValue": 0,
+          "allowManualEntry": true,
+          "options": []
+        },
+        "{\"parameter\":26}": {
+          "parameterNumber": 26,
+          "label": "Window Open Detection",
+          "description": "Specifies the temperature change within three minutes to trigger window open detection",
+          "valueSize": 1,
+          "allowed": [
+            {
+              "from": 0,
+              "to": 40
+            }
+          ],
+          "minValue": 0,
+          "maxValue": 40,
+          "unsigned": false,
+          "defaultValue": 0,
+          "allowManualEntry": false,
+          "options": [
+            {
+              "value": 0,
+              "label": "Disable"
+            },
+            {
+              "value": 15,
+              "label": "1.5 \u00b0C"
+            },
+            {
+              "value": 20,
+              "label": "2.0 \u00b0C"
+            },
+            {
+              "value": 25,
+              "label": "2.5 \u00b0C"
+            },
+            {
+              "value": 30,
+              "label": "3.0 \u00b0C"
+            },
+            {
+              "value": 35,
+              "label": "3.5 \u00b0C"
+            },
+            {
+              "value": 40,
+              "label": "4.0 \u00b0C"
+            }
+          ]
+        }
+      }
+    },
+    "compat": {
+      "preserveEndpoints": "*",
+      "useUTCInTimeParametersCC": true
+    },
+    "metadata": {
+      "inclusion": "Adding to a Z-Wave Network (Inclusion)\nMethod 1: Select 'Add', then short press button , the device will send out inclusion request, 'Status' will show 'Inclusion...'. If there is no response from a gateway within 30 seconds, or inclusion failed, 'Status' will show 'Fail'. If included successfully, 'Status' will show 'Inclusion OK' and device ID.\nMethod 2: Operate the gateway into inclusion mode, make sure the device is already removed from previous network, reset power of the device, the device will be included to the gateway automatically",
+      "exclusion": "Removing from a Z-Wave Network (Exclusion)\nSelect 'Remove', then short press button , the device will send out exclusion request, 'Status' will show 'Exclusion...'. If there is no response from a gateway within 30 seconds, or exclusion failed, 'Status' will show 'Fail'. If excluded successfully, 'Status' will show 'Exclusion OK' and device ID will be showed as 0",
+      "reset": "Select 'Reset', then short press button F, the device will start reset, 'Status' will show 'Reset...'. If there is no response from a gateway within 6 seconds, or exclusion failed, 'Status' will show 'Fail'. If reset successfully, 'Status' will show 'Reset OK'",
+      "manual": "https://www.elektroimportoren.no/docs/lib/4512744-Brukerveiledning-5.pdf"
+    }
+  },
+  "label": "4512744",
+  "endpointCountIsDynamic": false,
+  "endpointsHaveIdenticalCapabilities": false,
+  "individualEndpointCount": 2,
+  "aggregatedEndpointCount": 0,
+  "interviewAttempts": 0,
+  "isFrequentListening": false,
+  "maxDataRate": 100000,
+  "supportedDataRates": [40000, 100000],
+  "protocolVersion": 3,
+  "supportsBeaming": true,
+  "supportsSecurity": false,
+  "nodeType": 1,
+  "zwavePlusNodeType": 0,
+  "zwavePlusRoleType": 5,
+  "deviceClass": {
+    "basic": {
+      "key": 4,
+      "label": "Routing End Node"
+    },
+    "generic": {
+      "key": 8,
+      "label": "Thermostat"
+    },
+    "specific": {
+      "key": 6,
+      "label": "General Thermostat V2"
+    }
+  },
+  "interviewStage": "Complete",
+  "deviceDatabaseUrl": "https://devices.zwave-js.io/?jumpTo=0x0438:0x0200:0xd013:1.31.0",
+  "statistics": {
+    "commandsTX": 33,
+    "commandsRX": 68095,
+    "commandsDroppedRX": 740,
+    "commandsDroppedTX": 0,
+    "timeoutResponse": 1,
+    "lastSeen": "2026-12-08T15:35:14.574Z",
+    "rtt": 59.7,
+    "rssi": -90,
+    "lwr": {
+      "protocolDataRate": 2,
+      "repeaters": [],
+      "rssi": -92,
+      "repeaterRSSI": []
+    },
+    "nlwr": {
+      "protocolDataRate": 3,
+      "repeaters": [29],
+      "rssi": -92,
+      "repeaterRSSI": [-58]
+    }
+  },
+  "highestSecurityClass": 0,
+  "isControllerNode": false,
+  "keepAwake": false,
+  "lastSeen": "2026-12-08T15:27:43.084Z",
+  "protocol": 0,
+  "sdkVersion": "6.82.0",
+  "canSleep": false,
+  "hardwareVersion": 1,
+  "hasSUCReturnRoute": true,
+  "manufacturer": "Namron",
+  "dsk": "**REDACTED**",
+  "values": [
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 2,
+      "propertyName": "Overcurrent Protection",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Overcurrent Protection",
+        "default": 16,
+        "min": 0,
+        "max": 16,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "A",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "value": 0
+          },
+          {
+            "from": 5,
+            "to": 16
+          }
+        ]
+      },
+      "value": 16
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 3,
+      "propertyName": "Button Vibrations & Sounds",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Button Vibrations & Sounds",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "states": {
+          "0": "Disable",
+          "1": "Low",
+          "2": "High"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 2
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 4,
+      "propertyName": "State After Power Failure",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "State After Power Failure",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "states": {
+          "0": "Always off",
+          "1": "Previous state"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 1
+          }
+        ],
+        "purpose": "state_after_power_failure"
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 6,
+      "propertyName": "Overheat Protection",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Overheat Protection",
+        "default": 45,
+        "min": 0,
+        "max": 60,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "\u00b0C",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "value": 0
+          },
+          {
+            "from": 20,
+            "to": 60
+          }
+        ]
+      },
+      "value": 32
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 7,
+      "propertyName": "Temperature Control Hysteresis",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Temperature Control Hysteresis",
+        "default": 5,
+        "min": 5,
+        "max": 20,
+        "unit": "0.1 \u00b0C",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 5,
+            "to": 20
+          }
+        ]
+      },
+      "value": 5
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 8,
+      "propertyName": "Energy Save Mode",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Energy Save Mode",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "states": {
+          "0": "Disable",
+          "1": "Enable"
+        },
+        "valueSize": 1,
+        "format": 1,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 1
+          }
+        ]
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 9,
+      "propertyName": "Temperature Sensor Type",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Temperature Sensor Type",
+        "default": 1,
+        "min": 1,
+        "max": 4,
+        "states": {
+          "1": "Ntc/10k b(25/50\u2103)=3950",
+          "2": "Ntc/15k b(25/50\u2103)=3950",
+          "3": "Ntc/50k b(25/50\u2103)=3950",
+          "4": "Ntc/100k b(25/50\u2103)=3950"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 1,
+            "to": 4
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 10,
+      "propertyName": "Temperature Control Reference",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Temperature Control Reference",
+        "default": 1,
+        "min": 1,
+        "max": 3,
+        "states": {
+          "1": "Room sensor",
+          "2": "Floor sensor",
+          "3": "Room and floor sensor"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 1,
+            "to": 3
+          }
+        ]
+      },
+      "value": 2
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 11,
+      "propertyName": "Room Sensor Offset",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Room Sensor Offset",
+        "default": 0,
+        "min": -10,
+        "max": 10,
+        "unit": "0.5 \u00b0C",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": -10,
+            "to": 10
+          }
+        ]
+      },
+      "value": -4
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 12,
+      "propertyName": "Floor Sensor Offset",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Floor Sensor Offset",
+        "default": 0,
+        "min": -10,
+        "max": 10,
+        "unit": "0.5 \u00b0C",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": -10,
+            "to": 10
+          }
+        ]
+      },
+      "value": -4
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 13,
+      "propertyName": "Drying Mode Duration",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Drying Mode Duration",
+        "default": 5,
+        "min": 5,
+        "max": 100,
+        "unit": "minutes",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 5,
+            "to": 100
+          }
+        ]
+      },
+      "value": 45
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 14,
+      "propertyName": "Mode to Set After Drying Mode",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Mode to Set After Drying Mode",
+        "default": 2,
+        "min": 0,
+        "max": 3,
+        "states": {
+          "0": "Off",
+          "1": "Manual/Comfort",
+          "2": "Auto/Energy saver",
+          "3": "Away"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 3
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 16,
+      "propertyName": "Automatic Reporting: Temperature Change Threshold",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Temperature Change Threshold",
+        "default": 2,
+        "min": 0,
+        "max": 10,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "0.1 \u00b0C",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "value": 0
+          },
+          {
+            "from": 2,
+            "to": 10
+          }
+        ]
+      },
+      "value": 2
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 17,
+      "propertyName": "Automatic Reporting: Humidity Reporting Interval",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Humidity Reporting Interval",
+        "default": 300,
+        "min": 0,
+        "max": 28800,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "seconds",
+        "valueSize": 2,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "value": 0
+          },
+          {
+            "from": 30,
+            "to": 28800
+          }
+        ],
+        "purpose": "reporting_interval.humidity"
+      },
+      "value": 300
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 18,
+      "propertyName": "Automatic Reporting: Power Change Threshold",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Power Change Threshold",
+        "default": 5,
+        "min": 0,
+        "max": 100,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "W",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 100
+          }
+        ]
+      },
+      "value": 5
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 19,
+      "propertyName": "Automatic Reporting: Current Change Threshold",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Current Change Threshold",
+        "default": 10,
+        "min": 0,
+        "max": 10,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "0.1 A",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 10
+          }
+        ]
+      },
+      "value": 10
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 20,
+      "propertyName": "Automatic Reporting: Voltage Change Threshold",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Voltage Change Threshold",
+        "default": 2,
+        "min": 0,
+        "max": 10,
+        "states": {
+          "0": "Disable"
+        },
+        "unit": "V",
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 10
+          }
+        ]
+      },
+      "value": 2
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 21,
+      "propertyName": "Automatic Reporting: Meter Report Interval",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Automatic Reporting: Meter Report Interval",
+        "default": 600,
+        "min": 60,
+        "max": 2678400,
+        "unit": "seconds",
+        "valueSize": 4,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 60,
+            "to": 2678400
+          }
+        ]
+      },
+      "value": 600
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 22,
+      "propertyName": "Display Brightness",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Display Brightness",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "states": {
+          "0": "Low",
+          "1": "Medium",
+          "2": "High"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 2
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 23,
+      "propertyName": "Home Page Sensor Display",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Home Page Sensor Display",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "states": {
+          "0": "Indoor air temperature",
+          "1": "External temperature (Floor temperature)"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 1
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 24,
+      "propertyName": "Time Zone Differential",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "description": "Specify the time difference from UTC",
+        "label": "Time Zone Differential",
+        "default": 0,
+        "min": -12,
+        "max": 12,
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": true,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": -12,
+            "to": 12
+          }
+        ]
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 112,
+      "commandClassName": "Configuration",
+      "property": 26,
+      "propertyName": "Window Open Detection",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "description": "Specifies the temperature change within three minutes to trigger window open detection",
+        "label": "Window Open Detection",
+        "default": 0,
+        "min": 0,
+        "max": 40,
+        "states": {
+          "0": "Disable",
+          "15": "1.5 \u00b0C",
+          "20": "2.0 \u00b0C",
+          "25": "2.5 \u00b0C",
+          "30": "3.0 \u00b0C",
+          "35": "3.5 \u00b0C",
+          "40": "4.0 \u00b0C"
+        },
+        "valueSize": 1,
+        "format": 0,
+        "allowManualEntry": false,
+        "isFromConfig": true,
+        "allowed": [
+          {
+            "from": 0,
+            "to": 40
+          }
+        ]
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 113,
+      "commandClassName": "Notification",
+      "property": "Heat Alarm",
+      "propertyKey": "Heat sensor status",
+      "propertyName": "Heat Alarm",
+      "propertyKeyName": "Heat sensor status",
+      "ccVersion": 8,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Heat sensor status",
+        "ccSpecific": {
+          "notificationType": 4
+        },
+        "min": 0,
+        "max": 255,
+        "states": {
+          "0": "idle",
+          "2": "Overheat detected"
+        },
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 113,
+      "commandClassName": "Notification",
+      "property": "Power Management",
+      "propertyKey": "Over-current status",
+      "propertyName": "Power Management",
+      "propertyKeyName": "Over-current status",
+      "ccVersion": 8,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Over-current status",
+        "ccSpecific": {
+          "notificationType": 8
+        },
+        "min": 0,
+        "max": 255,
+        "states": {
+          "0": "idle",
+          "6": "Over-current detected"
+        },
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 113,
+      "commandClassName": "Notification",
+      "property": "alarmType",
+      "propertyName": "alarmType",
+      "ccVersion": 8,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Alarm Type",
+        "min": 0,
+        "max": 255,
+        "stateful": true,
+        "secret": false
+      }
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 113,
+      "commandClassName": "Notification",
+      "property": "alarmLevel",
+      "propertyName": "alarmLevel",
+      "ccVersion": 8,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Alarm Level",
+        "min": 0,
+        "max": 255,
+        "stateful": true,
+        "secret": false
+      }
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 114,
+      "commandClassName": "Manufacturer Specific",
+      "property": "productId",
+      "propertyName": "productId",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Product ID",
+        "min": 0,
+        "max": 65535,
+        "stateful": true,
+        "secret": false
+      },
+      "value": 53267
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 114,
+      "commandClassName": "Manufacturer Specific",
+      "property": "productType",
+      "propertyName": "productType",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Product type",
+        "min": 0,
+        "max": 65535,
+        "stateful": true,
+        "secret": false
+      },
+      "value": 512
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 114,
+      "commandClassName": "Manufacturer Specific",
+      "property": "manufacturerId",
+      "propertyName": "manufacturerId",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Manufacturer ID",
+        "min": 0,
+        "max": 65535,
+        "stateful": true,
+        "secret": false
+      },
+      "value": 1080
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "hardwareVersion",
+      "propertyName": "hardwareVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave chip hardware version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "firmwareVersions",
+      "propertyName": "firmwareVersions",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string[]",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave chip firmware versions",
+        "stateful": true,
+        "secret": false
+      },
+      "value": ["1.31"]
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "protocolVersion",
+      "propertyName": "protocolVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave protocol version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "6.8"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "libraryType",
+      "propertyName": "libraryType",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Library type",
+        "states": {
+          "0": "Unknown",
+          "1": "Static Controller",
+          "2": "Controller",
+          "3": "Enhanced Slave",
+          "4": "Slave",
+          "5": "Installer",
+          "6": "Routing Slave",
+          "7": "Bridge Controller",
+          "8": "Device under Test",
+          "9": "N/A",
+          "10": "AV Remote",
+          "11": "AV Device"
+        },
+        "stateful": true,
+        "secret": false
+      },
+      "value": 3
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "applicationBuildNumber",
+      "propertyName": "applicationBuildNumber",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Application build number",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 52445
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "applicationVersion",
+      "propertyName": "applicationVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Application version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "1.31.0"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "zWaveProtocolBuildNumber",
+      "propertyName": "zWaveProtocolBuildNumber",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave protocol build number",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 101
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "zWaveProtocolVersion",
+      "propertyName": "zWaveProtocolVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave protocol version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "6.8.0"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "hostInterfaceBuildNumber",
+      "propertyName": "hostInterfaceBuildNumber",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Serial API build number",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "hostInterfaceVersion",
+      "propertyName": "hostInterfaceVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Serial API version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "unused"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "applicationFrameworkBuildNumber",
+      "propertyName": "applicationFrameworkBuildNumber",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave application framework API build number",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 52445
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "applicationFrameworkAPIVersion",
+      "propertyName": "applicationFrameworkAPIVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "Z-Wave application framework API version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "1.31.0"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 134,
+      "commandClassName": "Version",
+      "property": "sdkVersion",
+      "propertyName": "sdkVersion",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "string",
+        "readable": true,
+        "writeable": false,
+        "label": "SDK version",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "6.82.0"
+    },
+    {
+      "endpoint": 0,
+      "commandClass": 139,
+      "commandClassName": "Time Parameters",
+      "property": "dateAndTime",
+      "propertyName": "dateAndTime",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "any",
+        "readable": true,
+        "writeable": true,
+        "label": "Date and Time",
+        "stateful": true,
+        "secret": false
+      },
+      "value": "2026-08-11T17:33:16.000Z"
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 49,
+      "commandClassName": "Multilevel Sensor",
+      "property": "Air temperature",
+      "propertyName": "Air temperature",
+      "ccVersion": 5,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Air temperature",
+        "ccSpecific": {
+          "sensorType": 1,
+          "scale": 0
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 24.4
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 50,
+      "commandClassName": "Meter",
+      "property": "value",
+      "propertyKey": 65537,
+      "propertyName": "value",
+      "propertyKeyName": "Electric_kWh_Consumed",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Electric Consumption [kWh]",
+        "ccSpecific": {
+          "meterType": 1,
+          "scale": 0,
+          "rateType": 1
+        },
+        "unit": "kWh",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 2419.7
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 50,
+      "commandClassName": "Meter",
+      "property": "value",
+      "propertyKey": 66049,
+      "propertyName": "value",
+      "propertyKeyName": "Electric_W_Consumed",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Electric Consumption [W]",
+        "ccSpecific": {
+          "meterType": 1,
+          "scale": 2,
+          "rateType": 1
+        },
+        "unit": "W",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 50,
+      "commandClassName": "Meter",
+      "property": "value",
+      "propertyKey": 66561,
+      "propertyName": "value",
+      "propertyKeyName": "Electric_V_Consumed",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Electric Consumption [V]",
+        "ccSpecific": {
+          "meterType": 1,
+          "scale": 4,
+          "rateType": 1
+        },
+        "unit": "V",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 50,
+      "commandClassName": "Meter",
+      "property": "value",
+      "propertyKey": 66817,
+      "propertyName": "value",
+      "propertyKeyName": "Electric_A_Consumed",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Electric Consumption [A]",
+        "ccSpecific": {
+          "meterType": 1,
+          "scale": 5,
+          "rateType": 1
+        },
+        "unit": "A",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 50,
+      "commandClassName": "Meter",
+      "property": "reset",
+      "propertyName": "reset",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "boolean",
+        "readable": false,
+        "writeable": true,
+        "label": "Reset accumulated values",
+        "states": {
+          "true": "Reset"
+        },
+        "stateful": true,
+        "secret": false
+      }
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 64,
+      "commandClassName": "Thermostat Mode",
+      "property": "mode",
+      "propertyName": "mode",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Thermostat mode",
+        "min": 0,
+        "max": 255,
+        "states": {
+          "0": "Off",
+          "1": "Heat",
+          "8": "Dry",
+          "11": "Energy heat",
+          "13": "Away"
+        },
+        "stateful": true,
+        "secret": false
+      },
+      "value": 1
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 64,
+      "commandClassName": "Thermostat Mode",
+      "property": "manufacturerData",
+      "propertyName": "manufacturerData",
+      "ccVersion": 3,
+      "metadata": {
+        "type": "buffer",
+        "readable": true,
+        "writeable": false,
+        "label": "Manufacturer data",
+        "stateful": true,
+        "secret": false
+      }
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 66,
+      "commandClassName": "Thermostat Operating State",
+      "property": "state",
+      "propertyName": "state",
+      "ccVersion": 1,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Operating state",
+        "min": 0,
+        "max": 255,
+        "states": {
+          "0": "Idle",
+          "1": "Heating",
+          "2": "Cooling",
+          "3": "Fan Only",
+          "4": "Pending Heat",
+          "5": "Pending Cool",
+          "6": "Vent/Economizer",
+          "7": "Aux Heating",
+          "8": "2nd Stage Heating",
+          "9": "2nd Stage Cooling",
+          "10": "2nd Stage Aux Heat",
+          "11": "3rd Stage Aux Heat"
+        },
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 67,
+      "commandClassName": "Thermostat Setpoint",
+      "property": "setpoint",
+      "propertyKey": 1,
+      "propertyName": "setpoint",
+      "propertyKeyName": "Heating",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Setpoint (Heating)",
+        "ccSpecific": {
+          "setpointType": 1
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 24
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 67,
+      "commandClassName": "Thermostat Setpoint",
+      "property": "setpoint",
+      "propertyKey": 0,
+      "propertyName": "setpoint",
+      "propertyKeyName": "N/A",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Setpoint (N/A)",
+        "ccSpecific": {
+          "setpointType": 0
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 0
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 67,
+      "commandClassName": "Thermostat Setpoint",
+      "property": "setpoint",
+      "propertyKey": 8,
+      "propertyName": "setpoint",
+      "propertyKeyName": "Dry Air",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Setpoint (Dry Air)",
+        "ccSpecific": {
+          "setpointType": 8
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 30
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 67,
+      "commandClassName": "Thermostat Setpoint",
+      "property": "setpoint",
+      "propertyKey": 11,
+      "propertyName": "setpoint",
+      "propertyKeyName": "Energy Save Heating",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Setpoint (Energy Save Heating)",
+        "ccSpecific": {
+          "setpointType": 11
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 25
+    },
+    {
+      "endpoint": 1,
+      "commandClass": 67,
+      "commandClassName": "Thermostat Setpoint",
+      "property": "setpoint",
+      "propertyKey": 13,
+      "propertyName": "setpoint",
+      "propertyKeyName": "Away Heating",
+      "ccVersion": 2,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": true,
+        "label": "Setpoint (Away Heating)",
+        "ccSpecific": {
+          "setpointType": 13
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 16
+    },
+    {
+      "endpoint": 2,
+      "commandClass": 49,
+      "commandClassName": "Multilevel Sensor",
+      "property": "Air temperature",
+      "propertyName": "Air temperature",
+      "ccVersion": 5,
+      "metadata": {
+        "type": "number",
+        "readable": true,
+        "writeable": false,
+        "label": "Air temperature",
+        "ccSpecific": {
+          "sensorType": 1,
+          "scale": 0
+        },
+        "unit": "\u00b0C",
+        "stateful": true,
+        "secret": false
+      },
+      "value": 24
+    }
+  ],
+  "endpoints": [
+    {
+      "nodeId": 34,
+      "index": 0,
+      "installerIcon": 4608,
+      "userIcon": 4608,
+      "deviceClass": {
+        "basic": {
+          "key": 4,
+          "label": "Routing End Node"
+        },
+        "generic": {
+          "key": 8,
+          "label": "Thermostat"
+        },
+        "specific": {
+          "key": 6,
+          "label": "General Thermostat V2"
+        }
+      },
+      "commandClasses": [
+        {
+          "id": 94,
+          "name": "Z-Wave Plus Info",
+          "version": 2,
+          "isSecure": false
+        },
+        {
+          "id": 85,
+          "name": "Transport Service",
+          "version": 2,
+          "isSecure": false
+        },
+        {
+          "id": 152,
+          "name": "Security",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 159,
+          "name": "Security 2",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 108,
+          "name": "Supervision",
+          "version": 1,
+          "isSecure": false
+        },
+        {
+          "id": 64,
+          "name": "Thermostat Mode",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 67,
+          "name": "Thermostat Setpoint",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 49,
+          "name": "Multilevel Sensor",
+          "version": 5,
+          "isSecure": true
+        },
+        {
+          "id": 133,
+          "name": "Association",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 142,
+          "name": "Multi Channel Association",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 89,
+          "name": "Association Group Information",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 134,
+          "name": "Version",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 114,
+          "name": "Manufacturer Specific",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 90,
+          "name": "Device Reset Locally",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 115,
+          "name": "Powerlevel",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 139,
+          "name": "Time Parameters",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 112,
+          "name": "Configuration",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 113,
+          "name": "Notification",
+          "version": 8,
+          "isSecure": true
+        },
+        {
+          "id": 50,
+          "name": "Meter",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 96,
+          "name": "Multi Channel",
+          "version": 4,
+          "isSecure": true
+        },
+        {
+          "id": 66,
+          "name": "Thermostat Operating State",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 122,
+          "name": "Firmware Update Meta Data",
+          "version": 4,
+          "isSecure": true
+        }
+      ]
+    },
+    {
+      "nodeId": 34,
+      "index": 1,
+      "installerIcon": 4608,
+      "userIcon": 4608,
+      "deviceClass": {
+        "basic": {
+          "key": 4,
+          "label": "Routing End Node"
+        },
+        "generic": {
+          "key": 8,
+          "label": "Thermostat"
+        },
+        "specific": {
+          "key": 6,
+          "label": "General Thermostat V2"
+        }
+      },
+      "commandClasses": [
+        {
+          "id": 94,
+          "name": "Z-Wave Plus Info",
+          "version": 2,
+          "isSecure": false
+        },
+        {
+          "id": 108,
+          "name": "Supervision",
+          "version": 1,
+          "isSecure": false
+        },
+        {
+          "id": 152,
+          "name": "Security",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 159,
+          "name": "Security 2",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 64,
+          "name": "Thermostat Mode",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 66,
+          "name": "Thermostat Operating State",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 67,
+          "name": "Thermostat Setpoint",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 50,
+          "name": "Meter",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 49,
+          "name": "Multilevel Sensor",
+          "version": 5,
+          "isSecure": true
+        },
+        {
+          "id": 133,
+          "name": "Association",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 142,
+          "name": "Multi Channel Association",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 89,
+          "name": "Association Group Information",
+          "version": 1,
+          "isSecure": true
+        }
+      ]
+    },
+    {
+      "nodeId": 34,
+      "index": 2,
+      "installerIcon": 3329,
+      "userIcon": 3329,
+      "deviceClass": {
+        "basic": {
+          "key": 4,
+          "label": "Routing End Node"
+        },
+        "generic": {
+          "key": 33,
+          "label": "Multilevel Sensor"
+        },
+        "specific": {
+          "key": 1,
+          "label": "Routing Multilevel Sensor"
+        }
+      },
+      "commandClasses": [
+        {
+          "id": 94,
+          "name": "Z-Wave Plus Info",
+          "version": 2,
+          "isSecure": false
+        },
+        {
+          "id": 108,
+          "name": "Supervision",
+          "version": 1,
+          "isSecure": false
+        },
+        {
+          "id": 152,
+          "name": "Security",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 159,
+          "name": "Security 2",
+          "version": 1,
+          "isSecure": true
+        },
+        {
+          "id": 49,
+          "name": "Multilevel Sensor",
+          "version": 5,
+          "isSecure": true
+        },
+        {
+          "id": 133,
+          "name": "Association",
+          "version": 2,
+          "isSecure": true
+        },
+        {
+          "id": 142,
+          "name": "Multi Channel Association",
+          "version": 3,
+          "isSecure": true
+        },
+        {
+          "id": 89,
+          "name": "Association Group Information",
+          "version": 1,
+          "isSecure": true
+        }
+      ]
+    }
+  ]
+}

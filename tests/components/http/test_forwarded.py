@@ -212,7 +212,7 @@ async def test_x_forwarded_for_with_malformed_header(
     aiohttp_client: ClientSessionGenerator,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test that we get a HTTP 400 bad request with a malformed header."""
+    """Test that we get an HTTP 400 bad request with a malformed header."""
     app = web.Application()
     app.router.add_get("/", mock_handler)
     async_setup_forwarded(app, True, [ip_network("127.0.0.1")])
@@ -439,7 +439,7 @@ async def test_x_forwarded_proto_empty_element(
     aiohttp_client: ClientSessionGenerator,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test that we get a HTTP 400 bad request with empty proto."""
+    """Test that we get an HTTP 400 bad request with empty proto."""
     app = web.Application()
     app.router.add_get("/", mock_handler)
     async_setup_forwarded(app, True, [ip_network("127.0.0.1")])
@@ -469,7 +469,7 @@ async def test_x_forwarded_proto_incorrect_number_of_elements(
     aiohttp_client: ClientSessionGenerator,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test that we get a HTTP 400 bad request with incorrect number of elements."""
+    """Test that we get an HTTP 400 bad request with incorrect number of elements."""
     app = web.Application()
     app.router.add_get("/", mock_handler)
     async_setup_forwarded(app, True, [ip_network("127.0.0.1")])
@@ -543,7 +543,7 @@ async def test_x_forwarded_host_not_processed_without_for(
 async def test_x_forwarded_host_with_multiple_headers(
     aiohttp_client: ClientSessionGenerator, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test that we get a HTTP 200 OK with multiple headers."""
+    """Test that we get an HTTP 200 OK with multiple headers."""
     app = web.Application()
     app.router.add_get("/", mock_handler)
     async_setup_forwarded(app, True, [ip_network("127.0.0.1")])
@@ -564,7 +564,7 @@ async def test_x_forwarded_host_with_multiple_headers(
 async def test_x_forwarded_host_with_empty_header(
     aiohttp_client: ClientSessionGenerator, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test that we get a HTTP 400 bad request with empty host value."""
+    """Test that we get an HTTP 400 bad request with empty host value."""
     app = web.Application()
     app.router.add_get("/", mock_handler)
     async_setup_forwarded(app, True, [ip_network("127.0.0.1")])

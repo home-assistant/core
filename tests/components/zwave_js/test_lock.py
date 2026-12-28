@@ -354,12 +354,6 @@ async def test_door_lock(
 LOCK_CC_ONLY_ENTITY = "lock.shed_door_lock"
 
 
-@pytest.fixture(name="lock_node")
-def lock_node_fixture(request: pytest.FixtureRequest) -> Node:
-    """Load the node fixture named by the test parameter."""
-    return request.getfixturevalue(request.param)
-
-
 @pytest.mark.parametrize(
     ("lock_node", "entity_id", "unique_id_suffix"),
     [

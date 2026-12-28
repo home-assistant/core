@@ -12,12 +12,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import device_tracker, template, zone
 from homeassistant.components.template.device_tracker import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -467,13 +466,13 @@ async def test_location_accuracy(
         (
             "picture",
             "{% if is_state('sensor.test_state', 'on') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
             "icon",
             "{% if is_state('sensor.test_state', 'on') %}mdi:something{% endif %}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -810,6 +809,9 @@ async def test_restore_state(
         initial_state,
         initial_attributes,
     )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(
         hass, "sensor.test_state", "anything", {"in_zones": ["zone.home"]}

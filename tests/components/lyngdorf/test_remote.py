@@ -14,15 +14,7 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -141,8 +133,8 @@ async def test_is_on(
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (RemoteService.TURN_ON, True),
+        (RemoteService.TURN_OFF, False),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -156,7 +148,7 @@ async def test_power(
     await hass.services.async_call(
         REMOTE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: REMOTE},
+        {TargetKey.ENTITY_ID: REMOTE},
         blocking=True,
     )
 

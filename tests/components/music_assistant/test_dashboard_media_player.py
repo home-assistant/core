@@ -13,11 +13,9 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -28,8 +26,8 @@ from homeassistant.components.music_assistant.services import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -141,11 +139,20 @@ async def test_dashboard_player_entities_from_cache(
     assert state
     assert state.state == "playing"
     assert state.attributes["device_class"] == "tv"
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == "dashboard"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "now_playing/00:00:00:00:00:01"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Test Player 1"
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == "dashboard"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        == "now_playing/00:00:00:00:00:01"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Test Player 1"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == MediaPlayerEntityFeature.PLAY_MEDIA
         | MediaPlayerEntityFeature.BROWSE_MEDIA
         | MediaPlayerEntityFeature.TURN_OFF
@@ -155,7 +162,10 @@ async def test_dashboard_player_entities_from_cache(
     hallway_state = hass.states.get(HALLWAY_ENTITY_ID)
     assert hallway_state
     assert hallway_state.state == "idle"
-    assert hallway_state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
+    assert (
+        hallway_state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        is None
+    )
 
     # unmapped_player_display has an active session for a player unknown to
     # HA; the title falls back to the raw player id
@@ -163,11 +173,12 @@ async def test_dashboard_player_entities_from_cache(
     assert unmapped_state
     assert unmapped_state.state == "playing"
     assert (
-        unmapped_state.attributes[ATTR_MEDIA_CONTENT_ID]
+        unmapped_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
         == "now_playing/not-exposed-player"
     )
     assert (
-        unmapped_state.attributes[ATTR_MEDIA_TITLE] == "Now playing: not-exposed-player"
+        unmapped_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: not-exposed-player"
     )
 
 
@@ -657,8 +668,8 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "playing"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "party"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Party"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID] == "party"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Party"
 
     # a now_playing session takes over, for a specific player
     music_assistant_client.dashboard._sessions["fully_kiosk_hallway"] = (
@@ -677,8 +688,14 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "playing"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "now_playing/00:00:00:00:00:02"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: My Super Test Player 2"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        == "now_playing/00:00:00:00:00:02"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: My Super Test Player 2"
+    )
 
     # the session ends
     del music_assistant_client.dashboard._sessions["fully_kiosk_hallway"]
@@ -690,7 +707,9 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "idle"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID) is None
+    )
 
 
 async def test_dashboard_session_media_image_party_and_music_quiz(
@@ -879,7 +898,10 @@ async def test_dashboard_now_playing_session_title_on_player_rename(
 
     # Kitchen display shows now_playing for Test Player 1
     state = hass.states.get(KITCHEN_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Test Player 1"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Test Player 1"
+    )
 
     # Player is renamed
     music_assistant_client.players._players["00:00:00:00:00:01"] = dataclasses.replace(
@@ -892,7 +914,10 @@ async def test_dashboard_now_playing_session_title_on_player_rename(
 
     # Title should reflect the new player name
     state = hass.states.get(KITCHEN_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Renamed Player"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Renamed Player"
+    )
 
 
 async def test_dashboard_session_transition_now_playing_remote_to_party(

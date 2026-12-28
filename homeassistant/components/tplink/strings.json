@@ -38,7 +38,7 @@
           "username": "[%key:component::tplink::config::step::user_auth_confirm::data_description::username%]"
         },
         "description": "[%key:component::tplink::config::step::user_auth_confirm::description%]",
-        "title": "Authenticate"
+        "title": "[%key:component::tplink::config::step::user_auth_confirm::title%]"
       },
       "discovery_confirm": {
         "description": "Do you want to set up {name} {model} ({host})?"
@@ -144,6 +144,9 @@
       },
       "pan_right": {
         "name": "Pan right"
+      },
+      "ptz_preset": {
+        "name": "Go to preset {preset_name}"
       },
       "sensor_reset": {
         "name": "Reset sensor consumable"
@@ -442,8 +445,8 @@
           "name": "Saturation range"
         },
         "segments": {
-          "description": "List of segments (0 for all).",
-          "name": "Segments"
+          "description": "[%key:component::tplink::services::sequence_effect::fields::segments::description%]",
+          "name": "[%key:component::tplink::services::sequence_effect::fields::segments::name%]"
         },
         "transition": {
           "description": "[%key:component::tplink::services::sequence_effect::fields::transition::description%]",

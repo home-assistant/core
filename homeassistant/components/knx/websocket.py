@@ -39,7 +39,7 @@ from .device import async_create_ui_device
 from .dpt import get_supported_dpts
 from .project import async_set_project
 from .storage.config_store import ConfigStoreException
-from .storage.const import CONF_DATA
+from .storage.const import CONF_DATA, CONF_REGISTRY
 from .storage.entity_store_schema import (
     CREATE_ENTITY_BASE_SCHEMA,
     UPDATE_ENTITY_BASE_SCHEMA,
@@ -47,12 +47,17 @@ from .storage.entity_store_schema import (
 from .storage.entity_store_validation import (
     EntityStoreValidationException,
     EntityStoreValidationSuccess,
+    async_validate_registry_options,
     validate_entity_data,
 )
-from .storage.entity_suggestions import async_get_entity_suggestions
+from .storage.entity_suggestions import (
+    async_get_entity_suggestions,
+    async_get_project_locations,
+)
+from .storage.entity_suggestions.areas import async_project_areas
 from .storage.entity_suggestions.const import SuggestionFilter
 from .storage.expose_controller import validate_expose_data
-from .storage.serialize import get_serialized_schema
+from .storage.serialize import get_serialized_registry_schema, get_serialized_schema
 from .storage.time_server import validate_time_server_data
 from .telegrams import TelegramDict
 
@@ -77,6 +82,7 @@ async def register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_knx_project)
     websocket_api.async_register_command(hass, ws_set_knx_project)
     websocket_api.async_register_command(hass, ws_get_entity_suggestions)
+    websocket_api.async_register_command(hass, ws_get_suggested_areas)
     websocket_api.async_register_command(hass, ws_validate_entity)
     websocket_api.async_register_command(hass, ws_create_entity)
     websocket_api.async_register_command(hass, ws_update_entity)
@@ -311,6 +317,22 @@ async def ws_get_entity_suggestions(
         ),
     )
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "knx/get_suggested_areas"})
+@websocket_api.async_response
+@provide_knx
+async def ws_get_suggested_areas(
+    hass: HomeAssistant,
+    knx: KNXModule,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Send the areas of the building structure of the project, in project order."""
+    connection.send_result(
+        msg["id"], async_project_areas(hass, await async_get_project_locations(knx))
+    )
 
 
 @websocket_api.require_admin
@@ -575,6 +597,16 @@ def ws_subscribe_telegram(
     connection.send_result(msg["id"])
 
 
+def _validate_new_entity_data(msg: dict) -> tuple[dict, Any]:
+    """Return the validated entity data and the registry options of a new entity.
+
+    The registry options are applied once to the registry entry and never stored.
+    """
+    data = dict(msg[CONF_DATA])
+    registry_options = data.pop(CONF_REGISTRY, None)
+    return validate_entity_data({**msg, CONF_DATA: data}), registry_options
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -582,15 +614,23 @@ def ws_subscribe_telegram(
         **CREATE_ENTITY_BASE_SCHEMA,
     }
 )
-@callback
-def ws_validate_entity(
+@websocket_api.async_response
+@provide_knx
+async def ws_validate_entity(
     hass: HomeAssistant,
+    knx: KNXModule,
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Validate entity data."""
+    """Validate entity data and the registry options of a new entity."""
     try:
-        validate_entity_data(msg)
+        validated_data, registry_options = _validate_new_entity_data(msg)
+        await async_validate_registry_options(
+            hass,
+            validated_data[CONF_PLATFORM],
+            registry_options,
+            validated_data[CONF_DATA],
+        )
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
         return
@@ -613,8 +653,12 @@ async def ws_get_schema(
     msg: dict,
 ) -> None:
     """Provide serialized schema for platform."""
-    if schema := get_serialized_schema(msg[CONF_PLATFORM]):
-        connection.send_result(msg["id"], schema)
+    platform = msg[CONF_PLATFORM]
+    if schema := get_serialized_schema(platform):
+        connection.send_result(
+            msg["id"],
+            {"knx": schema, "registry": get_serialized_registry_schema(platform)},
+        )
         return
     connection.send_error(
         msg["id"], websocket_api.const.ERR_HOME_ASSISTANT_ERROR, "Unknown platform"
@@ -638,7 +682,7 @@ async def ws_create_entity(
 ) -> None:
     """Create entity in entity store and load it."""
     try:
-        validated_data = validate_entity_data(msg)
+        validated_data, registry_options = _validate_new_entity_data(msg)
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
         return
@@ -647,7 +691,11 @@ async def ws_create_entity(
             # use validation result so defaults are applied
             validated_data[CONF_PLATFORM],
             validated_data[CONF_DATA],
+            registry_options,
         )
+    except EntityStoreValidationException as exc:
+        connection.send_result(msg["id"], exc.validation_error)
+        return
     except ConfigStoreException as err:
         connection.send_error(
             msg["id"], websocket_api.const.ERR_HOME_ASSISTANT_ERROR, str(err)
@@ -811,8 +859,8 @@ def ws_get_expose_groups(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Get exposes from config store."""
-    connection.send_result(msg["id"], knx.config_store.get_expose_groups())
+    """Get group addresses of UI and YAML exposed entities."""
+    connection.send_result(msg["id"], knx.get_expose_groups())
 
 
 @websocket_api.require_admin
