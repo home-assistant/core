@@ -347,6 +347,70 @@ async def test_usage_midnight_polls_retry_short_on_api_error(
         mock_pydrawise.get_water_use_summary.assert_called_once()
 
 
+async def test_usage_post_midnight_fast_retries_bounded_on_persistent_error(
+    hass: HomeAssistant,
+    mock_add_config_entry: Callable[[], Awaitable[MockConfigEntry]],
+    mock_pydrawise: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test post-midnight fast retries back off and fall back after repeated errors."""
+    local_tz = ZoneInfo("America/Los_Angeles")
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    freezer.move_to(datetime(2024, 11, 1, 23, 6, 0, tzinfo=local_tz))
+
+    with patch(
+        "homeassistant.components.hydrawise.coordinator.randrange",
+        side_effect=[60, 45, 37 * 60],
+    ):
+        await mock_add_config_entry()
+
+        # Pre-midnight poll at 23:59:00 succeeds.
+        mock_pydrawise.get_water_use_summary.reset_mock()
+        freezer.tick(timedelta(minutes=53, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_called_once()
+
+        # Post-midnight poll fails persistently: retries back off 15s -> 30s -> 60s.
+        mock_pydrawise.get_water_use_summary.reset_mock()
+        mock_pydrawise.get_water_use_summary.side_effect = APIError("unavailable")
+        freezer.tick(timedelta(minutes=1, seconds=46))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_called_once()
+
+        for delay in (15, 30, 60):
+            mock_pydrawise.get_water_use_summary.reset_mock()
+            freezer.tick(timedelta(seconds=delay + 1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            mock_pydrawise.get_water_use_summary.assert_called_once()
+
+        # After 3 fast retries fail, fall back to the 37m re-spread interval.
+        mock_pydrawise.get_water_use_summary.reset_mock()
+        freezer.tick(timedelta(minutes=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_not_called()
+
+        freezer.tick(timedelta(minutes=7, seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_called_once()
+
+        # Subsequent failures use the normal 60-minute interval.
+        mock_pydrawise.get_water_use_summary.reset_mock()
+        freezer.tick(timedelta(minutes=50))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_not_called()
+
+        freezer.tick(timedelta(minutes=10, seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_pydrawise.get_water_use_summary.assert_called_once()
+
+
 async def _disable_polling(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
     hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
     await hass.config_entries.async_reload(config_entry.entry_id)

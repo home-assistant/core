@@ -34,6 +34,7 @@ _POST_MIDNIGHT_MIN_OFFSET_SECONDS = 15
 _POST_MIDNIGHT_MAX_OFFSET_SECONDS = 135
 _MIN_PRE_MIDNIGHT_INTERVAL = timedelta(seconds=30)
 _MIN_POST_MIDNIGHT_DELAY = timedelta(seconds=15)
+_POST_MIDNIGHT_MAX_FAST_RETRIES = 3
 _POST_MIDNIGHT_MIN_NEXT_INTERVAL_SECONDS = 15 * 60
 
 
@@ -243,6 +244,7 @@ class HydrawiseWaterUseDataUpdateCoordinator(HydrawiseDataUpdateCoordinator):
             )
         )
         self._re_spread_after_midnight = False
+        self._post_midnight_fast_retries = 0
 
     def _next_update_interval(
         self, fetch_time: datetime, finish_time: datetime, *, succeeded: bool
@@ -262,6 +264,7 @@ class HydrawiseWaterUseDataUpdateCoordinator(HydrawiseDataUpdateCoordinator):
             # Schedule the next poll shortly after midnight so daily sensors
             # reset promptly and TOTAL_INCREASING statistics detect the reset.
             self._re_spread_after_midnight = True
+            self._post_midnight_fast_retries = 0
             if not succeeded and finish_utc + _MIN_POST_MIDNIGHT_DELAY < next_midnight:
                 return _MIN_POST_MIDNIGHT_DELAY
             post_midnight_target = next_midnight + self._post_midnight_offset
@@ -276,9 +279,17 @@ class HydrawiseWaterUseDataUpdateCoordinator(HydrawiseDataUpdateCoordinator):
         )
 
         if self._re_spread_after_midnight:
-            if not succeeded:
-                return min(_MIN_POST_MIDNIGHT_DELAY, until_pre_midnight)
+            if (
+                not succeeded
+                and self._post_midnight_fast_retries < _POST_MIDNIGHT_MAX_FAST_RETRIES
+            ):
+                retry_delay = _MIN_POST_MIDNIGHT_DELAY * (
+                    1 << self._post_midnight_fast_retries
+                )
+                self._post_midnight_fast_retries += 1
+                return min(retry_delay, until_pre_midnight)
             self._re_spread_after_midnight = False
+            self._post_midnight_fast_retries = 0
             # Re-spread hourly polls across the hour so instances in the same
             # timezone do not remain phase-locked after the midnight refresh.
             spread = timedelta(
