@@ -1495,7 +1495,8 @@ class MarketplaceManager:
             for repository in on_host:
                 # Each repository on its own: one odd answer leaves the rest
                 try:
-                    await repository.update_repository(ignore_issues=True)
+                    async with repository.refresh_lock:
+                        await repository.update_repository(ignore_issues=True)
                 except MarketplaceError as err:
                     LOGGER.debug(
                         "Checking %s on %s for updates failed: %s",

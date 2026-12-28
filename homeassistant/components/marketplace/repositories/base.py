@@ -553,6 +553,8 @@ class Repository:
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
         self._install_lock = Lock()
+        # A scheduled refresh and an install would replace each other's file list
+        self.refresh_lock = Lock()
         # What the files downloaded one by one may still add up to
         self._download_budget = MAX_DOWNLOAD_SIZE
         self._replace_built_in_confirmed = False
@@ -2120,7 +2122,10 @@ class Repository:
 
         assets = release.data.get("assets") or []
         if not isinstance(assets, list) or not all(
-            isinstance(asset, dict) for asset in assets
+            isinstance(asset, dict)
+            and isinstance(asset.get("name"), str)
+            and asset["name"]
+            for asset in assets
         ):
             return None
 
@@ -2464,7 +2469,11 @@ class Repository:
         if self.installing:
             raise RepositoryBusyError(self.data.full_name)
 
-        async with self._install_lock, self.marketplace.filesystem_lock:
+        async with (
+            self._install_lock,
+            self.refresh_lock,
+            self.marketplace.filesystem_lock,
+        ):
             self._replace_built_in_confirmed = confirm_replace_built_in
             try:
                 await self._async_install_repository(ref)

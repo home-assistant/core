@@ -418,6 +418,8 @@ async def test_forge_rate_limit_stays_a_rate_limit(
         (["v1"], None),
         ({"assets": None}, []),
         ({"assets": [None]}, None),
+        ({"assets": [{"size": 1}]}, None),
+        ({"assets": [{"name": ""}]}, None),
         ({"assets": "v1.zip"}, None),
     ],
 )
@@ -631,6 +633,42 @@ async def test_forge_updates_need_no_github(
     write.assert_awaited_once()
     assert not marketplace.recurring_runs
     assert not marketplace.queue.has_pending_tasks
+
+
+async def test_forge_update_and_install_take_turns(
+    marketplace: MarketplaceManager, mock_repository: Repository
+) -> None:
+    """An install waits for a running refresh, they fill the same file list."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    refreshing, answered = asyncio.Event(), asyncio.Event()
+    order: list[str] = []
+
+    async def refresh(**_: object) -> None:
+        order.append("refresh starts")
+        refreshing.set()
+        await answered.wait()
+        order.append("refresh ends")
+
+    async def install(_: object) -> None:
+        order.append("install")
+
+    with (
+        patch.object(mock_repository, "update_repository", refresh),
+        patch.object(mock_repository, "_async_install_repository", install),
+        patch.object(marketplace.data, "async_write", AsyncMock()),
+    ):
+        check = asyncio.create_task(
+            marketplace._async_update_forge_repositories([mock_repository])
+        )
+        await refreshing.wait()
+        installed = asyncio.create_task(mock_repository.async_install_repository())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert order == ["refresh starts"]
+        answered.set()
+        async with asyncio.timeout(5):
+            await asyncio.gather(check, installed)
+    assert order == ["refresh starts", "refresh ends", "install"]
 
 
 async def test_forge_updates_stop_on_removal(
