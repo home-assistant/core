@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 import functools
 import logging
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Concatenate, cast, override
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import ClusterAttributeDescriptor, ClusterCommand, NullValue
@@ -47,15 +47,15 @@ LOGGER = logging.getLogger(__name__)
 
 
 def catch_matter_error[_R, **P](
-    func: Callable[P, Coroutine[Any, Any, _R]],
-) -> Callable[P, Coroutine[Any, Any, _R]]:
+    func: Callable[Concatenate[MatterEntity, P], Coroutine[Any, Any, _R]],
+) -> Callable[Concatenate[MatterEntity, P], Coroutine[Any, Any, _R]]:
     """Catch Matter errors and convert to Home Assistant error."""
 
     @functools.wraps(func)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> _R:
+    async def wrapper(self: MatterEntity, *args: P.args, **kwargs: P.kwargs) -> _R:
         """Catch Matter errors and convert to Home Assistant error."""
         try:
-            return await func(*args, **kwargs)
+            return await func(self, *args, **kwargs)
         except MatterError as err:
             error_msg = str(err) or err.__class__.__name__
             raise HomeAssistantError(error_msg) from err

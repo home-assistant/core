@@ -32,13 +32,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import DOMAIN, TEMPERATURE_SCALING_FACTOR
-from .entity import MatterEntity, MatterEntityDescription, catch_matter_error
+from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 from .thermostat_helpers import (
     GetThermostatSchedulesResult,
     get_thermostat_schedules,
-    set_thermostat_active_schedule,
+    resolve_thermostat_schedule_handle,
     system_mode_to_hvac_mode,
     temperature_in_degrees,
 )
@@ -446,16 +446,17 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         """Get the schedules stored on the thermostat."""
         return get_thermostat_schedules(self._endpoint)
 
-    @catch_matter_error
     async def async_set_thermostat_active_schedule(
         self, *, schedule_handle: str | None = None, schedule_name: str | None = None
     ) -> None:
         """Activate a stored thermostat schedule."""
-        await set_thermostat_active_schedule(
-            self.matter_client,
+        handle = resolve_thermostat_schedule_handle(
             self._endpoint,
             schedule_handle=schedule_handle,
             schedule_name=schedule_name,
+        )
+        await self.send_device_command(
+            clusters.Thermostat.Commands.SetActiveScheduleRequest(scheduleHandle=handle)
         )
 
     async def async_set_thermostat_setpoint_hold(

@@ -12,7 +12,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .const import DOMAIN, TEMPERATURE_SCALING_FACTOR, WEEKDAY_MAP
 
 if TYPE_CHECKING:
-    from matter_server.client import MatterClient
     from matter_server.client.models.node import MatterEndpoint
 
 SystemModeEnum = Thermostat.Enums.SystemModeEnum
@@ -190,14 +189,13 @@ def get_thermostat_schedules(endpoint: MatterEndpoint) -> GetThermostatSchedules
     )
 
 
-async def set_thermostat_active_schedule(
-    matter_client: MatterClient,
+def resolve_thermostat_schedule_handle(
     endpoint: MatterEndpoint,
     *,
     schedule_handle: str | None = None,
     schedule_name: str | None = None,
-) -> None:
-    """Activate a stored schedule by its base64 handle or unique name."""
+) -> bytes:
+    """Find a stored schedule by its base64 handle or unique name."""
     thermostat = _get_schedule_cluster(endpoint)
     if thermostat.schedules is None:
         raise HomeAssistantError(
@@ -223,8 +221,4 @@ async def set_thermostat_active_schedule(
             translation_domain=DOMAIN,
             translation_key="thermostat_schedule_name_ambiguous",
         )
-    await matter_client.send_device_command(
-        node_id=endpoint.node.node_id,
-        endpoint_id=endpoint.endpoint_id,
-        command=Thermostat.Commands.SetActiveScheduleRequest(scheduleHandle=matches[0]),
-    )
+    return matches[0]
