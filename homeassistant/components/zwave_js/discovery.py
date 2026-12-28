@@ -27,12 +27,14 @@ from .const import (
     LOGGER,
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
-from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
+from .fan import (
+    DISCOVERY_SCHEMAS as FAN_SCHEMAS,
+    GENERIC_DISCOVERY_SCHEMAS as FAN_GENERIC_SCHEMAS,
+)
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
 from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
@@ -76,6 +78,8 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.SWITCH: SWITCH_SCHEMAS,
     Platform.BUTTON: BUTTON_SCHEMAS,
 }
+# Generic schemas that must be tried after all the schemas above.
+NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [*FAN_GENERIC_SCHEMAS]
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
 
@@ -132,15 +136,6 @@ class ZWaveDiscoverySchema:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # fan
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="fan",
-        device_class_generic={"Multilevel Switch"},
-        device_class_specific={"Fan Switch"},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
-    ),
     # number platform
     # valve control for thermostats
     ZWaveDiscoverySchema(
@@ -216,6 +211,7 @@ def async_discover_single_value(
             for _schemas in NEW_DISCOVERY_SCHEMAS.values()
             for new_schema in _schemas
         ),
+        *NEW_GENERIC_DISCOVERY_SCHEMAS,
         *DISCOVERY_SCHEMAS,
     )
 
