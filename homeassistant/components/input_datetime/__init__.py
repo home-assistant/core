@@ -139,7 +139,7 @@ class DateTimeStorageCollection(collection.DictStorageCollection):
     """Input storage based collection."""
 
     CREATE_UPDATE_SCHEMA = probatio.Schema(
-        probatio.All(STORAGE_FIELDS, has_date_or_time)
+        probatio.All(STORAGE_FIELDS, has_date_or_time, valid_initial)
     )
 
     @override

@@ -2,7 +2,7 @@
   "domain": "opengarage",
   "name": "OpenGarage",
   "categories": ["blinds_curtains"],
-  "codeowners": ["@danielhiversen"],
+  "codeowners": ["@Danielhiversen"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/opengarage",

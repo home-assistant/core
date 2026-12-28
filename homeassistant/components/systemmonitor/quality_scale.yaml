@@ -17,7 +17,7 @@ rules:
     comment: Integration does not have any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions: todo
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: Integration does not have any triggers.
@@ -36,7 +36,7 @@ rules:
     status: exempt
     comment: Integration does not register any actions.
   config-entry-unloading: done
-  docs-configuration-parameters: todo
+  docs-configuration-parameters: done
   docs-installation-parameters:
     status: exempt
     comment: Integration has no installation parameters.
@@ -47,7 +47,7 @@ rules:
   log-when-unavailable:
     status: todo
     comment: Disk errors are logged on every update.
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Integration does not require authentication.
@@ -62,22 +62,20 @@ rules:
   discovery-update-info:
     status: exempt
     comment: Integration monitors the local host, which cannot be discovered.
-  docs-data-update: todo
-  docs-examples: todo
-  docs-known-limitations: todo
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
   docs-supported-devices:
     status: exempt
     comment: Integration monitors the local host and supports no physical devices.
-  docs-supported-functions: todo
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: Integration has one device for the local host.
   entity-category: done
-  entity-device-class:
-    status: todo
-    comment: The pressure total sensors have no duration device class.
+  entity-device-class: done
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations:
