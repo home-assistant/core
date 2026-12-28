@@ -388,28 +388,32 @@ async def test_set_temperature_with_unsupported_hvac_mode(
     mock_lyric.update_thermostat.assert_not_awaited()
 
 
-async def test_set_temperature_with_hvac_mode_not_read_back(
+async def test_set_temperature_with_hvac_mode_old_mode_read(
     hass: HomeAssistant, mock_lyric: MagicMock
 ) -> None:
-    """Test the temperature is not sent when the new mode can't be read back."""
-    mock_lyric.get_locations.side_effect = LyricException("error")
+    """Test the temperature goes to the new mode's setpoint if a read has the old mode."""
+    store_mode_changes(mock_lyric, LCC_MAC_ID)
 
-    with pytest.raises(HomeAssistantError) as err:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.SET_TEMPERATURE,
-            {
-                TargetKey.ENTITY_ID: LCC_ENTITY_ID,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
-                ClimateServiceArgument.TEMPERATURE: 25,
-            },
-            blocking=True,
-        )
+    async def get_locations() -> None:
+        set_changeable_values(mock_lyric, LCC_MAC_ID, mode="Heat")
 
-    assert err.value.translation_key == "failed_to_set_temperature"
-    mock_lyric.update_thermostat.assert_awaited_once_with(
-        ANY, ANY, mode="Cool", auto_changeover_active=None
+    mock_lyric.get_locations.side_effect = get_locations
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: LCC_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            ClimateServiceArgument.TEMPERATURE: 25,
+        },
+        blocking=True,
     )
+
+    assert mock_lyric.update_thermostat.await_args_list == [
+        call(ANY, ANY, mode="Cool", auto_changeover_active=None),
+        call(ANY, ANY, cool_setpoint=25),
+    ]
 
 
 async def test_set_temperature_during_hvac_mode_change(
@@ -617,6 +621,16 @@ async def test_set_hold_time(hass: HomeAssistant, mock_lyric: MagicMock) -> None
         ),
         pytest.param(
             CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+                ClimateServiceArgument.TEMPERATURE: 25,
+            },
+            "failed_to_set_temperature",
+            id="temperature_with_hvac_mode",
+        ),
+        pytest.param(
+            CLIMATE_DOMAIN,
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             "failed_to_set_hvac_mode",
@@ -667,4 +681,8 @@ async def test_action_error(
         )
 
     assert err.value.translation_key == translation_key
+    assert (
+        mock_lyric.update_thermostat.await_count + mock_lyric.update_fan.await_count
+        == 1
+    )
     mock_lyric.get_locations.assert_awaited_once()
