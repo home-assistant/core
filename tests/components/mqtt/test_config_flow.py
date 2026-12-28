@@ -984,7 +984,7 @@ async def test_addon_flow_with_supervisor_addon_running(
 
 
 @pytest.mark.usefixtures(
-    "mqtt_client_mock", "supervisor", "addon_info", "addon_installed", "start_addon"
+    "mqtt_client_mock", "supervisor", "addon_installed", "start_addon"
 )
 @pytest.mark.parametrize(
     "discovery_info",
@@ -999,15 +999,22 @@ async def test_addon_flow_with_supervisor_addon_running(
         ]
     ],
 )
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_flow_with_supervisor_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     mock_try_connection_success: MagicMock,
     mock_finish_setup: MagicMock,
+    addon_state: str,
 ) -> None:
     """Test we perform an auto config flow with a supervised install.
 
     Case: The Mosquitto add-on is installed, but not running.
     """
+    addon_info.return_value.state = addon_state
     # show menu
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}

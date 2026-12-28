@@ -1453,7 +1453,11 @@ async def test_addon_info_failure(
     assert start_addon.call_count == 0
 
 
-@pytest.mark.usefixtures("addon_running", "addon_info", "client")
+@pytest.mark.usefixtures("addon_running", "client")
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("started", id="started"), pytest.param("startup", id="startup")],
+)
 @pytest.mark.parametrize(
     (
         "old_device",
@@ -1492,9 +1496,11 @@ async def test_addon_info_failure(
 )
 async def test_addon_options_changed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     install_addon: AsyncMock,
     addon_options: dict[str, Any],
     start_addon: AsyncMock,
+    addon_state: str,
     old_device: str,
     new_device: str,
     old_s0_legacy_key: str,
@@ -1511,6 +1517,7 @@ async def test_addon_options_changed(
     new_lr_s2_authenticated_key: str,
 ) -> None:
     """Test update config entry data on entry setup if add-on options changed."""
+    addon_info.return_value.state = addon_state
     addon_options["device"] = new_device
     addon_options["s0_legacy_key"] = new_s0_legacy_key
     addon_options["s2_access_control_key"] = new_s2_access_control_key
