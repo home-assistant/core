@@ -290,7 +290,7 @@ async def test_call_through_api(
     )
     assert configure_tool.integration == config_component.DOMAIN
     assert configure_tool.annotations == llm.ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
 
     result = await api.async_call_tool(

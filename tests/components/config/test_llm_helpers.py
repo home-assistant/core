@@ -7,11 +7,15 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.config.llm import async_get_tools
+from homeassistant.const import ATTR_ICON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType, json_loads
+
+GUEST_MODE = "input_boolean.guest_mode"
+VISITORS = "counter.visitors"
 
 HELPER_DOMAINS = [
     "counter",
@@ -141,28 +145,28 @@ async def test_create_and_change_helper(hass: HomeAssistant, call: ToolCaller) -
                 "flow_id": step["flow_id"],
                 "type": "create_entry",
                 "title": "Guest mode",
-                "entity_id": "input_boolean.guest_mode",
+                "entity_id": GUEST_MODE,
             }
         }
     )
-    state = hass.states.get("input_boolean.guest_mode")
+    state = hass.states.get(GUEST_MODE)
     assert state is not None
-    assert state.attributes["icon"] == "mdi:account"
+    assert state.attributes[ATTR_ICON] == "mdi:account"
 
-    step = await call.start(flow_type="options", entity_id="input_boolean.guest_mode")
+    step = await call.start(flow_type="options", entity_id=GUEST_MODE)
     assert step["type"] == "form"
     assert _suggested_values(step) == {"name": "Guest mode", "icon": "mdi:account"}
 
     result = await call.submit(step["flow_id"], {"name": "Guests", "initial": True})
     assert result.data["result"]["type"] == "create_entry"
-    assert result.data["result"]["entity_id"] == "input_boolean.guest_mode"
+    assert result.data["result"]["entity_id"] == GUEST_MODE
     await hass.async_block_till_done()
-    state = hass.states.get("input_boolean.guest_mode")
+    state = hass.states.get(GUEST_MODE)
     assert state is not None
     assert state.name == "Guests"
-    assert "icon" not in state.attributes
+    assert ATTR_ICON not in state.attributes
 
-    step = await call.start(flow_type="options", entity_id="input_boolean.guest_mode")
+    step = await call.start(flow_type="options", entity_id=GUEST_MODE)
     assert _suggested_values(step) == {"name": "Guests", "initial": True}
 
 
@@ -214,7 +218,7 @@ async def test_invalid_field(call: ToolCaller, hass: HomeAssistant) -> None:
     assert hass.states.async_entity_ids("counter") == []
 
     result = await call.submit(step["flow_id"], {"name": "Visitors", "step": 2})
-    assert result.data["result"]["entity_id"] == "counter.visitors"
+    assert result.data["result"]["entity_id"] == VISITORS
 
 
 async def test_invalid_combination(call: ToolCaller) -> None:
@@ -284,13 +288,11 @@ ENTITY_ID_ERROR = (
             "a config entry, use its 'entry_id'.",
             id="not_a_storage_helper",
         ),
-        pytest.param(
-            {"entity_id": "counter.visitors"}, ENTITY_ID_ERROR, id="config_flow"
-        ),
+        pytest.param({"entity_id": VISITORS}, ENTITY_ID_ERROR, id="config_flow"),
         pytest.param(
             {
                 "flow_type": "options",
-                "entity_id": "counter.visitors",
+                "entity_id": VISITORS,
                 "domain": "counter",
             },
             ENTITY_ID_ERROR,
@@ -299,7 +301,7 @@ ENTITY_ID_ERROR = (
         pytest.param(
             {
                 "flow_type": "options",
-                "entity_id": "counter.visitors",
+                "entity_id": VISITORS,
                 "entry_id": "hue:8K2M",
             },
             ENTITY_ID_ERROR,

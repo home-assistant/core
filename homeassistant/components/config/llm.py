@@ -1033,7 +1033,7 @@ class ConfigureFlowTool(Tool):
         "- To cancel/abort the flow, set 'abort' to true."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
