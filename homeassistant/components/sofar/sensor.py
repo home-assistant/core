@@ -2136,6 +2136,7 @@ LEGACY_TOTAL_SENSOR_DESCRIPTIONS: tuple[
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=2,
+        entity_registry_enabled_default=False,
         total_fn=lambda device: device.pv.today_production_corrected,
     ),
 )
