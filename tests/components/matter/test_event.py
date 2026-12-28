@@ -432,28 +432,6 @@ async def test_manufacturer_specific_rotary_tag(
     assert "2-GenericSwitchButton-59-1" not in entries
 
 
-def _switch_event(
-    node: MatterNode,
-    event_id: int,
-    data: dict[str, int] | None = None,
-    *,
-    endpoint_id: int = 1,
-    cluster_id: int = 59,
-) -> MatterNodeEvent:
-    """Return a Switch cluster event."""
-    return MatterNodeEvent(
-        node_id=node.node_id,
-        endpoint_id=endpoint_id,
-        cluster_id=cluster_id,
-        event_id=event_id,
-        event_number=0,
-        priority=1,
-        timestamp=0,
-        timestamp_type=0,
-        data=data,
-    )
-
-
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id", "events"),
     [
@@ -487,30 +465,18 @@ async def test_doorbell_ring(
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["ring"]
 
     # an InitialPress of another endpoint or cluster must not ring
-    for other_event in (
-        _switch_event(matter_node, 1, endpoint_id=2),
-        _switch_event(matter_node, 1, cluster_id=6),
-    ):
-        await trigger_subscription_callback(
-            hass, matter_client, EventType.NODE_EVENT, other_event
-        )
+    await trigger_switch_event(hass, matter_client, matter_node, 1, endpoint_id=2)
+    await trigger_switch_event(hass, matter_client, matter_node, 1, cluster_id=6)
     assert hass.states.get(entity_id).state == "unknown"
 
-    await trigger_subscription_callback(
-        hass, matter_client, EventType.NODE_EVENT, _switch_event(matter_node, 1)
-    )
+    await trigger_switch_event(hass, matter_client, matter_node, 1)
     state = hass.states.get(entity_id)
     assert state.state != "unknown"
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
     ring_state = state.state
 
     for event_id, data in events:
-        await trigger_subscription_callback(
-            hass,
-            matter_client,
-            EventType.NODE_EVENT,
-            _switch_event(matter_node, event_id, data),
-        )
+        await trigger_switch_event(hass, matter_client, matter_node, event_id, data)
 
     # the other events of the press must not trigger another ring
     assert hass.states.get(entity_id).state == ring_state

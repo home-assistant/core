@@ -272,42 +272,18 @@ class MatterEventEntity(MatterEventEntityBase):
         self.async_write_ha_state()
 
 
-class MatterDoorbellEventEntity(MatterEntity, EventEntity):
+class MatterDoorbellEventEntity(MatterEventEntityBase):
     """Representation of a Matter Doorbell event entity."""
 
     _attr_event_types = [DoorbellEventType.RING]
 
     @override
-    async def async_added_to_hass(self) -> None:
-        """Handle being added to Home Assistant."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            self.matter_client.subscribe_events(
-                callback=self._on_matter_node_event,
-                event_filter=EventType.NODE_EVENT,
-                node_filter=self._endpoint.node.node_id,
-            )
-        )
-
     @callback
-    @override
-    def _update_from_device(self) -> None:
-        """Call when Node attribute(s) changed."""
-
-    @callback
-    def _on_matter_node_event(
-        self,
-        event: EventType,
-        data: MatterNodeEvent,
-    ) -> None:
-        """Call on NodeEvent."""
+    def _handle_switch_event(self, data: MatterNodeEvent) -> None:
+        """Handle a Switch cluster event."""
         # InitialPress is mandatory for a doorbell whatever its feature map;
         # the other switch events of the same press must not overwrite the ring
-        if (
-            data.endpoint_id != self._endpoint.endpoint_id
-            or data.cluster_id != clusters.Switch.id
-            or data.event_id != clusters.Switch.Events.InitialPress.event_id
-        ):
+        if data.event_id != clusters.Switch.Events.InitialPress.event_id:
             return
 
         self._trigger_event(DoorbellEventType.RING)
