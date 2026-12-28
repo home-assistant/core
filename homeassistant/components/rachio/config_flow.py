@@ -45,13 +45,13 @@ async def validate_input(hass: HomeAssistant, data):
     username = None
     try:
         data = await hass.async_add_executor_job(rachio.person.info)
-        _LOGGER.debug("rachio.person.getInfo: %s", data)
+        _LOGGER.debug("rachio.person.getInfo status: %s", data[0][KEY_STATUS])
         if int(data[0][KEY_STATUS]) != HTTPStatus.OK:
             raise InvalidAuth
 
         rachio_id = data[1][KEY_ID]
         data = await hass.async_add_executor_job(rachio.person.get, rachio_id)
-        _LOGGER.debug("rachio.person.get: %s", data)
+        _LOGGER.debug("rachio.person.get status: %s", data[0][KEY_STATUS])
         if int(data[0][KEY_STATUS]) != HTTPStatus.OK:
             raise CannotConnect
 

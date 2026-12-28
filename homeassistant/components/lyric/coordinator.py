@@ -76,6 +76,8 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
                         for location in self.lyric.locations
                         for device in location.devices
                         if device.device_class == "Thermostat"
+                        and location.location_id is not None
+                        and device.device_id is not None
                     )
                 )
 

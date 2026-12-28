@@ -77,6 +77,9 @@ def hk_driver(
         patch(
             "pyhap.accessory_driver.AccessoryDriver.persist",
         ),
+        # AccessoryDriver.async_stop blocks the event loop forever if a persist
+        # task ended but its done callbacks did not run yet
+        patch("pyhap.accessory_driver.AccessoryDriver.async_persist"),
     ):
         yield HomeDriver(
             hass,

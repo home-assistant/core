@@ -1768,7 +1768,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "synology_dsm",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",

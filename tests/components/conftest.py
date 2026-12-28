@@ -1186,7 +1186,9 @@ async def _check_step_or_section_translations(
                 integration,
                 f"{translation_prefix}.{header}.{data_key}",
                 description_placeholders,
-                translation_required=(iqs_config_flow == "done"),
+                translation_required=iqs_config_flow == "done"
+                # Several subentry flows don't describe all their fields yet
+                and (category, header) != ("config_subentries", "data_description"),
             )
 
 
@@ -1225,26 +1227,13 @@ async def _check_config_flow_result_translations(
             **(description_placeholders or {}),
         }
     elif isinstance(manager, ConfigSubentryFlowManager):
-        # Subentry flows are only checked for duplicated shared abort translations
-        if (
-            result["type"] is FlowResultType.ABORT
-            and (abort_domain := result.get("translation_domain")) is not None
-            and (entry := flow.hass.config_entries.async_get_entry(flow.handler[0]))
-            and abort_domain != entry.domain
-        ):
-            # The frontend resolves a shared subentry abort from the config section
-            await _validate_abort_translation_not_duplicated(
-                flow.hass,
-                translation_errors,
-                ignore_translations_for_mock_domains,
-                "config_subentries",
-                entry.domain,
-                abort_domain,
-                f"{flow.handler[1]}.abort.{result['reason']}",
-                shared_category="config",
-                shared_key=f"abort.{result['reason']}",
-            )
-        return
+        entry_id, subentry_type = flow.handler
+        if (entry := flow.hass.config_entries.async_get_entry(entry_id)) is None:
+            # Entry was removed mid-flow, skip check
+            return
+        category = "config_subentries"
+        integration = entry.domain
+        key_prefix = f"{subentry_type}."
     else:
         return
 
@@ -1295,6 +1284,10 @@ async def _check_config_flow_result_translations(
 
     if result["type"] is FlowResultType.ABORT:
         abort_domain = result.get("translation_domain")
+        shared_category, shared_prefix = category, key_prefix
+        if category == "config_subentries":
+            # The frontend resolves a shared subentry abort from the config section
+            shared_category, shared_prefix = "config", ""
         if abort_domain is not None and abort_domain != integration:
             await _validate_abort_translation_not_duplicated(
                 flow.hass,
@@ -1304,6 +1297,8 @@ async def _check_config_flow_result_translations(
                 integration,
                 abort_domain,
                 f"{key_prefix}abort.{result['reason']}",
+                shared_category=shared_category,
+                shared_key=f"{shared_prefix}abort.{result['reason']}",
             )
         # We don't need translations for a discovery flow which immediately
         # aborts, since such flows won't be seen by users
@@ -1311,6 +1306,7 @@ async def _check_config_flow_result_translations(
             return
         if abort_domain is not None:
             integration = abort_domain
+            category, key_prefix = shared_category, shared_prefix
         await _validate_translation(
             flow.hass,
             translation_errors,
@@ -1519,9 +1515,8 @@ async def check_translations(
     """Check that translation requirements are met.
 
     Current checks:
-    - data entry flow results (ConfigFlow/OptionsFlow/RepairFlow)
+    - data entry flow results (ConfigFlow/OptionsFlow/ConfigSubentryFlow/RepairFlow)
     - data entry flow aborts translated by another domain are not duplicated locally
-      (also for ConfigSubentryFlow)
     - issue registry entries
     - action (service) exceptions
     - system health info keys
