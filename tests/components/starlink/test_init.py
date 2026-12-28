@@ -374,7 +374,8 @@ async def test_unload_entry_closes_channel(
 ) -> None:
     """Test unloading closes the connection to the dish."""
     with patch(
-        "homeassistant.components.starlink.coordinator.ChannelContext.close"
+        "homeassistant.components.starlink.coordinator.ChannelContext.close",
+        return_value=None,
     ) as mock_close:
         await setup_integration(hass, mock_config_entry)
         assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -395,7 +396,8 @@ async def test_failed_setup_closes_channel(
     mock_status_data.side_effect = GrpcError("No response")
 
     with patch(
-        "homeassistant.components.starlink.coordinator.ChannelContext.close"
+        "homeassistant.components.starlink.coordinator.ChannelContext.close",
+        return_value=None,
     ) as mock_close:
         await setup_integration(hass, mock_config_entry)
 
