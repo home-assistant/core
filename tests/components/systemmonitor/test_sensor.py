@@ -550,6 +550,63 @@ async def test_exception_handling_disk_sensor(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        pytest.param(
+            OSError("Could not update /"),
+            "OS error for /, error Could not update /",
+            id="os_error",
+        ),
+        pytest.param(
+            PermissionError("No access to /"),
+            "No permission to access /, error No access to /",
+            id="permission_error",
+        ),
+    ],
+)
+async def test_disk_error_logged_once(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_added_config_entry: ConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    error: OSError,
+    message: str,
+) -> None:
+    """Test a disk error is logged once and the recovery is logged once."""
+    usage = mock_psutil.disk_usage.return_value
+    mock_psutil.disk_usage.side_effect = error
+
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records].count(
+        ("INFO", message)
+    ) == 1
+    disk_sensor = hass.states.get("sensor.system_monitor_disk_free")
+    assert disk_sensor is not None
+    assert disk_sensor.state == STATE_UNAVAILABLE
+
+    mock_psutil.disk_usage.side_effect = None
+    mock_psutil.disk_usage.return_value = usage
+
+    for _ in range(2):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [record.getMessage() for record in caplog.records].count(
+        "Disk / is available again"
+    ) == 1
+    disk_sensor = hass.states.get("sensor.system_monitor_disk_free")
+    assert disk_sensor is not None
+    assert disk_sensor.state == "200.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
 async def test_exception_handling_battery_sensor(
     hass: HomeAssistant,
@@ -572,17 +629,53 @@ async def test_exception_handling_battery_sensor(
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery_empty"))
     assert temp_entity.state == STATE_UNAVAILABLE
 
-    assert "OS error when accessing battery sensors" in caplog.text
-
-    mock_psutil.sensors_battery.side_effect = None
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    assert [
+        record.levelname
+        for record in caplog.records
+        if record.getMessage().startswith("OS error when accessing battery sensors")
+    ] == ["INFO"]
+
+    mock_psutil.sensors_battery.side_effect = None
+    for _ in range(2):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records].count(
+        ("INFO", "Battery sensors are available again")
+    ) == 1
+
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery"))
     assert temp_entity.state == "93"
     assert (temp_entity := hass.states.get("sensor.system_monitor_battery_empty"))
-    assert temp_entity.state == "2024-02-24T19:38:00+00:00"
+    assert temp_entity.state == "2024-02-24T19:40:00+00:00"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_recovery_not_logged_without_battery(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test no recovery is logged when the battery is gone after an error."""
+    mock_psutil.sensors_battery.side_effect = PermissionError("No access")
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_psutil.sensors_battery.side_effect = None
+    mock_psutil.sensors_battery.return_value = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Battery sensors are available again" not in caplog.text
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
