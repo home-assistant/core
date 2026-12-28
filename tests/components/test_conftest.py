@@ -3,13 +3,16 @@
 from collections.abc import Callable, Coroutine
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     QualityScaleStatus,
     async_get_device_automations,
+    mock_integration,
     mock_platform,
 )
 
@@ -18,13 +21,24 @@ from homeassistant.components.device_automation import (
     DeviceAutomationType,
     helpers as device_automation_helpers,
 )
+from homeassistant.components.repairs import (
+    DOMAIN as REPAIRS_DOMAIN,
+    RepairsFlow,
+    RepairsFlowResult,
+    repairs_flow_manager,
+)
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlow
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import Unauthorized, UnknownUser
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_setup_component
 
 from . import conftest as components_conftest
 
@@ -274,6 +288,61 @@ async def test_check_flow_result_unused_placeholders(
             "but no config translation of test uses them"
         )
     }
+
+
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    # Reported as unused at teardown if the completed flow is not checked
+    ["component.test.issues.restart.fix_flow.create_entry.default"],
+)
+async def test_completed_repair_flow_unused_placeholders(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a completed repair flow is checked although its issue is deleted."""
+
+    class TestRepairFlow(RepairsFlow):
+        """Repair flow which completes in its first step."""
+
+        async def async_step_init(
+            self, user_input: dict[str, str] | None = None
+        ) -> RepairsFlowResult:
+            """Complete the flow."""
+            return self.async_create_entry(
+                data={}, description_placeholders={"url": "http://1.1.1.1"}
+            )
+
+    async def _async_create_fix_flow(*_: Any) -> RepairsFlow:
+        return TestRepairFlow()
+
+    async def _async_get_translations(*_: Any) -> dict[str, str]:
+        return {"component.test.issues.restart.title": "Restart required"}
+
+    monkeypatch.setattr(
+        components_conftest, "async_get_translations", _async_get_translations
+    )
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.repairs", Mock(async_create_fix_flow=_async_create_fix_flow)
+    )
+    assert await async_setup_component(hass, "test", {})
+    assert await async_setup_component(hass, REPAIRS_DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "restart",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="restart",
+    )
+
+    result = await repairs_flow_manager(hass).async_init(
+        "test", context={"issue_id": "restart"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue("test", "restart") is None
 
 
 _DEVICE_AUTOMATIONS: dict[DeviceAutomationType, dict[str, str]] = {

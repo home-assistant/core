@@ -1199,6 +1199,7 @@ async def _check_config_flow_result_translations(
     result: FlowResult[FlowContext, str],
     translation_errors: dict[str, str],
     ignore_translations_for_mock_domains: set[str],
+    repair_issue: ir.IssueEntry | None = None,
 ) -> None:
     if result["type"] is FlowResultType.CREATE_ENTRY and not result.get(
         "description_placeholders"
@@ -1217,8 +1218,11 @@ async def _check_config_flow_result_translations(
     elif isinstance(manager, repairs.RepairsFlowManager):
         category = "issues"
         integration = flow.handler
-        issue_id = flow.issue_id
-        issue = ir.async_get(flow.hass).async_get_issue(integration, issue_id)
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            # Completing the flow deleted the issue
+            issue = repair_issue
+        else:
+            issue = ir.async_get(flow.hass).async_get_issue(integration, flow.issue_id)
         if issue is None:
             # Issue was deleted mid-flow (e.g., config entry removed), skip check
             return
@@ -1576,9 +1580,14 @@ async def check_translations(
     async def _flow_manager_async_handle_step(
         self: FlowManager, flow: FlowHandler, *args
     ) -> FlowResult:
+        repair_issue = None
+        if isinstance(self, repairs.RepairsFlowManager):
+            repair_issue = ir.async_get(self.hass).async_get_issue(
+                flow.handler, flow.issue_id
+            )
         result = await _original_flow_manager_async_handle_step(self, flow, *args)
         await _check_config_flow_result_translations(
-            self, flow, result, translation_errors, ignored_domains
+            self, flow, result, translation_errors, ignored_domains, repair_issue
         )
         return result
 
