@@ -32,6 +32,7 @@ from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 from .conftest import TV_DEVICE_ID
+from .const import ENTRY_ID, SERVER_ID
 
 TV_ENTITY_ID = "media_player.emby_living_room_tv"
 YAML_CONFIG = {
@@ -102,7 +103,9 @@ async def test_name(
 ) -> None:
     """Test the entity name, with a fallback when Emby reports no device name."""
     assert (
-        entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, DOMAIN, TV_DEVICE_ID)
+        entity_registry.async_get_entity_id(
+            MEDIA_PLAYER_DOMAIN, DOMAIN, f"{SERVER_ID}_{TV_DEVICE_ID}"
+        )
         == entity_id
     )
     state = hass.states.get(entity_id)
@@ -150,6 +153,103 @@ async def test_availability_follows_connection(
     mock_emby_server.connected = True
     connection_callback(True)
     assert hass.states.get(TV_ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+@pytest.mark.parametrize(
+    "config_entry_id",
+    [
+        pytest.param(None, id="yaml_platform"),
+        pytest.param(ENTRY_ID, id="config_entry"),
+    ],
+)
+async def test_migrate_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+    config_entry_id: str | None,
+) -> None:
+    """Test a media player with the client key as unique ID moves to the server's."""
+    mock_config_entry.add_to_hass(hass)
+    old_entity = entity_registry.async_get_or_create(
+        MEDIA_PLAYER_DOMAIN, DOMAIN, TV_DEVICE_ID, suggested_object_id="emby_old_tv"
+    )
+    entity_registry.async_update_entity(
+        old_entity.entity_id, config_entry_id=config_entry_id, name="My TV"
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_emby_server.add_new_devices_callback.call_args.args[0](0)
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get(old_entity.entity_id)
+    assert entity_entry.unique_id == f"{SERVER_ID}_{TV_DEVICE_ID}"
+    assert entity_entry.config_entry_id == mock_config_entry.entry_id
+    assert entity_entry.name == "My TV"
+    assert hass.states.get(old_entity.entity_id).state == MediaPlayerState.PLAYING
+    assert not hass.states.get(TV_ENTITY_ID)
+
+
+async def test_migration_skipped_when_unique_id_taken(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test media players are still added when the server's unique ID is taken."""
+    mock_config_entry.add_to_hass(hass)
+    migrated_entity = entity_registry.async_get_or_create(
+        MEDIA_PLAYER_DOMAIN,
+        DOMAIN,
+        f"{SERVER_ID}_{TV_DEVICE_ID}",
+        config_entry=mock_config_entry,
+        suggested_object_id="emby_tv",
+    )
+    # Created by a version without the server ID after a downgrade
+    old_entity = entity_registry.async_get_or_create(
+        MEDIA_PLAYER_DOMAIN,
+        DOMAIN,
+        TV_DEVICE_ID,
+        config_entry=mock_config_entry,
+        suggested_object_id="emby_tv_2",
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_emby_server.add_new_devices_callback.call_args.args[0](0)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(old_entity.entity_id).unique_id == TV_DEVICE_ID
+    assert hass.states.get(migrated_entity.entity_id).state == MediaPlayerState.PLAYING
+    assert hass.states.get("media_player.emby_phone").state == MediaPlayerState.IDLE
+
+
+async def test_unique_id_of_other_server_not_migrated(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test a media player of another server keeps its unique ID."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="other-server-id")
+    other_entry.add_to_hass(hass)
+    other_entity = entity_registry.async_get_or_create(
+        MEDIA_PLAYER_DOMAIN,
+        DOMAIN,
+        TV_DEVICE_ID,
+        config_entry=other_entry,
+        suggested_object_id="emby_other_tv",
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    mock_emby_server.add_new_devices_callback.call_args.args[0](0)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(other_entity.entity_id).unique_id == TV_DEVICE_ID
+    entity_entry = entity_registry.async_get(TV_ENTITY_ID)
+    assert entity_entry.unique_id == f"{SERVER_ID}_{TV_DEVICE_ID}"
+    assert entity_entry.config_entry_id == mock_config_entry.entry_id
 
 
 async def test_unavailable_until_connected(

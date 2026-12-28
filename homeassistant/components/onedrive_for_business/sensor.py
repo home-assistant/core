@@ -4,8 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
-from onedrive_personal_sdk.const import DriveState
-from onedrive_personal_sdk.models.items import DriveQuota
+from aioonedrive.const import DriveState
+from aioonedrive.models.items import DriveQuota
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,

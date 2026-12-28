@@ -55,11 +55,15 @@ class HpPrinterDataUpdateCoordinator(DataUpdateCoordinator[HpPrinterData]):
                 translation_key="update_failed",
                 translation_placeholders={"host": self.config_entry.data[CONF_HOST]},
             )
+        # The library reports a failed identity request as no device.
+        if data.device is None:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"host": self.config_entry.data[CONF_HOST]},
+            )
         # The host may now point to another printer, e.g. after a DHCP change.
-        if (
-            data.device is None
-            or data.device.serial_number != self.config_entry.unique_id
-        ):
+        if data.device.serial_number != self.config_entry.unique_id:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="unverified_printer",

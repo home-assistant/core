@@ -399,6 +399,9 @@ def test_temperature_to_states() -> None:
     """Test temperature conversion from HomeKit to HA."""
     assert temperature_to_states(20, UnitOfTemperature.CELSIUS) == 20.0
     assert temperature_to_states(20.2, UnitOfTemperature.FAHRENHEIT) == 68.36
+    # Float noise like 69.80000000000001 makes some thermostats reject the value
+    assert temperature_to_states(21.0, UnitOfTemperature.FAHRENHEIT) == 69.8
+    assert temperature_to_states(16.1, UnitOfTemperature.FAHRENHEIT) == 60.98
 
 
 def test_density_to_air_quality() -> None:

@@ -65,6 +65,9 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
         try:
             async with asyncio.timeout(60):
                 await self.lyric.get_locations()
+                # Empty HTTP 200 clears locations in place without raising.
+                if not self.lyric.locations:
+                    raise UpdateFailed("No locations returned")
                 await asyncio.gather(
                     *(
                         self._get_thermostat_rooms(
@@ -73,6 +76,8 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
                         for location in self.lyric.locations
                         for device in location.devices
                         if device.device_class == "Thermostat"
+                        and location.location_id is not None
+                        and device.device_id is not None
                     )
                 )
 
