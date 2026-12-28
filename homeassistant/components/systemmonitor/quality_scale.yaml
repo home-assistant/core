@@ -40,9 +40,7 @@ rules:
   docs-installation-parameters:
     status: exempt
     comment: Integration has no installation parameters.
-  entity-unavailable:
-    status: todo
-    comment: A fan speed sensor fails when the fan is removed.
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable:
     status: todo
