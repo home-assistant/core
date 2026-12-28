@@ -5,13 +5,14 @@ from typing import Any, TypedDict
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import Cluster, ClusterAttributeDescriptor
-from chip.clusters.Types import NullValue
+from chip.clusters.Types import Nullable
 from matter_server.client.models.device_types import DeviceType
 from matter_server.client.models.node import MatterEndpoint
 
 from homeassistant.const import Platform
 
 from .entity import MatterEntityDescription
+from .semantic_tags import standard_tags
 
 type SensorValueTypes = type[
     clusters.uint | int | clusters.Nullable | clusters.float32 | float
@@ -79,26 +80,18 @@ class SemanticTag:
 
     def on_endpoint(self, endpoint: MatterEndpoint) -> bool:
         """Return True if the endpoint's TagList contains this semantic tag."""
-        tag_list = endpoint.get_attribute_value(
-            None, clusters.Descriptor.Attributes.TagList
+        return any(
+            semantic_tag.namespaceID == self.namespace_id
+            and semantic_tag.tag == self.tag
+            and self._matches_label(semantic_tag.label)
+            for semantic_tag in standard_tags(endpoint)
         )
-        if not isinstance(tag_list, list):
-            return False
-        for semantic_tag in tag_list:
-            if (
-                # a tag with a manufacturer code belongs to a namespace of that
-                # manufacturer, not to the standard namespace with the same id
-                getattr(semantic_tag, "mfgCode", None) not in (None, NullValue)
-                or getattr(semantic_tag, "namespaceID", None) != self.namespace_id
-                or getattr(semantic_tag, "tag", None) != self.tag
-            ):
-                continue
-            if self.label is None:
-                return True
-            label = getattr(semantic_tag, "label", None)
-            if isinstance(label, str) and label.casefold() == self.label.casefold():
-                return True
-        return False
+
+    def _matches_label(self, label: str | Nullable | None) -> bool:
+        """Return True if the label of a semantic tag matches."""
+        if self.label is None:
+            return True
+        return isinstance(label, str) and label.casefold() == self.label.casefold()
 
 
 @dataclass
