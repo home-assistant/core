@@ -130,6 +130,7 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _location: dict[str, Any]
     _location_input: dict[str, Any] | None = None
+    _geocodes: dict[str, Any] | None = None
 
     async def _async_validate(self, data: dict[str, Any]) -> str | None:
         """Check the country's feed, returning an error key or None."""
@@ -186,14 +187,17 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
 
             if (error := await self._async_validate(data)) is None:
                 try:
+                    # The areas from an earlier try are reused for the same point
                     geocodes = await async_update_geocodes(
                         async_get_clientsession(self.hass),
                         data[CONF_LATITUDE],
                         data[CONF_LONGITUDE],
+                        self._geocodes,
                     )
                 except ServerError, UnexpectedError:
                     error = "cannot_connect"
                 else:
+                    self._geocodes = geocodes
                     # Stored, so setup doesn't download the areas again
                     self._location = {**data, CONF_GEOCODES: geocodes}
                     if _outside_country(geocodes, user_input[CONF_COUNTRY]):
