@@ -85,7 +85,9 @@ rules:
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations: todo
+  entity-translations:
+    status: exempt
+    comment: Entity name is provided by the user and cannot be translated.
   exception-translations: done
   icon-translations:
     status: exempt

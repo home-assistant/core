@@ -109,6 +109,7 @@ async def async_setup_entry(
         LyricClimate(coordinator, location, device)
         for location in coordinator.data.locations
         for device in location.devices
+        if device.device_class == "Thermostat"
     )
 
 
@@ -210,16 +211,18 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
     @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current hvac action."""
-        action = HVAC_ACTIONS.get(self.device.operation_status.mode)
+        mode = self.device.operation_status.mode
+        action = HVAC_ACTIONS.get(mode) if mode is not None else None
         if action == HVACAction.OFF and self.hvac_mode != HVACMode.OFF:
             action = HVACAction.IDLE
         return action
 
     @property
     @override
-    def hvac_mode(self) -> HVACMode:
+    def hvac_mode(self) -> HVACMode | None:
         """Return the hvac mode."""
-        return HVAC_MODES[self.device.changeable_values.mode]
+        mode = self.device.changeable_values.mode
+        return HVAC_MODES[mode] if mode is not None else None
 
     @property
     @override
@@ -228,7 +231,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
         device = self.device
         if (
             device.changeable_values.auto_changeover_active
-            or HVAC_MODES[device.changeable_values.mode] == HVACMode.OFF
+            or self.hvac_mode == HVACMode.OFF
         ):
             return None
         if self.hvac_mode == HVACMode.COOL:
@@ -242,7 +245,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
         device = self.device
         if (
             not device.changeable_values.auto_changeover_active
-            or HVAC_MODES[device.changeable_values.mode] == HVACMode.OFF
+            or self.hvac_mode == HVACMode.OFF
         ):
             return None
         return device.changeable_values.cool_setpoint
@@ -254,7 +257,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
         device = self.device
         if (
             not device.changeable_values.auto_changeover_active
-            or HVAC_MODES[device.changeable_values.mode] == HVACMode.OFF
+            or self.hvac_mode == HVACMode.OFF
         ):
             return None
         return device.changeable_values.heat_setpoint
@@ -272,20 +275,30 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
         In any other mode (heat/cool or off) both a heat and a cool setpoint
         can be set, so the range spans the limits of every allowed mode. This
         also applies while auto changeover is active, where the device reports
-        a heat or cool mode but both setpoints can be set.
+        a heat or cool mode but both setpoints can be set. Limits the device
+        doesn't report are left out, and the defaults apply when none are left.
         """
         device = self.device
         mode = self.hvac_mode
         if device.changeable_values.auto_changeover_active:
             mode = HVACMode.HEAT_COOL
-        limits: list[tuple[float, float]] = []
+        limits: list[tuple[float | None, float | None]] = []
         if mode != HVACMode.COOL and LYRIC_HVAC_MODE_HEAT in device.allowed_modes:
             limits.append((device.min_heat_setpoint, device.max_heat_setpoint))
         if mode != HVACMode.HEAT and LYRIC_HVAC_MODE_COOL in device.allowed_modes:
             limits.append((device.min_cool_setpoint, device.max_cool_setpoint))
         if not limits:
-            return device.min_heat_setpoint, device.max_heat_setpoint
-        return min(low for low, _ in limits), max(high for _, high in limits)
+            limits.append((device.min_heat_setpoint, device.max_heat_setpoint))
+        return (
+            min(
+                (low for low, _ in limits if low is not None),
+                default=super().min_temp,
+            ),
+            max(
+                (high for _, high in limits if high is not None),
+                default=super().max_temp,
+            ),
+        )
 
     @property
     @override
@@ -378,7 +391,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
             # otherwise it turns to Auto briefly and then reverts to Off.
             # This is the behavior that happens with the native app as well,
             # so likely a bug in the api itself.
-            if HVAC_MODES[self.device.changeable_values.mode] == HVACMode.OFF:
+            if self.hvac_mode == HVACMode.OFF:
                 _LOGGER.debug("HVAC mode passed to lyric: %s", LYRIC_HVAC_MODE_HEAT)
                 await self._update_thermostat(
                     self.location,
@@ -396,10 +409,7 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
                     auto_changeover_active=True,
                 )
             else:
-                _LOGGER.debug(
-                    "HVAC mode passed to lyric: %s",
-                    HVAC_MODES[self.device.changeable_values.mode],
-                )
+                _LOGGER.debug("HVAC mode passed to lyric: %s", self.hvac_mode)
                 await self._update_thermostat(
                     self.location, self.device, auto_changeover_active=True
                 )

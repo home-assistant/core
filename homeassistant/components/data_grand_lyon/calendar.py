@@ -39,7 +39,7 @@ def _calendar_event(alert: TclAlert) -> CalendarEvent:
         start=alert.debut.replace(tzinfo=TZ_PARIS),
         end=alert.fin.replace(tzinfo=TZ_PARIS),
         summary=alert.titre.strip(),
-        description=f"{alert.message}\n\nCause: {alert.cause}\nType: {alert.type}",
+        description=f"{alert.message}\n\nCause: {alert.cause}\nType: {alert.type_raw}",
     )
 
 

@@ -1,7 +1,7 @@
 """Provide models for the Z-Wave integration."""
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
@@ -218,12 +218,18 @@ class NewZWaveDiscoverySchema:
     # [optional] additional values that MAY NOT be present
     # on the node for this scheme to pass
     absent_values: list[ZWaveValueDiscoverySchema] | None = None
+    # [optional] the primary value must pass this filter, for conditions
+    # that the value schema can't express
+    primary_value_filter: Callable[[ZwaveValue], bool] | None = None
     # [optional] bool to specify if this primary value may be discovered
     # by multiple platforms
     allow_multi: bool = False
     # [optional] bool to specify whether state is assumed
     # and events should be fired on value update
     assumed_state: bool = False
+    # [optional] if True, a value matching this schema is consumed but produces no
+    # entity (used to suppress redundant endpoint values while blocking fallthrough)
+    discovery_suppressed: bool = False
 
 
 @dataclass

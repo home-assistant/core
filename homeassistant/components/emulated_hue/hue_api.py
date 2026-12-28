@@ -639,9 +639,12 @@ class HueOneLightChangeView(HomeAssistantView):
                     hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
 
-        # Cover positions use percentages internally, but Hue responses and the
-        # state cache must retain the original Hue brightness scale.
-        if entity.domain == cover.DOMAIN and parsed[STATE_BRIGHTNESS] is not None:
+        # Cover positions and fan speeds use percentages internally, but Hue
+        # responses and the state cache must retain the original brightness scale.
+        if (
+            entity.domain in (cover.DOMAIN, fan.DOMAIN)
+            and parsed[STATE_BRIGHTNESS] is not None
+        ):
             parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
 
         # Create success responses for all received keys
@@ -886,7 +889,7 @@ def state_to_json(config: Config, state: State) -> dict[str, Any]:
         retval["modelid"] = "HASS123"
         json_state.update({HUE_API_STATE_BRI: state_dict[STATE_BRIGHTNESS]})
     elif not config.lights_all_dimmable:
-        # On/Off light (ZigBee Device ID: 0x0000)
+        # On/Off light (Zigbee Device ID: 0x0000)
         # Supports groups, scenes and on/off control
         retval["type"] = "On/Off light"
         retval["productname"] = "On/Off light"

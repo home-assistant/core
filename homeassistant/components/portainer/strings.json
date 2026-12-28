@@ -92,6 +92,9 @@
       "build_cache_prune": {
         "name": "Prune build cache"
       },
+      "check_image_updates": {
+        "name": "Check for image updates"
+      },
       "images_prune": {
         "name": "Prune unused images"
       },

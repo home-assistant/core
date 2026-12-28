@@ -1323,3 +1323,207 @@
     'state': 'off',
   })
 # ---
+# name: test_all_entities[airos_wave_nano_ap-ptp.json][binary_sensor.wavenano_ap_5_ghz_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('airos', '00:00:5E:00:00:01')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.wavenano_ap_5_ghz_link',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '5 GHz link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': '5 GHz link',
+    'platform': 'airos',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'radio_5ghz_linked',
+    'unique_id': '00:00:5E:00:00:01_radio_5ghz_linked',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_ap-ptp.json][binary_sensor.wavenano_ap_5_ghz_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'WaveNano-AP 5 GHz link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.wavenano_ap_5_ghz_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_ap-ptp.json][binary_sensor.wavenano_ap_60_ghz_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('airos', '00:00:5E:00:00:01')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.wavenano_ap_60_ghz_link',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '60 GHz link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': '60 GHz link',
+    'platform': 'airos',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'radio_60ghz_linked',
+    'unique_id': '00:00:5E:00:00:01_radio_60ghz_linked',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_ap-ptp.json][binary_sensor.wavenano_ap_60_ghz_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'WaveNano-AP 60 GHz link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.wavenano_ap_60_ghz_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_sta-ptp.json][binary_sensor.wavenano_sta_5_ghz_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('airos', '00:00:5E:00:00:11')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.wavenano_sta_5_ghz_link',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '5 GHz link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': '5 GHz link',
+    'platform': 'airos',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'radio_5ghz_linked',
+    'unique_id': '00:00:5E:00:00:11_radio_5ghz_linked',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_sta-ptp.json][binary_sensor.wavenano_sta_5_ghz_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'WaveNano-STA 5 GHz link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.wavenano_sta_5_ghz_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_sta-ptp.json][binary_sensor.wavenano_sta_60_ghz_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('airos', '00:00:5E:00:00:11')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.wavenano_sta_60_ghz_link',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '60 GHz link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': '60 GHz link',
+    'platform': 'airos',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'radio_60ghz_linked',
+    'unique_id': '00:00:5E:00:00:11_radio_60ghz_linked',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[airos_wave_nano_sta-ptp.json][binary_sensor.wavenano_sta_60_ghz_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'WaveNano-STA 60 GHz link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.wavenano_sta_60_ghz_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---

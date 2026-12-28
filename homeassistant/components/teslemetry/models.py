@@ -147,6 +147,15 @@ class TeslemetryEnergyData:
             remote_service_enabled=None,
         ).route
 
+    def config_writes_available(self, metadata: dict[str, Any]) -> bool:
+        """Return whether a gateway config.json write can reach the site.
+
+        Unlike battery dispatch, local control writes it on any gateway firmware.
+        """
+        return isinstance(self.api, EnergySiteRouter) or self.signed_commands_available(
+            metadata
+        )
+
     def signed_commands_available(self, metadata: dict[str, Any]) -> bool:
         """Return whether commands Teslemetry signs with its own key can reach the site.
 

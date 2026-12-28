@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
 # The sensor platform is pre-imported here to ensure
 # it gets loaded when the base component is loaded
@@ -17,6 +18,7 @@ from homeassistant.helpers.typing import ConfigType
 from . import (
     binary_sensor as binary_sensor_pre_import,  # noqa: F401
     sensor as sensor_pre_import,  # noqa: F401
+    sun as sun_pre_import,  # noqa: F401
 )
 from .const import DOMAIN, STATE_ABOVE_HORIZON, STATE_BELOW_HORIZON
 from .entity import Sun, SunConfigEntry
@@ -27,6 +29,8 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
 
+DATA_COMPONENT: HassKey[EntityComponent[Sun]] = HassKey(DOMAIN)
+
 __all__ = [
     "DOMAIN",
     "STATE_ABOVE_HORIZON",
@@ -36,6 +40,7 @@ __all__ = [
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Track the state of the sun."""
+    hass.data[DATA_COMPONENT] = EntityComponent[Sun](_LOGGER, DOMAIN, hass)
     if not hass.config_entries.async_entries(DOMAIN):
         # We avoid creating an import flow if its already
         # setup since it will have to import the config_flow
@@ -59,15 +64,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: SunConfigEntry) -> None:
     ):
         ent_reg.async_remove(entity_id)
 
-    sun = Sun(hass)
-    component = EntityComponent[Sun](_LOGGER, DOMAIN, hass)
-    await component.async_add_entities([sun])
+    sun = Sun(hass, entry.entry_id)
     entry.runtime_data = sun
     entry.async_on_unload(sun.remove_listeners)
+    await hass.data[DATA_COMPONENT].async_setup_entry(entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SunConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await entry.runtime_data.async_remove()
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)

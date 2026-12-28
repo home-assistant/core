@@ -696,7 +696,6 @@ class MusicAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=probatio.Schema(
                 {probatio.Required(probatio.Secret(CONF_TOKEN)): str}
             ),
-            description_placeholders={"url": self.url},
             errors=errors,
         )
 
