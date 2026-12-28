@@ -1,5 +1,7 @@
 """Tests for the iCloud config flow."""
 
+import asyncio
+import threading
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 from pyicloud.const import AppleAuthError
@@ -271,6 +273,60 @@ async def test_invalid_token_on_first_fetch_starts_reauth(
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+
+
+async def test_reload_waits_for_verification_after_setup_error(
+    hass: HomeAssistant, service_2fa: Mock
+) -> None:
+    """A cancelled verification must finish before a new login uses the session."""
+    api = service_2fa.return_value
+    api.requires_2fa = api.requires_2sa = False
+    devices = PropertyMock(
+        side_effect=PyiCloud2FARequiredException(USERNAME, Mock(spec=Response))
+    )
+    type(api).devices = devices
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, unique_id=USERNAME)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    previous = entry.runtime_data
+    [flow] = hass.config_entries.flow.async_progress()
+    started = threading.Event()
+    release = threading.Event()
+
+    def verify(code: str) -> bool:
+        started.set()
+        assert release.wait(10)
+        return True
+
+    api.validate_2fa_code.side_effect = verify
+    verification = hass.async_create_task(
+        hass.config_entries.flow.async_configure(
+            flow["flow_id"],
+            {CONF_VERIFICATION_CODE: "123456", CONF_REQUEST_NEW_CODE: False},
+        )
+    )
+    try:
+        assert await hass.async_add_executor_job(started.wait, 3)
+        verification.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await verification
+        devices.side_effect = None
+        devices.return_value = MockDevices([MockDevice(DEVICE)])
+        reload_task = hass.async_create_task(
+            hass.config_entries.async_reload(entry.entry_id)
+        )
+        assert entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        assert entry.runtime_data is previous
+        service_2fa.assert_called_once()
+    finally:
+        release.set()
+
+    assert await reload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data is not previous
 
 
 async def test_2fa_required_exception_on_first_fetch_starts_reauth(

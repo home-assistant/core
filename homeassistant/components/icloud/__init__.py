@@ -40,6 +40,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Set up an iCloud account from a config entry."""
 
+    # Core skips async_unload_entry after a setup error. A cancelled reauth
+    # flow can still have a verification request writing to the same session.
+    if (previous := getattr(entry, "runtime_data", None)) is not None:
+        await previous.async_shutdown()
+
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
     with_family = entry.data[CONF_WITH_FAMILY]
