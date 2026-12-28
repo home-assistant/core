@@ -462,7 +462,10 @@ async def test_location_flow_outside_country_add_anyway(
 async def test_location_flow_outside_country_change(
     hass: HomeAssistant, mock_update_geocodes: AsyncMock
 ) -> None:
-    """Test a location that seems to be abroad can be changed from the warning."""
+    """Test a location that seems to be abroad can be changed from the warning.
+
+    Changing only the country reuses the areas fetched for the point.
+    """
     mock_update_geocodes.return_value = GERMAN_POINT
     user_input = {**LOCATION_INPUT, CONF_COUNTRY: "FR"}
     result = await start_flow(hass, "location")
@@ -485,6 +488,12 @@ async def test_location_flow_outside_country_change(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_COUNTRY] == "germany"
+    assert result["data"][CONF_GEOCODES] == GERMAN_POINT
+    # The second check passed the areas from the first, so the library can
+    # reuse them for the same point instead of downloading them again
+    assert mock_update_geocodes.call_count == 2
+    assert mock_update_geocodes.call_args_list[0].args[3] is None
+    assert mock_update_geocodes.call_args_list[1].args[3] == GERMAN_POINT
 
 
 @pytest.mark.parametrize(
@@ -510,30 +519,3 @@ async def test_location_flow_areas_cannot_connect(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
-async def test_location_flow_outside_country_change_country_only(
-    hass: HomeAssistant, mock_update_geocodes: AsyncMock
-) -> None:
-    """Test changing only the country reuses the areas fetched for the point."""
-    mock_update_geocodes.return_value = GERMAN_POINT
-    user_input = {**LOCATION_INPUT, CONF_COUNTRY: "FR"}
-    result = await start_flow(hass, "location")
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "location"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**user_input, CONF_COUNTRY: "DE"}
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_GEOCODES] == GERMAN_POINT
-    # The second check passed the areas from the first, so the library can
-    # reuse them for the same point instead of downloading them again
-    assert mock_update_geocodes.call_count == 2
-    assert mock_update_geocodes.call_args_list[0].args[3] is None
-    assert mock_update_geocodes.call_args_list[1].args[3] == GERMAN_POINT
