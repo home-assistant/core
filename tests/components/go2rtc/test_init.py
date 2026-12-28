@@ -1881,3 +1881,107 @@ async def test_homekit_source_only_on_managed_server(
     provider = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
     assert provider.async_is_supported("homekit://192.168.1.50:40129") is supported
     assert provider.async_is_supported("rtsp://camera") is True
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("managed", "source", "expected"),
+    [
+        (True, "homekit://example.invalid", True),
+        (False, "homekit://example.invalid", False),
+        (True, "rtsp://example.invalid", False),
+        (True, "", False),
+    ],
+)
+async def test_unregister_removes_only_managed_homekit_stream(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+    managed: bool,
+    source: str,
+    expected: bool,
+) -> None:
+    """Only delete HomeKit streams registered by the managed provider."""
+    camera = init_test_integration
+    identifier = get_camera_identifier(camera)
+    session = Mock()
+    session.delete.return_value = AsyncMock()
+    session.delete.return_value.__aenter__.return_value = Mock(status=200)
+    provider = WebRTCProvider(
+        hass, "http://localhost/", session, rest_client, managed=managed
+    )
+    if source:
+        provider._added_stream_sources[identifier] = source
+
+    await provider.async_unregister_camera(camera)
+    await provider.async_unregister_camera(camera)
+
+    assert identifier not in provider._added_stream_sources
+    if expected:
+        session.delete.assert_called_once_with(
+            "http://localhost/api/streams",
+            params={"src": identifier},
+            timeout=ANY,
+            allow_redirects=False,
+        )
+    else:
+        session.delete.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_second_homekit_offer_reuses_running_producer(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Reuse the configured source returned by the client for a running producer."""
+    camera = init_test_integration
+    identifier = get_camera_identifier(camera)
+    source = "homekit://example.invalid"
+    camera.set_stream_source(None)
+    rest_client.schemes.list.return_value = {"homekit"}
+    provider = WebRTCProvider(
+        hass, "http://localhost/", Mock(), rest_client, managed=True
+    )
+    await provider.initialize()
+    with patch.object(camera, "webrtc_source", return_value=source):
+        await provider.async_handle_async_webrtc_offer(camera, OFFER_SDP, "one", Mock())
+        rest_client.streams.list.return_value = {identifier: Stream([Producer(source)])}
+        await provider.async_handle_async_webrtc_offer(camera, OFFER_SDP, "two", Mock())
+
+    assert ws_client.send.await_count == 2
+    rest_client.streams.add.assert_awaited_once()
+    await provider.teardown()
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("error", [False, True])
+async def test_homekit_removal_failure(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+    caplog: pytest.LogCaptureFixture,
+    error: bool,
+) -> None:
+    """Attempt cleanup even when preload lookup fails and keep the source private."""
+    camera = init_test_integration
+    identifier = get_camera_identifier(camera)
+    session = Mock()
+    session.delete.return_value = AsyncMock()
+    if error:
+        session.delete.return_value.__aenter__.side_effect = TimeoutError
+    else:
+        session.delete.return_value.__aenter__.return_value = Mock(status=500)
+    provider = WebRTCProvider(
+        hass, "http://localhost/", session, rest_client, managed=True
+    )
+    provider._added_stream_sources[identifier] = "homekit://example.invalid"
+    rest_client.preload.list.side_effect = Go2RtcClientError()
+
+    with pytest.raises(Go2RtcClientError):
+        await provider.async_unregister_camera(camera)
+
+    session.delete.assert_called_once()
+    assert "Unable to remove HomeKit stream" in caplog.text
+    assert "homekit://" not in caplog.text

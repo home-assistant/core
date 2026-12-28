@@ -53,12 +53,7 @@ class HomeKitCamera(AccessoryEntity, Camera):
 
     @override
     async def webrtc_source(self) -> str | None:
-        """Return a go2rtc homekit:// source for the camera's live stream.
-
-        FFmpeg can't open it, so the camera has no stream_source. Its WebRTC
-        provider (go2rtc) can. The source is read on each use, so it follows
-        address changes from discovery.
-        """
+        """Return the HomeKit source for live view."""
         if CameraEntityFeature.STREAM not in self.supported_features:
             return None
         # Unlike HKDevice.pairing_data, the entry follows address changes

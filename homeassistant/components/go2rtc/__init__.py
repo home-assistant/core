@@ -8,7 +8,13 @@ import shutil
 from tempfile import mkdtemp
 from typing import override
 
-from aiohttp import ClientSession, UnixConnector, encode_basic_auth
+from aiohttp import (
+    ClientError,
+    ClientSession,
+    ClientTimeout,
+    UnixConnector,
+    encode_basic_auth,
+)
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
 from awesomeversion import AwesomeVersion
 from go2rtc_client import Go2RtcRestClient
@@ -574,11 +580,32 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera: Camera,
     ) -> None:
         """Will be called when the provider is unregistered for a camera."""
-        await self._close_camera_sessions(camera)
         identifier = get_camera_identifier(camera)
-        self._added_stream_sources.pop(identifier, None)
-        if identifier in await self._rest_client.preload.list():
-            await self._rest_client.preload.disable(identifier)
+        try:
+            await self._close_camera_sessions(camera)
+            if identifier in await self._rest_client.preload.list():
+                await self._rest_client.preload.disable(identifier)
+        finally:
+            source = self._added_stream_sources.pop(identifier, "")
+            if self._managed and source.startswith("homekit://"):
+                await self._remove_homekit_stream(identifier)
+
+    async def _remove_homekit_stream(self, identifier: str) -> None:
+        """Remove the pairing material even if the accessory is offline."""
+        # The client has no stream removal method. DELETE takes the stream
+        # identifier in src, never the source URL that contains the key.
+        try:
+            async with self._session.delete(
+                f"{self._url.rstrip('/')}/api/streams",
+                params={"src": identifier},
+                timeout=ClientTimeout(total=10),
+                allow_redirects=False,
+            ) as response:
+                if 200 <= response.status < 300 or response.status == 404:
+                    return
+        except (ClientError, TimeoutError):
+            pass
+        _LOGGER.warning("Unable to remove HomeKit stream %s from go2rtc", identifier)
 
     @override
     async def async_on_camera_prefs_update(
