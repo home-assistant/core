@@ -5,11 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from bsblan import (
     Device,
-    HeatingTimeSwitchPrograms,
     HotWaterConfig,
-    HotWaterSchedule,
     HotWaterState,
     Info,
+    ScheduleSnapshot,
     Sensor,
     State,
     StaticState,
@@ -104,13 +103,11 @@ def mock_bsblan() -> Generator[MagicMock]:
         bsblan.hot_water_config.return_value = HotWaterConfig.model_validate_json(
             load_fixture("dhw_config.json", DOMAIN)
         )
-        bsblan.hot_water_schedule.return_value = HotWaterSchedule.model_validate_json(
+        bsblan.hot_water_schedule.return_value = ScheduleSnapshot.model_validate_json(
             load_fixture("dhw_schedule.json", DOMAIN)
         )
-        bsblan.heating_schedule.return_value = (
-            HeatingTimeSwitchPrograms.model_validate_json(
-                load_fixture("heating_schedule.json", DOMAIN)
-            )
+        bsblan.heating_schedule.return_value = ScheduleSnapshot.model_validate_json(
+            load_fixture("heating_schedule.json", DOMAIN)
         )
         # mock get_temperature_unit property
         bsblan.get_temperature_unit = "°C"

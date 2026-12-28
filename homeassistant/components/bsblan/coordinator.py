@@ -11,10 +11,10 @@ from bsblan import (
     BSBLANConnectionError,
     BSBLANError,
     BSBLANMalformedResponseError,
-    HeatingTimeSwitchPrograms,
+    BSBLANScheduleProbeError,
     HotWaterConfig,
-    HotWaterSchedule,
     HotWaterState,
+    ScheduleSnapshot,
     Sensor,
     State,
     StaticState,
@@ -64,9 +64,9 @@ class BSBLanSlowData:
     """BSBLan slow-polling data."""
 
     dhw_config: HotWaterConfig | None = None
-    dhw_schedule: HotWaterSchedule | None = None
+    dhw_schedule: ScheduleSnapshot | None = None
     heating_config: dict[int, StaticState] = field(default_factory=dict)
-    heating_schedule: dict[int, HeatingTimeSwitchPrograms] = field(default_factory=dict)
+    heating_schedule: dict[int, ScheduleSnapshot] = field(default_factory=dict)
 
 
 class BSBLanCoordinator[T](DataUpdateCoordinator[T]):
@@ -302,7 +302,10 @@ class BSBLanSlowCoordinator(BSBLanCoordinator[BSBLanSlowData]):
             refreshed_schedule, retryable = await self._async_fetch_dhw_schedule()
             if refreshed_schedule is not None:
                 dhw_schedule = refreshed_schedule
-                if refresh_generation == self._dhw_schedule_refresh_generation:
+                if (
+                    refresh_generation == self._dhw_schedule_refresh_generation
+                    and not retryable
+                ):
                     self._dhw_schedule_refresh_pending = False
             elif (
                 refresh_generation == self._dhw_schedule_refresh_generation
@@ -322,6 +325,7 @@ class BSBLanSlowCoordinator(BSBLanCoordinator[BSBLanSlowData]):
                 if (
                     refresh_generation
                     == self._heating_schedule_refresh_generations[circuit]
+                    and not retryable
                 ):
                     self._heating_schedule_refresh_pending.discard(circuit)
             elif (
@@ -352,14 +356,15 @@ class BSBLanSlowCoordinator(BSBLanCoordinator[BSBLanSlowData]):
 
     async def _async_fetch_dhw_schedule(
         self,
-    ) -> tuple[HotWaterSchedule | None, bool]:
+    ) -> tuple[ScheduleSnapshot | None, bool]:
         """Fetch the DHW schedule, returning None if unavailable."""
         try:
-            return await self.client.hot_water_schedule(), False
+            snapshot = await self.client.hot_water_schedule()
         except (
             BSBLANConnectionError,
             BSBLANAuthError,
             BSBLANMalformedResponseError,
+            BSBLANScheduleProbeError,
             TimeoutError,
         ):
             LOGGER.debug(
@@ -373,17 +378,19 @@ class BSBLanSlowCoordinator(BSBLanCoordinator[BSBLanSlowData]):
                 self.config_entry.data[CONF_HOST],
             )
             return None, False
+        return snapshot, snapshot.retry_required
 
     async def _async_fetch_heating_schedule(
         self, circuit: int
-    ) -> tuple[HeatingTimeSwitchPrograms | None, bool]:
+    ) -> tuple[ScheduleSnapshot | None, bool]:
         """Fetch a heating schedule, returning None if unavailable."""
         try:
-            return await self.client.heating_schedule(circuit=circuit), False
+            snapshot = await self.client.heating_schedule(circuit=circuit)
         except (
             BSBLANConnectionError,
             BSBLANAuthError,
             BSBLANMalformedResponseError,
+            BSBLANScheduleProbeError,
             TimeoutError,
         ):
             LOGGER.debug(
@@ -399,3 +406,4 @@ class BSBLanSlowCoordinator(BSBLanCoordinator[BSBLanSlowData]):
                 self.config_entry.data[CONF_HOST],
             )
             return None, False
+        return snapshot, snapshot.retry_required

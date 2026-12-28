@@ -40,10 +40,12 @@ async def async_get_config_entry_diagnostics(
         if slow_coordinator_data.dhw_config:
             slow_data["dhw_config"] = slow_coordinator_data.dhw_config.model_dump()
         if slow_coordinator_data.dhw_schedule:
-            slow_data["dhw_schedule"] = slow_coordinator_data.dhw_schedule.model_dump()
+            slow_data["dhw_schedule"] = slow_coordinator_data.dhw_schedule.model_dump(
+                mode="json"
+            )
         if slow_coordinator_data.heating_schedule:
             slow_data["heating_schedule"] = {
-                str(circuit): schedule.model_dump()
+                str(circuit): schedule.model_dump(mode="json")
                 for circuit, schedule in slow_coordinator_data.heating_schedule.items()
             }
         if slow_data:

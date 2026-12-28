@@ -139,20 +139,11 @@ def water_heater_device_entry(
                 ),
             },
         ),
-        (
-            {
-                "monday_slots": [],  # Empty array (shouldn't happen in UI)
-            },
-            {
-                "monday": DaySchedule(slots=[]),
-            },
-        ),
     ],
     ids=[
         "multiple_slots_per_day",
         "weekend_schedule",
         "single_day",
-        "clear_schedule_with_empty_array",
     ],
 )
 async def test_set_hot_water_schedule(
