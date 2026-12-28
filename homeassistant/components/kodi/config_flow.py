@@ -125,8 +125,8 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery_name = discovery_info.name
         # An entry added by hand can have any advertised IP or the host name
         self._discovery_hosts = {
-            discovery_info.hostname.removesuffix("."),
-            *discovery_info.addresses,
+            _host_key(host)
+            for host in (discovery_info.hostname, *discovery_info.addresses)
         }
 
         await self.async_set_unique_id(uuid)
@@ -179,9 +179,10 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
-            self._async_abort_entries_match(
-                {CONF_HOST: user_input[CONF_HOST], CONF_PORT: user_input[CONF_PORT]}
-            )
+            if self._async_address_configured(
+                user_input[CONF_HOST], user_input[CONF_PORT]
+            ):
+                return self.async_abort(reason="already_configured")
             self._host = user_input[CONF_HOST]
             self._port = user_input[CONF_PORT]
             self._ssl = user_input[CONF_SSL]
@@ -414,24 +415,28 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> bool:
         """Return whether another entry has the new host and port of the data."""
         # An entry that keeps its address stays editable next to an entry there
-        if (data[CONF_HOST], data[CONF_PORT]) == (
-            entry.data[CONF_HOST],
+        if (_host_key(data[CONF_HOST]), data[CONF_PORT]) == (
+            _host_key(entry.data[CONF_HOST]),
             entry.data[CONF_PORT],
         ):
             return False
+        return self._async_address_configured(data[CONF_HOST], data[CONF_PORT])
+
+    @callback
+    def _async_address_configured(self, host: str, port: int) -> bool:
+        """Return whether an entry has the host and port."""
         return any(
-            other.data[CONF_HOST] == data[CONF_HOST]
-            and other.data[CONF_PORT] == data[CONF_PORT]
-            for other in self._async_current_entries(include_ignore=False)
+            _host_key(entry.data[CONF_HOST]) == _host_key(host)
+            and entry.data[CONF_PORT] == port
+            for entry in self._async_current_entries(include_ignore=False)
         )
 
     @callback
     def _async_entry_added_by_hand_at_address(self) -> bool:
         """Return whether an entry without UUID has an advertised host and the port."""
-        hosts = {host.lower() for host in self._discovery_hosts}
         return any(
             entry.unique_id is None
-            and entry.data[CONF_HOST].lower() in hosts
+            and _host_key(entry.data[CONF_HOST]) in self._discovery_hosts
             and entry.data[CONF_PORT] == self._port
             for entry in self._async_current_entries(include_ignore=False)
         )
@@ -440,9 +445,8 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
     def _create_entry(self):
         # Another flow can add this Kodi while this one waits for the user
         if self.unique_id is None:
-            self._async_abort_entries_match(
-                {CONF_HOST: self._host, CONF_PORT: self._port}
-            )
+            if self._async_address_configured(self._host, self._port):
+                return self.async_abort(reason="already_configured")
         elif self._async_entry_added_by_hand_at_address():
             return self.async_abort(reason="already_configured")
         return self.async_create_entry(
@@ -462,6 +466,13 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_SSL: self._ssl,
             CONF_TIMEOUT: DEFAULT_TIMEOUT,
         }
+
+
+def _host_key(host: str) -> str:
+    """Return the host without trailing dot and ASCII case for the address checks."""
+    host = host.removesuffix(".")
+    # Python lowers some non-ASCII letters unlike IDNA, so compare those as typed
+    return host.lower() if host.isascii() else host
 
 
 class CannotConnect(HomeAssistantError):
