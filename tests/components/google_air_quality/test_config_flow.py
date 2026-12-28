@@ -476,6 +476,39 @@ async def test_subentry_flow_entry_disabled(
     assert result["reason"] == "entry_disabled"
 
 
+async def test_subentry_flow_entry_disabled_before_validation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the subentry flow aborts if the entry is disabled before validation."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    # Disable after the form is shown; the manager only checks at init.
+    mock_config_entry.disabled_by = ConfigEntryDisabler.USER
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_disabled"
+
+
 @pytest.mark.parametrize(
     "state",
     [
@@ -933,6 +966,45 @@ async def test_subentry_flow_entry_becomes_disabled_during_validation(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "entry_disabled"
+
+
+async def test_subentry_flow_entry_removed_during_validation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+) -> None:
+    """Test that the subentry flow aborts if the entry is removed during validation."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    original_return_value = mock_api.async_get_current_conditions.return_value
+
+    async def _remove_entry(**kwargs: Any) -> Any:
+        await hass.config_entries.async_remove(mock_config_entry.entry_id)
+        return original_return_value
+
+    mock_api.async_get_current_conditions.side_effect = _remove_entry
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_ready"
 
 
 async def test_subentry_flow_reload_not_scheduled_if_flow_removed(

@@ -306,11 +306,15 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                     entry.data.get(CONF_REFERRER),
                 )
             if await _validate_input(user_input, api, errors, description_placeholders):
-                # A setup retry may have started or completed while validation
-                # was in flight, so re-check the entry state before mutating it.
+                # The entry may have been disabled, become non-recoverable, or
+                # been removed while validation was in flight, so re-check
+                # before mutating it.
                 if entry.disabled_by:
                     return self.async_abort(reason="entry_disabled")
-                if not entry.state.recoverable:
+                if (
+                    not entry.state.recoverable
+                    or self.hass.config_entries.async_get_entry(self._entry_id) is None
+                ):
                     return self.async_abort(reason="entry_not_ready")
                 data = dict(user_input[CONF_LOCATION])
                 custom_options = user_input.get(CUSTOM_LOCAL_AQI_OPTIONS)
