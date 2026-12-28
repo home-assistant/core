@@ -133,7 +133,7 @@ def _create_automation(
             data["title"] = title.template
         if alert_data := config.get(CONF_DATA):
             data["data"] = alert_data
-        return [
+        notify_actions = [
             {
                 "action": f"{NOTIFY_DOMAIN}.{notifier}",
                 "data": deepcopy(data),
@@ -141,6 +141,12 @@ def _create_automation(
             }
             for notifier in config[CONF_NOTIFIERS]
         ]
+        # A slow notification action must not delay the others
+        return (
+            [{"parallel": notify_actions}]
+            if len(notify_actions) > 1
+            else notify_actions
+        )
 
     message: Template | None = config.get(CONF_ALERT_MESSAGE)
     notify_actions = send(message.template if message else config[CONF_NAME])

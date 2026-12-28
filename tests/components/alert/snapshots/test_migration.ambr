@@ -78,50 +78,52 @@
       sequence:
       - if: '{{ not is_state(''input_boolean.garage_door_acknowledged'', ''on'') }}'
         then:
-        - action: notify.phone
-          data:
-            message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
-              }}
-            title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
-              }}'
+        - parallel:
+          - action: notify.phone
             data:
-              actions:
-              - action: CLOSE
-                title: Close
-          continue_on_error: true
-        - action: notify.tablet
-          data:
-            message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
-              }}
-            title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
-              }}'
+              message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
+                }}
+              title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
+                }}'
+              data:
+                actions:
+                - action: CLOSE
+                  title: Close
+            continue_on_error: true
+          - action: notify.tablet
             data:
-              actions:
-              - action: CLOSE
-                title: Close
-          continue_on_error: true
+              message: Open for {{ relative_time(states.binary_sensor.garage_door.last_changed)
+                }}
+              title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'')
+                }}'
+              data:
+                actions:
+                - action: CLOSE
+                  title: Close
+            continue_on_error: true
       - wait_template: '{{ not is_state(''binary_sensor.garage_door'', "it''s open")
           }}'
         timeout:
           minutes: '{{ [30, 0.5][[repeat.index, 2] | min - 1] }}'
-  - action: notify.phone
-    data:
-      message: Garage is closed
-      title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+  - parallel:
+    - action: notify.phone
       data:
-        actions:
-        - action: CLOSE
-          title: Close
-    continue_on_error: true
-  - action: notify.tablet
-    data:
-      message: Garage is closed
-      title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+        message: Garage is closed
+        title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+        data:
+          actions:
+          - action: CLOSE
+            title: Close
+      continue_on_error: true
+    - action: notify.tablet
       data:
-        actions:
-        - action: CLOSE
-          title: Close
-    continue_on_error: true
+        message: Garage is closed
+        title: '{{ state_attr(''binary_sensor.garage_door'', ''friendly_name'') }}'
+        data:
+          actions:
+          - action: CLOSE
+            title: Close
+      continue_on_error: true
   mode: restart
   '''
 # ---

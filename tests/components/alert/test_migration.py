@@ -1,5 +1,6 @@
 """Test the automations that are suggested to replace alerts."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 
@@ -249,6 +250,30 @@ async def test_failing_notifier(
     await _async_wait(hass, freezer, 30)
 
     assert _messages(phone_calls) == ["Garage is open", "Garage is open"]
+
+
+@pytest.mark.usefixtures("acknowledged_helper")
+async def test_slow_notifier(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    phone_calls: list[ServiceCall],
+) -> None:
+    """Test a slow notifier doesn't delay the other one."""
+    release = asyncio.Event()
+
+    async def _async_send(call: ServiceCall) -> None:
+        await release.wait()
+
+    hass.services.async_register("notify", "slow", _async_send)
+    await _async_setup_automation(
+        hass, issue_registry, {"notifiers": ["slow", "phone"]}
+    )
+    await _async_set_state(hass, STATE_ON)
+    assert _messages(phone_calls) == ["Garage is open"]
+
+    release.set()
+    await _async_set_state(hass, STATE_OFF)
+    assert _messages(phone_calls) == ["Garage is open", "Garage is closed"]
 
 
 @pytest.mark.usefixtures("acknowledged_helper")

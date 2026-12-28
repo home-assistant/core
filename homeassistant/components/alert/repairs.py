@@ -1,6 +1,7 @@
 """Repairs for the Alert integration."""
 
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
 import probatio
 
@@ -11,18 +12,28 @@ from homeassistant.components.automation import (
 )
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.const import CONF_ID, STATE_ON, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.validation_errors import ValidationErrors
-from homeassistant.util.yaml import parse_yaml
+from homeassistant.util.yaml import SECRET_YAML, parse_yaml
 
-from .const import DATA_COMPONENT, DOMAIN, LOGGER
+from .const import DATA_COMPONENT, DOCS_URL, DOMAIN, LOGGER
 from .migration import (
     async_create_remove_issue,
     async_get_automation,
     get_automation_id,
 )
+
+
+def _uses_secret(config: Any) -> bool:
+    """Return if a value in the YAML configuration comes from a secrets file."""
+    if Path(getattr(config, "__config_file__", "")).name == SECRET_YAML:
+        return True
+    if isinstance(config, dict):
+        config = list(config.values())
+    return isinstance(config, list) and any(_uses_secret(item) for item in config)
 
 
 class ReplaceAlertRepairFlow(RepairsFlow):
@@ -40,6 +51,21 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the first step of the flow."""
+        # The validated configuration doesn't tell which values are secrets
+        try:
+            config = await async_hass_config_yaml(self.hass)
+        except HomeAssistantError:
+            LOGGER.exception("Error reading the configuration of %s", self._entity_id)
+            return self._async_abort_not_loaded()
+        if _uses_secret((config.get(DOMAIN) or {}).get(self._object_id)):
+            return self.async_abort(
+                reason="uses_secrets",
+                description_placeholders={
+                    "entity_id": self._entity_id,
+                    "docs_url": DOCS_URL,
+                },
+            )
+
         if "helper_entity_id" in self._placeholders:
             return await self.async_step_confirm_acknowledge()
         return await self.async_step_confirm()
@@ -83,18 +109,26 @@ class ReplaceAlertRepairFlow(RepairsFlow):
                 reason="invalid_automation",
                 description_placeholders=self._placeholders,
             )
+        except HomeAssistantError:
+            LOGGER.exception("Error saving the automation for %s", self._entity_id)
+            return self._async_abort_not_loaded()
         if automation_entity_id is None:
-            return self.async_abort(
-                reason="not_loaded",
-                description_placeholders=self._placeholders
-                | {"automation_id": get_automation_id(self._object_id)},
-            )
+            return self._async_abort_not_loaded()
 
         await self._async_stop_alert(automation_entity_id)
         async_create_remove_issue(
             self.hass, self._object_id, self._placeholders["name"]
         )
         return self.async_create_entry(data={})
+
+    @callback
+    def _async_abort_not_loaded(self) -> RepairsFlowResult:
+        """Abort because the automation can't be loaded."""
+        return self.async_abort(
+            reason="not_loaded",
+            description_placeholders=self._placeholders
+            | {"automation_id": get_automation_id(self._object_id)},
+        )
 
     def _missing_actions(self) -> list[str]:
         """Return the notification actions of the alert that don't exist."""

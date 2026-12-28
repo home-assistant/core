@@ -29,6 +29,7 @@ from .const import (
     DATA_COMPONENT,
     DEFAULT_CAN_ACK,
     DEFAULT_SKIP_FIRST,
+    DOCS_URL,
     DOMAIN,
     LOGGER,
     AlertService,
@@ -87,9 +88,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_integration",
-        translation_placeholders={
-            "docs_url": "https://www.home-assistant.io/integrations/alert/#replacing-an-alert-with-an-automation"
-        },
+        translation_placeholders={"docs_url": DOCS_URL},
     )
 
     component = hass.data[DATA_COMPONENT] = EntityComponent[AlertEntity](

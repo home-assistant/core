@@ -4,10 +4,15 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    async_mock_service,
+    mock_restore_cache,
+)
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
@@ -17,8 +22,9 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components.alert.const import DOMAIN
 from homeassistant.config import async_hass_config_yaml
 from homeassistant.const import STATE_IDLE, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import dump, load_yaml
@@ -262,23 +268,110 @@ async def test_automations_not_loaded(
 @pytest.mark.usefixtures("phone_calls")
 async def test_reload_fails(
     hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
     automations_file: Path,
     setup_config: SetupConfig,
-    fix_issue: FixIssue,
 ) -> None:
     """Test the alert is kept when the configuration can't be loaded."""
     await setup_config()
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
     automations_file.with_name("configuration.yaml").write_text(
         "automation: !include missing.yaml", encoding="utf-8"
     )
 
-    result = await fix_issue()
+    result = await process_repair_fix_flow(client, result["flow_id"], {})
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "not_loaded"
     await hass.async_block_till_done()
 
     assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_configuration_not_readable(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    automations_file: Path,
+    setup_config: SetupConfig,
+) -> None:
+    """Test the alert is kept when the configuration can't be read."""
+    await setup_config()
+    automations_file.with_name("configuration.yaml").write_text(
+        "alert: !include missing.yaml", encoding="utf-8"
+    )
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+
+
+@pytest.mark.parametrize("function", ["_read", "_write"])
+@pytest.mark.usefixtures("phone_calls")
+async def test_automations_file_error(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    automations_file: Path,
+    setup_config: SetupConfig,
+    fix_issue: FixIssue,
+    function: str,
+) -> None:
+    """Test the alert is kept when automations.yaml can't be read or written."""
+    await setup_config()
+
+    with patch(
+        f"homeassistant.helpers.config_editor.{function}",
+        side_effect=HomeAssistantError("Failed"),
+    ):
+        result = await fix_issue()
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
+
+    assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        pytest.param("message: !secret text", id="template"),
+        pytest.param("data: {actions: [{url: !secret text}]}", id="nested"),
+    ],
+)
+@pytest.mark.usefixtures("phone_calls")
+async def test_secrets(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    automations_file: Path,
+    option: str,
+) -> None:
+    """Test an alert that uses secrets is not copied to automations.yaml."""
+    automations_file.with_name("secrets.yaml").write_text(
+        "text: my secret", encoding="utf-8"
+    )
+    automations_file.with_name("configuration.yaml").write_text(
+        f"{dump({DOMAIN: {'garage_door': ALERT_CONFIG}})}    {option}\n",
+        encoding="utf-8",
+    )
+    assert await async_setup_component(hass, "repairs", {})
+    assert await async_setup_component(hass, DOMAIN, await async_hass_config_yaml(hass))
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "uses_secrets"
+    assert "my secret" not in str(result)
+
+    assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
+    assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
+    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
 
 
 @pytest.mark.usefixtures("phone_calls")
@@ -359,15 +452,11 @@ async def test_existing_automation_is_kept(
     fix_issue: FixIssue,
 ) -> None:
     """Test an automation that was created before is turned on without changing it."""
+    mock_restore_cache(hass, [State("automation.changed_by_the_user", STATE_OFF)])
     await setup_config()
     automations = [
         EXISTING_AUTOMATION,
-        EXISTING_AUTOMATION
-        | {
-            "id": AUTOMATION_ID,
-            "alias": "Changed by the user",
-            "initial_state": False,
-        },
+        EXISTING_AUTOMATION | {"id": AUTOMATION_ID, "alias": "Changed by the user"},
     ]
     automations_file.write_text(dump(automations), encoding="utf-8")
 
