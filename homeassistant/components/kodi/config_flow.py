@@ -109,6 +109,7 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         self._password: str | None = None
         self._ssl: bool | None = DEFAULT_SSL
         self._discovery_name: str | None = None
+        self._discovery_hosts: set[str] = set()
 
     @override
     async def async_step_zeroconf(
@@ -122,6 +123,11 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_uuid")
 
         self._discovery_name = discovery_info.name
+        # An entry added by hand can have any advertised IP or the host name
+        self._discovery_hosts = {
+            discovery_info.hostname.removesuffix("."),
+            *discovery_info.addresses,
+        }
 
         await self.async_set_unique_id(uuid)
         self._abort_if_unique_id_configured(
@@ -421,10 +427,11 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_entry_added_by_hand_at_address(self) -> bool:
-        """Return whether an entry without UUID has the host and port of this flow."""
+        """Return whether an entry without UUID has an advertised host and the port."""
+        hosts = {host.lower() for host in self._discovery_hosts}
         return any(
             entry.unique_id is None
-            and entry.data[CONF_HOST] == self._host
+            and entry.data[CONF_HOST].lower() in hosts
             and entry.data[CONF_PORT] == self._port
             for entry in self._async_current_entries(include_ignore=False)
         )

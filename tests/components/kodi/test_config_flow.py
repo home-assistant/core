@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import replace
+from ipaddress import ip_address
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
 
@@ -927,6 +929,44 @@ async def test_discovery_aborts_for_entry_added_by_hand(
 
 
 @pytest.mark.parametrize(
+    ("host", "hostname"),
+    [
+        pytest.param("hostname.local", "hostname.local.", id="host_name"),
+        pytest.param("HOSTNAME.local", "hostname.local.", id="upper_case_entry"),
+        pytest.param("hostname.local", "HOSTNAME.local.", id="upper_case_discovery"),
+        pytest.param("1.1.1.2", "hostname.local.", id="second_ip"),
+    ],
+)
+async def test_discovery_aborts_for_entry_added_by_hand_by_name(
+    hass: HomeAssistant, host: str, hostname: str
+) -> None:
+    """Test discovery leaves an entry added by hand at another advertised host."""
+    entry = _entry_at_address(host=host)
+    entry.add_to_hass(hass)
+    data = dict(entry.data)
+    discovery = replace(
+        TEST_DISCOVERY,
+        ip_addresses=[ip_address("1.1.1.1"), ip_address("1.1.1.2")],
+        hostname=hostname,
+    )
+
+    with patch(
+        "homeassistant.components.kodi.config_flow.get_kodi_connection"
+    ) as mock_get_connection:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=discovery,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id is None
+    assert entry.data == data
+    mock_get_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ("host", "port", "unique_id"),
     [
         pytest.param("1.1.1.1", 8081, None, id="other_port"),
@@ -934,6 +974,7 @@ async def test_discovery_aborts_for_entry_added_by_hand(
         pytest.param(
             "1.1.1.1", 8080, "22222222-2222-2222-2222-222222222222", id="other_kodi"
         ),
+        pytest.param("otherhost.local", 8080, None, id="other_host_name"),
     ],
 )
 async def test_discovery_next_to_other_entry(
