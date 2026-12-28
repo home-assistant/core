@@ -35,6 +35,8 @@ ATTR_MANUFACTURER = "manufacturer"
 ATTR_MODEL = "model"
 ATTR_SW_VERSION = "sw_version"
 ATTR_KEY_NAME = "key_name"
+ATTR_BATTERY_CHARGING = "battery_charging"
+ATTR_BATTERY_LEVEL = "battery_level"
 # Current attribute used by homekit_controller
 ATTR_OBSTRUCTION_DETECTED = "obstruction-detected"
 

@@ -1,13 +1,15 @@
 """Test websocket commands for the panel."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import dynalite, frontend
 from homeassistant.components.cover import DEVICE_CLASSES
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 
 
@@ -61,8 +63,6 @@ async def test_save_config(
     port1 = 765
     host2 = "5.6.7.8"
     port2 = 432
-    host3 = "5.3.2.1"
-    port3 = 543
 
     entry1 = MockConfigEntry(
         domain=dynalite.DOMAIN,
@@ -94,19 +94,79 @@ async def test_save_config(
             "id": 24,
             "type": "dynalite/save-config",
             "entry_id": entry2.entry_id,
-            "config": {CONF_HOST: host3, CONF_PORT: port3},
+            "config": {CONF_HOST: host2, CONF_PORT: port2, CONF_NAME: "House"},
         }
     )
 
     msg = await client.receive_json()
+    await hass.async_block_till_done()
     assert msg["success"]
     assert msg["result"] == {}
 
     existing_entry = hass.config_entries.async_get_entry(entry1.entry_id)
     assert existing_entry.data == {CONF_HOST: host1, CONF_PORT: port1}
     modified_entry = hass.config_entries.async_get_entry(entry2.entry_id)
-    assert modified_entry.data[CONF_HOST] == host3
-    assert modified_entry.data[CONF_PORT] == port3
+    assert modified_entry.data[CONF_HOST] == host2
+    assert modified_entry.data[CONF_PORT] == port2
+    assert modified_entry.data[CONF_NAME] == "House"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        pytest.param({CONF_HOST: "1.2.3.4", CONF_PORT: 765}, id="with port"),
+        pytest.param({CONF_HOST: "1.2.3.4"}, id="without port"),
+    ],
+)
+@pytest.mark.parametrize(
+    "sent_address",
+    [
+        pytest.param({CONF_HOST: "1.2.3.4", CONF_PORT: 765}, id="same address"),
+        pytest.param({CONF_HOST: "5.6.7.8", CONF_PORT: 432}, id="old address"),
+    ],
+)
+async def test_save_config_keeps_address(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    address: dict[str, Any],
+    sent_address: dict[str, Any],
+) -> None:
+    """Test saving settings updates them in place and never moves the gateway.
+
+    A panel opened before a reconfigure still sends the old address.
+    """
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data=address)
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    bridge = entry.runtime_data
+
+    client = await hass_ws_client(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.configure"
+    ) as mock_configure:
+        await client.send_json_auto_id(
+            {
+                "type": "dynalite/save-config",
+                "entry_id": entry.entry_id,
+                "config": {**sent_address, "area": {"1": {"name": "Kitchen"}}},
+            }
+        )
+        msg = await client.receive_json()
+        await hass.async_block_till_done()
+    assert msg["success"]
+
+    assert {
+        conf: entry.data[conf] for conf in (CONF_HOST, CONF_PORT) if conf in entry.data
+    } == address
+    # The entry was not set up again
+    assert entry.runtime_data is bridge
+    mock_configure.assert_called_once()
+    assert mock_configure.call_args.args[0]["area"] == {"1": {"name": "Kitchen"}}
 
 
 async def test_save_config_invalid_entry(

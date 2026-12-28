@@ -8,8 +8,9 @@ from tuya_device_handlers.definition.light import (
     LightDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.light import (
     ColorMode,
@@ -42,7 +43,7 @@ class TuyaLightEntityDescription(TuyaEntityDescription, LightEntityDescription):
     fallback_color_data_mode: FallbackColorDataMode = FallbackColorDataMode.V1
 
 
-LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
+LIGHTS: dict[str, tuple[TuyaLightEntityDescription, ...]] = {
     DeviceCategory.BZYD: (
         TuyaLightEntityDescription(
             key=DPCode.SWITCH_LED,
@@ -228,6 +229,10 @@ LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
             key=DPCode.LIGHT,
             translation_key="backlight",
             entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaLightEntityDescription(
+            key=DPCode.SWITCH_LED,
+            translation_key="light",
         ),
     ),
     DeviceCategory.KS: (
@@ -415,14 +420,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up tuya light dynamically through tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]):
         """Discover and add a discovered tuya light."""
         entities: list[TuyaLightEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := LIGHTS.get(device.category):
                 entities.extend(
                     TuyaLightEntity(device, manager, description, definition)
@@ -444,7 +450,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -463,7 +469,7 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaLightEntityDescription,
         definition: LightDefinition,

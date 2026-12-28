@@ -1,9 +1,15 @@
 """The tests for the time component."""
 
 from datetime import time
+from types import ModuleType
 
-from pytest_homeassistant.common import setup_test_component_platform
+import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
+from homeassistant.components import time as time_module
 from homeassistant.components.time import DOMAIN, TimeService, TimeServiceArgument
 from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
@@ -45,3 +51,29 @@ async def test_date(hass: HomeAssistant) -> None:
     date_entity = MockTimeEntity(native_value=None)
     assert date_entity.state is None
     assert date_entity.state_attributes is None
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(time_module, id="time"),
+        pytest.param(time_module.const, id="time.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, TimeService.SET_VALUE, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, time_module, TimeServiceArgument.TIME, "ATTR_", "2028.2.0"
+    )

@@ -91,8 +91,10 @@ def now_playing_attributes(
         "publisher": None,
         "release_date": None,
         "min_age": None,
-        "achievements": None,
-        "gamerscore": None,
+        "achievements_unlocked": None,
+        "achievements_total": None,
+        "gamerscore_current": None,
+        "gamerscore_total": None,
         "progress": None,
         "platform": None,
     }
@@ -143,14 +145,13 @@ def now_playing_attributes(
     if (achievement := title.achievement) is not None:
         attributes.update(
             {
-                "achievements": (
-                    f"{achievement.current_achievements}"
-                    f" / {total_achievements or achievement.total_achievements}"
+                "achievements_unlocked": achievement.current_achievements,
+                "achievements_total": (
+                    total_achievements or achievement.total_achievements
                 ),
-                "gamerscore": (
-                    f"{achievement.current_gamerscore} / {achievement.total_gamerscore}"
-                ),
-                "progress": f"{int(achievement.progress_percentage)} %",
+                "gamerscore_current": achievement.current_gamerscore,
+                "gamerscore_total": achievement.total_gamerscore,
+                "progress": int(achievement.progress_percentage),
             }
         )
 
@@ -323,7 +324,6 @@ async def async_setup_entry(
                 ]
             )
             devices_added |= new_devices
-        devices_added &= set(consoles.data)
 
     config_entry.async_on_unload(consoles.async_add_listener(add_entities))
     add_entities()
@@ -391,6 +391,15 @@ class XboxStorageDeviceSensorEntity(
                 if d.storage_device_id == self._storage_device.storage_device_id
             ),
             None,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the entity is available."""
+        return (
+            super().available
+            and self.coordinator.data.get(self._console.id) is not None
         )
 
     @property

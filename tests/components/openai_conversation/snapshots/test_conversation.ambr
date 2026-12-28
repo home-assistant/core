@@ -499,6 +499,25 @@
     }),
   ])
 # ---
+# name: test_model_args[astra_6_3_fast]
+  dict({
+    'max_output_tokens': 3000,
+    'model': 'gpt-6.3-astra',
+    'prompt_cache_options': dict({
+      'ttl': '30m',
+    }),
+    'reasoning': dict({
+      'effort': 'max',
+      'summary': 'auto',
+    }),
+    'service_tier': 'priority',
+    'store': False,
+    'stream': True,
+    'text': dict({
+      'verbosity': 'medium',
+    }),
+  })
+# ---
 # name: test_model_args[subentry_options0]
   dict({
     'max_output_tokens': 3000,

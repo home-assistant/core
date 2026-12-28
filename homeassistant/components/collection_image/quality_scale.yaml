@@ -49,9 +49,7 @@ rules:
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates:
-    status: exempt
-    comment: Does not communicate with a device or external service, so no limit is necessary.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Does not authenticate.
@@ -87,7 +85,9 @@ rules:
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations: todo
+  entity-translations:
+    status: exempt
+    comment: Entity name is provided by the user and cannot be translated.
   exception-translations: done
   icon-translations:
     status: exempt

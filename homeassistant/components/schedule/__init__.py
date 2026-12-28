@@ -1,6 +1,7 @@
 """Support for schedules in Home Assistant."""
 
 from dataclasses import dataclass
+from functools import partial
 from typing import override
 
 import probatio
@@ -16,11 +17,22 @@ from homeassistant.helpers.collection import (
     YamlCollection,
     sync_entity_lifecycle,
 )
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .const import ATTR_NEXT_EVENT, DATA_SCHEDULE, DOMAIN, LOGGER, WEEKDAY_TO_CONF
+from .const import (
+    _DEPRECATED_ATTR_NEXT_EVENT as _DEPRECATED_ATTR_NEXT_EVENT,
+    DATA_SCHEDULE,
+    DOMAIN,
+    LOGGER,
+    WEEKDAY_TO_CONF,
+    ScheduleEntityStateAttribute,
+)
 from .entity import Schedule
 from .schema import (
     BASE_SCHEMA,
@@ -47,6 +59,7 @@ __all__ = [
     "STORAGE_SCHEDULE_SCHEMA",
     "WEEKDAY_TO_CONF",
     "Schedule",
+    "ScheduleEntityStateAttribute",
 ]
 
 
@@ -130,3 +143,9 @@ class ScheduleStorageCollection(DictStorageCollection):
         if data := await super()._async_load_data():
             data["items"] = [STORAGE_SCHEMA(item) for item in data["items"]]
         return data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
