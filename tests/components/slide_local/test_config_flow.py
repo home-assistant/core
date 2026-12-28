@@ -506,30 +506,6 @@ async def test_zeroconf(
 
 @DISCOVERY_PARAMS
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_discovery_duplicate_during_confirmation(
-    hass: HomeAssistant,
-    mock_slide_api: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    source: str,
-    discovery_info: ZeroconfServiceInfo,
-) -> None:
-    """Reject a Slide configured while discovery confirmation is pending."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": source}, data=discovery_info
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "zeroconf_confirm"
-
-    mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
-
-
-@DISCOVERY_PARAMS
-@pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery_api_v1_device_code(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
@@ -660,41 +636,6 @@ async def test_zeroconf_update_duplicate_entry(
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data[CONF_HOST] == HOST
-
-
-@DISCOVERY_PARAMS
-async def test_discovery_updates_unloaded_device_url(
-    hass: HomeAssistant,
-    mock_slide_api: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
-    source: str,
-    discovery_info: ZeroconfServiceInfo,
-) -> None:
-    """Test the device URL updates even when its entry is unloaded."""
-    await setup_platform(hass, mock_config_entry, [Platform.COVER])
-    device = device_registry.async_get_device_by_connection(
-        (dr.CONNECTION_NETWORK_MAC, "1234567890ab"), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert device.configuration_url == f"http://{HOST}"
-    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
-
-    discovery_info = replace(
-        discovery_info,
-        ip_address=ip_address("127.0.0.3"),
-        ip_addresses=[ip_address("127.0.0.3")],
-    )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": source}, data=discovery_info
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    assert mock_config_entry.data[CONF_HOST] == "127.0.0.3"
-    updated_device = device_registry.async_get(device.id)
-    assert updated_device is not None
-    assert updated_device.configuration_url == "http://127.0.0.3"
 
 
 @DISCOVERY_PARAMS

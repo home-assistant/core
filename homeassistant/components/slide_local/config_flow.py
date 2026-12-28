@@ -1,7 +1,7 @@
 """Config flow for slide_local integration."""
 
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 from goslideapi.goslideapi import (
     AuthenticationFailed,
@@ -19,7 +19,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_API_VERSION, CONF_HOST, CONF_MAC, CONF_PASSWORD
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -39,15 +38,6 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 1
-
-    @callback
-    def _async_update_device_url(self, entry: SlideConfigEntry, host: str) -> None:
-        """Update the configuration URL for an existing Slide device."""
-        registry = dr.async_get(self.hass)
-        if device := registry.async_get_device_by_connection(
-            (dr.CONNECTION_NETWORK_MAC, self._mac), entry.entry_id
-        ):
-            registry.async_update_device(device.id, configuration_url=f"http://{host}")
 
     @staticmethod
     @callback
@@ -172,7 +162,6 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                         "mac": self._mac,
                     }
                 )
-                self._async_update_device_url(entry, user_input[CONF_HOST])
                 user_input |= {
                     CONF_API_VERSION: self._api_version,
                 }
@@ -227,7 +216,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
-        if entry:
+        if entry:  # Slide device Config entry already exists
             if errors := await self.async_test_connection(
                 {CONF_HOST: ip, CONF_PASSWORD: entry.data.get(CONF_PASSWORD, "")}
             ):
@@ -238,6 +227,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 )
 
+            # Edge case where the discovered MAC does not match the stored MAC from async_test_connection
             if self._mac != discovered_mac:
                 return self.async_abort(
                     reason="discovered_mac_mismatch",
@@ -248,7 +238,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 )
 
-            self._async_update_device_url(entry, ip)
+            # If the unique ID is already configured, update the given host and reload the entry and abort the flow
             self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
 
         self._host = ip
@@ -262,20 +252,18 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             connection_data = user_input | {CONF_HOST: self._host}
             if not (errors := await self.async_test_connection(connection_data)):
+                # Edge case where the some time ago discovered MAC does not match the MAC from async_test_connection
                 discovered_mac = self.unique_id
-                if TYPE_CHECKING:
-                    assert discovered_mac is not None
                 if self._mac != discovered_mac:
                     return self.async_abort(
                         reason="discovered_mac_mismatch",
                         description_placeholders={
                             "ip": self._host,
-                            "discovered_mac": discovered_mac,
+                            "discovered_mac": str(discovered_mac),
                             "mac": self._mac,
                         },
                     )
 
-                self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=self._slide_id,
                     data=connection_data
