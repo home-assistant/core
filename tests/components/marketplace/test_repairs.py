@@ -9,8 +9,8 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_load_json_object_fixture,
     async_mock_service,
-    load_json_object_fixture,
 )
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
@@ -488,7 +488,9 @@ async def test_stored_duplicate_installs_create_an_issue_at_startup(
     config_dir: Path,
 ) -> None:
     """Test two stored installs of one domain get their repair at startup."""
-    repositories = load_json_object_fixture("stored_repositories.json", DOMAIN)
+    repositories = await async_load_json_object_fixture(
+        hass, "stored_repositories.json", DOMAIN
+    )
     repositories[FORK_ID] = repositories[REPOSITORY_INTEGRATION_ID] | {
         "full_name": "fork/integration-basic"
     }
