@@ -256,9 +256,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         """Reload the entry if this flow saved a subentry to a non-loaded entry."""
         if not self._needs_reload:
             return
-        entry = self.hass.config_entries.async_get_entry(self.handler[0])
-        if entry is not None:
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        self.hass.config_entries.async_schedule_reload(self.handler[0])
 
     def _get_location_schema(self) -> probatio.Schema:
         """Return the schema for a location with a name, for the subentry flow."""

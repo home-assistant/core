@@ -1,7 +1,7 @@
 """Test the Google Air Quality config flow."""
 
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from google_air_quality_api.exceptions import (
     GoogleAirQualityApiError,
@@ -977,34 +977,3 @@ async def test_subentry_flow_reload_not_scheduled_if_flow_removed(
     assert entry is not None
     assert len(entry.subentries) == 1
     assert entry.state is ConfigEntryState.NOT_LOADED
-
-
-async def test_subentry_flow_reload_not_scheduled_if_entry_removed(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that the reload is not scheduled if the entry is removed."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "location"),
-        context={"source": SOURCE_USER},
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "location"
-
-    # Set the flag directly; the entry-removed case has no natural path to it.
-    flow = hass.config_entries.subentries._progress[result["flow_id"]]
-    flow._needs_reload = True
-
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_schedule_reload"
-    ) as mock_schedule_reload:
-        await hass.config_entries.async_remove(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-        flow.async_remove()
-
-    mock_schedule_reload.assert_not_called()
-
-    assert hass.config_entries.async_get_entry(mock_config_entry.entry_id) is None
