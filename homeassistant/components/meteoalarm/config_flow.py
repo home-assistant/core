@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any, override
 
 from meteoalarmapi import ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi.aio import async_update_geocodes
 import probatio
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
@@ -17,6 +18,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     CountrySelector,
     CountrySelectorConfig,
@@ -26,6 +28,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_GEOCODES,
     CONF_PREVIOUS_PROVINCES,
     CONF_PROVINCE,
     CONF_PROVINCE_CONFIRMED,
@@ -56,6 +59,22 @@ def _location_title(hass: HomeAssistant, latitude: float, longitude: float) -> s
     if (latitude, longitude) == (hass.config.latitude, hass.config.longitude):
         return f"MeteoAlarm {hass.config.location_name}"
     return f"MeteoAlarm {latitude:.4f}, {longitude:.4f}"
+
+
+def _outside_country(geocodes: Mapping[str, Any], country: str) -> bool:
+    """Return whether a point's areas show it is likely outside a country.
+
+    MeteoAlarm's area outlines leave some countries out and are coarse near
+    borders, so this is only the case when the country has areas, the point
+    is in some, and none of them is the country's. Areas without these keys,
+    from meteoalarmapi before 0.12.0, can't tell.
+    """
+    countries = geocodes.get("countries", [])
+    return (
+        country in geocodes.get("covered_countries", [])
+        and bool(countries)
+        and country not in countries
+    )
 
 
 def _same_name(first: str, second: str) -> bool:
@@ -108,6 +127,9 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for MeteoAlarm."""
 
     VERSION = 1
+
+    _location: dict[str, Any]
+    _location_input: dict[str, Any] | None = None
 
     async def _async_validate(self, data: dict[str, Any]) -> str | None:
         """Check the country's feed, returning an error key or None."""
@@ -162,23 +184,35 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(_unique_id(data))
             self._abort_if_unique_id_configured()
 
-            if error := await self._async_validate(data):
-                errors["base"] = error
-            else:
-                return self.async_create_entry(
-                    title=_location_title(
-                        self.hass, data[CONF_LATITUDE], data[CONF_LONGITUDE]
-                    ),
-                    data=data,
-                )
+            if (error := await self._async_validate(data)) is None:
+                try:
+                    geocodes = await async_update_geocodes(
+                        async_get_clientsession(self.hass),
+                        data[CONF_LATITUDE],
+                        data[CONF_LONGITUDE],
+                    )
+                except ServerError, UnexpectedError:
+                    error = "cannot_connect"
+                else:
+                    # Stored, so setup doesn't download the areas again
+                    self._location = {**data, CONF_GEOCODES: geocodes}
+                    if _outside_country(geocodes, user_input[CONF_COUNTRY]):
+                        self._location_input = user_input
+                        return await self.async_step_outside_country()
+                    return self._async_create_location()
+            errors["base"] = error
 
-        suggested = user_input or {
-            **self._home_country(),
-            CONF_LOCATION: {
-                CONF_LATITUDE: self.hass.config.latitude,
-                CONF_LONGITUDE: self.hass.config.longitude,
-            },
-        }
+        suggested = (
+            user_input
+            or self._location_input
+            or {
+                **self._home_country(),
+                CONF_LOCATION: {
+                    CONF_LATITUDE: self.hass.config.latitude,
+                    CONF_LONGITUDE: self.hass.config.longitude,
+                },
+            }
+        )
         return self.async_show_form(
             step_id="location",
             data_schema=self.add_suggested_values_to_schema(
@@ -189,6 +223,29 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
                 suggested,
             ),
             errors=errors,
+        )
+
+    async def async_step_outside_country(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Warn that a location seems to be outside the selected country."""
+        return self.async_show_menu(
+            step_id="outside_country", menu_options=["location", "add_anyway"]
+        )
+
+    async def async_step_add_anyway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a location that seems to be outside the selected country."""
+        return self._async_create_location()
+
+    def _async_create_location(self) -> ConfigFlowResult:
+        """Create the entry for the checked location."""
+        return self.async_create_entry(
+            title=_location_title(
+                self.hass, self._location[CONF_LATITUDE], self._location[CONF_LONGITUDE]
+            ),
+            data=self._location,
         )
 
     async def async_step_region(
