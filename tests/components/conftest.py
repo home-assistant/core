@@ -1036,14 +1036,15 @@ async def _validate_unused_translation_placeholders(
     if not (unused := placeholders.keys() - used - exempt):
         return
     full_key = f"component.{component}.{category}.{key}"
-    for known_key, current in translation_errors.items():
-        if known_key != full_key and not (
-            known_key.endswith(".") and f"{full_key}.".startswith(known_key)
-        ):
-            continue
+    if full_key not in translation_errors:
+        for k in translation_errors:
+            if k.endswith(".") and f"{full_key}.".startswith(k):
+                full_key = k
+                break
+    if (current := translation_errors.get(full_key)) is not None:
         if current in {"used", "unused"}:
             # This translation key is in the ignore list, mark it as used
-            translation_errors[known_key] = "used"
+            translation_errors[full_key] = "used"
         return
     translation_errors[full_key] = (
         f"Placeholder(s) {', '.join(f'`{p}`' for p in sorted(unused))} passed to "
@@ -1280,6 +1281,22 @@ async def _check_config_flow_result_translations(
                 if flow.source == SOURCE_REAUTH
                 else frozenset(),
             )
+        return
+
+    if result["type"] in (FlowResultType.EXTERNAL_STEP, FlowResultType.SHOW_PROGRESS):
+        if result["type"] is FlowResultType.EXTERNAL_STEP:
+            key = f"step.{result.get('step_id')}"
+        else:
+            key = f"progress.{result['progress_action']}"
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            result.get("translation_domain") or integration,
+            f"{key_prefix}{key}",
+            result.get("description_placeholders"),
+        )
         return
 
     if result["type"] is FlowResultType.ABORT:
