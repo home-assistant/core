@@ -289,7 +289,7 @@ async def test_storage_without_authenticated_account(
     await setup_entry(Platform.SENSOR)
     account = devices_config_entry.runtime_data
     account.api = None
-    await hass.async_add_executor_job(account.cancel_fetch)
+    account.async_close()
     icloud_service.account.refresh_storage.reset_mock()
     await _async_poll_storage(hass, freezer)
     entity_id = entity_registry.async_get_entity_id(

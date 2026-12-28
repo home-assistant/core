@@ -46,7 +46,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import track_point_in_utc_time
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 
 from . import MockAppleDevice, MockDevicesContainer
@@ -741,6 +741,201 @@ def mock_polling_service_fixture():
         )
         service_mock.return_value = service_instance
         yield service_instance, status
+
+
+async def test_find_my_session_between_polls(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Keep Find My active without requesting more locations or delaying a poll."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    with patch.object(service.devices, "refresh") as refresh:
+        for _ in range(5):
+            freezer.tick(timedelta(minutes=5))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            refresh.assert_called_once_with(locate=False)
+            refresh.reset_mock()
+
+        service.authenticate.assert_not_called()
+        assert entry.runtime_data.fetch_interval == DEFAULT_MAX_INTERVAL
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=True)
+        service.authenticate.assert_called_once()
+
+
+async def test_find_my_session_short_interval(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A frequent location poll is already enough to keep the session active."""
+    service, _ = polling_service
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={**MOCK_CONFIG, CONF_MAX_INTERVAL: 4}, unique_id=USERNAME
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    with patch.object(service.devices, "refresh") as refresh:
+        freezer.tick(timedelta(minutes=4))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=True)
+
+
+async def test_find_my_session_disabled_polling(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An entry with polling disabled makes no background Find My requests."""
+    service, _ = polling_service
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, unique_id=USERNAME)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    with patch.object(service.devices, "refresh") as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        await _poll(hass, freezer)
+        refresh.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ConnectionError(), id="offline"),
+        pytest.param(
+            PyiCloudAuthRequiredException(USERNAME, Mock(spec=Response)),
+            id="rejected-session",
+        ),
+    ],
+)
+async def test_find_my_session_refresh_failure(
+    error: Exception,
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Leave transient failures and recoverable rejections to the regular poll."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    with patch.object(service.devices, "refresh", side_effect=error) as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=False)
+        assert not _reauth_flows(hass)
+        refresh.reset_mock(side_effect=True)
+        freezer.tick(timedelta(minutes=25))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=True)
+
+
+async def test_find_my_session_unloaded_while_refreshing(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A late refresh cannot schedule work after unload."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+
+    with patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            assert await hass.config_entries.async_unload(entry.entry_id)
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+        await _poll(hass, freezer)
+        refresh.assert_called_once_with(locate=False)
+        service.authenticate.assert_not_called()
+
+
+@pytest.mark.parametrize("requires_2fa", [False, True])
+async def test_find_my_session_locked(
+    requires_2fa: bool,
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An explicit lock during keep-alive stops requests until the user acts."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+
+    def lock_account(*, locate: bool) -> None:
+        service.requires_2fa = requires_2fa
+        raise PyiCloudAccountLockedException(-20209, Mock(spec=Response))
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=lock_account) as refresh,
+        patch("homeassistant.components.icloud.account.PyiCloudService") as login,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        await _poll(hass, freezer)
+        refresh.assert_called_once_with(locate=False)
+        login.assert_not_called()
+        assert entry.runtime_data.api is None
+        assert len(_reauth_flows(hass)) == 1
+
+
+async def test_find_my_session_waits_for_reauth(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Leave a session with an outstanding verification challenge alone."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    service.requires_2fa = True
+    with patch.object(service.devices, "refresh") as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_not_called()
+        service.authenticate.assert_not_called()
+
+
+async def test_find_my_session_during_manual_update(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Manual location updates replace the original deadline and idle timer."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    with patch.object(service.devices, "refresh") as refresh:
+        freezer.tick(timedelta(minutes=4))
+        await hass.async_add_executor_job(entry.runtime_data.keep_alive)
+        refresh.assert_called_once_with(locate=True)
+        refresh.reset_mock()
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_not_called()
+        freezer.tick(timedelta(minutes=4))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=False)
 
 
 async def test_polling_survives_authentication_error(
@@ -1940,8 +2135,8 @@ async def test_setup_recovers_a_rejection_at_service_construction(
             side_effect=build_service,
         ),
         patch(
-            "homeassistant.components.icloud.account.track_point_in_utc_time",
-            wraps=track_point_in_utc_time,
+            "homeassistant.components.icloud.account.async_track_point_in_utc_time",
+            wraps=async_track_point_in_utc_time,
         ) as schedule,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -1978,8 +2173,8 @@ async def test_setup_recovers_a_rejection_at_device_read(
             side_effect=build_service,
         ),
         patch(
-            "homeassistant.components.icloud.account.track_point_in_utc_time",
-            wraps=track_point_in_utc_time,
+            "homeassistant.components.icloud.account.async_track_point_in_utc_time",
+            wraps=async_track_point_in_utc_time,
         ) as schedule,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -2021,8 +2216,8 @@ async def test_reload_recovers_a_rejection_at_service_construction(
             side_effect=build_service,
         ),
         patch(
-            "homeassistant.components.icloud.account.track_point_in_utc_time",
-            wraps=track_point_in_utc_time,
+            "homeassistant.components.icloud.account.async_track_point_in_utc_time",
+            wraps=async_track_point_in_utc_time,
         ) as schedule,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -2087,8 +2282,8 @@ async def test_setup_reports_one_repair_when_recovery_fails(
             side_effect=build_service,
         ),
         patch(
-            "homeassistant.components.icloud.account.track_point_in_utc_time",
-            wraps=track_point_in_utc_time,
+            "homeassistant.components.icloud.account.async_track_point_in_utc_time",
+            wraps=async_track_point_in_utc_time,
         ) as schedule,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
