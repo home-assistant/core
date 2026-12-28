@@ -29,7 +29,6 @@ from .entity import DaikinEntity, daikin_exception_handler
 
 _LOGGER = logging.getLogger(__name__)
 
-# Preserve the existing concurrency behavior
 PARALLEL_UPDATES = 0
 
 type DaikinZone = Sequence[str | int]

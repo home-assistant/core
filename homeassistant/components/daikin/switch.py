@@ -10,7 +10,6 @@ from .const import ZONE_NAME_UNCONFIGURED
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity, daikin_exception_handler
 
-# Preserve the existing concurrency behavior
 PARALLEL_UPDATES = 0
 
 DAIKIN_ATTR_ADVANCED = "adv"
