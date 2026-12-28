@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
+import re
 from typing import Any, Concatenate, Literal, override
 
 from aiovlc.client import Client
@@ -39,9 +40,11 @@ def _get_str(data: dict, key: str) -> str | None:
 
 def _strip_auth_sig(value: str | None) -> str | None:
     """Strip the auth signature of local media that Home Assistant serves."""
-    if value and (pos := value.find("?authSig=")) != -1:
-        return value[:pos]
-    return value
+    if value is None:
+        return None
+    # Keep the "?" when other query parameters follow the signature.
+    value = re.sub(r"\?authSig=[^&#]*&", "?", value)
+    return re.sub(r"[?&]authSig=[^&#]*", "", value)
 
 
 async def async_setup_entry(

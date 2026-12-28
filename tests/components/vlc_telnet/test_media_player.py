@@ -269,6 +269,21 @@ async def test_update_keeps_command_error_logged_while_unavailable(
             "http://example.local:8123/api/tts_proxy/abc.mp3",
             id="auth_signature",
         ),
+        pytest.param(
+            "http://example.local:8123/abc.mp3?test=1&authSig=secret",
+            "http://example.local:8123/abc.mp3?test=1",
+            id="auth_signature_last",
+        ),
+        pytest.param(
+            "http://example.local:8123/abc.mp3?authSig=secret&test=1",
+            "http://example.local:8123/abc.mp3?test=1",
+            id="auth_signature_first",
+        ),
+        pytest.param(
+            "http://example.local:8123/abc.mp3?a=1&authSig=secret&b=2",
+            "http://example.local:8123/abc.mp3?a=1&b=2",
+            id="auth_signature_middle",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_integration")
