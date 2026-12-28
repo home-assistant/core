@@ -1747,7 +1747,7 @@ async def test_precision(hass: HomeAssistant) -> None:
     hass.config.units = US_CUSTOMARY_SYSTEM
     await common.async_set_temperature(hass, 55.27)
     state = hass.states.get(ENTITY)
-    assert state.attributes.get("temperature") == 55.3
+    assert state.attributes.get("temperature") == 55.2  # snapped to 0.1 °C step
     # check that target_temp_step defaults to precision
     assert state.attributes.get("target_temp_step") == 0.1
 
