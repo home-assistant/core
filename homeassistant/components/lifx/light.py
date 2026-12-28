@@ -55,6 +55,7 @@ from .entity import LIFXEntity
 from .manager import LIFXManager
 from .util import (
     HSBKChanges,
+    changes_only_brightness,
     device_error,
     find_hsbk,
     overwrites_existing_color,
@@ -319,19 +320,22 @@ class LIFXLight(LIFXEntity, LightEntity):
         power_on = kwargs.get(LIFXServiceArgument.POWER, False)
         power_off = not kwargs.get(LIFXServiceArgument.POWER, True)
 
-        new_hsbk = find_hsbk(self.coordinator.data.color, **kwargs)
+        changes = parse_hsbk_changes(**kwargs)
+        new_hsbk = find_hsbk(self.coordinator.data.color, changes)
 
         fading_on = power_on and not self.is_on
 
         if new_hsbk:
-            # A firmware effect would draw over the new color
-            await self.manager.async_stop_firmware_effect(
-                self.device, self.coordinator.data
-            )
+            if not changes_only_brightness(changes):
+                # A firmware effect would draw over the new color
+                await self.manager.async_stop_firmware_effect(
+                    self.device, self.coordinator.data
+                )
             await self.set_color(
                 new_hsbk,
-                kwargs,
+                changes,
                 duration=0.0 if fading_on else max(duration, LIFX_MIN_COLOR_RAMP),
+                zones=kwargs.get(LIFXServiceArgument.ZONES),
             )
         if power_on:
             await self.set_power(True, duration=duration if fading_on else 0.0)
@@ -385,11 +389,11 @@ class LIFXLight(LIFXEntity, LightEntity):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Send a color change to the bulb."""
-        changes = parse_hsbk_changes(**kwargs)
         try:
             await self.device.set_waveform_optional(
                 hsbk,
@@ -512,17 +516,14 @@ class LIFXMultiZone(LIFXColor):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Set the requested zones, leaving every other zone as it is."""
         device = self.device
-        changes = parse_hsbk_changes(**kwargs)
-        requested_zones = kwargs.get(LIFXServiceArgument.ZONES)
 
-        overwrites_every_zone = requested_zones is None and overwrites_existing_color(
-            changes
-        )
+        overwrites_every_zone = zones is None and overwrites_existing_color(changes)
         if not overwrites_every_zone:
             # Every zone is written back, so a zone changed outside Home
             # Assistant has to be read before it is merged over
@@ -538,8 +539,8 @@ class LIFXMultiZone(LIFXColor):
             zone_count = min(state.zone_count, len(colors))
             zones = (
                 list(range(zone_count))
-                if requested_zones is None
-                else sorted({zone for zone in requested_zones if zone < zone_count})
+                if zones is None
+                else sorted({zone for zone in zones if zone < zone_count})
             )
             for zone in zones:
                 colors[zone] = replace_hsbk(colors[zone], changes)
@@ -591,15 +592,19 @@ class LIFXMatrix(LIFXColor):
     async def set_color(
         self,
         hsbk: HSBK,
-        kwargs: dict[str, Any],
+        changes: HSBKChanges,
         duration: float = 0.0,
+        zones: list[int] | None = None,
     ) -> None:
         """Set the tile colors, leaving each tile at its own brightness."""
         device = self.device
-        if not cast(MatrixLightState, self.coordinator.data).tile_colors:
-            await super().set_color(hsbk, kwargs, duration)
+        if (
+            changes_only_brightness(changes)
+            or not cast(MatrixLightState, self.coordinator.data).tile_colors
+        ):
+            # The device keeps the color of each tile by itself
+            await super().set_color(hsbk, changes, duration)
             return
-        changes = parse_hsbk_changes(**kwargs)
         if not overwrites_existing_color(changes):
             # Every tile is written back, so a tile changed outside Home
             # Assistant has to be read before it is merged over
