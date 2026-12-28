@@ -1559,6 +1559,123 @@ async def test_stale_device_error_during_reauth(
     assert result["step_id"] == "reauth_confirm"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(PyiCloudConnectionException("offline"), id="connection"),
+        pytest.param(HTTPError(response=Mock(status_code=503)), id="http"),
+    ],
+)
+async def test_reauth_retry_after_unload(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    error: Exception,
+) -> None:
+    """Keep an outage retryable, but never retry through an unloaded account."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = False
+    with patch.object(
+        type(service),
+        "devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=error,
+    ) as devices:
+        flow = await entry.start_reauth_flow(hass)
+        assert flow["step_id"] == "reauth_confirm"
+        assert flow["errors"] == {"base": "cannot_connect"}
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_PASSWORD: PASSWORD}
+        )
+        devices.assert_called_once_with()
+    assert result["step_id"] == "reauth_confirm"
+    assert not result["errors"]
+
+
+async def test_stale_trusted_device_list(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """Do not send a code to a device listed by a discarded session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = True
+    service.trusted_devices = TRUSTED_DEVICES
+    flow = await entry.start_reauth_flow(hass)
+    assert flow["step_id"] == CONF_TRUSTED_DEVICE
+
+    def discard_session() -> list[dict[str, str]]:
+        entry.runtime_data.api = None
+        return TRUSTED_DEVICES
+
+    with patch.object(
+        type(service),
+        "trusted_devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=discard_session,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_TRUSTED_DEVICE: 0}
+        )
+    assert result["step_id"] == "reauth_confirm"
+    service.send_verification_code.assert_not_called()
+
+
+@pytest.mark.parametrize("sent", [True, False])
+async def test_stale_trusted_device_send(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    sent: bool,
+) -> None:
+    """Discard both successful and failed code delivery on an expired session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = True
+    service.trusted_devices = TRUSTED_DEVICES
+    flow = await entry.start_reauth_flow(hass)
+    assert flow["step_id"] == CONF_TRUSTED_DEVICE
+
+    def discard_session(device: dict[str, str]) -> bool:
+        entry.runtime_data.api = None
+        return sent
+
+    service.send_verification_code.side_effect = discard_session
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_TRUSTED_DEVICE: 0}
+    )
+    service.send_verification_code.assert_called_once_with(TRUSTED_DEVICES[0])
+    assert result["step_id"] == "reauth_confirm"
+    assert not result["errors"]
+
+
+async def test_stale_code_route(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """Stop before validating a code if the fallback route lost its session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2fa = True
+    service.two_factor_delivery_method = "trusted_device"
+    flow = await entry.start_reauth_flow(hass)
+    assert flow["step_id"] == CONF_VERIFICATION_CODE
+
+    def discard_session() -> None:
+        entry.runtime_data.api = None
+
+    service.two_factor_delivery_method = "unknown"
+    service.use_existing_trusted_device_code.side_effect = discard_session
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
+    )
+    service.use_existing_trusted_device_code.assert_called_once_with()
+    service.validate_2fa_code.assert_not_called()
+    assert result["step_id"] == "reauth_confirm"
+
+
 async def test_lock_while_code_request_queued(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
