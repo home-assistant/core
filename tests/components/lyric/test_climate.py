@@ -570,6 +570,26 @@ async def test_set_hvac_mode_heat_keeps_emergency_heat(
     mock_lyric.get_locations.assert_awaited_once()
 
 
+async def test_set_temperature_with_heat_keeps_emergency_heat(
+    hass: HomeAssistant, mock_lyric: MagicMock
+) -> None:
+    """Test setting heat with a temperature leaves emergency heat on."""
+    set_changeable_values(mock_lyric, LCC_MAC_ID, mode="EmergencyHeat")
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: LCC_ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            ClimateServiceArgument.TEMPERATURE: 21,
+        },
+        blocking=True,
+    )
+
+    mock_lyric.update_thermostat.assert_awaited_once_with(ANY, ANY, heat_setpoint=21)
+
+
 async def test_set_hvac_mode_tcc(hass: HomeAssistant, mock_lyric: MagicMock) -> None:
     """Test setting the HVAC mode on a TCC thermostat."""
     await hass.services.async_call(
