@@ -276,6 +276,8 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: PlexConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removal of Plex client devices that are no longer available."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
     plex_server = config_entry.runtime_data.server
     server_id = plex_server.machine_identifier
     if (DOMAIN, server_id) in device_entry.identifiers:
