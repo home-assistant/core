@@ -828,7 +828,7 @@ async def test_shuffle_state(
 
     await _push_media_state(
         mock_amazon_devices_client,
-        media_state=_make_media_state(shuffle_on=shuffle_on),
+        media_state=_make_media_state(shuffle_enabled=True, shuffle_on=shuffle_on),
     )
     await hass.async_block_till_done()
 
