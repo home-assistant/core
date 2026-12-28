@@ -39,6 +39,11 @@ def get_automation_id(object_id: str) -> str:
     return f"{DOMAIN}_{object_id}"
 
 
+def get_automation_url(object_id: str) -> str:
+    """Return the URL to edit the automation that replaces the alert."""
+    return f"/config/automation/edit/{get_automation_id(object_id)}"
+
+
 @callback
 def async_get_automation(hass: HomeAssistant, object_id: str) -> str | None:
     """Return the entity ID of the automation that replaces the alert, if available."""
@@ -54,15 +59,9 @@ def async_get_automation(hass: HomeAssistant, object_id: str) -> str | None:
     )
 
 
-def create_suggestion(
-    object_id: str, config: ConfigType
-) -> dict[str, str | int | float | None]:
+def create_suggestion(object_id: str, config: ConfigType) -> dict[str, str]:
     """Return the automation that replaces the alert, and what the user needs for it."""
-    data: dict[str, str | int | float | None] = {
-        "object_id": object_id,
-        "name": config[CONF_NAME],
-        "notifiers": ",".join(config[CONF_NOTIFIERS]),
-    }
+    data = {"name": config[CONF_NAME]}
     helper_entity_id: str | None = None
     if config[CONF_CAN_ACK]:
         helper_name = f"{object_id.replace('_', ' ').capitalize()} acknowledged"
@@ -76,7 +75,7 @@ def create_suggestion(
 
 @callback
 def async_create_automation_issue(
-    hass: HomeAssistant, object_id: str, config: ConfigType
+    hass: HomeAssistant, object_id: str, name: str
 ) -> None:
     """Create a repair issue to replace the alert with an automation."""
     ir.async_create_issue(
@@ -84,12 +83,12 @@ def async_create_automation_issue(
         DOMAIN,
         f"suggested_automation_{object_id}",
         breaks_in_ha_version=BREAKS_IN_HA_VERSION,
-        # The placeholders of an issue are visible to all users, its data is not
-        data=create_suggestion(object_id, config),
+        # The configuration may contain secrets, the repair flow checks for them
+        data={"object_id": object_id},
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key="suggested_automation",
-        translation_placeholders={"name": config[CONF_NAME]},
+        translation_placeholders={"name": name},
     )
 
 
@@ -107,7 +106,7 @@ def async_create_remove_issue(hass: HomeAssistant, object_id: str, name: str) ->
         translation_placeholders={
             "name": name,
             "entity_id": f"{DOMAIN}.{object_id}",
-            "automation_url": f"/config/automation/edit/{get_automation_id(object_id)}",
+            "automation_url": get_automation_url(object_id),
         },
     )
 
@@ -170,7 +169,12 @@ def _create_automation(
         # A template keeps the notifications coming when the helper doesn't exist
         notify_actions = [
             {
-                "if": f"{{{{ not is_state('{helper_entity_id}', '{STATE_ON}') }}}}",
+                "if": [
+                    {
+                        "condition": "template",
+                        "value_template": f"{{{{ not is_state('{helper_entity_id}', '{STATE_ON}') }}}}",
+                    }
+                ],
                 "then": notify_actions,
             }
         ]

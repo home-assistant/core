@@ -118,7 +118,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             continue
 
         if notifiers:
-            async_create_automation_issue(hass, object_id, cfg)
+            async_create_automation_issue(hass, object_id, name)
 
         entities.append(
             AlertEntity(

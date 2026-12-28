@@ -22,7 +22,10 @@
         entity_id: binary_sensor.garage_door
         state: 'on'
       sequence:
-      - if: '{{ not is_state(''input_boolean.garage_door_acknowledged'', ''on'') }}'
+      - if:
+        - condition: template
+          value_template: '{{ not is_state(''input_boolean.garage_door_acknowledged'',
+            ''on'') }}'
         then:
         - action: notify.phone
           data:
@@ -38,13 +41,11 @@
   mode: restart
   '''
 # ---
-# name: test_issue[acknowledge][data]
+# name: test_issue[acknowledge][placeholders]
   dict({
     'helper_entity_id': 'input_boolean.garage_door_acknowledged',
     'helper_name': 'Garage door acknowledged',
     'name': 'Garage is open',
-    'notifiers': 'phone',
-    'object_id': 'garage_door',
   })
 # ---
 # name: test_issue[all_options][automation]
@@ -76,7 +77,10 @@
         entity_id: binary_sensor.garage_door
         state: it's open
       sequence:
-      - if: '{{ not is_state(''input_boolean.garage_door_acknowledged'', ''on'') }}'
+      - if:
+        - condition: template
+          value_template: '{{ not is_state(''input_boolean.garage_door_acknowledged'',
+            ''on'') }}'
         then:
         - parallel:
           - action: notify.phone
@@ -127,13 +131,11 @@
   mode: restart
   '''
 # ---
-# name: test_issue[all_options][data]
+# name: test_issue[all_options][placeholders]
   dict({
     'helper_entity_id': 'input_boolean.garage_door_acknowledged',
     'helper_name': 'Garage door acknowledged',
     'name': 'Garage is open',
-    'notifiers': 'phone,tablet',
-    'object_id': 'garage_door',
   })
 # ---
 # name: test_issue[no_acknowledge][automation]
@@ -170,10 +172,8 @@
   mode: restart
   '''
 # ---
-# name: test_issue[no_acknowledge][data]
+# name: test_issue[no_acknowledge][placeholders]
   dict({
     'name': 'Garage is open',
-    'notifiers': 'phone',
-    'object_id': 'garage_door',
   })
 # ---

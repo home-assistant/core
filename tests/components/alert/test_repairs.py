@@ -19,7 +19,9 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from homeassistant.components.alert import ALERT_SCHEMA
 from homeassistant.components.alert.const import DOMAIN
+from homeassistant.components.alert.migration import create_suggestion
 from homeassistant.config import async_hass_config_yaml
 from homeassistant.const import STATE_IDLE, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
@@ -143,21 +145,25 @@ async def test_replace_alert(
     """Test the flow creates the automation and asks to remove the alert."""
     await setup_config(alert)
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
-    issue = issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
 
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
     assert result["step_id"] == step_id
+    suggestion = create_suggestion("garage_door", ALERT_SCHEMA(ALERT_CONFIG | alert))
     assert result["description_placeholders"] == {
         "name": "Garage is open",
         "entity_id": ALERT_ENTITY,
-        "automation": issue.data["automation"],
+        "automation": suggestion["automation"],
         **placeholders,
     }
     assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
 
     result = await process_repair_fix_flow(client, result["flow_id"], {})
     assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["description_placeholders"] == {
+        "entity_id": ALERT_ENTITY,
+        "automation_url": "/config/automation/edit/alert_garage_door",
+    }
     await hass.async_block_till_done()
 
     automations = load_yaml(automations_file)
@@ -305,15 +311,10 @@ async def test_reload_fails(
         pytest.param(
             "alert: {garage_door: {}}", "configuration_changed", id="invalid_alert"
         ),
-        pytest.param(
-            dump({DOMAIN: {"garage_door": ALERT_CONFIG | {"message": "new"}}}),
-            "configuration_changed",
-            id="changed",
-        ),
     ],
 )
 @pytest.mark.usefixtures("phone_calls")
-async def test_configuration_changed(
+async def test_invalid_configuration(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
@@ -322,8 +323,8 @@ async def test_configuration_changed(
     configuration: str,
     reason: str,
 ) -> None:
-    """Test the automation is not shown when it doesn't match the configuration."""
-    await setup_config({"message": "my secret"})
+    """Test the alert is kept when its configuration can't be used."""
+    await setup_config()
     automations_file.with_name("configuration.yaml").write_text(
         configuration, encoding="utf-8"
     )
@@ -332,9 +333,30 @@ async def test_configuration_changed(
     result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == reason
-    assert "my secret" not in str(result)
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
     assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+
+
+@pytest.mark.usefixtures("phone_calls")
+async def test_current_configuration(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    automations_file: Path,
+    setup_config: SetupConfig,
+) -> None:
+    """Test the automation is based on the configuration that was checked."""
+    await setup_config({"message": "Old"})
+    automations_file.with_name("configuration.yaml").write_text(
+        dump({DOMAIN: {"garage_door": ALERT_CONFIG | {"message": "New"}}}),
+        encoding="utf-8",
+    )
+
+    client = await hass_client()
+    result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
+    assert result["type"] == FlowResultType.FORM
+    automation = result["description_placeholders"]["automation"]
+    assert "message: New" in automation
+    assert "message: Old" not in automation
 
 
 @pytest.mark.usefixtures("phone_calls")
@@ -417,7 +439,7 @@ async def test_secrets(
     automations_file: Path,
     option: str,
 ) -> None:
-    """Test an alert that uses secrets is not copied to automations.yaml."""
+    """Test the values of secrets are not shown or copied to automations.yaml."""
     automations_file.with_name("secrets.yaml").write_text(
         "text: my secret\nnumber: 987654\nboolean: false\n", encoding="utf-8"
     )
@@ -437,7 +459,8 @@ async def test_secrets(
 
     assert load_yaml(automations_file) == [EXISTING_AUTOMATION]
     assert hass.states.get(ALERT_ENTITY).state == STATE_IDLE
-    assert issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+    issue = issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+    assert issue.data == {"object_id": "garage_door"}
 
 
 @pytest.mark.usefixtures("phone_calls")
@@ -469,8 +492,9 @@ async def test_missing_actions(
     setup_config: SetupConfig,
 ) -> None:
     """Test the user creates the automation when notification actions don't exist."""
-    await setup_config({"notifiers": ["phone", "tablet", "My TV"]})
-    issue = issue_registry.async_get_issue(DOMAIN, SUGGESTED_ISSUE)
+    alert = {"notifiers": ["phone", "tablet", "My TV"]}
+    await setup_config(alert)
+    suggestion = create_suggestion("garage_door", ALERT_SCHEMA(ALERT_CONFIG | alert))
 
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, SUGGESTED_ISSUE)
@@ -480,7 +504,7 @@ async def test_missing_actions(
         "name": "Garage is open",
         "entity_id": ALERT_ENTITY,
         "actions": "`notify.tablet`, `notify.My TV`",
-        "automation": issue.data["automation"],
+        "automation": suggestion["automation"],
     }
 
     assert load_yaml(automations_file) == [EXISTING_AUTOMATION]

@@ -28,6 +28,9 @@
           "not_loaded": "The automation can't replace your alert `{entity_id}` yet, because it is not active. Your alert is still active.\n\nCheck the following, and try again:\n\n- Home Assistant loads the automations from `automations.yaml`. Your configuration must be valid and contain `automation: !include automations.yaml`.\n- Home Assistant can read and write `automations.yaml`.\n- If you already have an automation with the ID `{automation_id}`, it is valid and not disabled.\n\nOr add the following automation to your YAML configuration:\n\n```yaml\nid: {automation_id}\n{automation}\n```",
           "uses_secrets": "The automation can't be created for you, because your alert `{entity_id}` uses values from `secrets.yaml`. These values would become readable in `automations.yaml`, which doesn't support secrets. Your alert is still active.\n\n1. [Create the automation yourself]({docs_url}). To keep using your secrets, add it to `configuration.yaml`.\n2. Remove the alert from your YAML configuration and restart Home Assistant to resolve this issue."
         },
+        "create_entry": {
+          "default": "An automation now replaces your alert `{entity_id}`. [Open the automation]({automation_url})\n\nRemove the alert from your YAML configuration and restart Home Assistant. A new repair issue helps you with this."
+        },
         "step": {
           "confirm": {
             "description": "This creates the following automation, which replaces your alert `{entity_id}`. The alert stops when the automation is created.\n\nThe automation uses your current notification actions. If one of them is deprecated, replace it with the new action of that integration.\n\nThe values in this YAML are saved as readable text. If one of them is a secret, create the automation yourself instead.\n\n```yaml\n{automation}\n```",

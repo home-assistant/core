@@ -24,12 +24,13 @@ from homeassistant.helpers.validation_errors import ValidationErrors
 from homeassistant.util.yaml import Secrets, parse_yaml
 
 from . import ALERT_SCHEMA
-from .const import DATA_COMPONENT, DOCS_URL, DOMAIN, LOGGER
+from .const import CONF_NOTIFIERS, DATA_COMPONENT, DOCS_URL, DOMAIN, LOGGER
 from .migration import (
     async_create_remove_issue,
     async_get_automation,
     create_suggestion,
     get_automation_id,
+    get_automation_url,
 )
 
 SECRET_REFERENCE = "__alert_secret__"
@@ -61,21 +62,19 @@ async def _async_read_alert(hass: HomeAssistant, object_id: str) -> Any:
 class ReplaceAlertRepairFlow(RepairsFlow):
     """Create the automation that replaces an alert."""
 
-    def __init__(self, issue_data: dict[str, str]) -> None:
+    _notifiers: list[str]
+
+    def __init__(self, object_id: str) -> None:
         """Initialize the flow."""
-        self._suggestion = issue_data
-        self._placeholders = dict(issue_data)
-        self._object_id = self._placeholders.pop("object_id")
-        self._notifiers = self._placeholders.pop("notifiers").split(",")
-        self._entity_id = f"{DOMAIN}.{self._object_id}"
-        self._placeholders["entity_id"] = self._entity_id
+        self._object_id = object_id
+        self._entity_id = f"{DOMAIN}.{object_id}"
+        self._placeholders = {"entity_id": self._entity_id}
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the first step of the flow."""
-        if reason := await self._async_check_configuration():
-            # Don't show the automation, it may contain secrets
+        if reason := await self._async_create_suggestion():
             return self.async_abort(
                 reason=reason,
                 description_placeholders={
@@ -88,8 +87,8 @@ class ReplaceAlertRepairFlow(RepairsFlow):
             return await self.async_step_confirm_acknowledge()
         return await self.async_step_confirm()
 
-    async def _async_check_configuration(self) -> str | None:
-        """Return why the suggested automation can't be used."""
+    async def _async_create_suggestion(self) -> str | None:
+        """Create the suggested automation, or return why that is not possible."""
         try:
             alert = await _async_read_alert(self.hass, self._object_id)
         except FileNotFoundError, HomeAssistantError, probatio.Invalid:
@@ -97,12 +96,13 @@ class ReplaceAlertRepairFlow(RepairsFlow):
             return "configuration_not_readable"
         if SECRET_REFERENCE in str(alert):
             return "uses_secrets"
-        # The automation was suggested when Home Assistant started
         try:
-            suggestion = create_suggestion(self._object_id, ALERT_SCHEMA(alert))
+            config = ALERT_SCHEMA(alert)
         except probatio.Invalid:
             return "configuration_changed"
-        return None if suggestion == self._suggestion else "configuration_changed"
+        self._notifiers = config[CONF_NOTIFIERS]
+        self._placeholders |= create_suggestion(self._object_id, config)
+        return None
 
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None
@@ -153,7 +153,13 @@ class ReplaceAlertRepairFlow(RepairsFlow):
         async_create_remove_issue(
             self.hass, self._object_id, self._placeholders["name"]
         )
-        return self.async_create_entry(data={})
+        return self.async_create_entry(
+            data={},
+            description_placeholders={
+                "entity_id": self._entity_id,
+                "automation_url": get_automation_url(self._object_id),
+            },
+        )
 
     @callback
     def _async_abort_not_loaded(self) -> RepairsFlowResult:
@@ -235,4 +241,4 @@ async def async_create_fix_flow(
     data: dict[str, str | int | float | None] | None,
 ) -> RepairsFlow:
     """Create a flow to fix an issue."""
-    return ReplaceAlertRepairFlow(cast(dict[str, str], data))
+    return ReplaceAlertRepairFlow(cast(dict[str, str], data)["object_id"])
