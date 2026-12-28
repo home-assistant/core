@@ -7,6 +7,7 @@ from typing import Any, cast, override
 
 import aiohttp
 from google import genai
+from google.genai import types
 from google.genai.errors import APIError, ClientError
 import probatio
 
@@ -94,7 +95,11 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
     Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
     """
     client = await hass.async_add_executor_job(
-        partial(genai.Client, api_key=data[CONF_API_KEY])
+        partial(
+            genai.Client,
+            api_key=data[CONF_API_KEY],
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
     )
     try:
         await client.aio.models.list(
@@ -134,10 +139,10 @@ class GoogleGenerativeAIConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 if self.source == SOURCE_REAUTH:
-                    return self.async_update_reload_and_abort(
-                        self._get_reauth_entry(),
-                        data=user_input,
-                    )
+                    entry = self._get_reauth_entry()
+                    if entry.update_listeners:
+                        return self.async_update_and_abort(entry, data=user_input)
+                    return self.async_update_reload_and_abort(entry, data=user_input)
                 return self.async_create_entry(
                     title=DEFAULT_TITLE,
                     data=user_input,

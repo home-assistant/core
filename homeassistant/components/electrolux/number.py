@@ -251,7 +251,8 @@ class ElectroluxBaseNumber[T: ApplianceData](
             state_updated = True
 
         new_step = self._get_step()
-        if self._attr_native_step != new_step:
+        # Programs with a fixed value report a step of 0, keep the last valid step
+        if new_step and self._attr_native_step != new_step:
             self._attr_native_step = new_step
             state_updated = True
 

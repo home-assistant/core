@@ -7,19 +7,12 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
-from pytest_homeassistant.common import (
-    MockUser,
-    flush_store,
-    import_and_test_deprecated_constant_enum,
-)
+from pytest_homeassistant.common import MockUser, flush_store
 
 from homeassistant.components import media_source
 from homeassistant.components.ai_task import (
     AITaskPreferences,
-    AITaskService,
-    AITaskServiceArgument,
     async_is_automatic_evaluation_enabled,
-    const as ai_task_const,
 )
 from homeassistant.components.ai_task.const import (
     DATA_MEDIA_SOURCE,
@@ -546,29 +539,3 @@ async def test_generate_service_default_permission(
         )
     assert result
     assert hass.states.get(TEST_ENTITY_ID).context is context
-
-
-@pytest.mark.parametrize(
-    ("replacement", "constant_prefix"),
-    [
-        (AITaskService.CLEAR_IMAGES, "SERVICE_"),
-        (AITaskService.EVALUATE, "SERVICE_"),
-        (AITaskService.GENERATE_DATA, "SERVICE_"),
-        (AITaskService.GENERATE_IMAGE, "SERVICE_"),
-        (AITaskServiceArgument.ATTACHMENTS, "ATTR_"),
-        (AITaskServiceArgument.DAYS, "ATTR_"),
-        (AITaskServiceArgument.INSTRUCTIONS, "ATTR_"),
-        (AITaskServiceArgument.QUESTIONS, "ATTR_"),
-        (AITaskServiceArgument.STRUCTURE, "ATTR_"),
-        (AITaskServiceArgument.TASK_NAME, "ATTR_"),
-    ],
-)
-def test_deprecated_constants(
-    caplog: pytest.LogCaptureFixture,
-    replacement: AITaskService | AITaskServiceArgument,
-    constant_prefix: str,
-) -> None:
-    """Test deprecated constants."""
-    import_and_test_deprecated_constant_enum(
-        caplog, ai_task_const, replacement, constant_prefix, "2028.2.0"
-    )

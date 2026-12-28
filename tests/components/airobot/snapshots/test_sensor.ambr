@@ -82,7 +82,7 @@
     'object_id_base': 'Device uptime',
     'options': dict({
     }),
-    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_device_class': <SensorDeviceClass.UPTIME: 'uptime'>,
     'original_icon': None,
     'original_name': 'Device uptime',
     'platform': 'airobot',
@@ -97,7 +97,7 @@
 # name: test_sensors[sensor.test_thermostat_device_uptime-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'uptime',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Thermostat Device uptime',
     }),
     'context': <ANY>,

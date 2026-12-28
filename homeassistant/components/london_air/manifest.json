@@ -8,7 +8,6 @@
   "documentation": "https://www.home-assistant.io/integrations/london_air",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "quality_scale": "legacy",
   "requirements": ["pylondonair==0.1.1"],
   "single_config_entry": true
 }

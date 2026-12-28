@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 from google import genai
+from google.genai import types
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -143,7 +144,7 @@ async def test_form(hass: HomeAssistant) -> None:
         patch(
             "homeassistant.components.google_generative_ai_conversation.config_flow.genai.Client",
             return_value=client,
-        ),
+        ) as mock_client,
         patch.object(client.aio.models, "list", new_callable=AsyncMock),
         patch.object(client.aio, "aclose", wraps=client.aio.aclose) as mock_aclose,
         patch(
@@ -159,6 +160,9 @@ async def test_form(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
+    mock_client.assert_called_once_with(
+        api_key="bla", http_options=types.HttpOptions(api_version="v1beta")
+    )
     mock_aclose.assert_awaited_once()
 
     assert result2["type"] is FlowResultType.CREATE_ENTRY
@@ -824,6 +828,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
         state=config_entries.ConfigEntryState.LOADED,
         title="Gemini",
         version=2,
+        minor_version=4,
     )
     mock_config_entry.add_to_hass(hass)
     mock_config_entry.async_start_reauth(hass)
@@ -865,6 +870,30 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert hass.config_entries.async_entries(DOMAIN)[0].data == {"api_key": "1234"}
     assert len(mock_unload_entry.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reauth_flow_loaded_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reauth flow of a loaded entry, which has an update listener."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "api"
+
+    with (
+        patch("google.genai.models.AsyncModels.list"),
+        patch.object(hass.config_entries, "async_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"api_key": "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {"api_key": "1234"}
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize(

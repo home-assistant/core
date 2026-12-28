@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_entities[select.heater_name_display_unit-entry]
+# name: test_entities[select.mill_heatergen3panel_display_unit-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -14,11 +14,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry connections=[('mac', 'dead:beef')]>,
+    'device_id': <DeviceEntry connections=[('mac', 'aa:bb:cc:dd:ee:ff')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.heater_name_display_unit',
+    'entity_id': 'select.mill_heatergen3panel_display_unit',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -37,28 +37,28 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'display_unit',
-    'unique_id': 'dead:beef_display_unit',
+    'unique_id': 'aa:bb:cc:dd:ee:ff_display_unit',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[select.heater_name_display_unit-state]
+# name: test_entities[select.mill_heatergen3panel_display_unit-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'heater_name Display unit',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mill HeaterGen3Panel Display unit',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'celsius',
         'fahrenheit',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.heater_name_display_unit',
+    'entity_id': 'select.mill_heatergen3panel_display_unit',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'celsius',
   })
 # ---
-# name: test_entities[select.heater_name_predictive_heating-entry]
+# name: test_entities[select.mill_heatergen3panel_predictive_heating-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -74,11 +74,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry connections=[('mac', 'dead:beef')]>,
+    'device_id': <DeviceEntry connections=[('mac', 'aa:bb:cc:dd:ee:ff')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.heater_name_predictive_heating',
+    'entity_id': 'select.mill_heatergen3panel_predictive_heating',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -97,14 +97,14 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'predictive_heating_type',
-    'unique_id': 'dead:beef_predictive_heating_type',
+    'unique_id': 'aa:bb:cc:dd:ee:ff_predictive_heating_type',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[select.heater_name_predictive_heating-state]
+# name: test_entities[select.mill_heatergen3panel_predictive_heating-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'heater_name Predictive heating',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mill HeaterGen3Panel Predictive heating',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'off',
         'simple',
@@ -112,7 +112,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.heater_name_predictive_heating',
+    'entity_id': 'select.mill_heatergen3panel_predictive_heating',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

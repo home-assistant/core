@@ -5,6 +5,7 @@ from collections.abc import Generator
 import dataclasses
 from datetime import UTC, datetime
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -474,6 +475,7 @@ async def test_manual_already_configured(hass: HomeAssistant) -> None:
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -676,6 +678,7 @@ async def test_abort_discovery_with_existing_entry(
         data={"url": "ws://localhost:3000"},
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2068,6 +2071,7 @@ async def test_esphome_discovery_usb_same_home_id(
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2946,6 +2950,57 @@ async def test_abort_usb_discovery_addon_required(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "addon_required"
+
+
+@pytest.mark.usefixtures("supervisor")
+async def test_abort_usb_discovery_adapter_of_external_server(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery of the adapter a server not managed by the app uses."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": USB_DISCOVERY_INFO.device},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor")
+@pytest.mark.parametrize("discovered", ["usb-zwave-if00", "ttyACM0"])
+async def test_abort_usb_discovery_adapter_other_link(
+    hass: HomeAssistant, tmp_path: Path, discovered: str
+) -> None:
+    """Test usb discovery of a stored adapter under another link or its node."""
+    (tmp_path / "ttyACM0").touch()
+    for link in ("usb-zwave-if00", "usb-zwave_1234-if00"):
+        (tmp_path / link).symlink_to(tmp_path / "ttyACM0")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "url": "ws://localhost:3000",
+            "usb_path": str(tmp_path / "usb-zwave_1234-if00"),
+        },
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=dataclasses.replace(USB_DISCOVERY_INFO, device=str(tmp_path / discovered)),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_usb_discovery_requires_supervisor(hass: HomeAssistant) -> None:

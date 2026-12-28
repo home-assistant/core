@@ -78,6 +78,9 @@
       "date_and_time": {
         "name": "Date and time"
       },
+      "derived_power": {
+        "name": "Output power"
+      },
       "dip_switch_settings": {
         "name": "DIP switch settings"
       },

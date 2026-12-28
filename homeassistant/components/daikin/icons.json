@@ -7,8 +7,14 @@
       "cool_energy_consumption": {
         "default": "mdi:snowflake"
       },
+      "fan_speed": {
+        "default": "mdi:fan"
+      },
       "heat_energy_consumption": {
         "default": "mdi:fire"
+      },
+      "heat_exchanger_temperature": {
+        "default": "mdi:heat-wave"
       }
     },
     "switch": {

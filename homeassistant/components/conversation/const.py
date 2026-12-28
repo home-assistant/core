@@ -1,15 +1,8 @@
 """Const for conversation integration."""
 
 from enum import IntFlag, StrEnum
-from functools import partial
 from typing import TYPE_CHECKING, Final
 
-from homeassistant.helpers.deprecation import (
-    DeprecatedConstantEnum,
-    all_with_deprecated_constants,
-    check_if_deprecated_constant,
-    dir_with_deprecated_constants,
-)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -66,26 +59,3 @@ class ConversationServiceArgument(StrEnum):
     CONVERSATION_ID = "conversation_id"
     LANGUAGE = "language"
     TEXT = "text"
-
-
-_DEPRECATED_ATTR_AGENT_ID = DeprecatedConstantEnum(
-    ConversationServiceArgument.AGENT_ID, "2028.2.0"
-)
-_DEPRECATED_ATTR_CONVERSATION_ID = DeprecatedConstantEnum(
-    ConversationServiceArgument.CONVERSATION_ID, "2028.2.0"
-)
-_DEPRECATED_ATTR_LANGUAGE = DeprecatedConstantEnum(
-    ConversationServiceArgument.LANGUAGE, "2028.2.0"
-)
-_DEPRECATED_ATTR_TEXT = DeprecatedConstantEnum(
-    ConversationServiceArgument.TEXT, "2028.2.0"
-)
-_DEPRECATED_SERVICE_PROCESS = DeprecatedConstantEnum(
-    ConversationService.PROCESS, "2028.2.0"
-)
-
-__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
-__dir__ = partial(
-    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
-)
-__all__ = all_with_deprecated_constants(globals())
