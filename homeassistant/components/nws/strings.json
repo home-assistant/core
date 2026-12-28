@@ -83,8 +83,8 @@
       "description": "Retrieves extra data for weather forecasts.",
       "fields": {
         "type": {
-          "description": "The scope of the weather forecast.",
-          "name": "Forecast type"
+          "description": "[%key:component::weather::services::get_forecasts::fields::type::description%]",
+          "name": "[%key:component::weather::services::get_forecasts::fields::type::name%]"
         }
       },
       "name": "Get extra forecasts data"
