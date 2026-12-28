@@ -459,6 +459,11 @@ async def test_get_long_text_next_page(
             "/data/items",
             id="array",
         ),
+        pytest.param(
+            AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "y" * 100}]),
+            "/data/log",
+            id="now_small",
+        ),
     ],
 )
 async def test_next_page_of_changed_diagnostics(

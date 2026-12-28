@@ -352,14 +352,14 @@ class GetDiagnosticsTool(Tool):
             ) from err
 
         part = _resolve(_mask_secrets(diagnostics), pointer)
-        if _size({"diagnostics": part}) <= _MAX_SIZE:
-            return ToolResult(data={"diagnostics": part})
         if offset and args.get("checksum") != _checksum(part, offset):
             raise HomeAssistantError(
                 "The checksum does not match. Give the checksum of the result "
                 "that gave the offset. If you did, the diagnostics changed: call "
                 "the tool again without offset."
             )
+        if _size({"diagnostics": part}) <= _MAX_SIZE:
+            return ToolResult(data={"diagnostics": part})
         # The checksum with a comma before it
         checksum_size = _size({"checksum": "0" * _CHECKSUM_LENGTH}) - len("{}") + 1
         result: JsonObjectType
