@@ -36,3 +36,4 @@ async def test_sensor_device_and_entity_name(
     assert entity is not None
     assert entity.device_id == device.id
     assert entity.original_name == "Average"
+    assert entity.has_entity_name
