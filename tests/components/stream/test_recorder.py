@@ -24,6 +24,7 @@ from homeassistant.components.stream.const import (
 )
 from homeassistant.components.stream.core import IdleTimer, Orientation, Part
 from homeassistant.components.stream.fmp4utils import find_box
+from homeassistant.components.stream.recorder import RecorderOutput
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -446,6 +447,7 @@ async def test_recorder_late_segment_after_cleanup(
 
     provider_ready = asyncio.Event()
     provider_removed = asyncio.Event()
+    waiting_for_recv = asyncio.Event()
     late_segment_queued = False
 
     class MockStream(Stream):
@@ -466,6 +468,12 @@ async def test_recorder_late_segment_after_cleanup(
             await Stream.remove_provider(self, provider)
             provider_removed.set()
 
+    real_recv = RecorderOutput.recv
+
+    async def synchronized_recv(self: RecorderOutput) -> bool:
+        waiting_for_recv.set()
+        return await real_recv(self)
+
     real_executor_job = hass.async_add_executor_job
 
     async def executor_job_with_late_segment(target, *args):
@@ -479,12 +487,15 @@ async def test_recorder_late_segment_after_cleanup(
             async_fire_time_changed(hass, future)
             await provider_removed.wait()
             recorder_output.put(segment_3)
-            await asyncio.sleep(0)
+            late_put_processed = asyncio.Event()
+            hass.loop.call_soon(late_put_processed.set)
+            await late_put_processed.wait()
         return result
 
     with (
         patch.object(hass.config, "is_allowed_path", return_value=True),
         patch("homeassistant.components.stream.Stream", wraps=MockStream),
+        patch.object(RecorderOutput, "recv", synchronized_recv),
         patch.object(
             hass, "async_add_executor_job", side_effect=executor_job_with_late_segment
         ),
@@ -494,8 +505,12 @@ async def test_recorder_late_segment_after_cleanup(
         await provider_ready.wait()
 
         recorder_output = stream.outputs()[RECORDER_PROVIDER]
+        await waiting_for_recv.wait()
+        waiting_for_recv.clear()
         recorder_output.put(segment_1)
-        await asyncio.sleep(0)
+
+        await waiting_for_recv.wait()
+        waiting_for_recv.clear()
         recorder_output.put(segment_2)
 
         await asyncio.wait_for(make_recording, timeout=5)
