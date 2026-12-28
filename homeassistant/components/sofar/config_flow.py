@@ -4,7 +4,7 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from modbus_connection import ModbusError
+from modbus_connection import GatewayTargetError, ModbusError
 import probatio
 from sofar_modbus import InverterSilentError, SofarInverter, SofarLegacyInverter
 
@@ -83,12 +83,12 @@ async def _async_probe(
     ) as unit:
         try:
             return await SofarInverter.async_detect(unit)
-        except InverterSilentError as err:
+        except (GatewayTargetError, InverterSilentError) as err:
             # An older inverter times out on the current map, not refuses it.
             _LOGGER.debug("No answer on the current map, trying the older one")
             try:
                 return await SofarLegacyInverter.async_detect(unit)
-            except InverterSilentError:
+            except ModbusError:
                 raise err from None
 
 
@@ -96,9 +96,8 @@ def _with_generation(
     data: dict[str, Any], device: SofarInverter | SofarLegacyInverter
 ) -> dict[str, Any]:
     """Return the entry data, marked when the inverter reads the older map."""
-    data = {key: value for key, value in data.items() if key != CONF_LEGACY}
     if isinstance(device, SofarLegacyInverter):
-        data[CONF_LEGACY] = True
+        return {**data, CONF_LEGACY: True}
     return data
 
 
@@ -208,7 +207,6 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
 
             device, errors, description_placeholders = await self._async_validate(data)
             probed = device.serial_number if device is not None else None
-            # A new generation would leave the other one's entities behind.
             other_generation = device is not None and isinstance(
                 device, SofarLegacyInverter
             ) != bool(entry.data.get(CONF_LEGACY))

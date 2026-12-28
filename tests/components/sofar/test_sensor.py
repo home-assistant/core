@@ -511,15 +511,17 @@ async def test_battery_pack_unavailable_while_its_group_is_offline(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_legacy_entities(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     snapshot: SnapshotAssertion,
     entity_registry: er.EntityRegistry,
     single_phase: bool,
     serial: str,
     model: str,
 ) -> None:
-    """Test an older inverter's sensors, leaving out phases and strings it lacks."""
+    """Test an older inverter's sensors after a poll, without missing parts."""
     connection = MockModbusConnection()
-    seed_legacy_inverter(connection.for_unit(1), single_phase=single_phase)
+    unit = connection.for_unit(1)
+    seed_legacy_inverter(unit, single_phase=single_phase)
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=serial, data=MOCK_LEGACY_ENTRY_DATA, title=model
     )
@@ -531,4 +533,9 @@ async def test_legacy_entities(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
+    unit.holding[0x000E] = 4990  # grid_frequency -> 49.90 Hz
+    unit.holding[0x0016] += 5  # solar_generation_total -> 5 kWh more
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)

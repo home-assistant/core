@@ -10295,7 +10295,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '49.97',
+    'state': '49.9',
   })
 # ---
 # name: test_legacy_entities[single_phase][sensor.tl_g3_inverter_temperature_1-entry]
@@ -10709,7 +10709,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '6254',
+    'state': '6259',
   })
 # ---
 # name: test_legacy_entities[single_phase][sensor.tl_g3_voltage_l1-entry]
@@ -11042,7 +11042,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '49.98',
+    'state': '49.9',
   })
 # ---
 # name: test_legacy_entities[three_phase][sensor.ktl_x_inverter_temperature_1-entry]
@@ -11456,7 +11456,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '33691',
+    'state': '33696',
   })
 # ---
 # name: test_legacy_entities[three_phase][sensor.ktl_x_voltage_l1-entry]

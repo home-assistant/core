@@ -1996,7 +1996,6 @@ _LEGACY_PV_STRING_MEASUREMENTS: tuple[_PartMeasurement[SofarLegacyInverter], ...
     ),
 )
 
-# Phases 2 and 3 read zero on a single-phase inverter.
 _LEGACY_THREE_PHASE_KEYS = frozenset(
     {"voltage_l2", "voltage_l3", "current_output_l2", "current_output_l3"}
 )

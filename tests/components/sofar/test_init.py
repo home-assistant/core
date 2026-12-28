@@ -1791,6 +1791,57 @@ async def test_legacy_setup_survives_an_unreadable_identity(
     assert device.sw_version is None
 
 
+async def test_legacy_setup_seeds_the_restored_totals(
+    hass: HomeAssistant,
+    mock_legacy_connection: MockModbusConnection,
+    mock_legacy_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a restored total holds through a reading just below it."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    entry = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{MOCK_LEGACY_SERIAL}_solar_generation_total",
+        config_entry=mock_legacy_config_entry,
+    )
+    # The inverter reads 33691 kWh, within a torn read's dip of this.
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(entry.entity_id, "33700.0"),
+                {"native_value": 33700.0, "native_unit_of_measurement": "kWh"},
+            )
+        ],
+    )
+    with _patch_legacy_unit(mock_legacy_connection):
+        await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entry.entity_id).state == "33700.0"
+
+
+async def test_legacy_silent_link_is_reconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_legacy_integration: MockConfigEntry,
+    mock_legacy_connection: MockModbusConnection,
+) -> None:
+    """Test three silent polls in a row drop an older inverter's link."""
+    unit = mock_legacy_connection.for_unit(1)
+    unit.fail_requests(ModbusTimeoutError("silent"))
+
+    connected = []
+    for _ in range(3):
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        connected.append(unit.connected)
+
+    assert connected == [True, True, False]
+
+
 @pytest.mark.parametrize(
     ("identifier", "removable"),
     [

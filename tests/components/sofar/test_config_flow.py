@@ -5,7 +5,13 @@ from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock, _patch, patch
 
-from modbus_connection import ModbusSerialParams, ModbusTcpParams, ModbusTimeoutError
+from modbus_connection import (
+    GatewayTargetError,
+    IllegalDataAddressError,
+    ModbusSerialParams,
+    ModbusTcpParams,
+    ModbusTimeoutError,
+)
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
@@ -19,6 +25,7 @@ from homeassistant.components.sofar.config_flow import (
 )
 from homeassistant.components.sofar.const import (
     CONF_BAUDRATE,
+    CONF_LEGACY,
     CONF_UNIT_ID,
     DEFAULT_NAME,
     DOMAIN,
@@ -798,6 +805,70 @@ async def test_user_step_detects_an_older_inverter(
     assert result["title"] == MOCK_LEGACY_MODEL
     assert result["data"] == MOCK_LEGACY_ENTRY_DATA
     assert result["result"].unique_id == MOCK_LEGACY_SERIAL
+
+
+async def test_user_step_detects_an_older_inverter_behind_a_gateway(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock
+) -> None:
+    """Test a gateway's no-answer error on the current map tries the older one."""
+    mock_conn = MockModbusConnection()
+    unit = mock_conn.for_unit(1)
+    seed_legacy_inverter(unit)
+    unit.fail_read(0x0445, GatewayTargetError())
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    with _patch_temporary_unit(mock_conn):
+        result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**MOCK_ENTRY_DATA, CONF_LEGACY: True}
+    assert result["result"].unique_id == MOCK_LEGACY_SERIAL
+
+
+@pytest.mark.parametrize(
+    ("current_error", "older_error", "expected_error"),
+    [
+        pytest.param(
+            ModbusTimeoutError("asleep"),
+            IllegalDataAddressError(),
+            "inverter_silent",
+            id="silent_then_refused",
+        ),
+        pytest.param(
+            GatewayTargetError(),
+            GatewayTargetError(),
+            "cannot_connect",
+            id="gateway_both",
+        ),
+    ],
+)
+async def test_user_step_keeps_the_current_map_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    current_error: Exception,
+    older_error: Exception,
+    expected_error: str,
+) -> None:
+    """Test a failed older probe shows the error of the current-map probe."""
+    mock_conn = MockModbusConnection()
+    unit = mock_conn.for_unit(1)
+    seed_legacy_inverter(unit)
+    unit.fail_read(0x0445, current_error)
+    unit.fail_read(0x2000, older_error, register_type="input")
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    with _patch_temporary_unit(mock_conn):
+        result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected_error}
+
+    seed_legacy_inverter(unit)
+    unit.fail_read(0x2000, None, register_type="input")
+    with _patch_temporary_unit(mock_conn):
+        result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_user_step_rejects_an_older_storage_inverter(

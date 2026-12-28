@@ -78,7 +78,6 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
-# An older-generation inverter is read-only and reports no faults yet.
 LEGACY_PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 LEGACY_IDENTITY_ATTEMPTS = 3
@@ -404,7 +403,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -
 
 async def async_unload_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Unload a config entry."""
-    legacy = isinstance(entry.runtime_data, SofarLegacyRuntimeData)
     await hass.config_entries.async_unload_platforms_or_raise(
-        entry, LEGACY_PLATFORMS if legacy else PLATFORMS
+        entry,
+        LEGACY_PLATFORMS
+        if isinstance(entry.runtime_data, SofarLegacyRuntimeData)
+        else PLATFORMS,
     )
