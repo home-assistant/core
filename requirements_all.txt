@@ -3521,7 +3521,7 @@ vobject==0.9.9
 voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
-volkszaehler==0.4.0
+volkszaehler==0.6.0
 
 # homeassistant.components.volvo
 volvocarsapi==0.7.0
