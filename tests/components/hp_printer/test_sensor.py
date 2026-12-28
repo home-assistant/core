@@ -2,9 +2,10 @@
 
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
-from aiohpprinter import HpPrinterData, HpPrinterStatus
+from aiohpprinter import HpConsumable, HpPrinterData, HpPrinterStatus
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -25,6 +26,7 @@ STATUS = "sensor.hp_officejet_pro_9020_series_status"
 CYAN_LEVEL = "sensor.hp_officejet_pro_9020_series_cyan_level"
 PRINTED_PAGES = "sensor.hp_officejet_pro_9020_series_printed_pages"
 BLACK_PAGES_REMAINING = "sensor.hp_officejet_pro_9020_series_black_pages_remaining"
+BLACK_TANK_LEVEL = "sensor.hp_officejet_pro_9020_series_black_tank_level"
 
 
 @pytest.fixture(autouse=True)
@@ -143,3 +145,47 @@ async def test_consumable_removed(
 
     assert (state := hass.states.get(CYAN_LEVEL))
     assert state.state == "40.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ink_tank(
+    hass: HomeAssistant,
+    mock_hp_printer: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_data: HpPrinterData,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an ink tank gets only a level sensor, named apart from its cartridge."""
+    mock_hp_printer.update.return_value = replace(
+        mock_data,
+        consumables={
+            "K": HpConsumable(
+                consumable_id="K",
+                brand="HP",
+                station="2",
+                manufactured_at=datetime(2026, 7, 1),
+            ),
+            "K_tank": HpConsumable(
+                consumable_id="K_tank",
+                state="ok",
+                station="3",
+                percentage_level_remaining=100.0,
+                estimated_pages_remaining=6000,
+            ),
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(BLACK_TANK_LEVEL))
+    assert state.state == "100.0"
+    assert state.name == "HP OfficeJet Pro 9020 series Black tank level"
+    assert {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.unique_id.startswith(f"{mock_config_entry.unique_id}_K")
+    } == {
+        f"{mock_config_entry.unique_id}_K_manufacturing_date",
+        f"{mock_config_entry.unique_id}_K_tank_level",
+    }
