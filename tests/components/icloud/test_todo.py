@@ -1313,6 +1313,47 @@ async def test_pcs_access_issue_removed_on_unload(
     )
 
 
+async def test_pcs_access_error_during_unload_does_not_leave_repair(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that an in-flight PCS refusal during unload does not leave a repair."""
+    await _setup(hass, config_entry)
+    assert hass.states.get(ENTITY_ID) is not None
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def _refuse_during_unload(*_args: object, **_kwargs: object) -> None:
+        started.set()
+        assert release.wait(10)
+        raise PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+
+    reminders.lists.side_effect = _refuse_during_unload
+    write = hass.async_create_task(
+        hass.services.async_call(
+            TODO_DOMAIN,
+            TodoService.ADD_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs"},
+            blocking=True,
+        )
+    )
+    assert await hass.async_add_executor_job(started.wait, 10)
+    config_entry.runtime_data.listeners = []
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    release.set()
+    await write
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is None
+    )
+
+
 @pytest.mark.parametrize(
     ("err", "expected"),
     [

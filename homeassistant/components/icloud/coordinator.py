@@ -522,15 +522,16 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 "integration to update the to-do lists",
                 self._username,
             )
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                f"pcs_access_{self._entry.entry_id}",
-                is_fixable=False,
-                severity=IssueSeverity.WARNING,
-                translation_key="pcs_access",
-                translation_placeholders={"username": self._username},
-            )
+            if not self._shutdown_requested:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    f"pcs_access_{self._entry.entry_id}",
+                    is_fixable=False,
+                    severity=IssueSeverity.WARNING,
+                    translation_key="pcs_access",
+                    translation_placeholders={"username": self._username},
+                )
         self.update_interval = None
 
     def _handle_zone_restored(self) -> None:

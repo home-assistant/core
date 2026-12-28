@@ -64,6 +64,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     )
 
     entry.runtime_data = account
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
+    )
 
     await hass.async_add_executor_job(account.setup)
 
@@ -88,9 +91,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     )
     entry.async_create_background_task(
         hass, _async_first_refresh(account), "icloud calendars and reminders refresh"
-    )
-    entry.async_on_unload(
-        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
     )
 
 
