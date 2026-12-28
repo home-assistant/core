@@ -284,7 +284,12 @@ async def async_remove_config_entry_device(
         return False
 
     entity_registry = er.async_get(hass)
+    # The entity can be deleted separately, so also use the device's own identifiers
     client_ids = {
+        identifier[1]
+        for identifier in device_entry.identifiers
+        if identifier[0] == DOMAIN
+    } | {
         entity.unique_id.removeprefix(f"{server_id}:")
         for entity in er.async_entries_for_device(
             entity_registry, device_entry.id, include_disabled_entities=True

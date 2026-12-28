@@ -1,6 +1,7 @@
 """Tests for handling the device registry."""
 
 from collections.abc import Awaitable, Callable
+from unittest.mock import MagicMock
 
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -14,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .helpers import wait_for_debouncer
+from .helpers import UPDATE_PAYLOAD, trigger_plex_update, wait_for_debouncer
 
 CLIENT_ID = "1234567890123456-com-plexapp-android"
 CLIENT_ENTITY_ID = "media_player.plex_plex_for_android_tv_shield_android_tv"
@@ -252,3 +253,78 @@ async def test_remove_stale_device(
     await hass.async_block_till_done()
     assert device_registry.async_get(stale_device.id) is None
     assert entity_registry.async_get(stale_entity.entity_id) is None
+
+
+async def test_remove_device_with_deleted_entity(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    entry: MockConfigEntry,
+    setup_plex_server: Callable[..., Awaitable[PlexServer]],
+    requests_mock: requests_mock.Mocker,
+    empty_payload: str,
+    session_default: str,
+) -> None:
+    """Test a client is forgotten when its entity was deleted before its device."""
+    assert await async_setup_component(hass, "config", {})
+    mock_plex_server = await setup_plex_server()
+    client = await hass_ws_client(hass)
+    client_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, CLIENT_ID), entry.entry_id
+    )
+    entity_registry.async_remove(CLIENT_ENTITY_ID)
+    await hass.async_block_till_done()
+
+    response = await client.remove_device(client_device.id)
+    assert not response["success"]
+
+    url = mock_plex_server.url_in_use
+    requests_mock.get(f"{url}/clients", text=empty_payload)
+    requests_mock.get(f"{url}/status/sessions", text=empty_payload)
+    await _scan_clients(hass)
+
+    response = await client.remove_device(client_device.id)
+    assert response["success"]
+
+    requests_mock.get(f"{url}/status/sessions", text=session_default)
+    await _scan_clients(hass)
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, CLIENT_ID), entry.entry_id
+    )
+    assert hass.states.get(CLIENT_ENTITY_ID).state != STATE_UNAVAILABLE
+
+
+async def test_remove_device_after_session_stopped(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    entry: MockConfigEntry,
+    setup_plex_server: Callable[..., Awaitable[PlexServer]],
+    mock_websocket: MagicMock,
+) -> None:
+    """Test a session-only client can be removed as soon as its session stops."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_plex_server(disable_clients=True)
+    client = await hass_ws_client(hass)
+    client_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, CLIENT_ID), entry.entry_id
+    )
+
+    response = await client.remove_device(client_device.id)
+    assert not response["success"]
+
+    stopped_session = UPDATE_PAYLOAD["PlaySessionStateNotification"][0] | {
+        "sessionKey": "1",
+        "state": "stopped",
+    }
+    trigger_plex_update(
+        mock_websocket,
+        payload={"PlaySessionStateNotification": [stopped_session]},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIENT_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    response = await client.remove_device(client_device.id)
+    assert response["success"]
+    assert device_registry.async_get(client_device.id) is None
