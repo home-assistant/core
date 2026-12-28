@@ -891,6 +891,14 @@
       "auto_close_time": {
         "name": "Auto-close time"
       },
+      "auxiliary_load_required_state": {
+        "name": "Required auxiliary load state",
+        "state": {
+          "not_required": "No requirement",
+          "off": "[%key:common::state::off%]",
+          "on": "[%key:common::state::on%]"
+        }
+      },
       "battery_charge_state": {
         "name": "Battery charge state",
         "state": {
@@ -1395,6 +1403,12 @@
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
+    },
+    "setpoint_out_of_range": {
+      "message": "The device rejected the value for {name} because it is outside the range the device accepts."
+    },
+    "setpoint_write_failed": {
+      "message": "Failed to change {name}: the device returned status {status}."
     }
   },
   "issues": {

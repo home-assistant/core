@@ -41,6 +41,10 @@
         "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
       },
       "entry_type": "Measuring station",
+      "error": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
       "initiate_flow": {
         "user": "Add measuring station"
       },

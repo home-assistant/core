@@ -24,7 +24,12 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, SWITCH_BINARY_CURRENT_VALUE_SCHEMA
+from .const import (
+    COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+    DOMAIN,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+)
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
@@ -53,10 +58,8 @@ async def async_setup_entry(
         entities: list[ZWaveBaseEntity] = []
         if isinstance(info, NewZwaveDiscoveryInfo):
             entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint == "config_parameter":
-            entities.append(ZWaveConfigParameterSwitch(config_entry, driver, info))
         else:
-            entities.append(ZWaveSwitch(config_entry, driver, info))
+            entities.append(ZWaveConfigParameterSwitch(config_entry, driver, info))
 
         async_add_entities(entities)
 
@@ -282,8 +285,11 @@ class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
         )
 
 
+BINARY_SWITCH_ENTITY_DESCRIPTION = SwitchEntityDescription(key="binary_switch")
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Vision Security ZL7432 In Wall Dual Relay Switch
+    # Must come before the generic Binary Switch CC schemas.
     NewZWaveDiscoverySchema(
         platform=Platform.SWITCH,
         manufacturer_id={0x0109},
@@ -291,7 +297,27 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         product_type={0x2017},
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         assumed_state=True,
-        entity_description=SwitchEntityDescription(key="binary_switch"),
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
+        entity_class=ZWaveSwitch,
+    ),
+    # Binary Switch CC when Multilevel Switch and Color Switch CC exist ->
+    # On/Off switch, assign color to light entity instead
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
+        entity_class=ZWaveSwitch,
+    ),
+    # Binary Switch CC without Color Switch CC -> On/Off switch
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        absent_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
         entity_class=ZWaveSwitch,
     ),
     # Indicator CC
