@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for the MeteoAlarm integration."""
 
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailedUnreachable,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import (
     AREA_SEPARATOR,
@@ -66,8 +67,32 @@ def create_client(
     )
 
 
-class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Fetch the most severe alert for a region or a location from MeteoAlarm.
+def _is_current(alert: dict[str, Any], now: datetime) -> bool:
+    """Return whether an alert hasn't expired yet.
+
+    CAP makes expires optional: an alert without one has no known end, so it
+    stays current.
+    """
+    if (raw_expires := alert.get("expires")) is None:
+        return True
+    expires = dt_util.parse_datetime(raw_expires)
+    return expires is not None and expires > now
+
+
+def _clean_alert(alert: dict[str, Any]) -> dict[str, Any]:
+    """Return an alert without surrogate characters, which JSON can't encode."""
+    return {
+        key: (
+            value.encode("utf-8", errors="replace").decode("utf-8")
+            if isinstance(value, str)
+            else value
+        )
+        for key, value in alert.items()
+    }
+
+
+class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+    """Fetch the alerts for a region or a location from MeteoAlarm.
 
     Since meteoalarmapi 0.7.0 a region matches only a whole area name. Until
     an entry's name has matched as a whole, the client also matches the areas
@@ -94,20 +119,20 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
 
     @override
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch the most severe alert, or an empty dict when there is none."""
+    async def _async_update_data(self) -> list[dict[str, Any]]:
+        """Fetch every alert, most severe first."""
         try:
-            alert = await self.api.async_get_alert()
+            alerts = await self.api.async_get_alerts()
             if CONF_LATITUDE in self.config_entry.data and (
                 await self._async_refresh_geocodes()
             ):
                 # The areas containing the point changed: match the feed again
-                alert = await self.api.async_get_alert()
+                alerts = await self.api.async_get_alerts()
             if self.api.partial and self.api.province_matched:
                 # The name is a whole area name or a code: fetch again without
                 # the areas whose names contain it
                 self._confirm_province()
-                alert = await self.api.async_get_alert()
+                alerts = await self.api.async_get_alerts()
         except (ServerError, UnexpectedError, WrongCountry) as err:
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
@@ -120,7 +145,12 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and not self.config_entry.data.get(CONF_PROVINCE_CONFIRMED, False)
         ):
             self._async_raise_partial_province_issue()
-        return alert
+        return alerts
+
+    def current_alerts(self) -> list[dict[str, Any]]:
+        """Return the alerts that haven't expired yet, most severe first."""
+        now = dt_util.utcnow()
+        return [_clean_alert(alert) for alert in self.data if _is_current(alert, now)]
 
     async def async_update_geocodes(self, outdated: bool = False) -> bool:
         """Update the EMMA_ID areas containing the entry's point, and store them.

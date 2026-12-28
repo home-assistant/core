@@ -1,0 +1,150 @@
+"""Tests for the MeteoAlarm services."""
+
+from unittest.mock import MagicMock
+
+from freezegun.api import FrozenDateTimeFactory
+from meteoalarmapi import ServerError
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.meteoalarm.const import DOMAIN
+from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
+from homeassistant.components.meteoalarm.services import MeteoAlarmService
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
+from homeassistant.core import HomeAssistant, ServiceResponse
+from homeassistant.exceptions import ServiceValidationError
+
+from .conftest import ALERT
+
+RAIN_ALERT = ALERT | {
+    "event": "Minor rain warning",
+    "awareness_level": "2; yellow; Moderate",
+    "awareness_type": "10; Rain",
+    "expires": "2026-01-01T15:00:00+00:00",
+    "identifier": "2.49.0.0.528.0.TEST.20260101080000.2",
+}
+
+pytestmark = pytest.mark.freeze_time("2026-01-01T12:00:00+00:00")
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _get_warnings(hass: HomeAssistant, entry_id: str) -> ServiceResponse:
+    return await hass.services.async_call(
+        DOMAIN,
+        MeteoAlarmService.GET_WARNINGS,
+        {CommonServiceArgument.CONFIG_ENTRY_ID: entry_id},
+        blocking=True,
+        return_response=True,
+    )
+
+
+async def test_get_warnings(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test every warning is returned in order, without fetching them again."""
+    api = mock_meteoalert.return_value
+    api.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
+    await _setup(hass, mock_config_entry)
+    api.async_get_alerts.reset_mock()
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == snapshot
+    api.async_get_alerts.assert_not_called()
+
+
+async def test_get_warnings_none(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+) -> None:
+    """Test the list is empty when there is no warning."""
+    mock_meteoalert.return_value.async_get_alerts.return_value = []
+    await _setup(hass, mock_config_entry)
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {"warnings": []}
+
+
+async def test_get_warnings_leaves_out_expired(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a warning is left out once it expires, even before the next update."""
+    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, RAIN_ALERT]
+    await _setup(hass, mock_config_entry)
+
+    freezer.move_to("2026-01-01T15:00:00+00:00")
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+        "warnings": [ALERT]
+    }
+
+
+async def test_get_warnings_replaces_surrogates(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+) -> None:
+    """Test characters that JSON can't encode are replaced."""
+    mock_meteoalert.return_value.async_get_alerts.return_value = [
+        ALERT | {"headline": "Wind \ud83c"}
+    ]
+    await _setup(hass, mock_config_entry)
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+        "warnings": [ALERT | {"headline": "Wind ?"}]
+    }
+
+
+async def test_get_warnings_while_unreachable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the last known warnings are returned while MeteoAlarm is unreachable."""
+    await _setup(hass, mock_config_entry)
+
+    mock_meteoalert.return_value.async_get_alerts.side_effect = ServerError("500")
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("binary_sensor.test_province").state == STATE_UNAVAILABLE
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+        "warnings": [ALERT]
+    }
+
+
+@pytest.mark.usefixtures("mock_meteoalert")
+async def test_get_warnings_entry_not_loaded(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test an entry that is not loaded raises a validation error."""
+    await _setup(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _get_warnings(hass, mock_config_entry.entry_id)
+    assert err.value.translation_key == "service_config_entry_not_loaded"
+
+
+@pytest.mark.usefixtures("mock_meteoalert")
+async def test_get_warnings_entry_not_found(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test an unknown entry raises a validation error."""
+    await _setup(hass, mock_config_entry)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _get_warnings(hass, "unknown")
+    assert err.value.translation_key == "service_config_entry_not_found"

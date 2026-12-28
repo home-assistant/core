@@ -73,5 +73,17 @@
       },
       "title": "MeteoAlarm region {province} may be only part of an area name"
     }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Gets every current weather warning for a location or region, most severe first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The location or region to get the warnings for.",
+          "name": "Location or region"
+        }
+      },
+      "name": "Get warnings"
+    }
   }
 }

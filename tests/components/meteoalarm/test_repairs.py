@@ -179,13 +179,13 @@ async def test_whole_name_confirmed(
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
 
     api.province_matched = True
-    api.async_get_alert.reset_mock()
+    api.async_get_alerts.reset_mock()
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # Fetched again without the areas containing the name
-    assert api.async_get_alert.call_count == 2
+    assert api.async_get_alerts.call_count == 2
     assert api.partial is False
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
