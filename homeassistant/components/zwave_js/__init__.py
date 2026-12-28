@@ -509,15 +509,33 @@ class DriverEvents:
             )
 
         # run discovery on all other ready nodes
-        await asyncio.gather(
-            *(
-                self.controller_events.async_on_node_added(
-                    node, provisioning_entries_by_node_id.get(node.node_id)
+        node_tasks: list[asyncio.Task[None]] = []
+        nodes = [
+            node for node in controller.nodes.values() if node != controller.own_node
+        ]
+        try:
+            # Start one async_on_node_added call per event loop iteration
+            # so other work can run in between
+            for node in nodes:
+                # Nodes can be removed or replaced while the loop yields
+                if controller.nodes.get(node.node_id) is not node:
+                    continue
+                node_tasks.append(
+                    self.config_entry.async_create_task(
+                        self.hass,
+                        self.controller_events.async_on_node_added(
+                            node, provisioning_entries_by_node_id.get(node.node_id)
+                        ),
+                        f"{DOMAIN}_node_{node.node_id}_added",
+                    )
                 )
-                for node in controller.nodes.values()
-                if node != controller.own_node
-            )
-        )
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            # The config entry waits for its tasks on unload and does not cancel them
+            for task in node_tasks:
+                task.cancel()
+            raise
+        await asyncio.gather(*node_tasks)
 
         # listen for driver ready event to reload the config entry
         self.config_entry.async_on_unload(
