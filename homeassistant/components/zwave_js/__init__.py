@@ -9,6 +9,7 @@ import os
 from typing import Any
 
 from aiohasupervisor import SupervisorError
+from aiohttp import WSMessageTypeError
 from awesomeversion import AwesomeVersion
 from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
@@ -50,18 +51,14 @@ from homeassistant.components.usb import (
     has_unique_serial_number,
     usb_device_from_path,
 )
-from homeassistant.config_entries import (
-    SIGNAL_CONFIG_ENTRY_CHANGED,
-    ConfigEntryChange,
-    ConfigEntryState,
-)
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_URL,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_LOGGING_CHANGED,
     Platform,
 )
-from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -74,10 +71,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import (
-    async_dispatcher_connect,
-    async_dispatcher_send,
-)
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
@@ -179,7 +173,6 @@ from .services import async_setup_services
 CONNECT_TIMEOUT = 10
 DRIVER_READY_TIMEOUT = 60
 RECONNECT_PROBE_INTERVAL = 2
-RECONNECT_PROBE_WINDOW = 600
 RECONNECT_PROBES: HassKey[dict[str, asyncio.Task[None]]] = HassKey(
     f"{DOMAIN}_reconnect_probes"
 )
@@ -210,13 +203,6 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Z-Wave JS component."""
     async_setup_services(hass)
-
-    if hass.state in (CoreState.not_running, CoreState.starting):
-        # The server may start together with Home Assistant
-        for entry in hass.config_entries.async_entries(
-            DOMAIN, include_ignore=False, include_disabled=False
-        ):
-            _async_start_reconnect_probe(hass, entry, None)
 
     return True
 
@@ -364,6 +350,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
         )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
     except (TimeoutError, BaseZwaveJSServerError) as err:
+        _async_start_reconnect_probe(hass, entry)
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
@@ -1529,8 +1516,6 @@ async def client_listen(
     # All model instances will be replaced when the new state is acquired.
     if entry.state.recoverable:
         LOGGER.debug("Disconnected from server. Reloading integration")
-        if entry.state is ConfigEntryState.LOADED:
-            _async_start_reconnect_probe(hass, entry, entry.runtime_data)
         hass.config_entries.async_schedule_reload(entry.entry_id)
     else:
         LOGGER.error(
@@ -1541,38 +1526,24 @@ async def client_listen(
 
 @callback
 def _async_start_reconnect_probe(
-    hass: HomeAssistant, entry: ZwaveJSConfigEntry, lost_data: ZwaveJSData | None
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
-    """Start a probe that outlives unloading the entry."""
+    """Start the probe that reloads the entry once the server answers."""
+    if hass.is_stopping:
+        return
     probes = hass.data.setdefault(RECONNECT_PROBES, {})
     if old_probe := probes.get(entry.entry_id):
         old_probe.cancel()
+    # The probe must be a task of Home Assistant because a failed setup cancels
+    # the tasks of the entry
     probe = hass.async_create_background_task(
-        _async_reload_when_server_answers(hass, entry, lost_data),
+        _async_reload_when_server_answers(hass, entry),
         f"{DOMAIN}_{entry.title}_reconnect_probe",
     )
     probes[entry.entry_id] = probe
 
-    async def async_stop_if_unloaded() -> None:
-        # A reload holds the setup lock until the entry is set up again
-        async with entry.setup_lock:
-            if entry.state is ConfigEntryState.NOT_LOADED:
-                probe.cancel()
-
-    @callback
-    def async_entry_changed(_: ConfigEntryChange, changed: ZwaveJSConfigEntry) -> None:
-        if changed is entry and entry.state is ConfigEntryState.NOT_LOADED:
-            hass.async_create_background_task(
-                async_stop_if_unloaded(), f"{DOMAIN}_{entry.title}_stop_probe"
-            )
-
-    unsub = async_dispatcher_connect(
-        hass, SIGNAL_CONFIG_ENTRY_CHANGED, async_entry_changed
-    )
-
     @callback
     def remove_probe(_: asyncio.Task[None]) -> None:
-        unsub()
         if probes.get(entry.entry_id) is probe:
             del probes[entry.entry_id]
 
@@ -1580,37 +1551,25 @@ def _async_start_reconnect_probe(
 
 
 async def _async_reload_when_server_answers(
-    hass: HomeAssistant, entry: ZwaveJSConfigEntry, lost_data: ZwaveJSData | None
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Reload the entry once the server answers while setup waits for a retry.
 
-    The setup retry backoff can wait long after the server is back.
+    The setup retry backoff can wait up to 10 minutes after the server is back.
     """
-    with contextlib.suppress(TimeoutError):
-        async with asyncio.timeout(RECONNECT_PROBE_WINDOW):
-            while hass.config_entries.async_get_entry(entry.entry_id) is entry:
-                await asyncio.sleep(RECONNECT_PROBE_INTERVAL)
-                if (
-                    entry.state is ConfigEntryState.LOADED
-                    and entry.runtime_data is not lost_data
-                ):
-                    return
-                if entry.state is not ConfigEntryState.SETUP_RETRY:
-                    continue
-                url = entry.data[CONF_URL]
-                try:
-                    await async_get_version_info(hass, url)
-                except CannotConnect, KeyError, TypeError, ValueError:
-                    # Treat a closed connection or a malformed greeting as a server
-                    # that is not ready yet
-                    continue
-                # A retry or a new URL may have come up while the probe waited
-                if (
-                    entry.state is ConfigEntryState.SETUP_RETRY
-                    and entry.data[CONF_URL] == url
-                ):
-                    hass.config_entries.async_schedule_reload(entry.entry_id)
-                    return
+    while True:
+        await asyncio.sleep(RECONNECT_PROBE_INTERVAL)
+        if entry.state is not ConfigEntryState.SETUP_RETRY:
+            return
+        try:
+            await async_get_version_info(hass, entry.data[CONF_URL])
+        except CannotConnect, WSMessageTypeError:
+            # The server closes a new connection while its driver is not ready
+            continue
+        # A setup retry may have started during the request
+        if entry.state is ConfigEntryState.SETUP_RETRY:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
