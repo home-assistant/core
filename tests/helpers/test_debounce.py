@@ -709,6 +709,43 @@ async def test_call_after_cancelled_on_shutdown(hass: HomeAssistant) -> None:
     debouncer.async_shutdown()
 
 
+async def test_call_queued_while_running_dropped_on_shutdown(
+    hass: HomeAssistant,
+) -> None:
+    """Test a call queued behind a running call stays dropped after shutdown."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def function() -> None:
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+
+    debouncer = debounce.Debouncer(
+        hass,
+        _LOGGER,
+        cooldown=0.35,
+        immediate=True,
+        function=function,
+        cancel_on_shutdown=True,
+    )
+
+    running_call = hass.async_create_task(debouncer.async_call())
+    await started.wait()
+    await debouncer.async_call()
+    hass._cancel_cancellable_timers()
+
+    release.set()
+    await running_call
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))
+    await hass.async_block_till_done()
+    assert calls == 1
+
+    debouncer.async_shutdown()
+
+
 async def test_shutdown_releases_timer_job(hass: HomeAssistant) -> None:
     """Test shutdown releases the job of a timer cancelled on shutdown."""
     debouncer = debounce.Debouncer(

@@ -228,6 +228,8 @@ class Debouncer[_R_co]:
         if self._shutdown_requested:
             return
         if self._timer_task is not None:
+            if self._timer_task.cancelled():
+                self._execute_at_end_of_timer = False
             self._timer_task.cancel()
         self._timer_task = self.hass.loop.call_later(
             self.cooldown, self._on_debounce, self._timer_job
