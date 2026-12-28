@@ -49,6 +49,7 @@ from homeassistant.helpers.update_coordinator import (
 from .const import (
     API_DEFAULT_RETRY_AFTER,
     APPLIANCES_WITH_PROGRAMS,
+    BSH_OPERATION_STATE_DELAYED_START,
     BSH_OPERATION_STATE_INACTIVE,
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_READY,
@@ -413,6 +414,9 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             or program_finished
             or active_program_changed is not None
         )
+        cleared_event_keys += self._clear_countdown_of_ended_delayed_start(
+            event_message
+        )
         await self._fetch_selected_program_if_just_finished(
             operation_state_finished
             and program_finished
@@ -625,6 +629,25 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             for event_key in PROGRAM_PROGRESS_EVENT_KEYS
             if events.pop(event_key, None) is not None
         ]
+
+    def _clear_countdown_of_ended_delayed_start(
+        self, event_message: EventMessage
+    ) -> list[EventKey]:
+        """Remove the countdown when the appliance leaves the delayed start."""
+        status = self.data.status.get(StatusKey.BSH_COMMON_OPERATION_STATE)
+        if (
+            status is None
+            or status.value != BSH_OPERATION_STATE_DELAYED_START
+            or event_message.type is not EventType.STATUS
+            or all(
+                event.key != EventKey.BSH_COMMON_STATUS_OPERATION_STATE
+                or event.value == BSH_OPERATION_STATE_DELAYED_START
+                for event in event_message.data.items
+            )
+        ):
+            return []
+        event_key = EventKey.BSH_COMMON_OPTION_START_IN_RELATIVE
+        return [event_key] if self.data.events.pop(event_key, None) else []
 
     async def _fetch_selected_program_if_just_finished(
         self, program_just_finished: bool, event_message: EventMessage
