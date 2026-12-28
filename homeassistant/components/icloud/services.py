@@ -1,5 +1,6 @@
 """The iCloud component."""
 
+import asyncio
 from enum import StrEnum
 
 import probatio
@@ -101,15 +102,15 @@ def lost_device(service: ServiceCall) -> None:
         device.lost_device(number, message)
 
 
-def update_account(service: ServiceCall) -> None:
+async def async_update_account(service: ServiceCall) -> None:
     """Call the update function of an iCloud account."""
     if (account := service.data.get(IcloudServiceArgument.ACCOUNT)) is None:
-        # Update all accounts when no specific account is provided
-        entry: IcloudConfigEntry
-        for entry in service.hass.config_entries.async_loaded_entries(DOMAIN):
-            entry.runtime_data.keep_alive()
+        entries: list[IcloudConfigEntry] = (
+            service.hass.config_entries.async_loaded_entries(DOMAIN)
+        )
+        await asyncio.gather(*(entry.runtime_data.async_update() for entry in entries))
     else:
-        _get_account(service.hass, account).keep_alive()
+        await _get_account(service.hass, account).async_update()
 
 
 def _get_account(hass: HomeAssistant, account_identifier: str) -> IcloudAccount:
@@ -147,5 +148,5 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
 
     hass.services.async_register(
-        DOMAIN, IcloudService.UPDATE, update_account, schema=SERVICE_SCHEMA
+        DOMAIN, IcloudService.UPDATE, async_update_account, schema=SERVICE_SCHEMA
     )

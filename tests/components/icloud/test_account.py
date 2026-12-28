@@ -1,7 +1,7 @@
 """Tests for the iCloud account."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Generator
-from contextlib import contextmanager
 from datetime import timedelta
 import threading
 import time
@@ -966,21 +966,12 @@ async def test_find_my_session_poll_during_refresh(
     account = entry.runtime_data
     started = threading.Event()
     release = threading.Event()
-    queued = threading.Event()
-    lock = account._find_my_lock
     responses = Mock(side_effect=[error, None])
 
     def slow_refresh(*, locate: bool) -> None:
         started.set()
         assert release.wait(10)
         responses()
-
-    @contextmanager
-    def observe_poll() -> Generator[None]:
-        """Signal when the poll reaches the lock held by the refresh."""
-        queued.set()
-        with lock:
-            yield
 
     with (
         patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh,
@@ -990,10 +981,11 @@ async def test_find_my_session_poll_during_refresh(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            with patch.object(account, "_find_my_lock", observe_poll()):
+            lock = account._find_my_lock
+            with patch.object(lock, "acquire", wraps=lock.acquire) as acquire:
                 await start_poll(hass, freezer)
-                assert await hass.async_add_executor_job(queued.wait, 3)
-                assert lock.locked()
+                await asyncio.sleep(0)
+                acquire.assert_awaited_once()
                 service.authenticate.assert_not_called()
         finally:
             release.set()
@@ -1015,6 +1007,85 @@ async def test_find_my_session_poll_during_refresh(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         assert refresh.call_args_list == [call(locate=False)] * resume
+
+
+async def test_find_my_session_cancelled_manual_update(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """Cancelling the caller cannot stop a request already running in a thread."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+
+    with patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh:
+        update = hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN, "update", {"account": USERNAME}, blocking=True
+            )
+        )
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            update.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await update
+            with patch.object(
+                hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+            ) as submit:
+                for _ in range(3):
+                    await hass.services.async_call(
+                        DOMAIN, "update", {"account": USERNAME}
+                    )
+                submit.assert_not_called()
+        finally:
+            release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert refresh.call_args_list == [call(locate=True)] * 4
+
+
+async def test_find_my_session_cancelled_waiter(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A cancelled manual update must leave the original location poll armed."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+
+    with patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            update = hass.async_create_task(
+                hass.services.async_call(
+                    DOMAIN, "update", {"account": USERNAME}, blocking=True
+                ),
+                eager_start=True,
+            )
+            update.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await update
+        finally:
+            release.set()
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=False)
+        freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL - 5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert refresh.call_args_list == [call(locate=False), call(locate=True)]
 
 
 async def test_find_my_session_unloaded_while_refreshing(
@@ -1792,7 +1863,7 @@ async def test_family_device_after_setup_time_2fa(
     """Test that an account challenged during setup still builds its devices.
 
     setup() returns before reading the account's owner and family names when
-    iCloud asks for a verification code, and keep_alive() only runs a full
+    iCloud asks for a verification code, and polling only runs a full
     setup again when there is no session at all. The names therefore have to
     be filled in by the poll that follows the challenge, or a family device
     can never be built.
@@ -2148,10 +2219,8 @@ async def test_a_failed_setup_retry_keeps_the_account_polling(
     again. Whatever that raises must not escape into the event loop, which
     would stop the account polling for good; it is logged and retried.
 
-    keep_alive() is called directly with no reauth flow reported pending: the
-    calendar and Reminders coordinators start one of their own for an account
-    with no session, at a point that depends on timing, and a poll leaves the
-    login to the user once one is outstanding.
+    Simulate no pending reauth flow because the calendar and Reminders
+    coordinators may independently start one when there is no session.
     """
     del polling_service  # only the patched service class is needed here
 
@@ -2174,7 +2243,7 @@ async def test_a_failed_setup_retry_keeps_the_account_polling(
         patch.object(account, "_schedule_next_fetch") as schedule,
         patch.object(account, "_reauth_pending", return_value=False),
     ):
-        await hass.async_add_executor_job(account.keep_alive)
+        await hass.services.async_call(DOMAIN, "update", blocking=True)
 
     assert "Error setting up iCloud account, will retry" in caplog.text
     assert account.api is None
@@ -2185,7 +2254,7 @@ async def test_a_failed_setup_retry_keeps_the_account_polling(
         patch.object(account, "_schedule_next_fetch"),
         patch.object(account, "_reauth_pending", return_value=False),
     ):
-        await hass.async_add_executor_job(account.keep_alive)
+        await hass.services.async_call(DOMAIN, "update", blocking=True)
 
     assert account.api is not None
 
@@ -3064,11 +3133,10 @@ async def test_polls_that_overlap_log_in_once(
         "homeassistant.components.icloud.account.PyiCloudService",
         side_effect=slow_login,
     ) as login:
-        threads = [threading.Thread(target=account.keep_alive) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            await hass.async_add_executor_job(thread.join)
+        await asyncio.gather(
+            hass.services.async_call(DOMAIN, "update", blocking=True),
+            hass.services.async_call(DOMAIN, "update", blocking=True),
+        )
 
     assert login.call_count == 1
     assert account.api is fresh
@@ -3100,11 +3168,10 @@ async def test_a_poll_that_waited_for_a_refused_login_stands_down(
         "homeassistant.components.icloud.account.PyiCloudService",
         side_effect=refused_login,
     ) as login:
-        threads = [threading.Thread(target=account.keep_alive) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            await hass.async_add_executor_job(thread.join)
+        await asyncio.gather(
+            hass.services.async_call(DOMAIN, "update", blocking=True),
+            hass.services.async_call(DOMAIN, "update", blocking=True),
+        )
 
     assert login.call_count == 1
     assert account.api is None

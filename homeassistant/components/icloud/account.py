@@ -1,5 +1,6 @@
 """iCloud account."""
 
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 import logging
@@ -278,12 +279,13 @@ class IcloudAccount:
         # Setup and reload can overlap, but only one may replace the session.
         self._setup_recovery_lock = threading.Lock()
         # A passive Find My refresh can authenticate inside pyicloud.
-        self._find_my_lock = threading.Lock()
+        self._find_my_lock = asyncio.Lock()
         self._recovery_lock = threading.Lock()
         self._config_entry = config_entry
 
         self._closed = False
         self._unsub_fetch: CALLBACK_TYPE | None = None
+        self._fetch_deadline: datetime | None = None
         self.listeners: list[CALLBACK_TYPE] = []
 
         # Built in async_setup_entry, before the platforms are forwarded.
@@ -632,7 +634,7 @@ class IcloudAccount:
 
         if self._owner_fullname is None and api_devices.user_info is not None:
             # setup() returns before reading these when iCloud asks for a
-            # verification code, and keep_alive() only runs a full setup again
+            # verification code, and polling only runs a full setup again
             # when there is no session at all, so the first poll after the
             # challenge is what fills them in. A family device cannot be built
             # without them.
@@ -894,6 +896,7 @@ class IcloudAccount:
         if self._closed or self._config_entry.pref_disable_polling:
             return
 
+        self._fetch_deadline = deadline
         timer: CALLBACK_TYPE
 
         async def async_fetch(now: datetime) -> None:
@@ -901,15 +904,13 @@ class IcloudAccount:
             if not self._timer_is_current(timer):
                 return
             if now >= deadline or utcnow() >= deadline:
-                await self.hass.async_add_executor_job(self._scheduled_poll, timer)
+                await self._async_run_find_my(timer)
                 return
 
             # Queue the poll on time even when the refresh is slow.
             timer = async_track_point_in_utc_time(self.hass, async_fetch, deadline)
             self._unsub_fetch = timer
-            allow_refresh = await self.hass.async_add_executor_job(
-                self._refresh_find_my, timer, deadline
-            )
+            allow_refresh = await self._async_run_find_my(timer, deadline)
             if (
                 allow_refresh
                 and self._timer_is_current(timer)
@@ -931,48 +932,79 @@ class IcloudAccount:
             and not self._config_entry.pref_disable_polling
         )
 
-    def _scheduled_poll(self, timer: CALLBACK_TYPE) -> None:
-        """Run the regular location poll if it is still due."""
-        with self._find_my_lock:
-            if self._timer_is_current(timer):
-                self._poll_account()
+    async def async_update(self) -> None:
+        """Request a manual location update even when polling is disabled."""
+        # Supersede timer jobs even if they are still queued in the executor.
+        self._async_cancel_fetch()
+        try:
+            await self._async_run_find_my(None)
+        except asyncio.CancelledError:
+            # A cancelled waiter may never reach the worker that schedules the next poll.
+            if self._unsub_fetch is None and self._fetch_deadline is not None:
+                self._async_schedule_fetch(self._fetch_deadline)
+            raise
+
+    async def _async_run_find_my(
+        self, timer: CALLBACK_TYPE | None, deadline: datetime | None = None
+    ) -> bool:
+        """Wait outside the executor and return whether to refresh again."""
+        await self._find_my_lock.acquire()
+        job: asyncio.Future[bool] | asyncio.Future[None] | None = None
+        try:
+            if self._closed or (
+                timer is not None and not self._timer_is_current(timer)
+            ):
+                return False
+            if timer is not None and deadline is not None:
+                job = self.hass.async_add_executor_job(
+                    self._refresh_find_my, timer, deadline
+                )
+            else:
+                job = self.hass.async_add_executor_job(self._poll_account, timer)
+            return bool(await asyncio.shield(job))
+        finally:
+            # Cancelling the caller cannot stop a running pyicloud request.
+            # Keep the session exclusive until the worker actually finishes.
+            if job is not None and not job.done():
+                job.add_done_callback(lambda _: self._find_my_lock.release())
+            else:
+                self._find_my_lock.release()
 
     def _refresh_find_my(self, timer: CALLBACK_TYPE, deadline: datetime) -> bool:
         """Return whether another passive refresh should be scheduled."""
-        with self._find_my_lock:
-            api = self.api
-            if (
-                self._reauth_pending()
-                or not self._timer_is_current(timer)
-                or api is None
-                or self.requires_verification_code
-                or api.requires_2fa
-                or not api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN")
-                or utcnow() >= deadline
-            ):
-                return False
-            try:
-                api.devices.refresh(locate=False)
-            except PyiCloudConnectionException, ConnectionError, TimeoutError:
-                return True
-            except (
-                PyiCloudAccountLockedException,
-                PyiCloudAcceptTermsException,
-            ) as err:
-                if not self._closed:
-                    self._ask_to_authenticate(err)
-                return False
-            except (
-                PyiCloudException,
-                OSError,
-                LookupError,
-                TypeError,
-                ValueError,
-            ) as err:
-                # The regular poll can recover a rejected session before prompting.
-                _LOGGER.debug("Could not keep Find My active: %s", type(err).__name__)
-                return is_server_error(err)
+        api = self.api
+        if (
+            self._reauth_pending()
+            or not self._timer_is_current(timer)
+            or api is None
+            or self.requires_verification_code
+            or api.requires_2fa
+            or not api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN")
+            or utcnow() >= deadline
+        ):
+            return False
+        try:
+            api.devices.refresh(locate=False)
+        except PyiCloudConnectionException, ConnectionError, TimeoutError:
             return True
+        except (
+            PyiCloudAccountLockedException,
+            PyiCloudAcceptTermsException,
+        ) as err:
+            if not self._closed:
+                self._ask_to_authenticate(err)
+            return False
+        except (
+            PyiCloudException,
+            OSError,
+            LookupError,
+            TypeError,
+            ValueError,
+        ) as err:
+            # The regular poll can recover a rejected session before prompting.
+            _LOGGER.debug("Could not keep Find My active: %s", type(err).__name__)
+            return is_server_error(err)
+        return True
 
     def _reauth_pending(self) -> bool:
         """Return whether the user is already being asked to log in again.
@@ -1077,15 +1109,10 @@ class IcloudAccount:
                     return
                 raise
 
-    def keep_alive(self) -> None:
-        """Supersede the old timer and wait for any active Find My request."""
-        run_callback_threadsafe(self.hass.loop, self._async_cancel_fetch).result()
-        with self._find_my_lock:
-            if not self._closed:
-                self._poll_account()
-
-    def _poll_account(self) -> None:
-        """Update the account and schedule the next fetch on every exit path."""
+    def _poll_account(self, timer: CALLBACK_TYPE | None) -> None:
+        """Skip a poll invalidated while waiting for an executor worker."""
+        if self._closed or (timer is not None and not self._timer_is_current(timer)):
+            return
         if self.api is None and not self._reauth_pending():
             # Not while the user is already being asked: retrying underneath
             # them adds failed attempts against the account, or succeeds and
