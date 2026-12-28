@@ -1165,6 +1165,50 @@ async def test_program_start_time(
     assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
 
 
+@pytest.mark.parametrize("appliance", [TEST_HC_APP], indirect=True)
+async def test_program_start_time_unknown_when_missing_after_reconnect(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test an old countdown doesn't move the start time after a reconnection."""
+    entity_id = "sensor.dishwasher_program_start_time"
+    freezer.move_to("2021-01-09 12:00:00+00:00")
+    client.get_status = AsyncMock(
+        return_value=create_operation_state_status(BSH_OPERATION_STATE_DELAYED_START)
+    )
+    program_key = ProgramKey.DISHCARE_DISHWASHER_AUTO_2
+    programs = [EnumerateProgram(program_key, program_key.value)]
+    client.get_all_programs = AsyncMock(
+        return_value=ArrayOfPrograms(
+            programs,
+            active=Program(
+                program_key,
+                options=[Option(OptionKey.BSH_COMMON_START_IN_RELATIVE, 420)],
+            ),
+        )
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.is_state(entity_id, "2021-01-09T12:07:00+00:00")
+
+    client.get_all_programs = AsyncMock(
+        return_value=ArrayOfPrograms(programs, active=Program(program_key))
+    )
+    freezer.tick(300)
+    await client.add_events(
+        [
+            EventMessage(appliance.ha_id, event_type, ArrayOfEvents([]))
+            for event_type in (EventType.DISCONNECTED, EventType.CONNECTED)
+        ]
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, STATE_UNKNOWN)
+
+
 OVEN_FINISH_TIME_ENTITY_ID = "sensor.oven_program_finish_time"
 OVEN_PROGRESS_ENTITY_ID = "sensor.oven_program_progress"
 OVEN_RUNNING_TIME_ENTITY_ID = "sensor.oven_program_running_time"

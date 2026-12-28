@@ -82,7 +82,10 @@ class HomeConnectApplianceData:
         """Update data with data from other instance."""
         self.commands.clear()
         self.commands.update(other.commands)
-        for event_key in PROGRAM_PROGRESS_EVENT_KEYS:
+        for event_key in (
+            *PROGRAM_PROGRESS_EVENT_KEYS,
+            EventKey.BSH_COMMON_OPTION_START_IN_RELATIVE,
+        ):
             if event_key not in other.events:
                 self.events.pop(event_key, None)
         self.events.update(other.events)
