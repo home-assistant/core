@@ -35,7 +35,7 @@
       "block": {
         "default": "mdi:lock"
       },
-      "linked_charge_cards": {
+      "linked_charge_cards_only": {
         "default": "mdi:account-group"
       },
       "plug_and_charge": {

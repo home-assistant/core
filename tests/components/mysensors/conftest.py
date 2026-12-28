@@ -1,5 +1,6 @@
 """Provide common mysensors fixtures."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable, Generator
 from copy import deepcopy
 import json
@@ -18,6 +19,8 @@ from homeassistant.components.mysensors.const import (
     CONF_BAUD_RATE,
     CONF_GATEWAY_TYPE,
     CONF_GATEWAY_TYPE_SERIAL,
+    CONF_GATEWAY_TYPE_TCP,
+    CONF_TCP_PORT,
     CONF_VERSION,
     DOMAIN,
 )
@@ -45,16 +48,10 @@ def gateway_nodes_fixture() -> dict[int, Sensor]:
     return {}
 
 
-@pytest.fixture(name="serial_transport")
-async def serial_transport_fixture(
-    gateway_nodes: dict[int, Sensor],
-    is_serial_port: MagicMock,
-) -> AsyncGenerator[MagicMock]:
-    """Mock a serial transport."""
+@pytest.fixture(name="gateway_tasks")
+def gateway_tasks_fixture(gateway_nodes: dict[int, Sensor]) -> Generator[MagicMock]:
+    """Mock the gateway tasks that use files."""
     with (
-        patch(
-            "mysensors.gateway_serial.AsyncTransport", autospec=True
-        ) as transport_class,
         patch("mysensors.task.OTAFirmware", autospec=True),
         patch("mysensors.task.load_fw", autospec=True),
         patch(
@@ -62,29 +59,57 @@ async def serial_transport_fixture(
             autospec=True,
         ) as persistence_class,
     ):
-        persistence = persistence_class.return_value
+        mock_persistence(persistence_class, gateway_nodes)
 
-        mock_gateway_features(persistence, transport_class, gateway_nodes)
+        yield persistence_class
+
+
+@pytest.fixture(name="serial_transport")
+async def serial_transport_fixture(
+    gateway_tasks: MagicMock,
+    is_serial_port: MagicMock,
+) -> AsyncGenerator[MagicMock]:
+    """Mock a serial transport."""
+    with patch(
+        "mysensors.gateway_serial.AsyncTransport", autospec=True
+    ) as transport_class:
+        mock_transport_connect(transport_class)
 
         yield transport_class
 
 
-def mock_gateway_features(
-    persistence: MagicMock, transport_class: MagicMock, nodes: dict[int, Sensor]
-) -> None:
-    """Mock the gateway features."""
+@pytest.fixture(name="tcp_transport")
+async def tcp_transport_fixture(
+    gateway_tasks: MagicMock,
+) -> AsyncGenerator[MagicMock]:
+    """Mock a TCP transport."""
+    with patch(
+        "mysensors.gateway_tcp.AsyncTransport", autospec=True
+    ) as transport_class:
+        mock_transport_connect(transport_class)
+
+        yield transport_class
+
+
+def mock_persistence(persistence_class: MagicMock, nodes: dict[int, Sensor]) -> None:
+    """Mock the gateway persistence."""
 
     async def mock_schedule_save_sensors() -> None:
         """Load nodes from via persistence."""
-        gateway = transport_class.call_args[0][0]
-        gateway.sensors.update(nodes)
+        gateway_sensors = persistence_class.call_args[0][0]
+        gateway_sensors.update(nodes)
 
+    persistence = persistence_class.return_value
     persistence.schedule_save_sensors = AsyncMock(
         side_effect=mock_schedule_save_sensors
     )
     # For some reason autospeccing does not recognize these methods.
     persistence.safe_load_sensors = MagicMock()
     persistence.save_sensors = MagicMock()
+
+
+def mock_transport_connect(transport_class: MagicMock) -> None:
+    """Mock the transport connect."""
 
     async def mock_connect() -> None:
         """Mock the start method."""
@@ -95,6 +120,11 @@ def mock_gateway_features(
     transport = transport_class.return_value
     transport.connect_task = None
     transport.connect.side_effect = mock_connect
+
+
+async def connect_forever() -> None:
+    """Never finish connecting the transport."""
+    await asyncio.Event().wait()
 
 
 @pytest.fixture(name="transport")
@@ -119,6 +149,20 @@ async def serial_entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
             CONF_VERSION: "2.3",
             CONF_DEVICE: "/test/device",
             CONF_BAUD_RATE: DEFAULT_BAUD_RATE,
+        },
+    )
+
+
+@pytest.fixture(name="tcp_entry")
+async def tcp_entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
+    """Create a config entry for a TCP gateway."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_GATEWAY_TYPE: CONF_GATEWAY_TYPE_TCP,
+            CONF_VERSION: "2.3",
+            CONF_DEVICE: "127.0.0.1",
+            CONF_TCP_PORT: 5004,
         },
     )
 

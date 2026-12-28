@@ -2,11 +2,12 @@
 
 from collections.abc import Generator
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.calendar import (
@@ -109,6 +110,34 @@ def mock_site_info_end_of_day(
         side_effect=lambda: deepcopy(site_info),
     ) as mock:
         yield mock
+
+
+@pytest.fixture
+def mock_site_info_weekday_weekend(
+    request: pytest.FixtureRequest, mock_site_info: AsyncMock
+) -> Generator[AsyncMock]:
+    """Mock site_info with the requested periods of a weekday and weekend tariff."""
+    site_info = deepcopy(SITE_INFO)
+    tariff = site_info["response"]["tariff_content_v2"]
+    tariff["energy_charges"]["Summer"]["rates"] = {
+        "ON_PEAK": 0.4,
+        "OFF_PEAK": 0.2,
+        "SUPER_OFF_PEAK": 0.1,
+    }
+    tariff["seasons"]["Summer"]["tou_periods"] = request.param
+    tariff["sell_tariff"]["seasons"] = {}
+    with patch(
+        "tesla_fleet_api.tesla.energysite.EnergySite.site_info",
+        side_effect=lambda: deepcopy(site_info),
+    ) as mock:
+        yield mock
+
+
+def _set_site_time_zone(mock_site_info: AsyncMock, time_zone: str) -> None:
+    """Move the mocked energy site to another time zone."""
+    site_info = mock_site_info.side_effect()
+    site_info["response"]["installation_time_zone"] = time_zone
+    mock_site_info.side_effect = lambda: deepcopy(site_info)
 
 
 @pytest.fixture
@@ -494,6 +523,292 @@ async def test_calendar_end_of_day_period(
     assert dt_util.parse_datetime(events[0]["end"]) == datetime(
         2024, 1, 8, 0, 0, 0, tzinfo=tz
     )
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "mock_legacy",
+    "mock_site_info_weekday_weekend",
+)
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {"periods": [{"toDayOfWeek": 4, "fromHour": 7, "toHour": 22}]},
+            "OFF_PEAK": {"periods": [{"toDayOfWeek": 4, "fromHour": 22, "toHour": 7}]},
+            "SUPER_OFF_PEAK": {
+                "periods": [
+                    {"fromDayOfWeek": 5, "toDayOfWeek": 6, "fromHour": 7, "toHour": 22},
+                    {"fromDayOfWeek": 5, "toDayOfWeek": 6, "fromHour": 22, "toHour": 7},
+                ]
+            },
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("day", "expected_message", "expected_start"),
+    [
+        pytest.param(6, "Off peak: 0.20/kWh", "2024-01-05 22:00:00", id="saturday"),
+        pytest.param(8, "Super off peak: 0.10/kWh", "2024-01-07 22:00:00", id="monday"),
+        pytest.param(9, "Off peak: 0.20/kWh", "2024-01-08 22:00:00", id="tuesday"),
+    ],
+)
+async def test_calendar_overnight_uses_start_weekday(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    day: int,
+    expected_message: str,
+    expected_start: str,
+) -> None:
+    """Test the state and event list price 2 AM by the day the period started.
+
+    Guards the bug where the state priced it by the weekday after midnight.
+    """
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    now = datetime(2024, 1, day, 2, 0, 0, tzinfo=SITE_TIME_ZONE)
+    freezer.move_to(now)
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "on"
+    assert state.attributes["message"] == expected_message
+    assert state.attributes["start_time"] == expected_start
+
+    result = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            CalendarServiceArgument.START_DATE_TIME: now,
+            CalendarServiceArgument.END_DATE_TIME: now + timedelta(minutes=1),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert [event["summary"] for event in result[ENTITY_BUY]["events"]] == [
+        expected_message
+    ]
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "mock_legacy",
+    "mock_site_info_weekday_weekend",
+)
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [{"ON_PEAK": {"periods": [{"toDayOfWeek": 4, "fromHour": 16, "toHour": 21}]}}],
+    indirect=True,
+)
+async def test_calendar_turns_on_after_gap(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the calendar follows its periods across gaps without a site update.
+
+    Guards the bug where a calendar loaded in a gap stayed off.
+    """
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    # Friday, after the last period before the weekend
+    freezer.move_to(datetime(2024, 1, 5, 22, 0, 0, tzinfo=SITE_TIME_ZONE))
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "off"
+
+    freezer.move_to(datetime(2024, 1, 8, 16, 0, 0, tzinfo=SITE_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "on"
+    assert state.attributes["start_time"] == "2024-01-08 16:00:00"
+
+    freezer.move_to(datetime(2024, 1, 8, 21, 0, 0, tzinfo=SITE_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "off"
+    assert state.attributes["start_time"] == "2024-01-09 16:00:00"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    ("mock_site_info_weekday_weekend", "expected_changes"),
+    [
+        pytest.param(
+            {
+                "ON_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 1, "fromMinute": 30, "toHour": 2}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00", "2024-11-03T10:00:00+00:00"],
+            id="before_next_period",
+        ),
+        pytest.param(
+            {
+                "OFF_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 2, "toHour": 1, "toMinute": 30}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00"],
+            id="inside_overnight_period",
+        ),
+    ],
+    indirect=["mock_site_info_weekday_weekend"],
+)
+async def test_calendar_repeated_daylight_saving_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+    expected_changes: list[str],
+) -> None:
+    """Test the next changes are scheduled ahead in the repeated hour.
+
+    Guards the bug where 01:30 resolved to its first pass, already in the past,
+    so the entity rewrote its state in an endless loop.
+    """
+    time_zone = "America/Los_Angeles"
+    _set_site_time_zone(mock_site_info_weekday_weekend, time_zone)
+    await hass.config.async_set_time_zone(time_zone)
+    # The second 01:15 local time
+    freezer.move_to("2024-11-03T09:15:00Z")
+
+    # Recorded instead of scheduled, because the loop would hang the test
+    with patch(
+        "homeassistant.components.calendar.entity.async_track_point_in_time"
+    ) as mock_track:
+        await setup_platform(hass, [Platform.CALENDAR])
+
+    changes = [
+        dt_util.as_utc(call.args[2]).isoformat() for call in mock_track.call_args_list
+    ]
+    assert changes == expected_changes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {
+                "periods": [
+                    {"toDayOfWeek": 6, "fromHour": 2, "fromMinute": 30, "toHour": 3}
+                ]
+            }
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("site_time_zone", "time_zone", "now", "expected_start"),
+    [
+        pytest.param(
+            "America/Los_Angeles",
+            "UTC",
+            "2024-03-10T08:15:00Z",
+            "2024-03-11 09:30:00",
+            id="site_clock_moves_forward",
+        ),
+        pytest.param(
+            "America/Chicago",
+            "America/Los_Angeles",
+            "2024-11-03T05:15:00Z",
+            "2024-11-04 00:30:00",
+            id="home_assistant_clock_moves_back",
+        ),
+    ],
+)
+async def test_calendar_skips_period_reversed_by_clock_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+    site_time_zone: str,
+    time_zone: str,
+    now: str,
+    expected_start: str,
+) -> None:
+    """Test a period that a clock change makes end before it starts is skipped.
+
+    Guards the bug where building its event raised, so the calendar did not load.
+    """
+    _set_site_time_zone(mock_site_info_weekday_weekend, site_time_zone)
+    await hass.config.async_set_time_zone(time_zone)
+    freezer.move_to(now)
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    state = hass.states.get(ENTITY_BUY)
+    assert state
+    assert state.state == "off"
+    assert state.attributes["start_time"] == expected_start
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {
+                "periods": [
+                    {
+                        "toDayOfWeek": 6,
+                        "fromHour": 8,
+                        "fromMinute": 30,
+                        "toHour": 9,
+                        "toMinute": 30,
+                    }
+                ]
+            }
+        }
+    ],
+    indirect=True,
+)
+async def test_calendar_lists_period_across_repeated_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+) -> None:
+    """Test a period is listed when both ends read 01:30 in Home Assistant's zone.
+
+    Guards the bug where it was skipped as if it had no duration.
+    """
+    _set_site_time_zone(mock_site_info_weekday_weekend, "UTC")
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    freezer.move_to("2024-11-03T07:00:00Z")
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    result = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T07:00:00Z"
+            ),
+            CalendarServiceArgument.END_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T12:00:00Z"
+            ),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert [
+        (event["start"], event["end"]) for event in result[ENTITY_BUY]["events"]
+    ] == [("2024-11-03T08:30:00+00:00", "2024-11-03T09:30:00+00:00")]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

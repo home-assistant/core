@@ -497,6 +497,33 @@ async def test_start_addon(
     assert start_addon.call_args == call("core_matter_server")
 
 
+@pytest.mark.usefixtures("addon_installed", "matter_client")
+async def test_addon_starting(
+    hass: HomeAssistant,
+    addon_info: AsyncMock,
+    install_addon: AsyncMock,
+    start_addon: AsyncMock,
+) -> None:
+    """Test entry setup connects without starting an add-on that is starting."""
+    addon_info.return_value.state = "startup"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Matter",
+        data={
+            "url": "ws://host1:5581/ws",
+            "use_addon": True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert install_addon.call_count == 0
+    assert start_addon.call_count == 0
+
+
 async def test_install_addon(
     hass: HomeAssistant,
     addon_store_info: AsyncMock,

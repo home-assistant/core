@@ -9,7 +9,7 @@
     "flow_title": "eQ-3 Device [{mac}]",
     "step": {
       "init": {
-        "title": "Configure new eQ-3 device"
+        "title": "[%key:component::eq3btsmart::config::step::user::title%]"
       },
       "user": {
         "data": {
