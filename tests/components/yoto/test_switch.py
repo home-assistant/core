@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import replace
 from datetime import time
+from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -283,6 +284,56 @@ async def test_concurrent_alarm_edits_across_platforms(
         replace(original[0], time=time(6, 0)),
         replace(original[1], enabled=True),
     ]
+
+
+async def test_concurrent_alarm_and_config_edits(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Concurrent alarm and day mode edits of one player both persist."""
+    with patch(
+        "homeassistant.components.yoto.PLATFORMS", [Platform.SWITCH, Platform.TIME]
+    ):
+        await setup_integration(hass, mock_config_entry)
+    info = mock_yoto_client.players[PLAYER_ID].info
+    original = info.config
+
+    async def _write(player_id: str, **fields: Any) -> None:
+        # Like the library, read the whole config, merge, and write it all back.
+        config = info.config
+        await asyncio.sleep(0)
+        info.config = replace(config, **fields)
+
+    async def _write_alarms(player_id: str, alarms: list[Alarm]) -> None:
+        await _write(player_id, alarms=alarms)
+
+    mock_yoto_client.set_player_config.side_effect = _write
+    mock_yoto_client.set_alarms.side_effect = _write_alarms
+
+    await asyncio.gather(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: ALARM_2},
+            blocking=True,
+        ),
+        hass.services.async_call(
+            TIME_DOMAIN,
+            TimeService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: "time.nursery_yoto_day_mode_start",
+                TimeServiceArgument.TIME: time(8, 0),
+            },
+            blocking=True,
+        ),
+    )
+
+    assert info.config == replace(
+        original,
+        day_time=time(8, 0),
+        alarms=[original.alarms[0], replace(original.alarms[1], enabled=True)],
+    )
 
 
 async def test_alarm_write_failure(

@@ -46,8 +46,8 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             auth=AsyncConfigEntryAuth(session),
         )
         self._subscribed_players: set[str] = set()
-        # The alarm list is written wholesale, so edits must not interleave.
-        self.alarm_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Each write replaces the whole player config, so writes must not interleave.
+        self.config_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     @override
     async def _async_setup(self) -> None:

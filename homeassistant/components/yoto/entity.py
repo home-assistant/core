@@ -72,14 +72,15 @@ class YotoConfigEntity(YotoEntity):
     async def _async_set_config(self, **fields: Any) -> None:
         """Write player config fields and refresh the local copy."""
         client = self.coordinator.client
-        try:
-            await client.set_player_config(self._player_id, **fields)
-            await client.update_player_info(self._player_id)
-        except YotoError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="config_update_failed",
-            ) from err
+        async with self.coordinator.config_locks[self._player_id]:
+            try:
+                await client.set_player_config(self._player_id, **fields)
+                await client.update_player_info(self._player_id)
+            except YotoError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                ) from err
         self.coordinator.async_set_updated_data(client.players)
 
 
@@ -121,7 +122,7 @@ class YotoAlarmEntity(YotoEntity):
     async def _async_update_alarm(self, **changes: Any) -> None:
         """Change fields of this alarm, keeping every other alarm intact."""
         client = self.coordinator.client
-        async with self.coordinator.alarm_locks[self._player_id]:
+        async with self.coordinator.config_locks[self._player_id]:
             try:
                 # The whole list is written back, so start from the latest copy
                 # to avoid dropping alarms changed in the Yoto app since the last poll.
