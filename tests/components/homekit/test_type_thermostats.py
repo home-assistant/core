@@ -2661,7 +2661,8 @@ async def test_thermostat_with_fan_modes_with_auto(
     )
 
     await hass.async_block_till_done()
-    assert acc.char_fan_active.value == 1
+    assert len(call_set_fan_mode) == 2
+    assert acc.char_fan_active.value == 0
 
     char_target_fan_state_iid = acc.char_target_fan_state.to_HAP()[HAP_REPR_IID]
 
