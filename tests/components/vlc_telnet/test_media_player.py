@@ -296,6 +296,36 @@ async def test_update_sets_media_content_id(
     )
 
 
+@pytest.mark.parametrize(
+    ("filename", "expected_title"),
+    [
+        pytest.param("c.wav", "c.wav", id="file"),
+        pytest.param("abc.mp3?authSig=secret", "abc.mp3", id="auth_signature"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_falls_back_to_filename_for_title(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    filename: str,
+    expected_title: str,
+) -> None:
+    """Test that async_update uses the filename when the media has no title."""
+    vlc_mock.status.return_value.state = "playing"
+    vlc_mock.info.return_value.data = {"data": {"filename": filename}}
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == expected_title
+    )
+
+
 @pytest.mark.usefixtures("setup_integration")
 async def test_update_clears_media_attributes_when_idle(
     hass: HomeAssistant,
