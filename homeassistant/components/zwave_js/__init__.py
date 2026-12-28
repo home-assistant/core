@@ -173,6 +173,7 @@ from .services import async_setup_services
 CONNECT_TIMEOUT = 10
 DRIVER_READY_TIMEOUT = 60
 RECONNECT_PROBE_INTERVAL = 2
+RECONNECT_PROBE_WINDOW = 600
 RECONNECT_PROBES: HassKey[dict[str, asyncio.Task[None]]] = HassKey(
     f"{DOMAIN}_reconnect_probes"
 )
@@ -291,10 +292,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Set up Z-Wave JS from a config entry."""
-    # The probe of an earlier failed connect must end when setup runs again
-    if probe := hass.data.get(RECONNECT_PROBES, {}).pop(entry.entry_id, None):
-        probe.cancel()
-
     if use_addon := entry.data.get(CONF_USE_ADDON):
         await async_ensure_addon_running(hass, entry)
 
@@ -357,6 +354,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
         _async_start_reconnect_probe(hass, entry)
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
+    _async_stop_reconnect_probe(hass, entry)
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
     async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
     LOGGER.debug("Connected to Zwave JS Server")
@@ -1532,24 +1530,27 @@ async def client_listen(
 def _async_start_reconnect_probe(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
-    """Start the probe that reloads the entry once the server answers."""
-    if hass.is_stopping:
-        return
+    """Start the probe that reloads the entry once the server answers.
+
+    One probe runs per lost connection. It stays registered until the entry
+    connects again.
+    """
     probes = hass.data.setdefault(RECONNECT_PROBES, {})
+    if hass.is_stopping or entry.entry_id in probes:
+        return
     # The probe must be a task of Home Assistant because a failed setup cancels
     # the tasks of the entry
-    probe = hass.async_create_background_task(
+    probes[entry.entry_id] = hass.async_create_background_task(
         _async_reload_when_server_answers(hass, entry),
         f"{DOMAIN}_{entry.title}_reconnect_probe",
     )
-    probes[entry.entry_id] = probe
 
-    @callback
-    def remove_probe(_: asyncio.Task[None]) -> None:
-        if probes.get(entry.entry_id) is probe:
-            del probes[entry.entry_id]
 
-    probe.add_done_callback(remove_probe)
+@callback
+def _async_stop_reconnect_probe(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
+    """Stop the probe of the entry and allow a new one."""
+    if probe := hass.data.get(RECONNECT_PROBES, {}).pop(entry.entry_id, None):
+        probe.cancel()
 
 
 async def _async_reload_when_server_answers(
@@ -1559,19 +1560,22 @@ async def _async_reload_when_server_answers(
 
     The setup retry backoff can wait up to 10 minutes after the server is back.
     """
-    while True:
-        await asyncio.sleep(RECONNECT_PROBE_INTERVAL)
-        if entry.state is not ConfigEntryState.SETUP_RETRY:
-            return
-        try:
-            await async_get_version_info(hass, entry.data[CONF_URL])
-        except CannotConnect, WSMessageTypeError:
-            # The server closes a new connection while its driver is not ready
-            continue
-        # The entry may have left the setup retry during the request
-        if entry.state is ConfigEntryState.SETUP_RETRY:
-            hass.config_entries.async_schedule_reload(entry.entry_id)
-        return
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(RECONNECT_PROBE_WINDOW):
+            while True:
+                await asyncio.sleep(RECONNECT_PROBE_INTERVAL)
+                if entry.state is not ConfigEntryState.SETUP_RETRY:
+                    continue
+                try:
+                    await async_get_version_info(hass, entry.data[CONF_URL])
+                except CannotConnect, WSMessageTypeError:
+                    # The server closes a new connection while its driver is
+                    # not ready
+                    continue
+                # The entry may have left the setup retry during the request
+                if entry.state is ConfigEntryState.SETUP_RETRY:
+                    hass.config_entries.async_schedule_reload(entry.entry_id)
+                    return
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
@@ -1604,6 +1608,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Remove a config entry."""
+    _async_stop_reconnect_probe(hass, entry)
+
     if not entry.data.get(CONF_INTEGRATION_CREATED_ADDON):
         return
 

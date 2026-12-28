@@ -640,29 +640,24 @@ async def test_reconnect_probe_asks_again_while_server_gives_no_answer(
     assert client.connect.await_args_list == [call()]
 
 
-async def test_reconnect_probe_ends_when_next_setup_fails_for_unsupported_server_version(
+async def test_no_reconnect_probe_for_unsupported_server_version(
     hass: HomeAssistant,
     client: MagicMock,
     get_server_version: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a setup that fails for an unsupported server version ends the waiting reconnect probe and starts no new one."""
-    entry = await _async_fail_setup(
-        hass, client, BaseZwaveJSServerError("Server not up")
+    """Test a setup that fails for an unsupported server version starts no reconnect probe."""
+    await _async_fail_setup(
+        hass,
+        client,
+        InvalidServerVersion(VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"),
     )
 
-    # Fail the next setup 1 second later for an unsupported server version
-    await _async_tick(hass, freezer, 1)
-    client.connect.side_effect = InvalidServerVersion(
-        VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"
-    )
-    await hass.config_entries.async_reload(entry.entry_id)
-
-    # Pass the times at which the first probe and a new probe would be due
+    # Pass one probe interval
     await _async_tick(hass, freezer, 2)
 
     get_server_version.assert_not_awaited()
-    assert client.connect.await_args_list == [call(), call()]
+    assert client.connect.await_args_list == [call()]
 
 
 async def test_no_reconnect_probe_while_home_assistant_stops(
@@ -755,36 +750,69 @@ async def test_reconnect_probe_skips_reload_when_setup_retry_starts_during_reque
     assert client.connect.await_args_list == [call(), call()]
 
 
-async def test_reconnect_probe_replaced_by_next_failed_connect(
+async def test_reconnect_probe_reloads_entry_once_per_lost_connection(
     hass: HomeAssistant,
     client: MagicMock,
     get_server_version: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a second failed connect replaces the waiting reconnect probe with one that starts its interval again."""
-    connect = client.connect.side_effect
+    """Test the reconnect probe asks the server nothing more after the reload it scheduled failed to connect."""
     entry = await _async_fail_setup(
         hass, client, BaseZwaveJSServerError("Server not up")
     )
 
-    # Fail a second connect 1 second later
-    await _async_tick(hass, freezer, 1)
-    await hass.config_entries.async_reload(entry.entry_id)
+    # Let the server answer the probe while the connect still fails
+    await _async_tick(hass, freezer, 2)
 
-    # Bring the server back and pass the time at which the first probe was due
-    client.connect.side_effect = connect
-    await _async_tick(hass, freezer, 1)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert client.connect.await_args_list == [call(), call()]
 
-    get_server_version.assert_not_awaited()
+    # Pass one more probe interval, which ends before the next setup retry
+    await _async_tick(hass, freezer, 2)
 
-    # Pass the time at which the second probe is due
-    await _async_tick(hass, freezer, 1)
-
-    assert entry.state is ConfigEntryState.LOADED
     assert get_server_version.await_args_list == [
         call("ws://test.org", async_get_clientsession(hass))
     ]
-    assert client.connect.await_args_list == [call(), call(), call()]
+    assert client.connect.await_args_list == [call(), call()]
+
+
+@pytest.mark.parametrize(
+    "server_version_side_effect", [aiohttp.ClientError("Server gone")]
+)
+async def test_reconnect_probe_stops_10_minutes_after_first_failed_connect(
+    hass: HomeAssistant,
+    client: MagicMock,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe stops 10 minutes after the first failed connect and a failed setup retry starts no new one."""
+    await _async_fail_setup(hass, client, BaseZwaveJSServerError("Server not up"))
+
+    # Pass one probe interval, then the rest of the 10 minutes with one setup retry
+    await _async_tick(hass, freezer, 2)
+    await _async_tick(hass, freezer, 598)
+
+    assert client.connect.await_args_list == [call(), call()]
+
+    # Pass one more probe interval
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.await_args_list == [
+        call("ws://test.org", async_get_clientsession(hass))
+    ]
+
+
+async def test_removing_entry_stops_reconnect_probe(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
+    """Test removing an entry that waits for a setup retry stops its reconnect probe."""
+    entry = await _async_fail_setup(
+        hass, client, BaseZwaveJSServerError("Server not up")
+    )
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert hass.data[RECONNECT_PROBES] == {}
 
 
 async def test_lost_connection_reloads_entry_when_server_answers(
