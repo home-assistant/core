@@ -1,5 +1,6 @@
 """Temperature helpers for Home Assistant."""
 
+from decimal import ROUND_HALF_UP, Decimal
 from numbers import Number
 
 from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS
@@ -34,3 +35,21 @@ def display_temp(
         return round(temperature, 1)
     # Integer as a fall back (PRECISION_WHOLE)
     return round(temperature)
+
+
+def snap_temperature_to_step(
+    temperature: float, step: float | None, min_temp: float
+) -> float:
+    """Snap a temperature to the nearest step, anchored at the minimum.
+
+    Uses Decimal arithmetic so steps like 0.1 do not introduce float noise
+    (for example 20.100000000000001).
+    """
+    if not step or step <= 0:
+        return temperature
+    step_decimal = Decimal(str(step))
+    min_decimal = Decimal(str(min_temp))
+    steps = ((Decimal(str(temperature)) - min_decimal) / step_decimal).to_integral_value(
+        rounding=ROUND_HALF_UP
+    )
+    return float(min_decimal + steps * step_decimal)

@@ -1368,6 +1368,45 @@ async def test_set_temperature_service_converts_to_native_unit(
         call(temperature=expected_temperature)
     ]
 
+@pytest.mark.parametrize(
+    ("step", "expected_temperature"),
+    [
+        pytest.param(0.5, 24.5, id="step-halves"),
+        pytest.param(0.1, 24.4, id="step-tenths"),
+        pytest.param(None, 24.444444444444443, id="no-step"),
+    ],
+)
+async def test_set_temperature_service_snaps_converted_to_step(
+    hass: HomeAssistant, step: float | None, expected_temperature: float
+) -> None:
+    """Test a converted setpoint is snapped to target_temperature_step."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+
+    class TargetTemperatureClimateEntity(MockClimateEntity):
+        """Climate entity supporting a target temperature."""
+
+        _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+
+    entity = TargetTemperatureClimateEntity()
+    entity.hass = hass
+    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_target_temperature_step = step
+    entity.async_set_temperature = AsyncMock()
+
+    await _async_service_temperature_set(
+        entity,
+        ServiceCall(
+            hass,
+            DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 76.0},
+        ),
+    )
+
+    assert entity.async_set_temperature.mock_calls == [
+        call(temperature=expected_temperature)
+    ]
+
 
 @pytest.mark.parametrize(
     ("member", "native_value", "state_attribute", "expected_state_value"),
