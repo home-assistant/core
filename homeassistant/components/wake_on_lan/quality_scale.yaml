@@ -62,7 +62,7 @@ rules:
   discovery:
     status: exempt
     comment: Wake-on-LAN devices cannot be discovered.
-  docs-data-update: done
+  docs-data-update: todo
   docs-examples: done
   docs-known-limitations: done
   docs-supported-devices: done
