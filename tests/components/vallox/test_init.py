@@ -15,11 +15,10 @@ from vallox_websocket_api import MetricData, ValloxApiException
 
 from homeassistant.components.vallox.const import DOMAIN, STATE_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     METRICS_OTHER_UNIT,
@@ -158,6 +157,38 @@ async def test_legacy_entry_gets_unique_id(
     assert get_device_uuids(device_registry, mock_legacy_config_entry) == {TEST_UUID}
 
 
+@pytest.mark.usefixtures("mock_vallox_client")
+async def test_legacy_entry_entities(
+    hass: HomeAssistant,
+    mock_legacy_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a legacy entry only loses the entities of a replaced unit."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    add_devices(device_registry, mock_legacy_config_entry, [OTHER_UUID, TEST_UUID])
+    for uuid, object_id in ((OTHER_UUID, "replaced_fan"), (TEST_UUID, "my_fan")):
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, uuid), mock_legacy_config_entry.entry_id
+        )
+        entity_registry.async_get_or_create(
+            Platform.FAN,
+            DOMAIN,
+            uuid,
+            suggested_object_id=object_id,
+            config_entry=mock_legacy_config_entry,
+            device_id=device.id,
+        )
+    entity_registry.async_update_entity("fan.my_fan", name="My fan")
+
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get("fan.replaced_fan") is None
+    assert entity_registry.async_get("fan.my_fan").name == "My fan"
+    assert hass.states.get("fan.my_fan")
+
+
 @pytest.mark.parametrize(
     "uuids",
     [
@@ -208,7 +239,8 @@ async def test_legacy_entries_of_moved_unit(
         ValloxApiException("Unit offline"),
         mock_vallox_client.fetch_metric_data.return_value,
     ]
-    await async_setup_component(hass, DOMAIN, {})
+    # Also sets up new_entry, because the integration is not set up yet.
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -262,7 +294,8 @@ async def test_legacy_entries_of_same_unit(
         return metric_data
 
     mock_vallox_client.fetch_metric_data.side_effect = fetch_metric_data
-    await async_setup_component(hass, DOMAIN, {})
+    # Also sets up duplicate_entry, because the integration is not set up yet.
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
