@@ -29,7 +29,11 @@ from .const import (
     BSH_OPERATION_STATE_RUN,
     UNIT_MAP,
 )
-from .coordinator import HomeConnectApplianceCoordinator, HomeConnectConfigEntry
+from .coordinator import (
+    DefaultOptionEvent,
+    HomeConnectApplianceCoordinator,
+    HomeConnectConfigEntry,
+)
 from .entity import HomeConnectEntity, constraint_fetcher
 
 _LOGGER = logging.getLogger(__name__)
@@ -808,6 +812,8 @@ class HomeConnectProgramSensor(HomeConnectSensor):
     def update_native_value(self) -> None:
         """Update the program sensor's status."""
         event = self.appliance.events.get(cast(EventKey, self.bsh_key))
+        if isinstance(event, DefaultOptionEvent):
+            event = None
         self._update_native_value(event.value if event else None)
 
 

@@ -24,6 +24,7 @@ from aiohomeconnect.model.program import (
     OptionKey,
     Program,
     ProgramDefinition,
+    ProgramDefinitionConstraints,
     ProgramDefinitionOption,
     ProgramKey,
 )
@@ -1211,6 +1212,13 @@ async def test_program_start_time_unknown_when_missing_after_reconnect(
 
 
 @pytest.mark.parametrize("appliance", [TEST_HC_APP], indirect=True)
+@pytest.mark.parametrize(
+    "constraints",
+    [
+        pytest.param(None, id="no_default"),
+        pytest.param(ProgramDefinitionConstraints(default=0), id="default"),
+    ],
+)
 async def test_program_start_time_not_carried_over_to_next_delayed_start(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -1218,6 +1226,7 @@ async def test_program_start_time_not_carried_over_to_next_delayed_start(
     config_entry: MockConfigEntry,
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     appliance: HomeAppliance,
+    constraints: ProgramDefinitionConstraints | None,
 ) -> None:
     """Test a new delayed start doesn't use the countdown of a cancelled one."""
     entity_id = "sensor.dishwasher_program_start_time"
@@ -1240,7 +1249,10 @@ async def test_program_start_time_not_carried_over_to_next_delayed_start(
             program_key,
             options=[
                 ProgramDefinitionOption(
-                    OptionKey.BSH_COMMON_START_IN_RELATIVE, "Int", unit="seconds"
+                    OptionKey.BSH_COMMON_START_IN_RELATIVE,
+                    "Int",
+                    unit="seconds",
+                    constraints=constraints,
                 )
             ],
         )

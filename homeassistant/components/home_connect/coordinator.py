@@ -67,6 +67,10 @@ MAX_EXECUTIONS = 8
 type HomeConnectConfigEntry = ConfigEntry[HomeConnectRuntimeData]
 
 
+class DefaultOptionEvent(Event):
+    """Event with the default value of an option the appliance hasn't reported."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class HomeConnectApplianceData:
     """Class to hold Home Connect appliance data."""
@@ -948,7 +952,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                 and option.constraints
                 and (option_default_value := option.constraints.default) is not None
             ):
-                events[option_event_key] = Event(
+                events[option_event_key] = DefaultOptionEvent(
                     option_event_key,
                     option.key.value,
                     0,
