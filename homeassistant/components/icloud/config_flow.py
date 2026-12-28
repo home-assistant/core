@@ -665,14 +665,15 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             HTTPError,
             PyiCloudAPIResponseException,
         ) as err:
+            error = "cannot_connect"
             if isinstance(err, PyiCloudAPIResponseException) and not is_server_error(
                 err
             ):
-                raise
+                if is_auth_error(err):
+                    self.api = None
+                error = "unknown"
             return self._show_setup_form(
-                self._credentials_input(),
-                {"base": "cannot_connect"},
-                self._resume_step_id,
+                self._credentials_input(), {"base": error}, self._resume_step_id
             )
         if form := self._reset_stale_challenge():
             return form

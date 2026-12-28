@@ -1440,6 +1440,96 @@ async def test_reauth_during_refresh(
         reload_entry.assert_not_called()
 
 
+async def test_device_action_without_session(
+    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
+) -> None:
+    """A lost session must prevent commands to previously discovered devices."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    entry.runtime_data.api = None
+    with (
+        patch.object(next(iter(service.devices)), "play_sound") as sound,
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "play_sound",
+            {"account": USERNAME, "device_name": "iPhone"},
+            blocking=True,
+        )
+    assert err.value.translation_key == "account_not_initialized"
+    sound.assert_not_called()
+
+
+async def test_active_locate_challenge(
+    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
+) -> None:
+    """A location request can silently put the current session into two-factor auth."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+
+    def challenge(*, locate: bool) -> None:
+        assert locate
+        service.requires_2fa = True
+
+    with patch.object(service.devices, "refresh", side_effect=challenge) as refresh:
+        await hass.services.async_call(
+            DOMAIN, "update", {"account": USERNAME}, blocking=True
+        )
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=True)
+    assert entry.runtime_data.api is service
+    assert entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == [CONF_VERIFICATION_CODE]
+
+
+async def test_current_session_without_devices(
+    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
+) -> None:
+    """An empty device list on the current session ends reauthentication."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    with patch.object(
+        type(service),
+        "devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=PyiCloudNoDevicesException,
+    ):
+        result = await entry.start_reauth_flow(hass)
+    assert result["reason"] == "no_device"
+
+
+async def test_rejected_trusted_device_lookup(
+    hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
+) -> None:
+    """A rejected lookup should allow a fresh login without sending a code."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2sa = True
+    with patch.object(
+        type(service),
+        "trusted_devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=PyiCloudAPIResponseException("expired", 421),
+    ) as trusted:
+        flow = await entry.start_reauth_flow(hass)
+        assert flow["step_id"] == "reauth_confirm"
+        assert flow["errors"] == {"base": "unknown"}
+        with patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            side_effect=PyiCloudConnectionException("offline"),
+        ) as login:
+            result = await hass.config_entries.flow.async_configure(
+                flow["flow_id"], {CONF_PASSWORD: PASSWORD}
+            )
+        login.assert_called_once()
+        trusted.assert_called_once_with()
+    assert result["errors"] == {"base": "cannot_connect"}
+    service.send_verification_code.assert_not_called()
+
+
 async def test_unknown_action_device(
     hass: HomeAssistant, polling_service: tuple[MagicMock, dict]
 ) -> None:
