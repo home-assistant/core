@@ -18,6 +18,9 @@ from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
 from .entity import MyUplinkEntity, MyUplinkSystemEntity, async_add_device_entities
 from .helpers import find_matching_platform, skip_entity, transform_model_series
 
+# The coordinator fetches the data, so there is no limit on updates
+PARALLEL_UPDATES = 0
+
 CATEGORY_BASED_DESCRIPTIONS: dict[str, dict[str, BinarySensorEntityDescription]] = {
     F_SERIES: {
         "43161": BinarySensorEntityDescription(

@@ -373,6 +373,9 @@ def test_as_timedelta(hass: HomeAssistant) -> None:
     result = render(hass, "{{ 'T10M' | as_timedelta }}")
     assert result is None
 
+    result = render(hass, "{{ '9999999999 days' | as_timedelta }}")
+    assert result is None
+
 
 @patch(
     "homeassistant.helpers.template.TemplateEnvironment.is_safe_callable",

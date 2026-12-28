@@ -24,6 +24,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
+from .common import device_id
 from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
 from .services import async_setup_services
@@ -180,12 +181,8 @@ async def async_remove_config_entry_device(
     manager = config_entry.runtime_data.manager
     await manager.get_devices()
     for dev in manager.devices:
-        if isinstance(dev.sub_device_no, int):
-            device_id = f"{dev.cid}{dev.sub_device_no!s}"
-        else:
-            device_id = dev.cid
         identifier = next(iter(device_entry.identifiers), None)
-        if identifier and device_id == identifier[1]:
+        if identifier and device_id(dev) == identifier[1]:
             return False
 
     return True
