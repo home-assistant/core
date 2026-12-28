@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 import re
 from typing import NamedTuple
-from unittest.mock import ANY, AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, call, patch
 
 from aiohttp import ClientResponseError, UnixConnector, encode_basic_auth
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
@@ -1865,6 +1865,16 @@ async def test_orientation_not_applied_to_native_source(
     [
         ({DOMAIN: {}}, True),
         ({DOMAIN: {CONF_URL: "http://192.168.1.5:1984/"}}, False),
+        (
+            {
+                DOMAIN: {
+                    CONF_DEBUG_UI: True,
+                    CONF_USERNAME: "test",
+                    CONF_PASSWORD: "test",
+                }
+            },
+            False,
+        ),
     ],
 )
 async def test_homekit_source_only_on_managed_server(
@@ -1885,47 +1895,51 @@ async def test_homekit_source_only_on_managed_server(
 
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
-    ("managed", "source", "expected"),
+    ("source", "delete_calls"),
     [
-        (True, "homekit://example.invalid", True),
-        (False, "homekit://example.invalid", False),
-        (True, "rtsp://example.invalid", False),
-        (True, "", False),
+        pytest.param("homekit://example.invalid", 1, id="homekit"),
+        pytest.param("rtsp://example.invalid", 0, id="rtsp"),
     ],
 )
 async def test_unregister_removes_only_managed_homekit_stream(
     hass: HomeAssistant,
     rest_client: AsyncMock,
     init_test_integration: MockCamera,
-    managed: bool,
     source: str,
-    expected: bool,
+    delete_calls: int,
 ) -> None:
-    """Only delete HomeKit streams registered by the managed provider."""
+    """Track a reused producer even when this provider never added it."""
     camera = init_test_integration
     identifier = get_camera_identifier(camera)
     session = Mock()
     session.delete.return_value = AsyncMock()
     session.delete.return_value.__aenter__.return_value = Mock(status=200)
+    rest_client.schemes.list.return_value = {"homekit", "rtsp"}
+    rest_client.streams.list.return_value = {identifier: Stream([Producer(source)])}
     provider = WebRTCProvider(
-        hass, "http://localhost/", session, rest_client, managed=managed
+        hass, "http://localhost/", session, rest_client, private_api=True
     )
-    if source:
-        provider._added_stream_sources[identifier] = source
+    await provider.initialize()
+    with patch.object(camera, "webrtc_source", return_value=source):
+        await provider.async_get_image(camera)
+    rest_client.streams.add.assert_not_awaited()
 
     await provider.async_unregister_camera(camera)
     await provider.async_unregister_camera(camera)
 
     assert identifier not in provider._added_stream_sources
-    if expected:
-        session.delete.assert_called_once_with(
-            "http://localhost/api/streams",
-            params={"src": identifier},
-            timeout=ANY,
-            allow_redirects=False,
-        )
-    else:
-        session.delete.assert_not_called()
+    assert (
+        session.delete.call_args_list
+        == [
+            call(
+                "http://localhost/api/streams",
+                params={"src": identifier},
+                timeout=ANY,
+                allow_redirects=False,
+            )
+        ]
+        * delete_calls
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1942,7 +1956,7 @@ async def test_second_homekit_offer_reuses_running_producer(
     camera.set_stream_source(None)
     rest_client.schemes.list.return_value = {"homekit"}
     provider = WebRTCProvider(
-        hass, "http://localhost/", Mock(), rest_client, managed=True
+        hass, "http://localhost/", Mock(), rest_client, private_api=True
     )
     await provider.initialize()
     with patch.object(camera, "webrtc_source", return_value=source):
@@ -1956,27 +1970,37 @@ async def test_second_homekit_offer_reuses_running_producer(
 
 
 @pytest.mark.usefixtures("init_integration")
-@pytest.mark.parametrize("error", [False, True])
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        pytest.param(None, 500, id="server-error"),
+        pytest.param(TimeoutError, 200, id="timeout"),
+    ],
+)
 async def test_homekit_removal_failure(
     hass: HomeAssistant,
     rest_client: AsyncMock,
     init_test_integration: MockCamera,
     caplog: pytest.LogCaptureFixture,
-    error: bool,
+    freezer: FrozenDateTimeFactory,
+    error: type[TimeoutError] | None,
+    status: int,
 ) -> None:
-    """Attempt cleanup even when preload lookup fails and keep the source private."""
+    """Retry even when preload lookup fails and keep the source private."""
     camera = init_test_integration
-    identifier = get_camera_identifier(camera)
-    session = Mock()
-    session.delete.return_value = AsyncMock()
-    if error:
-        session.delete.return_value.__aenter__.side_effect = TimeoutError
-    else:
-        session.delete.return_value.__aenter__.return_value = Mock(status=500)
+    session = Mock(closed=False)
+    request = session.delete.return_value = AsyncMock()
+    request.__aenter__.side_effect = error
+    request.__aenter__.return_value = Mock(status=status)
     provider = WebRTCProvider(
-        hass, "http://localhost/", session, rest_client, managed=True
+        hass, "http://localhost/", session, rest_client, private_api=True
     )
-    provider._added_stream_sources[identifier] = "homekit://example.invalid"
+    rest_client.schemes.list.return_value = {"homekit"}
+    await provider.initialize()
+    with patch.object(
+        camera, "webrtc_source", return_value="homekit://example.invalid"
+    ):
+        await provider.async_get_image(camera)
     rest_client.preload.list.side_effect = Go2RtcClientError()
 
     with pytest.raises(Go2RtcClientError):
@@ -1985,3 +2009,65 @@ async def test_homekit_removal_failure(
     session.delete.assert_called_once()
     assert "Unable to remove HomeKit stream" in caplog.text
     assert "homekit://" not in caplog.text
+    request.__aenter__.side_effect = None
+    request.__aenter__.return_value = Mock(status=404)
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert session.delete.call_count == 2
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unregister_during_homekit_add(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Wait for a pending add and never delete its replacement on retry."""
+    camera = init_test_integration
+    session = Mock(closed=False)
+    session.delete.return_value = AsyncMock()
+    session.delete.return_value.__aenter__.return_value = Mock(status=500)
+    provider = WebRTCProvider(
+        hass, "http://localhost/", session, rest_client, private_api=True
+    )
+    rest_client.schemes.list.return_value = {"homekit"}
+    await provider.initialize()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_add(name: str, sources: list[str]) -> None:
+        started.set()
+        await release.wait()
+        raise Go2RtcClientError("client_private=sensitive")
+
+    rest_client.streams.add.side_effect = delayed_add
+    with patch.object(
+        camera, "webrtc_source", return_value="homekit://example.invalid"
+    ):
+        image = hass.async_create_task(provider.async_get_image(camera))
+        await started.wait()
+        removal = hass.async_create_task(provider.async_unregister_camera(camera))
+        await asyncio.sleep(0)
+        session.delete.assert_not_called()
+        release.set()
+        with pytest.raises(
+            HomeAssistantError, match="Unable to register HomeKit stream"
+        ) as exc:
+            await image
+        assert exc.value.__suppress_context__
+        await removal
+        session.delete.assert_called_once()
+        with pytest.raises(HomeAssistantError, match="unregistered"):
+            await provider.async_get_image(camera)
+        rest_client.streams.add.assert_awaited_once()
+
+        rest_client.streams.add.side_effect = None
+        await provider.async_register_camera(camera)
+        await provider.async_get_image(camera)
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        session.delete.assert_called_once()
