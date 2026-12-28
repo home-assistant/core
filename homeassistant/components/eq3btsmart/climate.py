@@ -13,14 +13,14 @@ from eq3btsmart.const import (
 from eq3btsmart.exceptions import Eq3Exception
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -168,9 +168,9 @@ class Eq3Climate(Eq3Entity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
 
-        if ATTR_HVAC_MODE in kwargs:
+        if ClimateServiceArgument.HVAC_MODE in kwargs:
             mode: HVACMode | None
-            if (mode := kwargs.get(ATTR_HVAC_MODE)) is None:
+            if (mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is None:
                 return
 
             if mode is not HVACMode.OFF:
@@ -183,7 +183,7 @@ class Eq3Climate(Eq3Entity, ClimateEntity):
                 )
 
         temperature: float | None
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         previous_temperature = self._target_temperature

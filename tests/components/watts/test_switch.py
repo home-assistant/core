@@ -13,14 +13,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -58,8 +51,8 @@ async def test_switch_state(
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (SwitchService.TURN_ON, True),
+        (SwitchService.TURN_OFF, False),
     ],
 )
 async def test_turn_on_off(
@@ -75,7 +68,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.living_room_living_room_switch"},
+        {TargetKey.ENTITY_ID: "switch.living_room_living_room_switch"},
         blocking=True,
     )
 
@@ -134,7 +127,7 @@ async def test_fast_polling(
 
 @pytest.mark.parametrize(
     "service",
-    [SERVICE_TURN_ON, SERVICE_TURN_OFF],
+    [SwitchService.TURN_ON, SwitchService.TURN_OFF],
 )
 async def test_api_error(
     hass: HomeAssistant,
@@ -153,6 +146,6 @@ async def test_api_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "switch.living_room_living_room_switch"},
+            {TargetKey.ENTITY_ID: "switch.living_room_living_room_switch"},
             blocking=True,
         )

@@ -96,12 +96,11 @@ def get_thumbnail_url_full(
             )
         return fix_image_url(getattr(item, "album_art_uri", ""))
 
-    return urllib.parse.unquote(
-        get_browse_image_url(
-            media_content_type,
-            media_content_id,
-            media_image_id,
-        )
+    # The content id must stay percent-encoded; aiohttp decodes the path once.
+    return get_browse_image_url(
+        media_content_type,
+        media_content_id,
+        media_image_id,
     )
 
 
@@ -353,6 +352,12 @@ def build_item_response(
         children=children,
         can_play=playable,
         can_expand=can_expand(payload["search_type"]),
+        # A search sent from a top-level category such as A:ALBUM carries this
+        # page's media type, which async_search_media maps to that category.
+        # Folders (S:) are left out: Sonos treats a share search term as a path.
+        can_search=(
+            payload["idstring"].startswith("A:") and "/" not in payload["idstring"]
+        ),
     )
 
 

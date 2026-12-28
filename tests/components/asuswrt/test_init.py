@@ -1,6 +1,7 @@
 """Tests for the AsusWrt integration."""
 
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 from aioasuswrt.asuswrt import Device as LegacyDevice
 from freezegun.api import FrozenDateTimeFactory
@@ -83,6 +84,46 @@ async def test_device_registry(
         (DOMAIN, ROUTER_MAC_ADDR), config_entry.entry_id
     )
     assert device_entry == snapshot
+
+
+async def test_device_model_from_aimesh(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    connect_http: MagicMock,
+) -> None:
+    """Test the router device model is the AiMesh model name when reported."""
+    connect_http.return_value.description.aimesh.get.return_value = MagicMock(
+        model_display="FAKE MODEL"
+    )
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG_DATA_HTTP,
+        unique_id=ROUTER_MAC_ADDR,
+    )
+    config_entry.add_to_hass(hass)
+
+    # Pre-enable one sensor so the router device is registered
+    unique_id_prefix = slugify(ROUTER_MAC_ADDR)
+    sensor_id = slugify("sensor_rx_bytes")
+    entity_registry.async_get_or_create(
+        sensor.DOMAIN,
+        DOMAIN,
+        f"{unique_id_prefix}_{sensor_id}",
+        suggested_object_id=f"{slugify(HOST)}_{sensor_id}",
+        config_entry=config_entry,
+        disabled_by=None,
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ROUTER_MAC_ADDR), config_entry.entry_id
+    )
+    assert device_entry is not None
+    assert device_entry.model == "FAKE MODEL"
+    assert device_entry.model_id == "FAKE_MODEL"
 
 
 @pytest.mark.usefixtures("connect_legacy")

@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -52,8 +52,8 @@ class LWRFLight(LightEntity):
         """Turn the LightWave light on."""
         self._attr_is_on = True
 
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
 
         if self._attr_brightness != MAX_BRIGHTNESS:
             self._lwlink.turn_on_with_brightness(

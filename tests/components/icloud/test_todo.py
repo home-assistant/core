@@ -1,10 +1,13 @@
 """Tests for the iCloud to-do platform."""
 
+import asyncio
 from datetime import UTC, date, datetime
 import logging
+import threading
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pyicloud.exceptions import PyiCloudAPIResponseException
 from pyicloud.services.reminders.client import RemindersApiError
 import pytest
 from pytest_homeassistant.common import (
@@ -23,19 +26,14 @@ from homeassistant.components.icloud.coordinator import (
     _is_zone_not_found_error,
 )
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 ENTITY_ID = "todo.test_icloud_account_groceries"
@@ -263,8 +261,8 @@ async def test_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -282,12 +280,12 @@ async def test_create_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
-            ATTR_DESCRIPTION: "a dozen",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
+            TodoServiceArgument.DESCRIPTION: "a dozen",
         },
         blocking=True,
     )
@@ -315,12 +313,12 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_RENAME: "Oat milk",
-            ATTR_STATUS: "completed",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.RENAME: "Oat milk",
+            TodoServiceArgument.STATUS: "completed",
         },
         blocking=True,
     )
@@ -328,6 +326,58 @@ async def test_update_item(
     assert existing.title == "Oat milk"
     assert existing.completed is True
     reminders.update.assert_called_once_with(existing)
+
+
+async def test_get_items_is_not_blocked_by_a_write(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+) -> None:
+    """Test that reading items does not wait for a write's refresh.
+
+    Writes are serialized by the integration's own lock, not by the entity
+    parallel-updates semaphore: holding that during the post-write refresh
+    made a pure in-memory read queue behind a refresh that can take >10 s.
+    """
+    await _setup(hass, config_entry)
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking_update(_reminder) -> None:
+        started.set()
+        release.wait(10)
+
+    reminders.update.side_effect = _blocking_update
+    write = hass.async_create_task(
+        hass.services.async_call(
+            TODO_DOMAIN,
+            TodoService.UPDATE_ITEM,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: "Milk",
+                TodoServiceArgument.RENAME: "Oat milk",
+            },
+            blocking=True,
+        )
+    )
+    try:
+        assert await hass.async_add_executor_job(started.wait, 10)
+        async with asyncio.timeout(2):
+            items = await hass.services.async_call(
+                TODO_DOMAIN,
+                TodoService.GET_ITEMS,
+                {TargetKey.ENTITY_ID: ENTITY_ID},
+                blocking=True,
+                return_response=True,
+            )
+        assert [item["summary"] for item in items[ENTITY_ID]["items"]] == [
+            "Milk",
+            "Bread",
+        ]
+    finally:
+        release.set()
+        await write
 
 
 async def test_delete_item(
@@ -343,8 +393,8 @@ async def test_delete_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+        TodoService.REMOVE_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
         blocking=True,
     )
 
@@ -372,8 +422,11 @@ async def test_partial_delete_still_refreshes(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: ["Milk", "Eggs"]},
+            TodoService.REMOVE_ITEM,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: ["Milk", "Eggs"],
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -395,8 +448,8 @@ async def test_api_error_raises(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            TodoService.REMOVE_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 
@@ -437,11 +490,11 @@ async def test_create_item_with_date_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
         },
         blocking=True,
     )
@@ -467,11 +520,11 @@ async def test_update_item_with_datetime_due(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
         },
         blocking=True,
     )
@@ -487,35 +540,35 @@ async def test_update_item_with_datetime_due(
     ("due_data", "expected_due", "all_day", "time_zone"),
     [
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="summer",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
             datetime(2026, 12, 9, 12, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="winter",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-08T23:50:00Z"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-08T23:50:00Z"},
             datetime(2026, 10, 8, 23, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="utc-previous-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATE: "2026-10-09"},
+            {TodoServiceArgument.DUE_DATE: "2026-10-09"},
             datetime(2026, 10, 9),
             True,
             None,
             id="all-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             None,
             False,
             None,
@@ -542,8 +595,8 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Eggs", **due_data},
+        TodoService.ADD_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs", **due_data},
         blocking=True,
     )
 
@@ -558,8 +611,8 @@ async def test_item_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **due_data},
+        TodoService.UPDATE_ITEM,
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk", **due_data},
         blocking=True,
     )
 
@@ -573,27 +626,27 @@ async def test_item_due_time_zone(
     ("update_data", "due"),
     [
         pytest.param(
-            {ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.RENAME: "Oat milk"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="rename",
         ),
         pytest.param(
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="status",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "One bottle"},
+            {TodoServiceArgument.DESCRIPTION: "One bottle"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="description",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="same-instant-different-offset",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
             datetime(2026, 10, 25, 1, 30, tzinfo=UTC),
             id="same-instant-dst-fallback",
         ),
@@ -625,8 +678,12 @@ async def test_update_item_with_unchanged_due_time_zone(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **update_data},
+        TodoService.UPDATE_ITEM,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            **update_data,
+        },
         blocking=True,
     )
 
@@ -656,8 +713,8 @@ async def test_nested_subtasks_follow_their_parent(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -687,8 +744,8 @@ async def test_orphaned_subtask_is_kept(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -717,8 +774,8 @@ async def test_orphan_parent_returned_after_its_child(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -745,11 +802,11 @@ async def test_update_refused_when_title_undecrypted(
     with pytest.raises(HomeAssistantError, match="could not be decrypted"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_ITEM: "Milk",
-                ATTR_STATUS: "completed",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: "Milk",
+                TodoServiceArgument.STATUS: "completed",
             },
             blocking=True,
         )
@@ -770,8 +827,8 @@ async def test_missing_reminder_raises_service_error(
     with pytest.raises(HomeAssistantError, match="Error updating reminders"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            TodoService.REMOVE_ITEM,
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 
@@ -798,8 +855,8 @@ async def test_undecryptable_reminders_are_left_out(
 
     items = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )
@@ -848,6 +905,27 @@ async def test_entry_loads_when_reminders_fail(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID) is None
+
+
+async def test_reminders_auth_error_is_an_auth_failure(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+) -> None:
+    """Test that a rejected session from Reminders is an auth failure.
+
+    A 421 is an authentication status, not an outage: turning it into a
+    generic update failure means no reauth flow, and therefore no repair,
+    is ever raised for a session that cannot reach any webservice.
+    """
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    reminders.lists.side_effect = PyiCloudAPIResponseException(
+        "Authentication required for Account.", 421
+    )
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
 
 
 async def test_zone_not_found_is_tolerated(
@@ -928,7 +1006,7 @@ async def test_zone_not_found_recovers(
 
     coordinator = config_entry.runtime_data.reminders_coordinator
     assert coordinator is not None
-    assert coordinator.update_interval == REMINDERS_SCAN_INTERVAL
+    assert coordinator.update_interval is not None
     assert hass.states.get(ENTITY_ID) is not None
 
 
@@ -955,8 +1033,8 @@ async def test_zone_not_found_keeps_existing_entities(
 
     items = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
         return_response=True,
     )

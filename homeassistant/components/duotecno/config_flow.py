@@ -9,6 +9,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN
 
@@ -36,14 +37,14 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                controller = PyDuotecno()
+                controller = PyDuotecno(session=async_get_clientsession(self.hass))
                 await controller.connect(
                     user_input[CONF_HOST],
                     user_input[CONF_PORT],
                     user_input[CONF_PASSWORD],
                     True,
                 )
-            except ConnectionError:
+            except OSError:
                 errors["base"] = "cannot_connect"
             except InvalidPassword:
                 errors["base"] = "invalid_auth"

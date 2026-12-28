@@ -182,7 +182,7 @@ async def test_discovery_connection(
 async def test_discovery_duplicate_aborted(hass: HomeAssistant) -> None:
     """Test a duplicate discovery host aborts and updates existing entry."""
     entry = MockConfigEntry(
-        domain="tradfri", data={"host": "some-host"}, unique_id="homekit-id"
+        domain="tradfri", data={"host": "some-host"}, unique_id="homekit-id", version=2
     )
     entry.add_to_hass(hass)
 
@@ -286,6 +286,7 @@ def mock_config_entry_fixture() -> MockConfigEntry:
     """Return a Tradfri config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         data={
             CONF_HOST: "123.123.123.123",
             CONF_IDENTITY: "mock-identity",

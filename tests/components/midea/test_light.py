@@ -13,24 +13,15 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -88,27 +79,35 @@ async def test_light_state_and_services(
 
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
-    assert state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
-    assert state.attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert state.attributes[ATTR_EFFECT_LIST] == [
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    )
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
+    )
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
         EFFECT_OFF,
         *(effect for effect in X13_EFFECTS if effect != "none"),
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
 
     device.calls.clear()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: entity_entry.entity_id,
-            ATTR_BRIGHTNESS: 200,
-            ATTR_COLOR_TEMP_KELVIN: 5000,
-            ATTR_EFFECT: "cinema",
+            TargetKey.ENTITY_ID: entity_entry.entity_id,
+            LightServiceArgument.BRIGHTNESS: 200,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+            LightServiceArgument.EFFECT: "cinema",
         },
         blocking=True,
     )
@@ -121,8 +120,11 @@ async def test_light_state_and_services(
     device.calls.clear()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_entry.entity_id, ATTR_EFFECT: EFFECT_OFF},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_entry.entity_id,
+            LightServiceArgument.EFFECT: EFFECT_OFF,
+        },
         blocking=True,
     )
     assert device.calls == [("set_attribute", "effect", "none")]
@@ -130,8 +132,8 @@ async def test_light_state_and_services(
     device.calls.clear()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: entity_entry.entity_id},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_entry.entity_id},
         blocking=True,
     )
     assert device.calls == [("set_attribute", "power", False)]
@@ -142,7 +144,7 @@ async def test_light_state_and_services(
     [
         pytest.param(
             True,
-            {ATTR_BRIGHTNESS: 50},
+            {LightServiceArgument.BRIGHTNESS: 50},
             [("set_attribute", "brightness", 50)],
             id="already_on_skips_repower",
         ),
@@ -173,8 +175,8 @@ async def test_light_turn_on_power_handling(
     device.calls.clear()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_entry.entity_id, **service_data},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_entry.entity_id, **service_data},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -248,11 +250,12 @@ async def test_light_color_mode_fallbacks(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_light"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_COLOR_MODE] == expected_color_mode
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == expected_color_mode
     assert (
-        state.attributes[ATTR_SUPPORTED_COLOR_MODES] == expected_supported_color_modes
+        state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+        == expected_supported_color_modes
     )
-    assert (ATTR_EFFECT in state.attributes) == expected_has_effect
+    assert (LightEntityStateAttribute.EFFECT in state.attributes) == expected_has_effect
 
 
 async def test_light_effect_none_when_device_reports_non_string(
@@ -268,7 +271,7 @@ async def test_light_effect_none_when_device_reports_non_string(
 
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_light"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 async def test_light_not_created_for_other_device_type(
@@ -310,7 +313,7 @@ async def test_light_turn_on_raises_on_device_communication_error(
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_entry.entity_id},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_entry.entity_id},
             blocking=True,
         )

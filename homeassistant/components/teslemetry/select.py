@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .const import STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
 from .entity import (
     TeslemetryEnergyInfoEntity,
     TeslemetryRootEntity,
@@ -171,6 +172,10 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySelectEntityDescription, ...] = (
             level
         ),
         streaming_listener=lambda x, y: x.listen_HvacSteeringWheelHeatLevel(y),
+        # Older Model S and X never report the level and reject the command.
+        supported_fn=lambda data: (
+            data.get("car_type") not in STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
+        ),
         options=[
             OFF,
             LOW,
@@ -280,8 +285,14 @@ class TeslemetrySelectEntity(TeslemetryRootEntity, SelectEntity):
         level = LEVEL[option]
         # AC must be on to turn on heaters
         if level and not self._climate:
-            await handle_vehicle_command(self.api.auto_conditioning_start())
-        await handle_vehicle_command(self.entity_description.select_fn(self.api, level))
+            await handle_vehicle_command(
+                self.hass, self.config_entry, self.api.auto_conditioning_start()
+            )
+        await handle_vehicle_command(
+            self.hass,
+            self.config_entry,
+            self.entity_description.select_fn(self.api, level),
+        )
         self._attr_current_option = option
         self.async_write_ha_state()
 
@@ -398,7 +409,7 @@ class TeslemetryOperationSelectEntity(TeslemetryEnergyInfoEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
-        await handle_command(self.api.operation(option))
+        await handle_command(self.hass, self.config_entry, self.api.operation(option))
         self._attr_current_option = option
         self.coordinator.async_set_command_value(self.key, option)
         self.async_write_ha_state()
@@ -454,7 +465,9 @@ class TeslemetryExportRuleSelectEntity(
         """Change the selected option."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
         await handle_command(
-            self.api.grid_import_export(customer_preferred_export_rule=option)
+            self.hass,
+            self.config_entry,
+            self.api.grid_import_export(customer_preferred_export_rule=option),
         )
         self._attr_current_option = option
         self.coordinator.async_set_command_value(self.key, option)

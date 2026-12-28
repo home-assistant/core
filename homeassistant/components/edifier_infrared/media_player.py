@@ -15,6 +15,7 @@ from infrared_protocols.codes.edifier.r2730db import EdifierR2730DBCode
 from infrared_protocols.codes.edifier.rc20g import EdifierRC20GCode
 from infrared_protocols.codes.edifier.rc80b import EdifierRC80BCode
 from infrared_protocols.codes.edifier.s360db import EdifierS360DBCode
+from infrared_protocols.codes.edifier.s1000w import EdifierS1000WCode
 from infrared_protocols.codes.edifier.s3000pro import EdifierS3000ProCode
 
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
@@ -180,6 +181,19 @@ COMMAND_SET_COMMANDS: dict[
         MediaPlayerEntityFeature.NEXT_TRACK: (EdifierS3000ProCode.NEXT,),
         MediaPlayerEntityFeature.PREVIOUS_TRACK: (EdifierS3000ProCode.PREVIOUS,),
     },
+    EdifierCommandSet.S1000W: {
+        MediaPlayerEntityFeature.TURN_ON: (EdifierS1000WCode.POWER,),
+        MediaPlayerEntityFeature.TURN_OFF: (EdifierS1000WCode.POWER,),
+        MediaPlayerEntityFeature.VOLUME_STEP: (
+            (EdifierS1000WCode.VOLUME_UP,),
+            (EdifierS1000WCode.VOLUME_DOWN,),
+        ),
+        MediaPlayerEntityFeature.VOLUME_MUTE: (EdifierS1000WCode.MUTE,),
+        MediaPlayerEntityFeature.PLAY: (EdifierS1000WCode.PLAY_PAUSE,),
+        MediaPlayerEntityFeature.PAUSE: (EdifierS1000WCode.PLAY_PAUSE,),
+        MediaPlayerEntityFeature.NEXT_TRACK: (EdifierS1000WCode.NEXT,),
+        MediaPlayerEntityFeature.PREVIOUS_TRACK: (EdifierS1000WCode.PREVIOUS,),
+    },
 }
 
 
@@ -222,10 +236,13 @@ class EdifierIrMediaPlayer(
         for feature in self._commands:
             self._attr_supported_features |= feature
 
-    async def _send_codes(self, *codes: EdifierCode) -> None:
+    async def _send_codes(self, *codes: EdifierCode | tuple[EdifierCode, ...]) -> None:
         """Send one or more IR commands."""
         for code in codes:
-            await self._send_command(code.to_command())
+            if isinstance(code, tuple):
+                await self._send_codes(*code)
+            else:
+                await self._send_command(code.to_command())
 
     @override
     async def async_turn_on(self) -> None:
@@ -240,12 +257,12 @@ class EdifierIrMediaPlayer(
     @override
     async def async_volume_up(self) -> None:
         """Send volume up command."""
-        await self._send_codes(*self._commands[MediaPlayerEntityFeature.VOLUME_STEP][0])
+        await self._send_codes(self._commands[MediaPlayerEntityFeature.VOLUME_STEP][0])
 
     @override
     async def async_volume_down(self) -> None:
         """Send volume down command."""
-        await self._send_codes(*self._commands[MediaPlayerEntityFeature.VOLUME_STEP][1])
+        await self._send_codes(self._commands[MediaPlayerEntityFeature.VOLUME_STEP][1])
 
     @override
     async def async_mute_volume(self, mute: bool) -> None:

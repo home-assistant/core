@@ -20,22 +20,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import tplink
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.scene import (
     DOMAIN as SCENE_DOMAIN,
@@ -46,7 +36,6 @@ from homeassistant.components.tplink.const import DOMAIN
 from homeassistant.components.tplink.services import TPLinkService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     STATE_OFF,
     STATE_ON,
@@ -140,7 +129,7 @@ async def test_legacy_dimmer_unique_id(
                     ),
                 ],
             ),
-            {ATTR_TRANSITION: 2.0},
+            {LightServiceArgument.TRANSITION: 2.0},
             2.0 * 1_000,
         ),
         (
@@ -181,26 +170,29 @@ async def test_color_light(
 
     entity_id = "light.my_bulb"
 
-    BASE_PAYLOAD = {ATTR_ENTITY_ID: entity_id}
+    BASE_PAYLOAD = {TargetKey.ENTITY_ID: entity_id}
     BASE_PAYLOAD |= extra_data
 
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
-    assert attributes.get(ATTR_EFFECT) is None
+    assert attributes.get(LightEntityStateAttribute.EFFECT) is None
 
-    assert attributes[ATTR_COLOR_MODE] == "hs"
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 4000
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 9000
-    assert attributes[ATTR_HS_COLOR] == (10, 30)
-    assert attributes[ATTR_RGB_COLOR] == (255, 191, 178)
-    assert attributes[ATTR_XY_COLOR] == (0.42, 0.336)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 9000
+    assert attributes[LightEntityStateAttribute.HS_COLOR] == (10, 30)
+    assert attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 191, 178)
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.42, 0.336)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, BASE_PAYLOAD, blocking=True
+        LIGHT_DOMAIN, LightService.TURN_OFF, BASE_PAYLOAD, blocking=True
     )
     light.set_state.assert_called_once_with(
         LightState(light_on=False, transition=expected_transition)
@@ -208,7 +200,7 @@ async def test_color_light(
     light.set_state.reset_mock()
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, BASE_PAYLOAD, blocking=True
+        LIGHT_DOMAIN, LightService.TURN_ON, BASE_PAYLOAD, blocking=True
     )
     light.set_state.assert_called_once_with(
         LightState(light_on=True, transition=expected_transition)
@@ -217,8 +209,8 @@ async def test_color_light(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=expected_transition)
@@ -226,8 +218,8 @@ async def test_color_light(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(
@@ -237,8 +229,8 @@ async def test_color_light(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(
@@ -248,8 +240,8 @@ async def test_color_light(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_HS_COLOR: (10, 30)},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     light.set_hsv.assert_called_with(10, 30, None, transition=expected_transition)
@@ -270,7 +262,7 @@ async def test_color_light(
                     ),
                 ],
             ),
-            {ATTR_TRANSITION: 2.0},
+            {LightServiceArgument.TRANSITION: 2.0},
             2.0 * 1_000,
         ),
         (
@@ -308,21 +300,24 @@ async def test_color_light_with_active_effect(
 
     entity_id = "light.my_bulb"
 
-    BASE_PAYLOAD = {ATTR_ENTITY_ID: entity_id}
+    BASE_PAYLOAD = {TargetKey.ENTITY_ID: entity_id}
     BASE_PAYLOAD |= extra_data
 
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
     # If effect is active, only the brightness can be controlled
-    assert attributes.get(ATTR_EFFECT) is not None
-    assert attributes[ATTR_COLOR_MODE] == "brightness"
+    assert attributes.get(LightEntityStateAttribute.EFFECT) is not None
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, BASE_PAYLOAD, blocking=True
+        LIGHT_DOMAIN, LightService.TURN_OFF, BASE_PAYLOAD, blocking=True
     )
     light.set_state.assert_called_once_with(
         LightState(light_on=False, transition=expected_transition)
@@ -330,7 +325,7 @@ async def test_color_light_with_active_effect(
     light.set_state.reset_mock()
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, BASE_PAYLOAD, blocking=True
+        LIGHT_DOMAIN, LightService.TURN_ON, BASE_PAYLOAD, blocking=True
     )
     light.set_state.assert_called_once_with(
         LightState(light_on=True, transition=expected_transition)
@@ -339,8 +334,8 @@ async def test_color_light_with_active_effect(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=expected_transition)
@@ -348,8 +343,8 @@ async def test_color_light_with_active_effect(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(
@@ -359,8 +354,8 @@ async def test_color_light_with_active_effect(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(
@@ -370,8 +365,8 @@ async def test_color_light_with_active_effect(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {**BASE_PAYLOAD, ATTR_HS_COLOR: (10, 30)},
+        LightService.TURN_ON,
+        {**BASE_PAYLOAD, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     light.set_hsv.assert_called_with(10, 30, None, transition=expected_transition)
@@ -402,29 +397,35 @@ async def test_color_light_no_temp(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "hs"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert attributes[ATTR_HS_COLOR] == (10, 30)
-    assert attributes[ATTR_RGB_COLOR] == (255, 191, 178)
-    assert attributes[ATTR_XY_COLOR] == (0.42, 0.336)
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["hs"]
+    assert attributes[LightEntityStateAttribute.HS_COLOR] == (10, 30)
+    assert attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 191, 178)
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.42, 0.336)
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
-    )
-    light.set_state.assert_called_once()
-    light.set_state.reset_mock()
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    light.set_state.assert_called_once()
+    light.set_state.reset_mock()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=None)
@@ -432,8 +433,8 @@ async def test_color_light_no_temp(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HS_COLOR: (10, 30)},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.HS_COLOR: (10, 30)},
         blocking=True,
     )
     light.set_hsv.assert_called_with(10, 30, None, transition=None)
@@ -469,27 +470,36 @@ async def test_color_temp_light_color(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
 
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
-    )
-    light.set_state.assert_called_once()
-    light.set_state.reset_mock()
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    light.set_state.assert_called_once()
+    light.set_state.reset_mock()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=None)
@@ -497,8 +507,8 @@ async def test_color_temp_light_color(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(6666, brightness=None, transition=None)
@@ -507,8 +517,8 @@ async def test_color_temp_light_color(hass: HomeAssistant) -> None:
     # Verify color temp is clamped to the valid range
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 20000},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 20000},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(9000, brightness=None, transition=None)
@@ -517,8 +527,8 @@ async def test_color_temp_light_color(hass: HomeAssistant) -> None:
     # Verify color temp is clamped to the valid range
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 1},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 1},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(4000, brightness=None, transition=None)
@@ -553,30 +563,38 @@ async def test_color_temp_light_no_color(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
 
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp"]
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 9000
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 4000
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
-    )
-    light.set_state.assert_called_once()
-    light.set_state.reset_mock()
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp"
+    ]
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 9000
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    light.set_state.assert_called_once()
+    light.set_state.reset_mock()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=None)
@@ -584,8 +602,8 @@ async def test_color_temp_light_no_color(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 6666},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 6666},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(6666, brightness=None, transition=None)
@@ -594,8 +612,8 @@ async def test_color_temp_light_no_color(hass: HomeAssistant) -> None:
     # Verify color temp is clamped to the valid range
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 20000},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 20000},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(9000, brightness=None, transition=None)
@@ -604,8 +622,8 @@ async def test_color_temp_light_no_color(hass: HomeAssistant) -> None:
     # Verify color temp is clamped to the valid range
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 1},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 1},
         blocking=True,
     )
     light.set_color_temp.assert_called_with(4000, brightness=None, transition=None)
@@ -633,26 +651,34 @@ async def test_brightness_only_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "brightness"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "brightness"
+    ]
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
-    )
-    light.set_state.assert_called_once()
-    light.set_state.reset_mock()
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    light.set_state.assert_called_once()
+    light.set_state.reset_mock()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.BRIGHTNESS: 100},
         blocking=True,
     )
     light.set_brightness.assert_called_with(39, transition=None)
@@ -677,16 +703,22 @@ async def test_on_off_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["onoff"]
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["onoff"]
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once()
     light.set_state.reset_mock()
@@ -712,7 +744,7 @@ async def test_off_at_start_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "off"
     attributes = state.attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["onoff"]
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["onoff"]
 
 
 async def test_dimmer_turn_on_fix(hass: HomeAssistant) -> None:
@@ -736,7 +768,10 @@ async def test_dimmer_turn_on_fix(hass: HomeAssistant) -> None:
     assert state.state == "off"
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     light.set_state.assert_called_once_with(
         LightState(
@@ -784,15 +819,19 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Effect1"
-    assert state.attributes[ATTR_EFFECT_LIST] == ["Off", "Effect1", "Effect2"]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Effect1"
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        "Off",
+        "Effect1",
+        "Effect2",
+    ]
 
     # Ensure setting color temp when an effect
     # is in progress calls set_effect to clear the effect
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_COLOR_TEMP_KELVIN: 4000},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 4000},
         blocking=True,
     )
     light_effect.set_effect.assert_called_once_with(LightEffect.LIGHT_EFFECTS_OFF)
@@ -802,8 +841,8 @@ async def test_smart_strip_effects(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "Effect2"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "Effect2"},
         blocking=True,
     )
     light_effect.set_effect.assert_called_once_with(
@@ -814,35 +853,35 @@ async def test_smart_strip_effects(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Effect2"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Effect2"
 
     # Test setting light effect off
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "off"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "off"},
         blocking=True,
     )
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "off"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "off"
     light.set_state.assert_not_called()
 
     # Test setting light effect to invalid value
     caplog.clear()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id, ATTR_EFFECT: "Effect3"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id, LightServiceArgument.EFFECT: "Effect3"},
         blocking=True,
     )
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "off"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "off"
     assert "Invalid effect Effect3 for" in caplog.text
 
     light_effect.effect = LightEffect.LIGHT_EFFECTS_OFF
@@ -851,7 +890,7 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == EFFECT_OFF
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
 
     light.state = LightState(light_on=False)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
@@ -859,12 +898,12 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     light.set_state.assert_called_once()
@@ -877,7 +916,7 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT_LIST] is None
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] is None
 
 
 async def test_smart_strip_custom_random_effect(hass: HomeAssistant) -> None:
@@ -986,12 +1025,12 @@ async def test_smart_strip_custom_random_effect(hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     light.set_state.assert_called_once()
@@ -1150,8 +1189,8 @@ async def test_smart_strip_custom_random_effect_at_start(hass: HomeAssistant) ->
     # fallback to set HSV when custom effect is not known so it does turn back on
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     light.set_state.assert_called_once()
@@ -1263,7 +1302,10 @@ async def test_light_errors_when_turned_on(
 
     with pytest.raises(HomeAssistantError, match=msg):
         await hass.services.async_call(
-            LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
         )
     await hass.async_block_till_done()
     assert light.set_state.call_count == 1
@@ -1353,7 +1395,10 @@ async def test_scene_effect_light(
     entity_id = "light.my_light"
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     await hass.async_block_till_done()
     freezer.tick(5)
@@ -1378,7 +1423,10 @@ async def test_scene_effect_light(
     assert scene_state.state is STATE_UNKNOWN
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
     await hass.async_block_till_done()
     freezer.tick(5)

@@ -67,7 +67,7 @@ async def async_setup_scanner(
 
     if result["type"] is FlowResultType.ABORT:
         reason = result["reason"]
-        if reason in ("invalid_auth", "cannot_connect"):
+        if reason in ("invalid_auth", "cannot_connect", "luci_mod_rpc_missing"):
             ir.async_create_issue(
                 hass,
                 DOMAIN,

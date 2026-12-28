@@ -211,6 +211,22 @@ def validate_password_stream(
     raise BackupEmpty
 
 
+def _copy_tar_info(tar_info: tarfile.TarInfo, size: int) -> tarfile.TarInfo:
+    """Copy a tar member header and set a new size.
+
+    Members larger than 8 GiB store their size in a PAX "size" record, which
+    tarfile keeps in pax_headers when reading. TarInfo.tobuf gives an existing
+    PAX record priority over the size attribute, so drop it to make sure the
+    new size is written.
+    """
+    new_tar_info = copy.deepcopy(tar_info)
+    new_tar_info.size = size
+    new_tar_info.pax_headers = {
+        key: value for key, value in tar_info.pax_headers.items() if key != "size"
+    }
+    return new_tar_info
+
+
 def _get_expected_archives(backup: AgentBackup) -> set[str]:
     """Get the expected archives in the backup."""
     # Supervisor specific config, not in the metadata (since Supervisor 2026.03.3)
@@ -220,7 +236,10 @@ def _get_expected_archives(backup: AgentBackup) -> set[str]:
     for addon in backup.addons:
         expected_archives.add(addon.slug)
     for folder in backup.folders:
-        expected_archives.add(folder.value)
+        expected_archives.add(folder.value.replace("/", "_"))
+        if folder is Folder.ADDONS:
+            # Newer Supervisors name this archive apps_local
+            expected_archives.add("apps_local")
     return expected_archives
 
 
@@ -289,8 +308,7 @@ def _decrypt_backup(
             metadata = json_loads_object(reader.read())
             metadata["protected"] = False
             updated_metadata_b = json.dumps(metadata).encode()
-            metadata_obj = copy.deepcopy(obj)
-            metadata_obj.size = len(updated_metadata_b)
+            metadata_obj = _copy_tar_info(obj, len(updated_metadata_b))
             output_tar.addfile(metadata_obj, BytesIO(updated_metadata_b))
             continue
         prefix, _, suffix = object_path.name.partition(".")
@@ -306,8 +324,7 @@ def _decrypt_backup(
             # Guard against SecureTar v1 which doesn't store plaintext size
             if (plaintext_size := decrypted.plaintext_size) is None:
                 raise UnsupportedSecureTarVersion
-            decrypted_obj = copy.deepcopy(obj)
-            decrypted_obj.size = plaintext_size
+            decrypted_obj = _copy_tar_info(obj, plaintext_size)
             output_tar.addfile(decrypted_obj, decrypted)
 
 
@@ -378,8 +395,7 @@ def _encrypt_backup(
             metadata = json_loads_object(reader.read())
             metadata["protected"] = True
             updated_metadata_b = json.dumps(metadata).encode()
-            metadata_obj = copy.deepcopy(obj)
-            metadata_obj.size = len(updated_metadata_b)
+            metadata_obj = _copy_tar_info(obj, len(updated_metadata_b))
             output_archive.tar.addfile(metadata_obj, BytesIO(updated_metadata_b))
             continue
         prefix, _, suffix = object_path.name.partition(".")

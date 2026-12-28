@@ -7,7 +7,7 @@ from datetime import timedelta
 import logging
 from typing import override
 
-from python_picnic_api2 import PicnicAPI
+from python_picnic_api2 import PicnicAPI, PicnicAPIError
 from python_picnic_api2.models import Cart, DeliverySummary, Slot
 from python_picnic_api2.session import PicnicAuthError
 
@@ -27,6 +27,7 @@ from .const import (
     DELIVERY_WINDOW_LEAD_TIME,
     LAST_ORDER_DATA,
     NEXT_DELIVERY_DATA,
+    RETRY_AFTER_ERROR,
     SLOT_DATA,
 )
 
@@ -91,13 +92,17 @@ class PicnicUpdateCoordinator(DataUpdateCoordinator[dict]):
 
             # Update the auth token in the config entry if applicable
             self._update_auth_token()
+        except PicnicAPIError as error:
+            # Picnic errored out, retry shortly
+            raise UpdateFailed(str(error), retry_after=RETRY_AFTER_ERROR) from error
         except ValueError as error:
             raise UpdateFailed(f"API response was malformed: {error}") from error
         except PicnicAuthError as error:
             raise ConfigEntryAuthFailed from error
         except TimeoutError as error:
             raise UpdateFailed(
-                "Timeout while connecting to the Picnic API", retry_after=120
+                "Timeout while connecting to the Picnic API",
+                retry_after=RETRY_AFTER_ERROR,
             ) from error
 
         self.update_interval = self._get_update_interval(data.get(NEXT_DELIVERY_DATA))

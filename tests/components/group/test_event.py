@@ -9,10 +9,10 @@ from homeassistant.components.event import (
 )
 from homeassistant.components.group import DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -114,7 +114,7 @@ async def test_default_state(
     assert state.attributes.get(
         EventEntityCapabilityAttribute.EVENT_TYPES
     ) == unordered(["single_press", "double_press", "triple_press"])
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     # Mark button 1 unavailable
     hass.states.async_set("event.button_1", STATE_UNAVAILABLE)

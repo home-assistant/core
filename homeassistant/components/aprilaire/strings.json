@@ -1,12 +1,22 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "wrong_device": "The thermostat at this host is not the one that was originally configured."
     },
     "error": {
       "connection_failed": "Connection failed. Please check that the host and port is correct."
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "port": "[%key:component::aprilaire::config::step::user::data_description::port%]"
+        }
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
@@ -117,6 +127,22 @@
           "on": "[%key:common::state::on%]"
         }
       }
+    }
+  },
+  "issues": {
+    "wrong_device": {
+      "fix_flow": {
+        "abort": {
+          "reconfigure": "Continue in the reconfigure flow to enter the host and port of the original thermostat."
+        },
+        "step": {
+          "confirm": {
+            "description": "The thermostat at {host} is not the one that was set up for {title}. It reports the MAC address {found}.\n\nSelect **Submit** to enter the host and port of the original thermostat. If you replaced the thermostat, remove this entry and add the new thermostat instead.",
+            "title": "[%key:component::aprilaire::issues::wrong_device::title%]"
+          }
+        }
+      },
+      "title": "Different thermostat found for {title}"
     }
   }
 }

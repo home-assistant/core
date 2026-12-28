@@ -46,5 +46,11 @@ class TwinklyModeSelect(TwinklyEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
+        if option == "off":
+            current_mode = self.coordinator.data.current_mode
+            if current_mode and current_mode != "off" and current_mode in TWINKLY_MODES:
+                self.client.default_mode = current_mode
+        else:
+            self.client.default_mode = option
         await self.client.set_mode(option)
         await self.coordinator.async_refresh()

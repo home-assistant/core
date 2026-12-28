@@ -16,16 +16,16 @@ from homeassistant.components.bayesian.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     SERVICE_RELOAD,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
 )
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -1208,6 +1208,7 @@ async def test_mirrored_observations(
     for issue in issue_registry.issues.values():
         assert issue.config_entry_id is None
         assert issue.translation_key == "manual_migration"
+        assert issue.breaks_in_ha_version is None
 
 
 MIRRORED_OBSERVATION_SUBENTRIES = [
@@ -1992,8 +1993,8 @@ async def _test_update_request_with_template(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "binary_sensor.test_binary"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "binary_sensor.test_binary"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -2074,8 +2075,8 @@ async def _test_update_request_without_template(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "binary_sensor.test_binary"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "binary_sensor.test_binary"},
         blocking=True,
     )
     await hass.async_block_till_done()

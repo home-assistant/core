@@ -9,40 +9,22 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     RepeatMode,
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -75,8 +57,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (MediaPlayerService.TURN_ON, Command.ON),
+        (MediaPlayerService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -92,7 +74,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -120,8 +102,11 @@ async def test_mute_unmute(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: "media_player.soundbar", ATTR_MEDIA_VOLUME_MUTED: muted},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: "media_player.soundbar",
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: muted,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -144,8 +129,11 @@ async def test_set_volume_level(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: "media_player.soundbar", ATTR_MEDIA_VOLUME_LEVEL: 0.31},
+        MediaPlayerService.VOLUME_SET,
+        {
+            TargetKey.ENTITY_ID: "media_player.soundbar",
+            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.31,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -168,8 +156,8 @@ async def test_volume_up(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_UP,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -191,8 +179,8 @@ async def test_volume_down(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_DOWN,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -214,8 +202,8 @@ async def test_media_play(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -237,8 +225,8 @@ async def test_media_pause(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PAUSE,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -260,8 +248,8 @@ async def test_media_stop(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_STOP,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.MEDIA_STOP,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -286,8 +274,8 @@ async def test_media_previous_track(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PREVIOUS_TRACK,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -312,8 +300,8 @@ async def test_media_next_track(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_NEXT_TRACK,
-        {ATTR_ENTITY_ID: "media_player.soundbar"},
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        {TargetKey.ENTITY_ID: "media_player.soundbar"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -335,8 +323,11 @@ async def test_select_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: "media_player.soundbar", ATTR_INPUT_SOURCE: "digital"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: "media_player.soundbar",
+            MediaPlayerServiceArgument.SOURCE: "digital",
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -360,15 +351,15 @@ async def test_vd_capability_select_source(
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
     assert MediaPlayerEntityFeature.SELECT_SOURCE in MediaPlayerEntityFeature(
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
+        MediaPlayerService.SELECT_SOURCE,
         {
-            ATTR_ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
-            ATTR_INPUT_SOURCE: "hdmi1",
+            TargetKey.ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
+            MediaPlayerServiceArgument.SOURCE: "hdmi1",
         },
         blocking=True,
     )
@@ -396,10 +387,10 @@ async def test_select_source_legacy_raw_id(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
+        MediaPlayerService.SELECT_SOURCE,
         {
-            ATTR_ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
-            ATTR_INPUT_SOURCE: "HDMI1",
+            TargetKey.ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
+            MediaPlayerServiceArgument.SOURCE: "HDMI1",
         },
         blocking=True,
     )
@@ -424,9 +415,9 @@ async def test_vd_capability_source_update(
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
     assert MediaPlayerEntityFeature.SELECT_SOURCE in MediaPlayerEntityFeature(
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     )
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi1"
 
     # Update source to dtv
     await trigger_update(
@@ -440,7 +431,9 @@ async def test_vd_capability_source_update(
 
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "digital_tv"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "digital_tv"
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["hw_q80r_soundbar"])
@@ -466,8 +459,11 @@ async def test_media_shuffle_on_off(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: "media_player.soundbar", ATTR_MEDIA_SHUFFLE: shuffle},
+        MediaPlayerService.SHUFFLE_SET,
+        {
+            TargetKey.ENTITY_ID: "media_player.soundbar",
+            MediaPlayerServiceArgument.SHUFFLE: shuffle,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -503,8 +499,11 @@ async def test_media_repeat_mode(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: "media_player.soundbar", ATTR_MEDIA_REPEAT: repeat},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: "media_player.soundbar",
+            MediaPlayerServiceArgument.REPEAT: repeat,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -527,10 +526,10 @@ async def test_select_sound_mode(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
+        MediaPlayerService.SELECT_SOUND_MODE,
         {
-            ATTR_ENTITY_ID: "media_player.theater_soundbar_living",
-            ATTR_SOUND_MODE: "adaptive_sound",
+            TargetKey.ENTITY_ID: "media_player.theater_soundbar_living",
+            MediaPlayerServiceArgument.SOUND_MODE: "adaptive_sound",
         },
         blocking=True,
     )
@@ -546,7 +545,7 @@ async def test_select_sound_mode(
     )
     assert (
         hass.states.get("media_player.theater_soundbar_living").attributes[
-            ATTR_SOUND_MODE
+            MediaPlayerEntityStateAttribute.SOUND_MODE
         ]
         == "adaptive_sound"
     )
@@ -572,19 +571,23 @@ async def test_tv_sound_mode(
 
     state = hass.states.get("media_player.theater_tv_samsung_8_series_49")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & (
         MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
     # An unmapped name, like a localized one, passes through unchanged.
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["standard", "amplify", "Kino"]
-    assert state.attributes[ATTR_SOUND_MODE] == "amplify"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "standard",
+        "amplify",
+        "Kino",
+    ]
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "amplify"
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
+        MediaPlayerService.SELECT_SOUND_MODE,
         {
-            ATTR_ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
-            ATTR_SOUND_MODE: "standard",
+            TargetKey.ENTITY_ID: "media_player.theater_tv_samsung_8_series_49",
+            MediaPlayerServiceArgument.SOUND_MODE: "standard",
         },
         blocking=True,
     )
@@ -608,9 +611,9 @@ async def test_no_sound_mode_on_non_soundbar(
 
     state = hass.states.get("media_player.galaxy_home_mini")
     assert state is not None
-    assert ATTR_SOUND_MODE_LIST not in state.attributes
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in state.attributes
     assert not (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
 

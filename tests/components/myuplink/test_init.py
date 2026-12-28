@@ -1,20 +1,29 @@
 """Tests for init module."""
 
+from datetime import timedelta
 import http
 import time
 from unittest.mock import MagicMock, patch
 
 from aiohttp import ClientConnectionError
+from freezegun.api import FrozenDateTimeFactory
+from myuplink import System
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+    load_fixture,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.myuplink.const import DOMAIN, OAUTH2_TOKEN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -154,6 +163,56 @@ async def test_devices_multiple_created_count(
     assert len(device_registry.devices) == 2
 
 
+@pytest.mark.parametrize(
+    "load_systems_file",
+    [load_fixture("systems.json", DOMAIN)],
+)
+async def test_new_device_added(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a device added to the account after setup gets its own entities."""
+    batman = "batman-r-1234-20240201-123456-aa-bb-cc-dd-ee-ff"
+    robin = "robin-r-1234-20240201-123456-aa-bb-cc-dd-ee-ff"
+
+    await setup_integration(hass, mock_config_entry)
+
+    def device_entities(device_id: str) -> set[str]:
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_config_entry.entry_id
+        )
+        assert device is not None
+        return {
+            entry.unique_id.removeprefix(f"{device_id}-")
+            for entry in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            )
+        }
+
+    assert len(device_registry.devices) == 1
+    batman_entities = device_entities(batman)
+
+    # Robin is added to the same system
+    systems = await async_load_json_object_fixture(hass, "systems-2dev.json", DOMAIN)
+    mock_myuplink_client.async_get_systems.return_value = [
+        System(system) for system in systems["systems"]
+    ]
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert len(device_registry.devices) == 2
+    # The system alarm sensor stays with the first device, the rest are per device
+    assert device_entities(robin) == batman_entities - {"123456-7890-1234-has_alarm"}
+    assert device_entities(batman) == batman_entities
+    assert "does not generate unique IDs" not in caplog.text
+
+
 async def test_migrate_config_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -278,3 +337,47 @@ async def test_device_info(
     )
     assert device_entry is not None
     assert device_entry == snapshot
+
+
+@pytest.mark.parametrize(
+    ("platforms", "entity_id"),
+    [
+        pytest.param(
+            [Platform.BINARY_SENSOR],
+            "binary_sensor.gotham_city_pump_heating_medium_gp1",
+            id="binary_sensor",
+        ),
+        pytest.param(
+            [Platform.NUMBER],
+            "number.gotham_city_heating_offset_climate_system_1",
+            id="number",
+        ),
+        pytest.param([Platform.SELECT], "select.gotham_city_comfort_mode", id="select"),
+        pytest.param(
+            [Platform.SENSOR], "sensor.gotham_city_int_elec_add_heat", id="enum_sensor"
+        ),
+        pytest.param(
+            [Platform.SWITCH], "switch.gotham_city_temporary_lux", id="switch"
+        ),
+    ],
+)
+async def test_entity_unknown_when_point_is_missing(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    setup_platform: None,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    entity_id: str,
+) -> None:
+    """Test an entity is unknown when an update is missing its data point."""
+    assert (state := hass.states.get(entity_id))
+    assert state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+    mock_myuplink_client.async_get_device_points.return_value = []
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNKNOWN
+    assert "Unexpected error" not in caplog.text
