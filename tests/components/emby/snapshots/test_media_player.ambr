@@ -19,8 +19,8 @@
     }),
     'labels': set({
     }),
-    'manufacturer': 'Emby Server',
-    'model': None,
+    'manufacturer': None,
+    'model': 'Emby Server',
     'model_id': None,
     'name': 'Media server',
     'name_by_user': None,
