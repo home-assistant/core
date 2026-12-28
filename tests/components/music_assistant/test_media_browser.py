@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType as MASSMediaType
+from music_assistant_models.errors import MediaNotFoundError
 from music_assistant_models.media_items import (
     AudioSource,
     BrowseFolder,
@@ -853,6 +854,13 @@ SPOTIFY_ROOT = BrowseFolder(
     uri="spotify://",
     name="Spotify",
 )
+BUILTIN_ROOT = BrowseFolder(
+    item_id="root",
+    provider="builtin",
+    path="builtin://",
+    uri="builtin://",
+    name="Music Assistant",
+)
 LIVE_SOURCES_ROOT = BrowseFolder(
     item_id="root",
     provider="live_sources",
@@ -870,7 +878,7 @@ async def test_browse_root_lists_the_browse_tree(
     """The root lists the browse tree of the server after the library folders."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.music.browse = AsyncMock(
-        return_value=[SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
+        return_value=[BUILTIN_ROOT, SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
     )
     client = await hass_ws_client()
     await client.send_json_auto_id(
@@ -883,6 +891,8 @@ async def test_browse_root_lists_the_browse_tree(
     assert response["success"]
 
     children = response["result"]["children"]
+    # the library folders already list the items of the builtin provider
+    assert "Music Assistant" not in [child["title"] for child in children]
     assert [child["title"] for child in children][7:9] == ["Spotify", "Live sources"]
     assert children[8] == {
         "title": "Live sources",
@@ -894,7 +904,7 @@ async def test_browse_root_lists_the_browse_tree(
         "can_expand": True,
         "can_search": False,
         "search_media_classes": None,
-        "thumbnail": None,
+        "thumbnail": "/api/brands/integration/music_assistant/logo.png",
     }
     # the live sources are the ones this player can play
     music_assistant_client.music.browse.assert_awaited_once()
@@ -1145,3 +1155,29 @@ async def test_playlist_with_album_in_its_path(
     assert result.media_class == MediaClass.PLAYLIST
     assert music.get_playlist_tracks.await_count == 2
     music.get_album_tracks.assert_not_awaited()
+
+
+async def test_browse_unavailable_playlist(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test browsing a playlist that is not available anymore."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.music.get_playlist_tracks = AsyncMock(
+        side_effect=MediaNotFoundError("Playlist is not available")
+    )
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player_1",
+            "media_content_id": "library://playlist/40",
+            "media_content_type": MediaType.PLAYLIST,
+        }
+    )
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["message"] == "Playlist is not available"

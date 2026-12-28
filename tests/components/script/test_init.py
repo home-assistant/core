@@ -6,6 +6,7 @@ import copy
 from datetime import timedelta
 import gc
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -18,6 +19,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -72,7 +74,7 @@ from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 ENTITY_ID = "script.test"
 
@@ -434,6 +436,29 @@ async def test_bad_config_validation_critical(
             " 'sequence[0].service'. Got 5\n"
             "Service not_a_service does not match format <domain>.<name> at"
             " 'sequence[1].then[0].service'. Got 'not_a_service'",
+            "validation_failed_schema",
+        ),
+        (
+            # Old-style conditions with their fields in options
+            "bad_script",
+            {
+                "sequence": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    },
+                ],
+            },
+            "could not be validated",
+            "required key not provided at 'sequence[0].options.entity_id'."
+            " Got None\n"
+            "required key not provided at"
+            " 'sequence[1].if[0].options.value_template'. Got None\n"
+            "Invalid time specified: invalid at"
+            " 'sequence[1].then[0].options.after'. Got 'invalid'",
             "validation_failed_schema",
         ),
     ],
@@ -811,6 +836,19 @@ blueprint_inputs:
       a_delay: -1
       an_action:
         dict: not allowed
+
+included_sequence:
+  alias: included_sequence
+  sequence: !include bad_action.yaml
+
+blueprint_item:
+  alias: blueprint_item
+  use_blueprint:
+    path: item_blueprint.yaml
+""",
+    "bad_action.yaml": """\
+# An action
+not_an_action: 1
 """,
     "blueprints/script/bad_blueprint.yaml": """\
 blueprint:
@@ -836,6 +874,18 @@ sequence:
   - action: !input an_action
   - delay: !input a_default
 """,
+    "blueprints/script/item_blueprint.yaml": """\
+blueprint:
+  name: Item blueprint
+  domain: script
+sequence:
+  - delay: 1
+  - choose:
+      - conditions: []
+        sequence:
+          - delay: 1
+          - not_an_action: 1
+""",
 }
 
 
@@ -857,6 +907,75 @@ async def test_bad_config_validation_file_and_line(
         issue["issue_id"]: issue["translation_placeholders"]["error"]
         for issue in issues
     } == snapshot(name="issues")
+
+
+_NOT_A_MAPPING_PARAMS = [
+    pytest.param(None, "None", id="none"),
+    pytest.param("abc", "'abc'", id="string"),
+    pytest.param(["ab"], "['ab']", id="list_of_string"),
+    pytest.param([1], "[1]", id="list_of_int"),
+    pytest.param(5, "5", id="int"),
+    pytest.param(True, "True", id="bool"),
+]
+
+
+@pytest.mark.parametrize(("broken_config", "got"), _NOT_A_MAPPING_PARAMS)
+async def test_config_not_a_mapping(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    broken_config: Any,
+    got: str,
+) -> None:
+    """Test a script which is not a mapping does not fail the others."""
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"bad_script": broken_config, "good_script": {"sequence": []}}},
+    )
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'bad_script' could not be validated and has been"
+        f" disabled: expected a mapping. Got {got}"
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    "hass_config_yaml_files",
+    [
+        {
+            "configuration.yaml": """\
+script:
+  empty_script:
+  string_script: abc
+  good_script:
+    sequence: []
+"""
+        }
+    ],
+)
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_empty_yaml_script(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an empty or string script in YAML does not fail the others."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, script.DOMAIN, config)
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'empty_script' could not be validated and has been"
+        " disabled: expected a mapping. Got None",
+        "Script with object id 'string_script' could not be validated and has been"
+        " disabled: expected a mapping (configuration.yaml, line 3). Got 'abc'",
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])
@@ -1402,6 +1521,76 @@ async def test_turn_on_logs_error_of_run_once(
     ] == [error_message]
 
 
+@pytest.mark.parametrize(
+    ("script_config", "runs", "warning_msg"),
+    [
+        pytest.param({"mode": "single"}, 1, "Already running", id="single"),
+        pytest.param(
+            {"mode": "parallel", "max": 2},
+            2,
+            "Maximum number of runs exceeded",
+            id="parallel",
+        ),
+        pytest.param(
+            {"mode": "queued", "max": 2},
+            2,
+            "Maximum number of runs exceeded",
+            id="queued",
+        ),
+    ],
+)
+async def test_turn_on_does_not_wait_for_running_script(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    script_config: dict[str, Any],
+    runs: int,
+    warning_msg: str,
+) -> None:
+    """Test script.turn_on returns when the script mode does not allow a new run."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "test": {
+                    **script_config,
+                    "sequence": [{"wait_template": "{{ false }}"}],
+                }
+            }
+        },
+    )
+
+    for _ in range(runs):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
+
+    async with asyncio.timeout(1):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    assert warning_msg in caplog.text
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ScriptEntityStateAttribute.CURRENT]
+        == runs
+    )
+
+    await hass.services.async_call(
+        DOMAIN, ScriptService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
 async def test_turning_no_scripts_off(hass: HomeAssistant) -> None:
     """Test it is possible to turn two scripts off."""
     assert await async_setup_component(hass, DOMAIN, {})
@@ -1763,7 +1952,7 @@ async def test_config_multiple_domains(hass: HomeAssistant) -> None:
 
 async def test_logbook_humanify_script_started_event(hass: HomeAssistant) -> None:
     """Test humanifying script started event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
@@ -2894,3 +3083,23 @@ async def test_remove_script_entity_unloads_script(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     script_unload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(script, id="script"),
+        pytest.param(script.const, id="script.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog,
+        module,
+        ScriptEntityStateAttribute.LAST_TRIGGERED,
+        "ATTR_",
+        "2028.2.0",
+    )

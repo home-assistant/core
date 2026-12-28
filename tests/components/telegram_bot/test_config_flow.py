@@ -9,7 +9,10 @@ from telegram import User
 from telegram.error import BadRequest, InvalidToken, NetworkError
 
 from homeassistant.components.telegram_bot.bot import TelegramNotificationService
-from homeassistant.components.telegram_bot.config_flow import DESCRIPTION_PLACEHOLDERS
+from homeassistant.components.telegram_bot.config_flow import (
+    DESCRIPTION_PLACEHOLDERS,
+    SUBENTRY_DESCRIPTION_PLACEHOLDERS,
+)
 from homeassistant.components.telegram_bot.const import (
     ATTR_PARSER,
     CONF_API_ENDPOINT,
@@ -337,7 +340,6 @@ async def test_create_entry(
     assert result["step_id"] == "user"
     assert result["type"] is FlowResultType.FORM
     assert result["errors"]["base"] == "invalid_proxy_url"
-    assert result["description_placeholders"]["error_field"] == "proxy url"
 
     # test: telegram error
 
@@ -549,7 +551,7 @@ async def test_subentry_flow(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock first_name (123456)",
@@ -590,7 +592,7 @@ async def test_subentry_flow_with_message_thread(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock first_name (123456)",
@@ -982,7 +984,7 @@ async def test_subentry_flow_webhook_with_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "mock title (1111111)",
@@ -1009,7 +1011,7 @@ async def test_subentry_flow_polling_bot_without_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",
@@ -1038,7 +1040,7 @@ async def test_subentry_flow_broadcast_without_update(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",
@@ -1068,7 +1070,7 @@ async def test_subentry_flow_broadcast_update_error(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert result["description_placeholders"] == {
-        **DESCRIPTION_PLACEHOLDERS,
+        **SUBENTRY_DESCRIPTION_PLACEHOLDERS,
         "bot_username": "@mock_bot",
         "bot_url": "https://t.me/mock_bot",
         "most_recent_chat": "Not available",

@@ -28,8 +28,9 @@ from homeassistant.components.homekit.type_switches import (
 )
 from homeassistant.components.input_number import (
     DOMAIN as INPUT_NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as INPUT_NUMBER_SERVICE_SET_VALUE,
+    InputNumberService,
 )
+from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
     LawnMowerActivity,
@@ -37,7 +38,11 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
-from homeassistant.components.select import SelectEntityCapabilityAttribute
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectService,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
@@ -47,8 +52,9 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
     CONF_TYPE,
-    SERVICE_SELECT_OPTION,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
@@ -58,6 +64,8 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
@@ -595,12 +603,92 @@ async def test_script_switch(
     assert len(events) == 1
 
 
+async def test_script_switch_renamed_entity(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+    events: list[Event],
+) -> None:
+    """Test a script still runs after its entity ID was changed."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {SCRIPT_DOMAIN: {"original": {"sequence": [{"action": "test.script"}]}}},
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "script.renamed"
+    entity_registry.async_update_entity("script.original", new_entity_id=entity_id)
+    await hass.async_block_till_done()
+
+    acc = Switch(hass, hk_driver, "Switch", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    acc.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert len(events) == 1
+    assert events[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert events[-1].data[ATTR_SERVICE] == "original"
+
+
+async def test_script_switch_reused_entity_id(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the right script runs when another script takes over an entity ID."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                key: {"sequence": [{"action": "test.script", "data": {"key": key}}]}
+                for key in ("first", "second")
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    before = Switch(hass, hk_driver, "Before", "script.first", 2, None)
+    before.run()
+
+    entity_registry.async_update_entity("script.first", new_entity_id="script.renamed")
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("script.second", new_entity_id="script.first")
+    await hass.async_block_till_done()
+
+    # An accessory from before the change still runs its own script.
+    before.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first"]
+
+    # An accessory created after the change runs the script that has the ID now.
+    after = Switch(hass, hk_driver, "After", "script.first", 3, None)
+    after.run()
+    after.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first", "second"]
+
+
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_input_select_switch(
-    hass: HomeAssistant, hk_driver, events: list[Event], domain
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test if select switch accessory is handled correctly."""
     entity_id = f"{domain}.test"
@@ -623,7 +711,7 @@ async def test_input_select_switch(
     assert acc.select_chars["option2"].value is False
     assert acc.select_chars["option3"].value is False
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["option2"].client_update_value(True)
     await hass.async_block_till_done()
 
@@ -664,11 +752,20 @@ async def test_input_select_switch(
 
 
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_select_switch_with_options_needing_name_cleanup(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event], domain: str
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test select options altered by HomeKit name cleanup still sync state."""
     entity_id = f"{domain}.test"
@@ -705,7 +802,7 @@ async def test_select_switch_with_options_needing_name_cleanup(
         "always on": True,
     }
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["always_on"].client_update_value(True)
     await hass.async_block_till_done()
 
@@ -796,7 +893,7 @@ async def test_valve_switch_with_set_duration_characteristic(
 
     # Simulate setting duration from HomeKit
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
     acc.char_set_duration.client_update_value(300)
     await hass.async_block_till_done()
@@ -885,7 +982,7 @@ async def test_valve_switch_with_duration_characteristics(
     async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
     # Mock input_number service for set_duration calls
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
 
     acc = ValveSwitch(

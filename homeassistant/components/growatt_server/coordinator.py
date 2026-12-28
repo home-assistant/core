@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_URL,
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
+    RATE_LIMIT_RETRY_AFTER,
     V1_DEVICE_TYPES,
 )
 from .models import GrowattRuntimeData
@@ -105,6 +106,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Thread safety: written in the executor thread, read on the event loop after
         # async_refresh() awaits the executor job — ordering guarantees safe access.
         self.device_list: list[dict[str, str]] | None = None
+        self.rate_limited_until: dt.datetime | None = None
         # Flag set on the event loop (request_device_list_scan) and consumed in the
         # executor thread (_sync_update_data). Bool assignment is atomic under CPython's GIL.
         self._fetch_device_list: bool = False
@@ -401,6 +403,13 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="fetch_data_failed",
                 translation_placeholders={"error": str(err)},
+            ) from err
+        except growattServer.GrowattRateLimitError as err:
+            self.rate_limited_until = dt_util.utcnow() + RATE_LIMIT_RETRY_AFTER
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="rate_limit_exceeded",
+                retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
             ) from err
 
     def request_device_list_scan(self) -> None:

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hassfest.model import Config
+import probatio
 import pytest
 
 from homeassistant.util.yaml.loader import parse_yaml
@@ -158,3 +159,120 @@ def test_validate(config: Config) -> None:
             integrations[domain].errors, description["errors"], strict=True
         ):
             assert expected_error in error.error
+
+
+@pytest.mark.parametrize(
+    "conditions_yaml",
+    [
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    select:
+                      options:
+                        - fixed
+                        - custom
+                duration:
+                  visible:
+                    field: mode
+                    value: custom
+                  selector:
+                    duration:
+            """,
+            id="field",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  visible: false
+                  selector:
+                    text:
+            """,
+            id="boolean",
+        ),
+    ],
+)
+def test_valid_visible(conditions_yaml: str) -> None:
+    """Test valid visible conditions."""
+    conditions.CONDITIONS_SCHEMA(parse_yaml(conditions_yaml))
+
+
+@pytest.mark.parametrize(
+    ("conditions_yaml", "match"),
+    [
+        pytest.param(
+            """
+            _:
+              fields:
+                duration:
+                  visible:
+                    field: mode
+                    value: custom
+                  selector:
+                    duration:
+            """,
+            "Visible condition of duration refers to unknown field mode",
+            id="unknown_field",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                duration:
+                  visible:
+                    field: duration
+                    operator: exists
+                  selector:
+                    duration:
+            """,
+            "Visible condition of duration cannot refer to its own field duration",
+            id="itself",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  visible:
+                    field: duration
+                    operator: exists
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: exists
+                  selector:
+                    duration:
+            """,
+            "Visible conditions of duration, mode depend on each other",
+            id="loop",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            "value must be one of .* at '_.fields.duration.visible.operator'",
+            id="unknown_operator",
+        ),
+    ],
+)
+def test_invalid_visible(conditions_yaml: str, match: str) -> None:
+    """Test invalid visible conditions are rejected."""
+    with pytest.raises(probatio.Invalid, match=match):
+        conditions.CONDITIONS_SCHEMA(parse_yaml(conditions_yaml))

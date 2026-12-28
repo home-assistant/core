@@ -38,6 +38,7 @@ def mock_identifier_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=MOCK_UNIQUE_ID,
+        version=2,
         data={
             CONF_NAME: MOCK_NAME,
             CONF_REGION_IDENTIFIER: MOCK_REGION_IDENTIFIER,
@@ -52,6 +53,7 @@ def mock_tracker_entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=MOCK_UNIQUE_ID,
+        version=2,
         data={
             CONF_NAME: MOCK_NAME,
             CONF_REGION_DEVICE_TRACKER: MOCK_REGION_DEVICE_TRACKER,

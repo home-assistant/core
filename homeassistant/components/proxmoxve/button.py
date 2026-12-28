@@ -215,6 +215,14 @@ CONTAINER_BUTTONS: tuple[ProxmoxContainerButtonEntityDescription, ...] = (
         device_class=ButtonDeviceClass.RESTART,
     ),
     ProxmoxContainerButtonEntityDescription(
+        key="shutdown",
+        translation_key="shutdown",
+        press_action=lambda coordinator, node, vmid: (
+            coordinator.proxmox.nodes(node).lxc(vmid).status.shutdown()
+        ),
+        entity_category=EntityCategory.CONFIG,
+    ),
+    ProxmoxContainerButtonEntityDescription(
         key="snapshot_create",
         translation_key="snapshot_create",
         press_action=lambda coordinator, node, vmid: (
@@ -296,7 +304,7 @@ async def async_setup_entry(
             (node_data, vm_data)
             for node_data in status_coordinator.data.values()
             for vmid, vm_data in node_data.vms.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_vms
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_containers(
@@ -304,7 +312,7 @@ async def async_setup_entry(
             (node_data, container_data)
             for node_data in status_coordinator.data.values()
             for vmid, container_data in node_data.containers.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_containers
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
 

@@ -362,7 +362,7 @@ class DmsDeviceSource:
 
     @property
     def icon(self) -> str | None:
-        """Return an URL to an icon for the media server."""
+        """Return a URL to an icon for the media server."""
         return self._device.icon if self._device else None
 
     # MediaSource methods

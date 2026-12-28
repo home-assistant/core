@@ -47,6 +47,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmonitorConfigEntry) ->
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-def name_short_mac(short_mac):
+def name_short_mac(short_mac: str) -> str:
     """Name from short mac."""
     return f"Emonitor {short_mac}"
