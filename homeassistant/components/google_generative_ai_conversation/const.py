@@ -25,6 +25,7 @@ RECOMMENDED_CHAT_MODEL = "models/gemini-3.1-flash-lite"
 RECOMMENDED_EVALUATION_MODEL = "models/gemini-decision-2"
 # Gemini rejects requests with more than 100 MB of inline data, and attachments
 # grow by about a third when base64-encoded into the JSON request.
+# See https://ai.google.dev/gemini-api/docs/file-input-methods
 MAX_EVALUATION_ATTACHMENT_BYTES = 75_000_000
 RECOMMENDED_STT_MODEL = RECOMMENDED_CHAT_MODEL
 RECOMMENDED_TTS_MODEL = "models/gemini-3.8-flash-tts"
