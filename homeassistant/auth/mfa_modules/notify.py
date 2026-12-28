@@ -364,6 +364,8 @@ class NotifyAuthModule(MultiFactorAuthModule):
                     "Notify entity %s is not available", entity_id or entity_id_or_uuid
                 )
                 continue
+            if entity_id in tasks:
+                continue
             tasks[entity_id] = self.hass.async_create_background_task(
                 self._async_notify_entity(code, entity_id),
                 f"mfa notify {entity_id}",

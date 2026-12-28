@@ -855,6 +855,24 @@ async def test_notify_entity_renamed(
     assert [call.data["entity_id"] for call in notify_calls] == ["notify.renamed"]
 
 
+async def test_notify_entity_selected_twice(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the code is sent once when an entity is selected by both of its IDs."""
+    notify_calls = async_mock_service(hass, "notify", "send_message")
+    entry = entity_registry.async_get_or_create(
+        "notify", "test", "1234", suggested_object_id="phone"
+    )
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    step = await flow.async_step_init({"entity_ids": [NOTIFY_ENTITY_ID, entry.id]})
+
+    assert step["description_placeholders"] == {"notify_target": NOTIFY_ENTITY_ID}
+    assert len(notify_calls) == 1
+
+
 async def test_notify_entity_removed(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
