@@ -428,3 +428,73 @@ async def test_record_stream_rotate(hass: HomeAssistant, filename, h264_video) -
     assert os.path.exists(filename)
     data = await hass.async_add_executor_job(Path(filename).read_bytes)
     assert_mp4_has_transform_matrix(data, stream.dynamic_stream_settings.orientation)
+
+
+async def test_recorder_late_segment_after_cleanup(
+    hass: HomeAssistant, filename: str, h264_video: BytesIO
+) -> None:
+    """Test recording finishes when a late segment arrives after cleanup."""
+    segment_1 = Segment(sequence=1, stream_id=0)
+    add_parts_to_segment(segment_1, h264_video)
+    segment_1.duration = 4
+    segment_2 = Segment(sequence=2, stream_id=0)
+    add_parts_to_segment(segment_2, h264_video)
+    segment_2.duration = 4
+
+    provider_ready = asyncio.Event()
+    provider_removed = asyncio.Event()
+    late_segment_queued = False
+
+    class MockStream(Stream):
+        """Mock Stream so we can synchronize provider lifecycle."""
+
+        async def start(self) -> None:
+            """Make Stream.start a noop that gives up async context."""
+            await asyncio.sleep(0)
+
+        def add_provider(self, fmt: str, timeout: int | None = None):
+            """Signal when the recorder provider has been added."""
+            provider = Stream.add_provider(self, fmt, timeout)
+            provider_ready.set()
+            return provider
+
+        async def remove_provider(self, provider) -> None:
+            """Signal when the recorder provider has been cleaned up."""
+            await Stream.remove_provider(self, provider)
+            provider_removed.set()
+
+    real_executor_job = hass.async_add_executor_job
+
+    async def executor_job_with_late_segment(target, *args):
+        nonlocal late_segment_queued
+        result = await real_executor_job(target, *args)
+        if not late_segment_queued and args == (segment_1,):
+            late_segment_queued = True
+            # Fire the IdleTimer while write_segment is in progress, then deliver
+            # a late segment from the worker after cleanup has already run.
+            future = dt_util.utcnow() + timedelta(seconds=30)
+            async_fire_time_changed(hass, future)
+            await provider_removed.wait()
+            recorder_output.put(segment_2)
+            await asyncio.sleep(0)
+        return result
+
+    with (
+        patch.object(hass.config, "is_allowed_path", return_value=True),
+        patch("homeassistant.components.stream.Stream", wraps=MockStream),
+        patch.object(
+            hass, "async_add_executor_job", side_effect=executor_job_with_late_segment
+        ),
+    ):
+        stream = create_stream(hass, "blank", {}, dynamic_stream_settings())
+        make_recording = hass.async_create_task(stream.async_record(filename))
+        await provider_ready.wait()
+
+        recorder_output = stream.outputs()[RECORDER_PROVIDER]
+        recorder_output.put(segment_1)
+
+        await asyncio.wait_for(make_recording, timeout=5)
+
+    assert late_segment_queued
+    assert recorder_output.idle
+    assert os.path.exists(filename)
