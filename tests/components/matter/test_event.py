@@ -93,6 +93,13 @@ async def test_generic_switch_node(
     await trigger_switch_event(hass, matter_client, matter_node, 3)
     state = hass.states.get("event.mock_generic_switch_button")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "press_end"
+    # trigger firing LongPress and LongRelease events from the device
+    await trigger_switch_event(hass, matter_client, matter_node, 2)
+    state = hass.states.get("event.mock_generic_switch_button")
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "long_press_start"
+    await trigger_switch_event(hass, matter_client, matter_node, 4)
+    state = hass.states.get("event.mock_generic_switch_button")
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "long_press_end"
     # event types are recomputed when the feature map changes,
     # here multi press support is added (featuremap 30)
     set_node_attribute(matter_node, 1, 59, 65532, 30)
@@ -184,6 +191,41 @@ async def test_legacy_event_entity(
     await trigger_switch_event(hass, matter_client, matter_node, event_id, event_data)
     state = hass.states.get(entity_id)
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_generic_switch"])
+async def test_generic_switch_unknown_event(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test both event entities ignore an event id that is not a switch event."""
+    entity_id = "event.mock_generic_switch_button"
+    legacy_entity_id = "event.mock_generic_switch_button_deprecated"
+    entity_registry.async_update_entity(legacy_entity_id, disabled_by=None)
+    config_entry = hass.config_entries.async_entries("matter")[0]
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await trigger_switch_event(hass, matter_client, matter_node, 1)
+    state = hass.states.get(entity_id)
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "press_start"
+    legacy_state = hass.states.get(legacy_entity_id)
+    assert (
+        legacy_state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "initial_press"
+    )
+
+    # an event id outside of the switch event id space
+    await trigger_switch_event(hass, matter_client, matter_node, 7)
+    assert hass.states.get(entity_id) == state
+    assert hass.states.get(legacy_entity_id) == legacy_state
+
+    # an event id that another cluster on the same endpoint uses, here the
+    # door lock LockOperation event, which shares its id with a long press
+    await trigger_switch_event(hass, matter_client, matter_node, 2, cluster_id=257)
+    assert hass.states.get(entity_id) == state
+    assert hass.states.get(legacy_entity_id) == legacy_state
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_generic_switch_multi"])
@@ -396,26 +438,40 @@ async def test_scroll_wheel_rotary_endpoints(
     assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
 
 
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
 @pytest.mark.parametrize(
-    "attributes",
+    ("attributes", "is_rotary"),
     [
-        {
-            # the "rotary" tag of endpoint 1, but in a namespace of the manufacturer
-            "1/29/4": [
-                {"0": None, "1": 8, "2": 6, "3": "1"},
-                {"0": None, "1": 67, "2": 3},
-                {"0": 4476, "1": 67, "2": 8, "3": "rotary"},
-            ]
-        }
+        pytest.param(
+            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": "Rotary"}]},
+            True,
+            id="label_in_other_case",
+        ),
+        pytest.param(
+            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": "dial"}]},
+            False,
+            id="other_label",
+        ),
+        pytest.param(
+            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": None}]},
+            False,
+            id="no_label",
+        ),
+        # the "rotary" tag, but in a namespace of the manufacturer
+        pytest.param(
+            {"1/29/4": [{"0": 4476, "1": 67, "2": 8, "3": "rotary"}]},
+            False,
+            id="manufacturer_specific",
+        ),
     ],
 )
-@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
-async def test_manufacturer_specific_rotary_tag(
+async def test_rotary_tag(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     matter_node: MatterNode,
+    is_rotary: bool,
 ) -> None:
-    """Test a manufacturer-specific tag is not taken for the standard rotary tag."""
+    """Test which semantic tags mark an endpoint as rotary."""
     entries = {
         entry.unique_id.split("-MatterNodeDevice-", 1)[1]: entry
         for entry in er.async_entries_for_config_entry(
@@ -424,11 +480,11 @@ async def test_manufacturer_specific_rotary_tag(
         )
         if entry.domain == "event"
     }
-    assert entries["1-GenericSwitchButton-59-1"].disabled_by is None
+    assert ("1-GenericSwitchButton-59-1" not in entries) is is_rotary
     legacy = entries["1-GenericSwitch-59-1"]
-    assert legacy.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    assert legacy.translation_key == "button_deprecated"
-    # the other rotary endpoints keep their standard tag
+    assert (legacy.disabled_by is None) is is_rotary
+    assert (legacy.translation_key == "button") is is_rotary
+    # the other rotary endpoints keep their tag
     assert "2-GenericSwitchButton-59-1" not in entries
 
 
