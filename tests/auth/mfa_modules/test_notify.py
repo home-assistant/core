@@ -951,3 +951,54 @@ async def test_setup_user_only_stores_verified_destinations(
     assert hass_storage["auth_module.notify"]["data"]["users"] == {
         "test-user": expected_settings
     }
+
+
+@pytest.mark.parametrize(
+    ("retry_state", "expected_entity_ids"),
+    [
+        pytest.param(
+            STATE_UNKNOWN,
+            [NOTIFY_ENTITY_ID, NOTIFY_ENTITY_ID_2],
+            id="other_entity_sent",
+        ),
+        pytest.param(STATE_UNAVAILABLE, [NOTIFY_ENTITY_ID], id="none_sent"),
+    ],
+)
+async def test_setup_user_retry_keeps_verified_destinations(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    retry_state: str,
+    expected_entity_ids: list[str],
+) -> None:
+    """Test a retry keeps the destinations that already got the code."""
+    async_mock_service(hass, "notify", "send_message")
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
+    hass.states.async_set(NOTIFY_ENTITY_ID_2, STATE_UNAVAILABLE)
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    step = await flow.async_step_init(
+        {"entity_ids": [NOTIFY_ENTITY_ID, NOTIFY_ENTITY_ID_2]}
+    )
+    assert step["description_placeholders"] == {"notify_target": NOTIFY_ENTITY_ID}
+
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNAVAILABLE)
+    hass.states.async_set(NOTIFY_ENTITY_ID_2, retry_state)
+    with patch("pyotp.HOTP.verify", return_value=False):
+        step = await flow.async_step_setup({"code": MOCK_CODE})
+    assert step["type"] is data_entry_flow.FlowResultType.FORM
+    assert step["errors"] == {"base": "invalid_code"}
+    assert step["description_placeholders"] == {
+        "notify_target": ", ".join(expected_entity_ids)
+    }
+
+    with patch("pyotp.HOTP.verify", return_value=True):
+        step = await flow.async_step_setup({"code": MOCK_CODE})
+    assert step["type"] is data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert hass_storage["auth_module.notify"]["data"]["users"] == {
+        "test-user": {
+            "notify_service": None,
+            "target": None,
+            "entity_ids": expected_entity_ids,
+        }
+    }

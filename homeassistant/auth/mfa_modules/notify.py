@@ -511,14 +511,18 @@ class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
         )
 
         try:
-            (
-                self._sent_service,
-                self._sent_entity_ids,
-            ) = await self._auth_module.async_send_code(
+            sent_service, sent_entity_ids = await self._auth_module.async_send_code(
                 code, self._notify_service, self._target, self._entity_ids
             )
         except HomeAssistantError:
-            return self.async_abort(reason="notify_failed")
+            if self._sent_service is None and not self._sent_entity_ids:
+                return self.async_abort(reason="notify_failed")
+        else:
+            # A retry sends the same code, so earlier destinations stay valid
+            self._sent_service = sent_service or self._sent_service
+            self._sent_entity_ids = list(
+                dict.fromkeys([*self._sent_entity_ids, *sent_entity_ids])
+            )
 
         sent = [*self._sent_entity_ids]
         if self._sent_service is not None:
