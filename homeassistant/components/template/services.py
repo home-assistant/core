@@ -8,7 +8,7 @@ from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN, PLATFORMS, TemplateService
-from .helpers import async_get_blueprints, process_config
+from .helpers import DATA_LINKED_ENTITIES, async_get_blueprints, process_config
 from .repairs import async_update_deprecated_template_options_issues
 
 
@@ -35,6 +35,8 @@ async def _async_reload_config(call: ServiceCall) -> None:
         return
 
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
+    if linked := hass.data.get(DATA_LINKED_ENTITIES):
+        linked.clear()
     await async_reload_integration_platforms(hass, DOMAIN, PLATFORMS)
 
     if DOMAIN in conf:

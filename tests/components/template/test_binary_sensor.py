@@ -1740,6 +1740,7 @@ async def test_yaml_device_id(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Link a YAML binary sensor to an existing device without taking ownership."""
+    hass.states.async_set("sensor.printer", "idle")
     owner = MockConfigEntry()
     owner.add_to_hass(hass)
     device = device_registry.async_get_or_create(
@@ -1754,8 +1755,8 @@ async def test_yaml_device_id(
                     "name": "Ready",
                     "unique_id": "printer_ready",
                     "device_id": device.id,
-                    "state": "{{ true }}",
-                    "attributes": {"reason": "{{ 'Idle' }}"},
+                    "state": "{{ is_state('sensor.printer', 'idle') }}",
+                    "attributes": {"reason": "{{ states('sensor.printer') }}"},
                 }
             }
         },
@@ -1775,7 +1776,26 @@ async def test_yaml_device_id(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes["reason"] == "Idle"
+    assert state.attributes["reason"] == "idle"
+
+    # YAML entities have no config entry to reload when the device is enabled.
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id) is None
+
+    hass.states.async_set("sensor.printer", "printing")
+    device_registry.async_update_device(device.id, disabled_by=None)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert state.attributes["reason"] == "printing"
+    restored = entity_registry.async_get(entity_id)
+    assert restored is not None
+    assert restored.id == entry.id
+    assert restored.device_id == device.id
 
 
 async def test_yaml_device_id_requires_unique_id(

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from functools import partial
 import logging
 from typing import Any
 
@@ -13,17 +14,22 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_ACTIONS,
     CONF_CONDITIONS,
+    CONF_DEVICE_ID,
     CONF_NAME,
     CONF_STATE,
     CONF_TRIGGERS,
     CONF_UNIQUE_ID,
     CONF_VALUE_TEMPLATE,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
-from homeassistant.helpers import config_validation as cv, discovery, template
+from homeassistant.helpers import (
+    config_validation as cv,
+    discovery,
+    entity_registry as er,
+    template,
+)
 from homeassistant.helpers.condition import async_validate_conditions_config
-from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -46,6 +52,11 @@ from .trigger_entity import TriggerEntity
 DATA_BLUEPRINTS = "template_blueprints"
 
 DATA_COORDINATORS: HassKey[list[TriggerUpdateCoordinator]] = HassKey(DOMAIN)
+
+type LinkedEntities = dict[
+    tuple[str, str], tuple[AddEntitiesCallback, Callable[[], AbstractTemplateEntity]]
+]
+DATA_LINKED_ENTITIES: HassKey[LinkedEntities] = HassKey("template_linked_entities")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,22 +116,33 @@ def async_get_blueprints(hass: HomeAssistant) -> blueprint.DomainBlueprints:
     )
 
 
+@singleton(DATA_LINKED_ENTITIES)
 @callback
-def async_create_template_tracking_entities(
-    entity_cls: type[Entity],
-    async_add_entities: AddEntitiesCallback,
-    hass: HomeAssistant,
-    definitions: list[dict],
-    unique_id_prefix: str | None,
-) -> None:
-    """Create the template tracking entities."""
-    entities: list[Entity] = []
-    for definition in definitions:
-        unique_id = definition.get(CONF_UNIQUE_ID)
-        if unique_id and unique_id_prefix:
-            unique_id = f"{unique_id_prefix}-{unique_id}"
-        entities.append(entity_cls(hass, definition, unique_id))  # type: ignore[call-arg]
-    async_add_entities(entities)
+def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
+    """Keep factories for YAML entities that have no config entry to reload."""
+    linked: LinkedEntities = {}
+
+    @callback
+    def async_restore_entity(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """Recreate a linked entity when the registry enables it again."""
+        data = event.data
+        if data["action"] != "update" or "disabled_by" not in data["changes"]:
+            return
+        entry = er.async_get(hass).async_get(data["entity_id"])
+        if (
+            entry is None
+            or entry.disabled
+            or entry.platform != DOMAIN
+            or entry.config_entry_id is not None
+            or entry.device_id is None
+        ):
+            return
+        if callbacks := linked.get((entry.domain, entry.unique_id)):
+            async_add_entities, create_entity = callbacks
+            async_add_entities([create_entity()])
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, async_restore_entity)
+    return linked
 
 
 def _get_config_breadcrumbs(config: ConfigType) -> str:
@@ -249,38 +271,38 @@ async def async_setup_template_platform(
         async_create_platform_template_not_supported_issue(hass, domain)
         return
 
-    # Trigger Configuration
-    if "coordinator" in discovery_info:
-        if trigger_entity_cls:
-            if trigger_entities := [
-                trigger_entity_cls(hass, discovery_info["coordinator"], entity_config)
-                for entity_config in discovery_info["entities"]
-                if await validate_actions_and_conditions_config(
-                    hass, entity_config, script_options
-                )
-            ]:
-                async_add_entities(trigger_entities)
-        else:
-            raise PlatformNotReady(
-                f"The template {domain} platform doesn't support trigger entities"
-            )
-        return
-
-    # Modern Configuration
-    if state_entities := [
-        entity_config
-        for entity_config in discovery_info["entities"]
-        if await validate_actions_and_conditions_config(
+    entities: list[AbstractTemplateEntity] = []
+    for entity_config in discovery_info["entities"]:
+        if not await validate_actions_and_conditions_config(
             hass, entity_config, script_options
-        )
-    ]:
-        async_create_template_tracking_entities(
-            state_entity_cls,
-            async_add_entities,
-            hass,
-            state_entities,
-            discovery_info["unique_id"],
-        )
+        ):
+            continue
+
+        create_entity: Callable[[], AbstractTemplateEntity]
+        if "coordinator" in discovery_info:
+            if trigger_entity_cls is None:
+                raise PlatformNotReady(
+                    f"The template {domain} platform doesn't support trigger entities"
+                )
+            create_entity = partial(
+                trigger_entity_cls, hass, discovery_info["coordinator"], entity_config
+            )
+        else:
+            unique_id = entity_config.get(CONF_UNIQUE_ID)
+            if unique_id and (prefix := discovery_info["unique_id"]):
+                unique_id = f"{prefix}-{unique_id}"
+            create_entity = partial(state_entity_cls, hass, entity_config, unique_id)
+
+        entity = create_entity()
+        if CONF_DEVICE_ID in entity_config and entity.unique_id is not None:
+            _async_linked_entities(hass)[domain, entity.unique_id] = (
+                async_add_entities,
+                create_entity,
+            )
+        entities.append(entity)
+
+    if entities:
+        async_add_entities(entities)
 
 
 async def async_setup_template_entry(
