@@ -9,6 +9,12 @@
       }
     }
   },
+  "issues": {
+    "deprecated_integration": {
+      "description": "The Alert integration is deprecated and will be removed.\n\nTo keep receiving your notifications, replace your alerts with automations. Then remove `alert` from your YAML configuration and restart Home Assistant to resolve this issue.",
+      "title": "The Alert integration is deprecated"
+    }
+  },
   "services": {
     "toggle": {
       "description": "Toggles alert's notifications.",

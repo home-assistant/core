@@ -13,7 +13,7 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
@@ -73,6 +73,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     DEVELOPMENT OF THE ALERT INTEGRATION IS FROZEN.
     """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "deprecated_integration",
+        breaks_in_ha_version="2027.7.0",
+        is_fixable=False,
+        learn_more_url="https://www.home-assistant.io/integrations/alert",
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_integration",
+    )
+
     component = hass.data[DATA_COMPONENT] = EntityComponent[AlertEntity](
         LOGGER, DOMAIN, hass
     )
