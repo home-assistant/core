@@ -29,9 +29,7 @@ rules:
   test-before-setup:
     status: todo
     comment: Setup does not check the credentials, over HTTP connect() sends no request and the WebSocket server of Kodi does not check credentials.
-  unique-config-entry:
-    status: todo
-    comment: The user flow sets no unique ID and does not check the host, so any Kodi can be added again by hand, and one added by hand is offered again by discovery.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:

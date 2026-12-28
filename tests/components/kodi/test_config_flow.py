@@ -728,6 +728,343 @@ async def test_discovery_updates_unique_id(hass: HomeAssistant) -> None:
     assert entry.data["name"] == "hostname"
 
 
+def _entry_at_address(
+    host: str = "1.1.1.1",
+    port: int = 8080,
+    unique_id: str | None = None,
+    disabled_by: config_entries.ConfigEntryDisabler | None = None,
+) -> MockConfigEntry:
+    """Return an entry for the Kodi at the given address."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=unique_id,
+        disabled_by=disabled_by,
+        data={
+            **TEST_HOST,
+            CONF_HOST: host,
+            CONF_PORT: port,
+            CONF_SSL: True,
+            **TEST_WS_PORT,
+            **TEST_CREDENTIALS,
+            CONF_NAME: "Living room",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "unique_id",
+    [pytest.param(None, id="added_by_hand"), pytest.param(UUID, id="discovered")],
+)
+async def test_user_flow_already_configured(
+    hass: HomeAssistant, user_flow: str, unique_id: str | None
+) -> None:
+    """Test the user flow aborts for a configured address without connecting."""
+    _entry_at_address(port=8081).add_to_hass(hass)
+    _entry_at_address(unique_id=unique_id).add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.kodi.config_flow.get_kodi_connection"
+    ) as mock_get_connection:
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_get_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("host", "port"),
+    [
+        pytest.param("1.1.1.1", 8081, id="other_port"),
+        pytest.param("2.2.2.2", 8080, id="other_host"),
+    ],
+)
+async def test_user_flow_other_address(
+    hass: HomeAssistant, user_flow: str, host: str, port: int
+) -> None:
+    """Test the user flow adds a Kodi at an address that is not configured."""
+    _entry_at_address(host=host, port=port).add_to_hass(hass)
+
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PORT] == 8080
+    assert result["result"].unique_id is None
+
+
+@pytest.mark.parametrize(
+    "unique_id",
+    [pytest.param(None, id="added_by_hand"), pytest.param(UUID, id="discovered")],
+)
+async def test_user_flow_address_configured_meanwhile(
+    hass: HomeAssistant, user_flow: str, unique_id: str | None
+) -> None:
+    """Test the user flow aborts if the address got configured while it waited."""
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            side_effect=InvalidAuthError,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+    assert result["step_id"] == "credentials"
+
+    _entry_at_address(unique_id=unique_id).add_to_hass(hass)
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], TEST_CREDENTIALS
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@contextmanager
+def _patch_ws_unreachable() -> Generator[None]:
+    """Let the HTTP check pass and the WebSocket check fail."""
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch.object(
+            MockWSConnection,
+            "connect",
+            AsyncMock(side_effect=CannotConnectError),
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
+    ):
+        yield
+
+
+@pytest.mark.parametrize(
+    "unique_id",
+    [pytest.param(None, id="added_by_hand"), pytest.param(UUID, id="discovered")],
+)
+async def test_user_flow_at_ws_port_address_configured_meanwhile(
+    hass: HomeAssistant, user_flow: str, unique_id: str | None
+) -> None:
+    """Test the user flow at the WebSocket port aborts for an address added meanwhile."""
+    with _patch_ws_unreachable():
+        result = await hass.config_entries.flow.async_configure(user_flow, TEST_HOST)
+    assert result["step_id"] == "ws_port"
+
+    _entry_at_address(unique_id=unique_id).add_to_hass(hass)
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_WS_PORT: 0}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_discovery_at_ws_port_entry_added_meanwhile(
+    hass: HomeAssistant,
+) -> None:
+    """Test discovery at the WebSocket port aborts for a Kodi added by hand meanwhile."""
+    with _patch_ws_unreachable():
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=TEST_DISCOVERY,
+        )
+    assert result["step_id"] == "ws_port"
+
+    entry = _entry_at_address()
+    entry.add_to_hass(hass)
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_WS_PORT: 0}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+
+
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(config_entries.ConfigEntryDisabler.USER, id="disabled"),
+    ],
+)
+async def test_discovery_aborts_for_entry_added_by_hand(
+    hass: HomeAssistant, disabled_by: config_entries.ConfigEntryDisabler | None
+) -> None:
+    """Test discovery leaves an entry added by hand at its address alone."""
+    _entry_at_address(host="2.2.2.2").add_to_hass(hass)
+    entry = _entry_at_address(disabled_by=disabled_by)
+    entry.add_to_hass(hass)
+    data = dict(entry.data)
+
+    with patch(
+        "homeassistant.components.kodi.config_flow.get_kodi_connection"
+    ) as mock_get_connection:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=TEST_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id is None
+    assert entry.data == data
+    mock_get_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "unique_id"),
+    [
+        pytest.param("1.1.1.1", 8081, None, id="other_port"),
+        pytest.param("2.2.2.2", 8080, None, id="other_host"),
+        pytest.param(
+            "1.1.1.1", 8080, "22222222-2222-2222-2222-222222222222", id="other_kodi"
+        ),
+    ],
+)
+async def test_discovery_next_to_other_entry(
+    hass: HomeAssistant, host: str, port: int, unique_id: str | None
+) -> None:
+    """Test discovery goes on next to an entry of another address or another Kodi."""
+    entry = _entry_at_address(host=host, port=port, unique_id=unique_id)
+    entry.add_to_hass(hass)
+    data = dict(entry.data)
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=TEST_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+    assert entry.unique_id == unique_id
+
+    with patch("homeassistant.components.kodi.async_setup_entry", return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == UUID
+    assert entry.unique_id == unique_id
+    assert entry.data == data
+
+
+async def test_discovery_confirm_after_entry_added_meanwhile(
+    hass: HomeAssistant,
+) -> None:
+    """Test confirming a discovery aborts if the Kodi was added by hand meanwhile."""
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=TEST_DISCOVERY,
+        )
+    assert result["step_id"] == "discovery_confirm"
+
+    entry = _entry_at_address()
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id is None
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+
+
+async def test_discovery_updates_known_kodi_next_to_entry_added_by_hand(
+    hass: HomeAssistant,
+) -> None:
+    """Test discovery updates its known Kodi before it checks the entries added by hand."""
+    by_hand = _entry_at_address()
+    by_hand.add_to_hass(hass)
+    by_hand_data = dict(by_hand.data)
+    known = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=UUID,
+        data={**REAUTH_ENTRY_DATA, CONF_PORT: 8081, CONF_NAME: "old"},
+    )
+    known.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=TEST_DISCOVERY
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert known.data[CONF_PORT] == 8080
+    assert known.data[CONF_NAME] == "hostname"
+    assert by_hand.unique_id is None
+    assert by_hand.data == by_hand_data
+
+
+async def test_discovery_next_to_ignored_kodi(hass: HomeAssistant) -> None:
+    """Test discovery goes on next to an ignored discovery of another Kodi."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IGNORE},
+        data={"unique_id": "22222222-2222-2222-2222-222222222222", "title": "Other"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "22222222-2222-2222-2222-222222222222"
+
+    with (
+        patch(
+            "homeassistant.components.kodi.config_flow.Kodi.ping",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            return_value=MockConnection(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=TEST_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+
 async def test_discovery_without_unique_id(hass: HomeAssistant) -> None:
     """Test a discovery flow with no unique id aborts."""
     result = await hass.config_entries.flow.async_init(
@@ -1129,3 +1466,154 @@ async def test_ws_probe_closed_after_failure(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ws_port"
     probe.close.assert_awaited_once_with()
+
+
+RECONFIGURE_INPUT = {CONF_HOST: "2.2.2.2", CONF_PORT: 8081, CONF_SSL: False}
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "disabled_by"),
+    [
+        pytest.param(None, None, id="added_by_hand"),
+        pytest.param(UUID, None, id="discovered"),
+        pytest.param(UUID, config_entries.ConfigEntryDisabler.USER, id="disabled"),
+    ],
+)
+async def test_reconfigure_already_configured(
+    hass: HomeAssistant,
+    unique_id: str | None,
+    disabled_by: config_entries.ConfigEntryDisabler | None,
+) -> None:
+    """Test reconfigure aborts for the address of another entry without connecting."""
+    _entry_at_address(
+        host="2.2.2.2", port=8081, unique_id=unique_id, disabled_by=disabled_by
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.kodi.config_flow.get_kodi_connection"
+    ) as mock_get_connection:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == REAUTH_ENTRY_DATA
+    mock_get_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("other_host", "other_port", "user_input"),
+    [
+        pytest.param(
+            "2.2.2.2",
+            8081,
+            {CONF_HOST: "1.1.1.1", CONF_PORT: 8080, CONF_SSL: True},
+            id="own_address",
+        ),
+        pytest.param("2.2.2.2", 8080, RECONFIGURE_INPUT, id="other_port"),
+        pytest.param("3.3.3.3", 8081, RECONFIGURE_INPUT, id="other_host"),
+        pytest.param(
+            "1.1.1.1",
+            8080,
+            {CONF_HOST: "1.1.1.1", CONF_PORT: 8080, CONF_SSL: True},
+            id="shared_address",
+        ),
+    ],
+)
+async def test_reconfigure_next_to_other_entry(
+    hass: HomeAssistant, other_host: str, other_port: int, user_input: dict[str, Any]
+) -> None:
+    """Test reconfigure saves next to another entry."""
+    _entry_at_address(host=other_host, port=other_port).add_to_hass(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == user_input[CONF_HOST]
+    assert entry.data[CONF_PORT] == user_input[CONF_PORT]
+    assert entry.data[CONF_SSL] == user_input[CONF_SSL]
+
+
+async def test_reconfigure_next_to_ignored_kodi(hass: HomeAssistant) -> None:
+    """Test reconfigure saves next to an ignored discovery."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IGNORE},
+        data={"unique_id": "22222222-2222-2222-2222-222222222222", "title": "Other"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "22222222-2222-2222-2222-222222222222"
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with _patch_kodi_success():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == RECONFIGURE_INPUT[CONF_HOST]
+
+
+async def test_reconfigure_to_another_port_of_its_host(hass: HomeAssistant) -> None:
+    """Test reconfigure aborts for another port of its host that another entry has."""
+    _entry_at_address(port=8081).add_to_hass(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.kodi.config_flow.get_kodi_connection"
+    ) as mock_get_connection:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "1.1.1.1", CONF_PORT: 8081, CONF_SSL: False}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == REAUTH_ENTRY_DATA
+    mock_get_connection.assert_not_called()
+
+
+async def test_reconfigure_address_configured_meanwhile(hass: HomeAssistant) -> None:
+    """Test reconfigure aborts when another entry gets the address during the check."""
+    entry = MockConfigEntry(domain=DOMAIN, data=REAUTH_ENTRY_DATA)
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+
+    # The last check, so only the check right before the save sees the entry
+    async def connect_websocket() -> None:
+        _entry_at_address(host="2.2.2.2", port=8081).add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.kodi.config_flow.Kodi.ping", return_value=True),
+        patch.object(
+            MockWSConnection, "connect", AsyncMock(side_effect=connect_websocket)
+        ),
+        patch(
+            "homeassistant.components.kodi.config_flow.get_kodi_connection",
+            new=get_kodi_connection,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**RECONFIGURE_INPUT, **TEST_WS_PORT}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == REAUTH_ENTRY_DATA
