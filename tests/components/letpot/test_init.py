@@ -13,7 +13,7 @@ from letpot.exceptions import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
@@ -50,7 +50,22 @@ async def test_load_unload_config_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
-    mock_device_client.unsubscribe.assert_called_once()
+    mock_device_client.unsubscribe.assert_called_with("LPH63ABCD")
+
+
+async def test_unload_unsubscribe_exception(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    mock_device_client: MagicMock,
+) -> None:
+    """Test unloading fails if unsubscribing fails, as the client stays connected."""
+    await setup_integration(hass, mock_config_entry)
+    mock_device_client.unsubscribe.side_effect = LetPotConnectionException
+
+    assert not await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
 
 
 @pytest.mark.freeze_time("2025-02-15 00:00:00")
@@ -182,6 +197,22 @@ async def test_failed_setup_unsubscribes_all_devices(
     mock_device_client.unsubscribe.assert_has_awaits(
         [call("LPH63ABCD"), call("LPH63EFGH")], any_order=True
     )
+
+
+@pytest.mark.usefixtures("mock_two_devices")
+async def test_failed_setup_prefers_authentication_exception(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_device_client: MagicMock,
+) -> None:
+    """Test a timeout for one device does not hide failed authentication for another."""
+    mock_device_client.subscribe.side_effect = [None, LetPotAuthenticationException]
+    mock_device_client.get_current_status.side_effect = TimeoutError
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert any(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
 
 
 @pytest.mark.usefixtures("mock_two_devices")

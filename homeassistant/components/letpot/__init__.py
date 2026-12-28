@@ -81,7 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
         )
     ]
 
-    # Also runs when setup fails. The client disconnects after the last unsubscribe.
+    # Disconnect if setup fails, as async_unload_entry is not called then
     for coordinator in coordinators:
         entry.async_on_unload(
             partial(device_client.unsubscribe, coordinator.device.serial_number)
@@ -95,9 +95,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
         ],
         return_exceptions=True,
     )
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
+    if errors := [result for result in results if isinstance(result, BaseException)]:
+        # Failed authentication needs the user, other errors are only retried
+        raise next(
+            (error for error in errors if isinstance(error, ConfigEntryAuthFailed)),
+            errors[0],
+        )
 
     entry.runtime_data = coordinators
 
@@ -107,3 +110,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> No
 async def async_unload_entry(hass: HomeAssistant, entry: LetPotConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    for coordinator in entry.runtime_data:
+        await coordinator.device_client.unsubscribe(coordinator.device.serial_number)
