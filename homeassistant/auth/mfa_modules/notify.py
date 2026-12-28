@@ -14,7 +14,7 @@ from homeassistant.const import CONF_EXCLUDE, CONF_INCLUDE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 from homeassistant.helpers.storage import Store
 
@@ -50,6 +50,8 @@ STORAGE_USERS = "users"
 STORAGE_USER_ID = "user_id"
 
 INPUT_FIELD_CODE = "code"
+
+NOTIFY_TIMEOUT = 10
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +92,7 @@ class NotifySetting:
     counter: int = attr.ib(factory=_generate_random)  # not persistent
     notify_service: str | None = attr.ib(default=None)
     target: str | None = attr.ib(default=None)
+    # Entity registry IDs, or entity IDs for entities that are not registered
     entity_ids: list[str] | None = attr.ib(default=None)
 
 
@@ -210,10 +213,21 @@ class NotifyAuthModule(MultiFactorAuthModule):
             await self._async_load()
             assert self._user_settings is not None
 
+        entity_ids: list[str] | None = setup_data.get("entity_ids")
+        if entity_ids is not None:
+            # Registry IDs keep working when an entity is renamed
+            entity_registry = er.async_get(self.hass)
+            entity_ids = [
+                entry.id
+                if (entry := entity_registry.async_get(entity_id))
+                else entity_id
+                for entity_id in entity_ids
+            ]
+
         self._user_settings[user_id] = NotifySetting(
             notify_service=setup_data.get("notify_service"),
             target=setup_data.get("target"),
-            entity_ids=setup_data.get("entity_ids"),
+            entity_ids=entity_ids,
         )
 
         await self._async_save()
@@ -330,28 +344,55 @@ class NotifyAuthModule(MultiFactorAuthModule):
     async def async_notify_entities(
         self, code: str, entity_ids: list[str]
     ) -> list[str]:
-        """Send code by notify entities, returning those it was sent to."""
-        sent: list[str] = []
-        for entity_id in entity_ids:
+        """Send code by notify entities, returning those it was sent to.
+
+        Entities that are still sending after the timeout are included.
+        """
+        entity_registry = er.async_get(self.hass)
+        tasks: dict[str, asyncio.Task[bool]] = {}
+        for entity_id_or_uuid in entity_ids:
+            entity_id = er.async_resolve_entity_id(entity_registry, entity_id_or_uuid)
             # Entity services only warn about missing entities, so check explicitly
-            state = self.hass.states.get(entity_id)
-            if state is None or state.state == STATE_UNAVAILABLE:
-                _LOGGER.warning("Notify entity %s is not available", entity_id)
-                continue
-            # Sent one at a time so a failing entity does not hide the others
-            try:
-                await self.hass.services.async_call(
-                    "notify",
-                    "send_message",
-                    {"message": self._message_template.format(code)},
-                    blocking=True,
-                    target={"entity_id": entity_id},
+            if (
+                entity_id is None
+                or (state := self.hass.states.get(entity_id)) is None
+                or state.state == STATE_UNAVAILABLE
+            ):
+                _LOGGER.warning(
+                    "Notify entity %s is not available", entity_id or entity_id_or_uuid
                 )
-            except HomeAssistantError as err:
-                _LOGGER.warning("Failed to notify %s: %s", entity_id, err)
-            else:
-                sent.append(entity_id)
-        return sent
+                continue
+            tasks[entity_id] = self.hass.async_create_background_task(
+                self._async_notify_entity(code, entity_id),
+                f"mfa notify {entity_id}",
+            )
+
+        if tasks:
+            # Not cancelled on timeout, a slow entity can still deliver the code
+            await asyncio.wait(tasks.values(), timeout=NOTIFY_TIMEOUT)
+        return [
+            entity_id
+            for entity_id, task in tasks.items()
+            if not task.done() or task.result()
+        ]
+
+    async def _async_notify_entity(self, code: str, entity_id: str) -> bool:
+        """Send code by a notify entity, returning whether it succeeded."""
+        try:
+            await self.hass.services.async_call(
+                "notify",
+                "send_message",
+                {"message": self._message_template.format(code)},
+                blocking=True,
+                target={"entity_id": entity_id},
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Failed to notify %s: %s", entity_id, err)
+            return False
+        except Exception:
+            _LOGGER.exception("Unexpected error notifying %s", entity_id)
+            return False
+        return True
 
 
 class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
@@ -385,7 +426,18 @@ class NotifySetupFlow(SetupFlow[NotifyAuthModule]):
         hass = self._auth_module.hass
         if user_input is not None:
             notify_service = user_input.get("notify_service")
-            entity_ids = user_input.get("entity_ids") or None
+            # The selector doesn't check registry IDs against the available entities
+            entity_registry = er.async_get(hass)
+            entity_ids = [
+                entity_id
+                for entity_id_or_uuid in user_input.get("entity_ids", [])
+                if (
+                    entity_id := er.async_resolve_entity_id(
+                        entity_registry, entity_id_or_uuid
+                    )
+                )
+                in self._available_notify_entities
+            ] or None
             if notify_service is None and entity_ids is None:
                 errors["base"] = "select_service_or_entity"
             else:

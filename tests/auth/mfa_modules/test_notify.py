@@ -15,7 +15,7 @@ from homeassistant.components.notify import NOTIFY_SERVICE_SCHEMA
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 MOCK_CODE = "123456"
 MOCK_CODE_2 = "654321"
@@ -766,14 +766,21 @@ async def test_existing_send_message_service_setup(
     assert MOCK_CODE in notify_calls[0].data["message"]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(HomeAssistantError("Failed to send"), id="expected_error"),
+        pytest.param(OSError("Read timed out"), id="unexpected_error"),
+    ],
+)
 async def test_setup_user_notify_entities_partial_failure(
-    hass: HomeAssistant,
+    hass: HomeAssistant, error: Exception
 ) -> None:
     """Test the setup step only lists the destinations the code was sent to."""
 
     async def send_message(call: ServiceCall) -> None:
         if call.data["entity_id"] == NOTIFY_ENTITY_ID_2:
-            raise HomeAssistantError("Failed to send")
+            raise error
 
     hass.services.async_register("notify", "send_message", send_message)
     hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
@@ -782,8 +789,113 @@ async def test_setup_user_notify_entities_partial_failure(
 
     flow = await notify_auth_module.async_setup_flow("test-user")
     step = await flow.async_step_init(
-        {"entity_ids": [NOTIFY_ENTITY_ID, NOTIFY_ENTITY_ID_2]}
+        {"entity_ids": [NOTIFY_ENTITY_ID_2, NOTIFY_ENTITY_ID]}
     )
     assert step["type"] is data_entry_flow.FlowResultType.FORM
     assert step["step_id"] == "setup"
     assert step["description_placeholders"] == {"notify_target": NOTIFY_ENTITY_ID}
+
+
+async def test_notify_entities_slow_entity(hass: HomeAssistant) -> None:
+    """Test a slow notify entity doesn't delay the others and can still deliver."""
+    delivered: list[str] = []
+    release = asyncio.Event()
+
+    async def send_message(call: ServiceCall) -> None:
+        if call.data["entity_id"] == NOTIFY_ENTITY_ID:
+            await release.wait()
+        delivered.append(call.data["entity_id"])
+
+    hass.services.async_register("notify", "send_message", send_message)
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
+    hass.states.async_set(NOTIFY_ENTITY_ID_2, STATE_UNKNOWN)
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    with patch("homeassistant.auth.mfa_modules.notify.NOTIFY_TIMEOUT", 0.01):
+        step = await flow.async_step_init(
+            {"entity_ids": [NOTIFY_ENTITY_ID, NOTIFY_ENTITY_ID_2]}
+        )
+    assert step["type"] is data_entry_flow.FlowResultType.FORM
+    assert step["step_id"] == "setup"
+    assert step["description_placeholders"] == {
+        "notify_target": f"{NOTIFY_ENTITY_ID}, {NOTIFY_ENTITY_ID_2}"
+    }
+    assert delivered == [NOTIFY_ENTITY_ID_2]
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert delivered == [NOTIFY_ENTITY_ID_2, NOTIFY_ENTITY_ID]
+
+
+async def test_notify_entity_renamed(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the code is still sent after the notify entity is renamed."""
+    notify_calls = async_mock_service(hass, "notify", "send_message")
+    entry = entity_registry.async_get_or_create(
+        "notify", "test", "1234", suggested_object_id="phone"
+    )
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+    await notify_auth_module.async_setup_user(
+        "test-user", {"entity_ids": [NOTIFY_ENTITY_ID]}
+    )
+    assert hass_storage["auth_module.notify"]["data"]["users"]["test-user"][
+        "entity_ids"
+    ] == [entry.id]
+
+    entity_registry.async_update_entity(
+        NOTIFY_ENTITY_ID, new_entity_id="notify.renamed"
+    )
+    hass.states.async_set("notify.renamed", STATE_UNKNOWN)
+    await notify_auth_module.async_initialize_login_mfa_step("test-user")
+
+    assert [call.data["entity_id"] for call in notify_calls] == ["notify.renamed"]
+
+
+async def test_notify_entity_removed(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test sending raises when the notify entity is removed from the registry."""
+    notify_calls = async_mock_service(hass, "notify", "send_message")
+    entity_registry.async_get_or_create(
+        "notify", "test", "1234", suggested_object_id="phone"
+    )
+    notify_auth_module = await auth_mfa_module_from_config(hass, {"type": "notify"})
+    await notify_auth_module.async_setup_user(
+        "test-user", {"entity_ids": [NOTIFY_ENTITY_ID]}
+    )
+
+    entity_registry.async_remove(NOTIFY_ENTITY_ID)
+    with pytest.raises(HomeAssistantError):
+        await notify_auth_module.async_initialize_login_mfa_step("test-user")
+
+    assert notify_calls == []
+
+
+async def test_setup_user_notify_entity_registry_id(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test registry IDs are resolved and only accepted for available entities."""
+    notify_calls = async_mock_service(hass, "notify", "send_message")
+    allowed = entity_registry.async_get_or_create(
+        "notify", "test", "1234", suggested_object_id="phone"
+    )
+    excluded = entity_registry.async_get_or_create(
+        "notify", "test", "5678", suggested_object_id="tablet"
+    )
+    hass.states.async_set(NOTIFY_ENTITY_ID, STATE_UNKNOWN)
+    hass.states.async_set(NOTIFY_ENTITY_ID_2, STATE_UNKNOWN)
+    notify_auth_module = await auth_mfa_module_from_config(
+        hass, {"type": "notify", "exclude": ["tablet"]}
+    )
+
+    flow = await notify_auth_module.async_setup_flow("test-user")
+    step = await flow.async_step_init({"entity_ids": [excluded.id]})
+    assert step["errors"] == {"base": "select_service_or_entity"}
+
+    step = await flow.async_step_init({"entity_ids": [allowed.id, excluded.id]})
+    assert step["step_id"] == "setup"
+    assert [call.data["entity_id"] for call in notify_calls] == [NOTIFY_ENTITY_ID]
