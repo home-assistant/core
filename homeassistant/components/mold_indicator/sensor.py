@@ -436,9 +436,9 @@ class MoldIndicator(SensorEntity):
 
         return {
             MoldIndicatorEntityStateAttribute.DEWPOINT: (
-                round(dewpoint, 2) if dewpoint else None
+                round(dewpoint, 2) if dewpoint is not None else None
             ),
             MoldIndicatorEntityStateAttribute.CRITICAL_TEMP: (
-                round(crit_temp, 2) if crit_temp else None
+                round(crit_temp, 2) if crit_temp is not None else None
             ),
         }
