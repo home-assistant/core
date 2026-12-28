@@ -772,6 +772,11 @@ def _entry_at_address(
         pytest.param("hostname.local", "hostname.local.", id="trailing_dot"),
         pytest.param("HOSTNAME.local.", "hostname.local", id="stored_spelling"),
         pytest.param("Ködi.local", "Ködi.local.", id="non_ascii_trailing_dot"),
+        pytest.param("Ködi.local", "KÖDI.LOCAL", id="non_ascii_case"),
+        pytest.param("kodi.local", "\u212aodi.local", id="kelvin_sign"),
+        pytest.param("fd12::ab", "fd12:0:0:0:0:0:0:ab", id="ipv6_full_form"),
+        pytest.param("fd12::ab", "[FD12::AB]", id="ipv6_brackets"),
+        pytest.param("kodi box", "kodi box.", id="not_a_host_name"),
     ],
 )
 async def test_user_flow_already_configured(
@@ -803,6 +808,7 @@ async def test_user_flow_already_configured(
         pytest.param("1.1.1.1", "1.1.1.1", 8081, id="other_port"),
         pytest.param("2.2.2.2", "1.1.1.1", 8080, id="other_host"),
         pytest.param("kodi.ος", "kodi.ΟΣ", 8080, id="non_ascii_name"),
+        pytest.param("kodi box", "other box", 8080, id="other_not_a_host_name"),
     ],
 )
 async def test_user_flow_other_address(
@@ -975,6 +981,9 @@ TEST_DISCOVERY_MORE_IPS = replace(
         pytest.param("hostname.local.", "hostname.local.", 8080, id="trailing_dot"),
         pytest.param("1.1.1.2", "hostname.local.", 8080, id="second_ip"),
         pytest.param("FD12::AB", "hostname.local.", 8080, id="ipv6_third"),
+        pytest.param(
+            "[fd12:0:0:0:0:0:0:ab]", "hostname.local.", 8080, id="ipv6_full_form"
+        ),
     ],
 )
 async def test_discovery_aborts_for_entry_added_by_hand_by_name(
@@ -1572,6 +1581,7 @@ RECONFIGURE_INPUT = {CONF_HOST: "2.2.2.2", CONF_PORT: 8081, CONF_SSL: False}
         pytest.param("hostname.local", "HOSTNAME.local", id="upper_case"),
         pytest.param("hostname.local", "hostname.local.", id="trailing_dot"),
         pytest.param("HOSTNAME.local.", "hostname.local", id="stored_spelling"),
+        pytest.param("fd12::ab", "[FD12:0:0:0:0:0:0:AB]", id="ipv6_forms"),
     ],
 )
 async def test_reconfigure_already_configured(

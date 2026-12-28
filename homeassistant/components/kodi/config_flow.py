@@ -6,6 +6,7 @@ from typing import Any, override
 
 import probatio
 from pykodi import CannotConnectError, InvalidAuthError, Kodi, get_kodi_connection
+from yarl import URL
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
@@ -469,10 +470,12 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 def _host_key(host: str) -> str:
-    """Return the host without trailing dot and ASCII case for the address checks."""
+    """Return the host as the HTTP client sends it, for the address checks."""
     host = host.removesuffix(".")
-    # Python lowers some non-ASCII letters unlike IDNA, so compare those as typed
-    return host.lower() if host.isascii() else host
+    try:
+        return URL.build(host=host.removeprefix("[").removesuffix("]")).raw_host or host
+    except ValueError:
+        return host
 
 
 class CannotConnect(HomeAssistantError):
