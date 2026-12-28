@@ -66,6 +66,9 @@
     }
   },
   "exceptions": {
+    "cannot_connect": {
+      "message": "Cannot connect to the Daikin adapter at {host}."
+    },
     "demand_control_invalid_device": {
       "message": "No Daikin config entry found for the given device."
     },
@@ -74,6 +77,9 @@
     },
     "error_communicating": {
       "message": "Error communicating with Daikin device: {error}"
+    },
+    "not_ready": {
+      "message": "The Daikin adapter at {host} is not ready yet."
     },
     "unsupported_device": {
       "message": "This Daikin adapter has no local control API. Control the device through the Daikin cloud/Onecta app."
