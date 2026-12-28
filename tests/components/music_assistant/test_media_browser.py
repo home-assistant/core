@@ -240,6 +240,8 @@ async def test_search_media(
         ("artist", {MediaClass.ARTIST}, ["artist"]),
         # Search for playlists
         ("playlist", {MediaClass.PLAYLIST}, ["playlist"]),
+        # Search for radio stations
+        ("radio", {MediaClass.CHANNEL}, ["radio"]),
         # Search for multiple media classes
         ("music", {MediaClass.ALBUM, MediaClass.TRACK}, ["album", "track"]),
     ],
@@ -661,6 +663,32 @@ async def test_search_media_music_class_searches_music(
         )
 
     assert mock_search.call_args.kwargs["media_types"] == expected_media_types
+    assert search_results.result
+
+
+async def test_search_media_channel_class_searches_radio(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test that asking for channel searches radio stations."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+
+    mock = MockSearchResults(["radio"])
+
+    with patch.object(
+        music_assistant_client.music,
+        "search",
+        return_value=SearchResults(radio=mock.radio),
+    ) as mock_search:
+        search_results = await async_search_media(
+            music_assistant_client,
+            SearchMediaQuery(
+                search_query="some radio",
+                media_filter_classes={MediaClass.CHANNEL},
+            ),
+        )
+
+    assert mock_search.call_args.kwargs["media_types"] == [MASSMediaType.RADIO]
     assert search_results.result
 
 
