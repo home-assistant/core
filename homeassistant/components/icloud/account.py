@@ -872,6 +872,11 @@ class IcloudAccount:
     def async_close(self) -> None:
         """Cancel the timer, including when setup fails or a poll is in flight."""
         self._closed = True
+        self._async_cancel_fetch()
+
+    @callback
+    def _async_cancel_fetch(self) -> None:
+        """Cancel queued work and invalidate any passive refresh in flight."""
         if self._unsub_fetch is not None:
             self._unsub_fetch()
             self._unsub_fetch = None
@@ -888,9 +893,7 @@ class IcloudAccount:
         self, deadline: datetime, *, allow_refresh: bool = True
     ) -> None:
         """Use one timer for the next location poll and any idle refreshes."""
-        if self._unsub_fetch is not None:
-            self._unsub_fetch()
-            self._unsub_fetch = None
+        self._async_cancel_fetch()
         if self._closed or self._config_entry.pref_disable_polling:
             return
 
@@ -942,7 +945,7 @@ class IcloudAccount:
     def _scheduled_poll(self, timer: CALLBACK_TYPE) -> None:
         """Run the regular location poll if it is still due."""
         if self._timer_is_current(timer):
-            self.keep_alive()
+            self._poll_account()
 
     def _refresh_find_my(
         self,
@@ -1061,13 +1064,13 @@ class IcloudAccount:
                     return
                 raise
 
-    def keep_alive(self, now=None) -> None:
-        """Keep the API alive.
+    def keep_alive(self) -> None:
+        """Supersede the previous timer before a manual update authenticates."""
+        run_callback_threadsafe(self.hass.loop, self._async_cancel_fetch).result()
+        self._poll_account()
 
-        This runs from a timer callback and is what schedules the next one, so
-        every path out of here has to schedule that fetch: anything raised
-        escapes into the event loop and stops the account polling entirely.
-        """
+    def _poll_account(self) -> None:
+        """Update the account and schedule the next fetch on every exit path."""
         if self.api is None and not self._reauth_pending():
             # Not while the user is already being asked: retrying underneath
             # them adds failed attempts against the account, or succeeds and

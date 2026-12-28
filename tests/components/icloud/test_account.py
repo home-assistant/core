@@ -875,6 +875,9 @@ async def test_find_my_session_unloaded_while_queued(
 
 
 @pytest.mark.parametrize(
+    "during_login", [True, False], ids=["during-login", "after-login"]
+)
+@pytest.mark.parametrize(
     ("error", "locked"),
     [
         pytest.param(
@@ -895,12 +898,15 @@ async def test_find_my_session_late_failure(
     freezer: FrozenDateTimeFactory,
     error: Exception,
     locked: bool,
+    during_login: bool,
 ) -> None:
     """A manual update supersedes an older challenge but cannot clear a lock."""
     service, _ = polling_service
     entry = await _set_up_entry(hass)
     started = threading.Event()
     release = threading.Event()
+    login_started = threading.Event()
+    finish_login = threading.Event()
 
     def slow_refresh(*, locate: bool) -> None:
         if not locate:
@@ -908,17 +914,43 @@ async def test_find_my_session_late_failure(
             assert release.wait(10)
             raise error
 
-    with patch.object(service.devices, "refresh", side_effect=slow_refresh):
+    def authenticate() -> None:
+        login_started.set()
+        assert finish_login.wait(10)
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=slow_refresh) as refresh,
+        patch.object(service, "authenticate", side_effect=authenticate),
+    ):
         freezer.tick(timedelta(minutes=5))
         async_fire_time_changed(hass)
+        assert await hass.async_add_executor_job(started.wait, 3)
+        # Drain the timer task independently of the manual poll.
+        poll = hass.loop.run_in_executor(None, entry.runtime_data.keep_alive)
         try:
-            assert await hass.async_add_executor_job(started.wait, 3)
-            await hass.async_add_executor_job(entry.runtime_data.keep_alive)
+            assert await hass.async_add_executor_job(login_started.wait, 3)
+            if not during_login:
+                finish_login.set()
+                await poll
+            release.set()
+            await hass.async_block_till_done()
         finally:
             release.set()
+            finish_login.set()
+            await poll
         await hass.async_block_till_done()
         assert (entry.runtime_data.api is None) is locked
         assert bool(_reauth_flows(hass)) is locked
+        assert not entry.runtime_data.requires_verification_code
+
+        refresh.reset_mock(side_effect=True)
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        if locked:
+            refresh.assert_not_called()
+        else:
+            refresh.assert_called_once_with(locate=False)
 
 
 async def test_find_my_session_unloaded_while_refreshing(
