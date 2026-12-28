@@ -64,3 +64,13 @@ def mock_lacrosse() -> Generator[MagicMock]:
     """Mock the LaCrosse receiver constructor."""
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse") as mock:
         yield mock
+
+
+@pytest.fixture
+def mock_usb_serial_by_id() -> Generator[MagicMock]:
+    """Mock resolving a USB serial device by ID."""
+    with patch(
+        "homeassistant.components.lacrosse.config_flow.usb.get_serial_by_id",
+        side_effect=lambda device: device,
+    ) as mock:
+        yield mock
