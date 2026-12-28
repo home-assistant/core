@@ -8,11 +8,7 @@ from aiohomekit.model.characteristics.structs import SupportedVideoStreamConfigu
 from aiohomekit.model.services import ServicesTypes
 from yarl import URL
 
-from homeassistant.components.camera import (
-    Camera,
-    CameraEntityCapabilities,
-    CameraEntityFeature,
-)
+from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -38,13 +34,6 @@ class HomeKitCamera(AccessoryEntity, Camera):
         # go2rtc's homekit:// source streams from IP accessories with aid 1
         if accessory.pairing.transport is Transport.IP and self._aid == 1:
             self._attr_supported_features = CameraEntityFeature.STREAM
-            # Cameras with a speaker play audio sent on the stream (talk-back)
-            if accessory.entity_map.aid(self._aid).services.first(
-                service_type=ServicesTypes.SPEAKER
-            ):
-                self._attr_camera_entity_capabilities = CameraEntityCapabilities(
-                    two_way_audio=True
-                )
 
     @override
     def get_characteristic_types(self) -> list[str]:
