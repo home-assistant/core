@@ -134,6 +134,21 @@ async def test_list_zones(
     assert await _call(llm_api, "zone__list_zones") == snapshot
 
 
+async def test_list_zone_with_entity_name_and_icon(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, llm_api: llm.APIInstance
+) -> None:
+    """Test a zone is listed with its stored name and icon."""
+    entity_registry.async_update_entity(WORK_ENTITY_ID, name="Office", icon="mdi:desk")
+    await hass.async_block_till_done()
+    assert hass.states.get(WORK_ENTITY_ID).name == "Office"
+
+    zones = (await _call(llm_api, "zone__list_zones"))["zones"]
+
+    zone = next(zone for zone in zones if zone["entity_id"] == WORK_ENTITY_ID)
+    assert zone["name"] == WORK_ZONE["name"]
+    assert zone["icon"] == WORK_ZONE["icon"]
+
+
 async def test_list_zone_enabled_again(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, llm_api: llm.APIInstance
 ) -> None:
