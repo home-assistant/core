@@ -218,6 +218,7 @@ async def test_button_press(
     mock_config_entry: MockConfigEntry,
     mocked_feature_button: Feature,
     create_deprecated_button_entities,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a number entity limits and setting values."""
     mocked_feature = mocked_feature_button
@@ -238,6 +239,14 @@ async def test_button_press(
         blocking=True,
     )
     mocked_feature.set_value.assert_called_with(True)
+
+    # A press must not request a refresh: the reboot button takes the device offline.
+    # Wait past the refresh debouncer (0.35 s) but not until the next poll (5 s).
+    updates = plug.update.call_count
+    freezer.tick(1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert plug.update.call_count == updates
 
 
 async def test_button_not_exists_with_deprecation(
