@@ -8,6 +8,7 @@ CONF_FREQUENCY = "frequency"
 CONF_JEELINK_LED = "led"
 CONF_LEGACY_CONFIGURED_TYPES = "_legacy_configured_types"
 CONF_LEGACY_ENTITY_KEYS = "_legacy_entity_keys"
+CONF_SENSOR_NAME = "sensor_name"
 CONF_TOGGLE_INTERVAL = "toggle_interval"
 CONF_TOGGLE_MASK = "toggle_mask"
 

@@ -12,7 +12,11 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 from serial import SerialException
 
-from homeassistant.components.lacrosse.const import DOMAIN, sensor_device_key
+from homeassistant.components.lacrosse.const import (
+    CONF_SENSOR_NAME,
+    DOMAIN,
+    sensor_device_key,
+)
 from homeassistant.components.lacrosse.sensor import sensor_entity_key
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
@@ -243,7 +247,9 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
     ("sensor_input", "expected_name"),
     [
         pytest.param({"id": 1}, "LaCrosse sensor 1", id="generated-name"),
-        pytest.param({"id": 1, "name": "Outdoor"}, "Outdoor", id="custom-name"),
+        pytest.param(
+            {"id": 1, CONF_SENSOR_NAME: "Outdoor"}, "Outdoor", id="custom-name"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_lacrosse")
@@ -353,7 +359,13 @@ async def test_sensor_names_stay_in_sync(
     await hass.async_block_till_done()
     assert device_registry.async_get(device.id).name_by_user is None
     assert device_registry.async_get(device.id).name == original_name
-    assert config_entry.data["sensors"][other_sensor_key]["name"] == other_name
+    assert CONF_SENSOR_NAME not in config_entry.data["sensors"][other_sensor_key]
+    other_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, sensor_device_key(config_entry.entry_id, other_sensor_key)),
+        config_entry.entry_id,
+    )
+    assert other_device is not None
+    assert other_device.name == other_name
 
 
 @pytest.mark.parametrize(
@@ -408,7 +420,7 @@ async def test_ui_sensors_on_yaml_entry_use_sensor_keys(
             result["flow_id"],
             {
                 "id": sensor_id,
-                "name": "Outdoor",
+                CONF_SENSOR_NAME: "Outdoor",
             },
         )
         assert result["type"] == "create_entry"
@@ -541,10 +553,19 @@ async def test_reject_removal_of_unrelated_device(
 
 
 @pytest.mark.parametrize(
-    ("sensor_input", "stored_name"),
+    ("sensor_input", "expected_name"),
     [
         pytest.param({"id": 3}, "LaCrosse sensor 3", id="default-name"),
-        pytest.param({"id": 3, "name": "   "}, "   ", id="whitespace-name"),
+        pytest.param(
+            {"id": 3, CONF_SENSOR_NAME: "   "},
+            "LaCrosse sensor 3",
+            id="whitespace-name",
+        ),
+        pytest.param(
+            {"id": 3, CONF_SENSOR_NAME: "Garden"},
+            "Garden",
+            id="custom-name",
+        ),
     ],
 )
 async def test_add_sensor_to_running_hub(
@@ -553,7 +574,7 @@ async def test_add_sensor_to_running_hub(
     device_registry: DeviceRegistry,
     entity_registry: er.EntityRegistry,
     sensor_input: dict[str, int | str],
-    stored_name: str,
+    expected_name: str,
     mock_lacrosse: MagicMock,
 ) -> None:
     """Test adding a sensor reloads a running hub and creates its device."""
@@ -573,12 +594,12 @@ async def test_add_sensor_to_running_hub(
     key = next(
         key for key, sensor in entry.data["sensors"].items() if sensor["id"] == 3
     )
-    assert entry.data["sensors"][key]["name"] == stored_name
+    assert CONF_SENSOR_NAME not in entry.data["sensors"][key]
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
     )
     assert device is not None
-    assert device.name == "LaCrosse sensor 3"
+    assert device.name == expected_name
     assert device.config_subentry_id is None
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     assert len(entities) == 9

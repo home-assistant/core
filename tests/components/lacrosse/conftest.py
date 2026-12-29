@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.lacrosse.const import DOMAIN
+from homeassistant.components.lacrosse.const import CONF_SENSOR_NAME, DOMAIN
 from homeassistant.core import HomeAssistant
 
 ENTRY_DATA = {
@@ -24,8 +24,8 @@ ENTRY_DATA = {
 def mock_sensors() -> dict[str, dict[str, str | int]]:
     """Return configured sensor records."""
     return {
-        f"sensor_{sensor_id}": {"id": sensor_id, "name": name}
-        for sensor_id, name in ((1, "Outdoor"), (2, "LaCrosse sensor 2"))
+        "sensor_1": {"id": 1, CONF_SENSOR_NAME: "Outdoor"},
+        "sensor_2": {"id": 2, CONF_SENSOR_NAME: "LaCrosse sensor 2"},
     }
 
 

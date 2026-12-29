@@ -60,11 +60,11 @@
       "add_sensor": {
         "data": {
           "id": "Sensor ID",
-          "name": "Name"
+          "sensor_name": "Name"
         },
         "data_description": {
           "id": "The ID reported by the sensor.",
-          "name": "The name used for the sensor in Home Assistant."
+          "sensor_name": "The name used for the sensor in Home Assistant."
         },
         "title": "Add sensor"
       },

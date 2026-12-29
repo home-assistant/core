@@ -35,7 +35,7 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, Undefined
 
 from . import LaCrosseConfigEntry
 from .const import (
@@ -45,6 +45,7 @@ from .const import (
     CONF_JEELINK_LED,
     CONF_LEGACY_CONFIGURED_TYPES,
     CONF_LEGACY_ENTITY_KEYS,
+    CONF_SENSOR_NAME,
     CONF_TOGGLE_INTERVAL,
     CONF_TOGGLE_MASK,
     DEFAULT_BAUD,
@@ -95,6 +96,7 @@ async def async_setup_entry(
     legacy_entities: list[LaCrosseSensor] = []
     new_entities: list[LaCrosseSensor] = []
     for sensor_key, sensor_config in entry.data[CONF_SENSORS].items():
+        device_name = sensor_config.get(CONF_SENSOR_NAME)
         legacy_entity_keys = sensor_config.get(CONF_LEGACY_ENTITY_KEYS, {})
         legacy_configured_types = sensor_config.get(CONF_LEGACY_CONFIGURED_TYPES)
         for description, sensor_class in SENSOR_DESCRIPTIONS:
@@ -111,6 +113,7 @@ async def async_setup_entry(
                         entity_key,
                         description,
                         enabled_default,
+                        device_name,
                     )
                     sensor.entity_id = async_generate_entity_id(
                         ENTITY_ID_FORMAT, entity_key, current_ids=()
@@ -125,6 +128,7 @@ async def async_setup_entry(
                     entity_key,
                     description,
                     enabled_default,
+                    device_name,
                 )
                 if legacy_configured_types is not None:
                     sensor.entity_id = async_generate_entity_id(
@@ -179,13 +183,6 @@ async def async_setup_platform(
     )
 
 
-def sensor_device_name(config: Mapping[str, Any]) -> str:
-    """Return the configured or default sensor device name."""
-    if isinstance(name := config.get(CONF_NAME), str) and name.strip():
-        return name
-    return f"LaCrosse sensor {config[CONF_ID]}"
-
-
 class LaCrosseSensor(SensorEntity):
     """Implementation of a Lacrosse sensor."""
 
@@ -203,6 +200,7 @@ class LaCrosseSensor(SensorEntity):
         device_id: str,
         description: SensorEntityDescription,
         enabled_default: bool,
+        device_name: str | None,
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
@@ -212,7 +210,7 @@ class LaCrosseSensor(SensorEntity):
             identifiers={(DOMAIN, sensor_device_key(receiver_entry_id, sensor_key))},
             manufacturer="LaCrosse",
             model=f"Sensor ID {sensor_config[CONF_ID]}",
-            name=sensor_device_name(sensor_config),
+            name=device_name if device_name is not None else Undefined,
         )
 
         self._signal = SIGNAL_READING.format(

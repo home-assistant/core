@@ -24,6 +24,7 @@ from .const import (
     CONF_DATARATE,
     CONF_FREQUENCY,
     CONF_JEELINK_LED,
+    CONF_SENSOR_NAME,
     CONF_TOGGLE_INTERVAL,
     CONF_TOGGLE_MASK,
     DOMAIN,
@@ -68,6 +69,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if any(CONF_SENSOR_NAME in sensor for sensor in entry.data[CONF_SENSORS].values()):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_SENSORS: {
+                    key: {
+                        sensor_key: value
+                        for sensor_key, value in sensor.items()
+                        if sensor_key != CONF_SENSOR_NAME
+                    }
+                    for key, sensor in entry.data[CONF_SENSORS].items()
+                },
+            },
+        )
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
 

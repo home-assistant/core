@@ -7,7 +7,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from serial import SerialException
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lacrosse.const import DOMAIN
+from homeassistant.components.lacrosse.const import (
+    CONF_SENSOR_NAME,
+    DOMAIN,
+    sensor_device_key,
+)
 from homeassistant.components.lacrosse.sensor import TYPES, sensor_entity_key
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import ATTR_ENTITY_ID
@@ -45,6 +49,7 @@ async def test_battery_icons(hass: HomeAssistant) -> None:
 async def test_import_creates_all_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    device_registry: DeviceRegistry,
     sensor_types: tuple[str, ...],
 ) -> None:
     """Test YAML imports create every supported measurement."""
@@ -76,6 +81,12 @@ async def test_import_creates_all_entities(
         "Battery",
     }
     sensor_key = next(iter(entry.data["sensors"]))
+    assert CONF_SENSOR_NAME not in entry.data["sensors"][sensor_key]
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)), entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "Outdoor"
     for sensor_type in sensor_types:
         entity_id = f"sensor.outdoor_{sensor_type}"
         assert (
@@ -100,6 +111,33 @@ async def test_import_creates_all_entities(
         assert entity is not None
         assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
         assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.usefixtures("mock_lacrosse")
+async def test_import_sensor_uses_default_name_when_yaml_name_is_missing(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+) -> None:
+    """Test imported sensors without a YAML name use the generated device name."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={
+            "device": "/dev/ttyUSB0",
+            "baud": 57600,
+            "sensors": {"outdoor": {"id": 1, "type": "temperature"}},
+        },
+    )
+    await hass.async_block_till_done()
+
+    entry = result["result"]
+    sensor_key = next(iter(entry.data["sensors"]))
+    assert CONF_SENSOR_NAME not in entry.data["sensors"][sensor_key]
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)), entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "LaCrosse sensor 1"
 
 
 @pytest.mark.usefixtures("mock_lacrosse")

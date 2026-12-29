@@ -13,6 +13,7 @@ from homeassistant import config_entries
 from homeassistant.components.lacrosse.const import (
     CONF_LEGACY_CONFIGURED_TYPES,
     CONF_LEGACY_ENTITY_KEYS,
+    CONF_SENSOR_NAME,
     DOMAIN,
     sensor_device_key,
 )
@@ -28,7 +29,7 @@ from homeassistant.helpers import (
 RECEIVER_DATA = {"device": "/dev/ttyUSB0", "baud": 57600}
 TEMPERATURE_SENSOR = {
     "id": 1,
-    "name": "Outdoor",
+    CONF_SENSOR_NAME: "Outdoor",
 }
 pytestmark = pytest.mark.usefixtures("mock_lacrosse", "mock_setup_entry")
 
@@ -105,7 +106,7 @@ async def test_add_sensors(
     config_entry: MockConfigEntry,
     sensor_ids: tuple[int, ...],
 ) -> None:
-    """Test adding a physical sensor stores only its ID and name."""
+    """Test the add-sensor flow stages one transient name."""
     original = dict(config_entry.data["sensors"])
     for sensor_id in sensor_ids:
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
@@ -114,7 +115,7 @@ async def test_add_sensors(
         )
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            {"id": sensor_id, "name": "Shared"},
+            {"id": sensor_id, CONF_SENSOR_NAME: "Shared"},
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
     new_sensors = [
@@ -123,7 +124,7 @@ async def test_add_sensors(
         if key not in original
     ]
     assert new_sensors == [
-        {"id": sensor_id, "name": "Shared"} for sensor_id in sensor_ids
+        {"id": sensor_id, CONF_SENSOR_NAME: "Shared"} for sensor_id in sensor_ids
     ]
     assert {key: config_entry.data["sensors"][key] for key in original} == original
 
@@ -253,7 +254,7 @@ async def test_import_flow(
             **receiver_data,
             "frequency": 868300,
             "sensors": {
-                "heating": {"id": 34, "type": "humidity"},
+                "heating": {"id": 34, "type": "humidity", "name": "Humidity name"},
                 "heating_temperature": {
                     "id": 34,
                     "type": "temperature",
@@ -275,7 +276,7 @@ async def test_import_flow(
     heating = next(sensor for sensor in sensors if sensor["id"] == 34)
     assert heating == {
         "id": 34,
-        "name": "heating",
+        CONF_SENSOR_NAME: "Humidity name",
         CONF_LEGACY_CONFIGURED_TYPES: ["humidity", "temperature"],
         CONF_LEGACY_ENTITY_KEYS: {
             "humidity": ["heating"],
@@ -283,7 +284,7 @@ async def test_import_flow(
         },
     }
     unnamed = next(sensor for sensor in sensors if sensor["id"] == 9)
-    assert unnamed["name"] == "LaCrosse sensor 9"
+    assert unnamed[CONF_SENSOR_NAME] == "LaCrosse sensor 9"
 
 
 async def test_import_existing_receiver(
@@ -351,10 +352,11 @@ async def test_update_sensor(
     """Test preselection and preservation of device and entity customizations."""
     key = f"sensor_{sensor_id}"
     sensor = config_entry.data["sensors"][key]
+    sensor_name = sensor.get(CONF_SENSOR_NAME) or f"LaCrosse sensor {sensor_id}"
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, sensor_device_key(config_entry.entry_id, key))},
-        name=sensor["name"],
+        name=sensor_name,
     )
     device_registry.async_update_device(device.id, name_by_user="My sensor")
     entity = entity_registry.async_get_or_create(
@@ -397,7 +399,7 @@ async def test_update_sensor(
         (DOMAIN, sensor_device_key(config_entry.entry_id, key))
     }
     assert updated_device.name_by_user == "My sensor"
-    assert updated_device.name == sensor["name"]
+    assert updated_device.name == sensor_name
     assert entity_registry.async_get(entity.entity_id).name == "My temperature"
     assert (
         entity_registry.async_get(entity.entity_id).disabled_by
@@ -562,7 +564,7 @@ async def test_add_sensor(
     fields = probatio.to_field_list(
         result["data_schema"], custom_serializer=cv.custom_serializer
     )
-    assert {field["name"] for field in fields} == {"id", "name"}
+    assert {field["name"] for field in fields} == {"id", CONF_SENSOR_NAME}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {**TEMPERATURE_SENSOR, "id": 3},
@@ -572,12 +574,12 @@ async def test_add_sensor(
     sensor = next(
         sensor for sensor in config_entry.data["sensors"].values() if sensor["id"] == 3
     )
-    assert sensor == {"id": 3, "name": "Outdoor"}
+    assert sensor == {"id": 3, CONF_SENSOR_NAME: "Outdoor"}
     assert {key: config_entry.data["sensors"][key] for key in original} == original
     assert not config_entry.subentries
 
 
-async def test_add_multiple_sensors_to_imported_entry_stores_id_and_name(
+async def test_add_multiple_sensors_to_imported_entry_stages_transient_names(
     hass: HomeAssistant,
 ) -> None:
     """Test adding multiple sensors to an imported entry."""
@@ -598,14 +600,14 @@ async def test_add_multiple_sensors_to_imported_entry_stores_id_and_name(
             {
                 **TEMPERATURE_SENSOR,
                 "id": sensor_id,
-                "name": "Outdoor",
+                CONF_SENSOR_NAME: "Outdoor",
             },
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
 
     assert {sensor["id"]: sensor for sensor in entry.data["sensors"].values()} == {
-        3: {"id": 3, "name": "Outdoor"},
-        4: {"id": 4, "name": "Outdoor"},
+        3: {"id": 3, CONF_SENSOR_NAME: "Outdoor"},
+        4: {"id": 4, CONF_SENSOR_NAME: "Outdoor"},
     }
 
 

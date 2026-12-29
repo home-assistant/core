@@ -25,6 +25,7 @@ from .const import (
     CONF_JEELINK_LED,
     CONF_LEGACY_CONFIGURED_TYPES,
     CONF_LEGACY_ENTITY_KEYS,
+    CONF_SENSOR_NAME,
     CONF_TOGGLE_INTERVAL,
     CONF_TOGGLE_MASK,
     DEFAULT_BAUD,
@@ -46,8 +47,7 @@ RECEIVER_OPTION_KEYS: Final = (
 STEP_SENSOR_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): cv.positive_int,
-        # pylint: disable=home-assistant-config-flow-name-field
-        probatio.Optional(CONF_NAME): cv.string,
+        probatio.Optional(CONF_SENSOR_NAME): cv.string,
     }
 )
 
@@ -121,11 +121,16 @@ def _import_sensors(
             sensor_id,
             {
                 CONF_ID: sensor_id,
-                CONF_NAME: sensor.get(CONF_NAME) or f"LaCrosse sensor {sensor_id}",
                 CONF_LEGACY_CONFIGURED_TYPES: set(),
                 CONF_LEGACY_ENTITY_KEYS: {},
             },
         )
+        if (
+            CONF_SENSOR_NAME not in grouped_sensor
+            and isinstance(name := sensor.get(CONF_SENSOR_NAME), str)
+            and name.strip()
+        ):
+            grouped_sensor[CONF_SENSOR_NAME] = name
         grouped_sensor[CONF_LEGACY_CONFIGURED_TYPES].add(sensor[CONF_TYPE])
         entity_keys = grouped_sensor[CONF_LEGACY_ENTITY_KEYS]
         entity_keys.setdefault(sensor[CONF_TYPE], []).append(key)
@@ -133,6 +138,9 @@ def _import_sensors(
     return {
         ulid_util.ulid_now(): {
             **sensor,
+            CONF_SENSOR_NAME: sensor.get(
+                CONF_SENSOR_NAME, f"LaCrosse sensor {sensor[CONF_ID]}"
+            ),
             CONF_LEGACY_CONFIGURED_TYPES: sorted(sensor[CONF_LEGACY_CONFIGURED_TYPES]),
         }
         for sensor in grouped.values()
@@ -173,7 +181,11 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
         sensors: dict[str, dict[str, Any]] = {}
         for slug, sensor_config in import_config[CONF_SENSORS].items():
             sensor_input = dict(sensor_config)
-            sensor_input[CONF_NAME] = sensor_input.pop(CONF_NAME, slug)
+            if (
+                isinstance(name := sensor_input.pop(CONF_NAME, None), str)
+                and name.strip()
+            ):
+                sensor_input[CONF_SENSOR_NAME] = name
             sensors[slug] = sensor_input
 
         return self.async_create_entry(
@@ -232,14 +244,22 @@ class LaCrosseOptionsFlow(OptionsFlow):
             if any(sensor[CONF_ID] == sensor_id for sensor in sensors.values()):
                 errors["base"] = "sensor_already_configured"
             else:
-                name = user_input.get(CONF_NAME) or f"LaCrosse sensor {sensor_id}"
+                name = user_input.get(CONF_SENSOR_NAME)
+                sensor_config = {
+                    CONF_ID: sensor_id,
+                    CONF_SENSOR_NAME: (
+                        name
+                        if isinstance(name, str) and name.strip()
+                        else f"LaCrosse sensor {sensor_id}"
+                    ),
+                }
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
                     data={
                         **self.config_entry.data,
                         CONF_SENSORS: {
                             **sensors,
-                            ulid_util.ulid_now(): {CONF_ID: sensor_id, CONF_NAME: name},
+                            ulid_util.ulid_now(): sensor_config,
                         },
                     },
                 )
@@ -267,11 +287,12 @@ class LaCrosseOptionsFlow(OptionsFlow):
                 (DOMAIN, sensor_device_key(self.config_entry.entry_id, key)),
                 self.config_entry.entry_id,
             )
-            name = (
-                device.name_by_user or device.name
-                if device is not None
-                else sensor[CONF_NAME]
-            )
+            if device is not None:
+                name = device.name_by_user or device.name
+            else:
+                name = sensor.get(CONF_SENSOR_NAME)
+                if not isinstance(name, str) or not name.strip():
+                    name = f"LaCrosse sensor {sensor[CONF_ID]}"
             choices[key] = f"{name} ({sensor[CONF_ID]})"
         return self.async_show_form(
             step_id="select_sensor",
