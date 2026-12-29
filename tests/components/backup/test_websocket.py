@@ -36,7 +36,8 @@ from homeassistant.components.backup.manager import (
     ManagerBackup,
     NewBackup,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 
@@ -2119,7 +2120,7 @@ async def test_config_schedule_logic_dst_change(
             "2024-11-12T05:10:00+01:00",
             "2024-11-12T05:10:00+01:00",
             "2024-11-13T05:00:00+01:00",
-            "2024-11-13T05:05:00+01:00",
+            "2024-11-13T05:01:00+01:00",
             id="within_the_hour",
         ),
         pytest.param(
@@ -2128,7 +2129,7 @@ async def test_config_schedule_logic_dst_change(
             "2024-11-06T05:10:00+01:00",
             "2024-11-06T05:10:00+01:00",
             "2024-11-13T05:44:00+01:00",
-            "2024-11-13T05:49:00+01:00",
+            "2024-11-13T05:45:00+01:00",
             id="end_of_the_hour",
         ),
         pytest.param(
@@ -2153,7 +2154,7 @@ async def test_config_schedule_logic_dst_change(
 )
 @patch(
     "homeassistant.components.backup.config.random.randint",
-    Mock(side_effect=lambda low, high: low),
+    Mock(side_effect=lambda low, high: low + 60 if low else 0),
 )
 async def test_config_schedule_restart_without_time(
     hass: HomeAssistant,
@@ -2226,6 +2227,118 @@ async def test_config_schedule_restart_without_time(
     await hass.async_block_till_done()
     assert create_backup.call_count == 2
     assert schedule.next_automatic_backup.date() > late.date()
+
+
+@pytest.mark.parametrize(
+    ("time", "now", "due", "started"),
+    [
+        pytest.param(
+            None,
+            "2024-11-13T05:00:00+01:00",
+            "2024-11-13T05:10:00+01:00",
+            "2024-11-13T05:20:00+01:00",
+            id="no_set_time",
+        ),
+        pytest.param(
+            "04:46:00",
+            "2024-11-13T04:45:00+01:00",
+            "2024-11-13T04:46:00+01:00",
+            "2024-11-13T04:55:00+01:00",
+            id="set_time",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("new_recurrence", "backups"),
+    [(None, 1), ("never", 0)],
+    ids=["kept", "turned_off_while_starting"],
+)
+@patch(
+    "homeassistant.components.backup.config.random.randint",
+    Mock(side_effect=lambda low, high: low + 60 if low else 0),
+)
+async def test_config_schedule_due_while_starting(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+    create_backup: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    time: str | None,
+    now: str,
+    due: str,
+    started: str,
+    new_recurrence: str | None,
+    backups: int,
+) -> None:
+    """Test a backup which is due before Home Assistant has started."""
+    created_backup: MagicMock = create_backup.return_value[1].result().backup
+    created_backup.protected = True
+
+    client = await hass_ws_client(hass)
+    hass_storage[DOMAIN] = {
+        "data": {
+            "backups": [],
+            "config": {
+                "agents": {},
+                "automatic_backups_configured": True,
+                "create_backup": {
+                    "agent_ids": ["test.test-agent"],
+                    "include_addons": [],
+                    "include_all_addons": False,
+                    "include_database": True,
+                    "include_folders": [],
+                    "name": "test-name",
+                    "password": "test-password",
+                },
+                "retention": {"copies": None, "days": None},
+                "last_attempted_automatic_backup": "2024-11-12T05:10:00+01:00",
+                "last_completed_automatic_backup": "2024-11-12T05:10:00+01:00",
+                "last_completed_automatic_backup_size": None,
+                "schedule": {"days": [], "recurrence": "daily", "time": time},
+            },
+        },
+        "key": DOMAIN,
+        "version": store.STORAGE_VERSION,
+        "minor_version": store.STORAGE_VERSION_MINOR,
+    }
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    freezer.move_to(now)
+    hass.set_state(CoreState.not_running)
+
+    await setup_backup_integration(hass, remote_agents=["test.test-agent"])
+    await hass.async_block_till_done()
+
+    # Startup is still going on when the backup is due, and well after that
+    freezer.move_to(due)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert create_backup.call_count == 0
+
+    if new_recurrence:
+        await client.send_json_auto_id(
+            {
+                "type": "backup/config/update",
+                "schedule": {"recurrence": new_recurrence},
+            }
+        )
+        assert (await client.receive_json())["success"]
+
+    freezer.move_to(started)
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert create_backup.call_count == backups
+    assert "Error creating backup" not in caplog.text
+
+    # Not a second time on the same day
+    freezer.move_to("2024-11-13T23:00:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert create_backup.call_count == backups
 
 
 @pytest.mark.parametrize(

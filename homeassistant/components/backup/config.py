@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Self, TypedDict
 
 from cronsim import CronSim
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.typing import Undefined
@@ -36,9 +36,9 @@ DEFAULT_BACKUP_TIME = dt.time(4, 45)
 # all backups running at the same time.
 BACKUP_START_TIME_JITTER = 60 * 60
 
-# The shortest wait for a backup whose hour had already begun at startup. The
-# backup manager refuses to create backups until Home Assistant has started.
-BACKUP_START_DELAY = 5 * 60
+# How often to check again for a backup which is due before Home Assistant has
+# started. The backup manager refuses to create backups until then.
+BACKUP_STARTUP_RETRY = 60
 
 
 class StoredBackupConfig(TypedDict):
@@ -619,6 +619,12 @@ class BackupSchedule:
 
         async def _create_backup(now: datetime) -> None:
             """Create backup."""
+            if manager.hass.state in (CoreState.not_running, CoreState.starting):
+                manager.remove_next_backup_event = async_call_later(
+                    manager.hass, BACKUP_STARTUP_RETRY, _create_backup
+                )
+                return
+
             manager.remove_next_backup_event = None
             self._schedule_next(cron_pattern, manager)
 
@@ -633,9 +639,8 @@ class BackupSchedule:
         if self.time is None:
             # randomize the start time of the backup by up to 60 minutes if the time is
             # not set to avoid all backups running at the same time
-            earliest = 0
-            if next_time < now:
-                earliest = int((now - next_time).total_seconds()) + BACKUP_START_DELAY
+            # Do not pick a time which has already passed
+            earliest = max(0, int((now - next_time).total_seconds()))
             next_time += timedelta(
                 seconds=random.randint(
                     earliest, max(earliest, BACKUP_START_TIME_JITTER)
