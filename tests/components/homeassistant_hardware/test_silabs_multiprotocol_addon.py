@@ -20,7 +20,7 @@ from homeassistant.components.hassio import AddonError, AddonInfo, AddonState
 from homeassistant.components.homeassistant_hardware import silabs_multiprotocol_addon
 from homeassistant.components.homeassistant_hardware.util import FlasherType
 from homeassistant.components.zha import DOMAIN as ZHA_DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigFlow
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry, ConfigFlow
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
@@ -471,6 +471,65 @@ async def test_option_flow_addon_not_installed_revert_firmware_zha(
         },
         "radio_type": "ezsp",
     }
+
+
+@pytest.mark.parametrize(
+    "ignored_data",
+    [
+        pytest.param({}, id="no_data"),
+        pytest.param({"device": {"path": "/dev/ttyOTHER"}}, id="rediscovered"),
+    ],
+)
+@pytest.mark.usefixtures(
+    "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
+)
+async def test_option_flow_ignored_zha_discovery(
+    hass: HomeAssistant, ignored_data: dict[str, Any]
+) -> None:
+    """Test the ZHA entry is migrated when an older ignored discovery exists."""
+    config_entry = MockConfigEntry(domain=TEST_DOMAIN, title="Test HW")
+    config_entry.add_to_hass(hass)
+
+    ignored_config_entry = MockConfigEntry(
+        data=ignored_data, domain=ZHA_DOMAIN, source=SOURCE_IGNORE, unique_id="ignored"
+    )
+    ignored_config_entry.add_to_hass(hass)
+
+    zha_config_entry = MockConfigEntry(
+        data={
+            "device": {"path": "socket://core-silabs-multiprotocol:9999"},
+            "radio_type": "ezsp",
+        },
+        domain=ZHA_DOMAIN,
+        title="Test Multiprotocol",
+    )
+    zha_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "uninstall_multiprotocol_addon"
+
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "install_zigbee_firmware"
+
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    assert zha_config_entry.data == {
+        "device": {
+            "path": "/dev/ttyTEST123",
+            "baudrate": 115200,
+            "flow_control": "hardware",
+        },
+        "radio_type": "ezsp",
+    }
+    assert ignored_config_entry.data == ignored_data
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
