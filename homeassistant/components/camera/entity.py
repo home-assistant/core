@@ -54,6 +54,11 @@ class CameraEntityCapabilities:
     """Capabilities declared by a camera entity."""
 
     two_way_audio: bool = False
+    # Only meaningful with two_way_audio: the device can capture and play
+    # audio simultaneously (it does acoustic echo cancellation), so a client
+    # does not need push-to-talk flow control. False means the device is half
+    # duplex or its duplex capability has not been verified.
+    full_duplex_audio: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,7 @@ class CameraCapabilities:
 
     frontend_stream_types: set[StreamType]
     two_way_audio: bool = False
+    full_duplex_audio: bool = False
 
 
 async def async_get_still_stream(
@@ -523,15 +529,19 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 if self._webrtc_provider:
                     frontend_stream_types.add(StreamType.WEB_RTC)
 
+        two_way_audio = (
+            self.camera_entity_capabilities.two_way_audio
+            and StreamType.WEB_RTC in frontend_stream_types
+            and async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_TWO_WAY_AUDIO
+            )
+        )
         return CameraCapabilities(
             frontend_stream_types,
             # Two way audio is only available over WebRTC
-            two_way_audio=(
-                self.camera_entity_capabilities.two_way_audio
-                and StreamType.WEB_RTC in frontend_stream_types
-                and async_is_preview_feature_enabled(
-                    self.hass, DOMAIN, PREVIEW_FEATURE_TWO_WAY_AUDIO
-                )
+            two_way_audio=two_way_audio,
+            full_duplex_audio=(
+                self.camera_entity_capabilities.full_duplex_audio and two_way_audio
             ),
         )
 
