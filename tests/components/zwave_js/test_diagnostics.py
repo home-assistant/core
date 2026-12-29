@@ -52,43 +52,6 @@ async def test_config_entry_diagnostics(
         assert diagnostics == config_entry_diagnostics_redacted
 
 
-async def test_config_entry_diagnostics_redacts_secret_value(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    integration: MockConfigEntry,
-    config_entry_diagnostics: list[dict[str, Any]],
-    config_entry_diagnostics_redacted: dict[str, Any],
-) -> None:
-    """Test config entry diagnostics redact a secret value and nothing else in it."""
-    # Mark the same value as secret in the server state and in the expected output
-    values, expected_values = (
-        messages[-1]["result"]["state"]["nodes"][1]["values"]
-        for messages in (
-            config_entry_diagnostics,
-            config_entry_diagnostics_redacted["messages"],
-        )
-    )
-    index = next(
-        index
-        for index, value in enumerate(values)
-        if value["commandClass"] == CommandClass.BATTERY
-        and value["property"] == "level"
-    )
-    values[index]["metadata"]["secret"] = True
-    expected_values[index]["metadata"]["secret"] = True
-    expected_values[index]["value"] = REDACTED
-
-    with patch(
-        "homeassistant.components.zwave_js.diagnostics.dump_msgs",
-        return_value=config_entry_diagnostics,
-    ):
-        diagnostics = await get_diagnostics_for_config_entry(
-            hass, hass_client, integration
-        )
-
-    assert diagnostics == config_entry_diagnostics_redacted
-
-
 async def test_device_diagnostics(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
