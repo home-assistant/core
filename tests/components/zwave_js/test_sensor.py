@@ -2294,6 +2294,150 @@ async def test_config_parameter_sensor_metadata_states_change(
     }
 
 
+def _battery_voltage_metadata_updated_event(node: Node, unit: dict[str, str]) -> Event:
+    """Return a metadata updated event for the ZW164 button 1 voltage parameter."""
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Configuration",
+                "commandClass": 112,
+                "endpoint": 0,
+                "property": 52,
+                "propertyKey": 4294901760,
+                "propertyName": "Button 1: Battery Voltage",
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Button 1: Battery Voltage",
+                    "default": 0,
+                    "min": 0,
+                    "max": 32767,
+                    "states": {"0": "Not paired"},
+                    "valueSize": 4,
+                    "format": 1,
+                    "allowManualEntry": False,
+                    "isFromConfig": True,
+                    **unit,
+                },
+            },
+        },
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_config_parameter_sensor_states_and_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_zw164_siren: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a config parameter with both states and a unit is a plain sensor."""
+    entity_id = "sensor.indoor_siren_6_button_1_battery_voltage"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricPotential.MILLIVOLT
+    )
+    assert state.attributes[ATTR_VALUE] == 0
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities is None
+
+    aeotec_zw164_siren.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": aeotec_zw164_siren.node_id,
+                "args": {
+                    "commandClassName": "Configuration",
+                    "commandClass": 112,
+                    "endpoint": 0,
+                    "property": 52,
+                    "propertyKey": 4294901760,
+                    "propertyName": "Button 1: Battery Voltage",
+                    "newValue": 3000,
+                    "prevValue": 0,
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "3000"
+    assert state.attributes[ATTR_VALUE] == 3000
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_config_parameter_sensor_metadata_unit_removed_and_added(
+    hass: HomeAssistant,
+    aeotec_zw164_siren: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a config parameter sensor with states is added again on unit changes."""
+    entity_id = "sensor.indoor_siren_6_button_1_battery_voltage"
+
+    aeotec_zw164_siren.receive_event(
+        _battery_voltage_metadata_updated_event(aeotec_zw164_siren, {})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Not paired"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == ["Not paired"]
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+
+    aeotec_zw164_siren.receive_event(
+        _battery_voltage_metadata_updated_event(aeotec_zw164_siren, {"unit": "mV"})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricPotential.MILLIVOLT
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_config_parameter_sensor_states_and_unit_unchanged_metadata(
+    hass: HomeAssistant,
+    aeotec_zw164_siren: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor with states and a unit is kept when its metadata is unchanged."""
+    entity_id = "sensor.indoor_siren_6_button_1_battery_voltage"
+    assert hass.states.get(entity_id)
+    # Removing and adding the entity again would change its state.
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    aeotec_zw164_siren.receive_event(
+        _battery_voltage_metadata_updated_event(aeotec_zw164_siren, {"unit": "mV"})
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id)
+    assert state_changes == []
+
+
 async def test_controller_status_sensor(
     hass: HomeAssistant, entity_registry: er.EntityRegistry, client, integration
 ) -> None:

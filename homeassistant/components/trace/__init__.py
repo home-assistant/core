@@ -55,7 +55,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DATA_TRACE] = {}
     websocket_api.async_setup(hass)
     store = Store[dict[str, list]](
-        hass, STORAGE_VERSION, STORAGE_KEY, encoder=ExtendedJSONEncoder
+        hass, STORAGE_VERSION, STORAGE_KEY, encoder=ExtendedJSONEncoder, owner=DOMAIN
     )
     hass.data[DATA_TRACE_STORE] = store
 

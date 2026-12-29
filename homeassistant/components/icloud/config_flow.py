@@ -167,7 +167,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             self._username,
             error,
         )
-        storage_path = Store(self.hass, STORAGE_VERSION, STORAGE_KEY).path
+        storage_path = Store(self.hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path
         try:
             self.api, challenged = await self.hass.async_add_executor_job(
                 self._login_without_stored_session, storage_path
@@ -370,7 +370,9 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                         PyiCloudService,
                         self._username,
                         self._password,
-                        Store(self.hass, STORAGE_VERSION, STORAGE_KEY).path,
+                        Store(
+                            self.hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
+                        ).path,
                         with_family=self._with_family,
                         refresh_interval=None,
                         accept_terms=self._accept_terms,
@@ -528,7 +530,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         """Handle a flow initiated by the user."""
         errors: dict[str, str] = {}
 
-        icloud_dir = Store[Any](self.hass, STORAGE_VERSION, STORAGE_KEY)
+        icloud_dir = Store[Any](self.hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
         if not os.path.exists(icloud_dir.path):
             await self.hass.async_add_executor_job(os.makedirs, icloud_dir.path)
