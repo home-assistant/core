@@ -1,9 +1,10 @@
 """Number platform for Zendure devices."""
 
+from collections.abc import Mapping
 import math
 from typing import override
 
-from zendure import ControlDescription
+from zendure import ControlDescription, PropertyValue
 from zendure.catalog import control
 
 from homeassistant.components.number import (
@@ -53,6 +54,19 @@ NUMBERS: tuple[NumberEntityDescription, ...] = (
 )
 
 
+def _extract_upper_bound(
+    properties: Mapping[str, PropertyValue],
+    limits: ControlDescription,
+) -> float | None:
+    """Return the upper bound for a control, if known."""
+    if (source := limits.max_source_key) is not None:
+        bound = properties.get(source)
+        if isinstance(bound, int | float) and not isinstance(bound, bool):
+            return float(bound)
+        return None
+    return limits.native_max
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ZendureConfigEntry,
@@ -62,10 +76,11 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     reported = coordinator.data.properties
     async_add_entities(
-        ZendureNumberEntity(coordinator, description, limits)
+        ZendureNumberEntity(coordinator, description, limits, upper_bound)
         for description in NUMBERS
         if description.key in reported
         and (limits := control(description.key)) is not None
+        and (upper_bound := _extract_upper_bound(reported, limits)) is not None
     )
 
 
@@ -77,11 +92,12 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
         coordinator: ZendureDataUpdateCoordinator,
         description: NumberEntityDescription,
         limits: ControlDescription,
+        upper_bound: float,
     ) -> None:
         """Initialize the number."""
         super().__init__(coordinator, description)
         self._limits = limits
-        self._last_upper_bound = self._upper_bound
+        self._last_upper_bound = upper_bound
         if limits.native_min is not None:
             self._attr_native_min_value = limits.native_min
         if limits.step is not None:
@@ -90,12 +106,7 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @property
     def _upper_bound(self) -> float | None:
         """Return the current upper bound, if known."""
-        if (source := self._limits.max_source_key) is not None:
-            bound = self.coordinator.data.properties.get(source)
-            if isinstance(bound, int | float) and not isinstance(bound, bool):
-                return float(bound)
-            return None
-        return self._limits.native_max
+        return _extract_upper_bound(self.coordinator.data.properties, self._limits)
 
     @callback
     @override
@@ -109,9 +120,7 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @override
     def native_max_value(self) -> float:
         """Return the maximum the device currently accepts."""
-        if (bound := self._last_upper_bound) is not None:
-            return bound
-        return super().native_max_value
+        return self._last_upper_bound
 
     @property
     @override
@@ -127,15 +136,12 @@ class ZendureNumberEntity(ZendureEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Change the setting."""
-        if not math.isfinite(value):
+        rounded = round(value) if math.isfinite(value) else None
+        if rounded is None or not math.isclose(
+            value, rounded, rel_tol=0.0, abs_tol=1e-9
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_value",
             )
-        rounded = round(value)
-        normalized: int | float = (
-            rounded
-            if math.isclose(value, rounded, rel_tol=0.0, abs_tol=1e-9)
-            else value
-        )
-        await self.coordinator.async_set(self.entity_description.key, normalized)
+        await self.coordinator.async_set(self.entity_description.key, rounded)

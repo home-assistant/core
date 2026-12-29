@@ -38,6 +38,8 @@ from homeassistant.helpers import entity_registry as er
 from .conftest import build_snapshot
 
 OUTPUT_LIMIT = "number.solarflow_2400_ac_output_limit"
+INPUT_LIMIT = "number.solarflow_2400_ac_input_limit"
+CHARGE_LIMIT = "number.solarflow_2400_ac_charge_limit"
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +66,7 @@ async def test_entities(
     [
         pytest.param(OUTPUT_LIMIT, 300, "outputLimit", 300, "300.0", id="output_limit"),
         pytest.param(
-            "number.solarflow_2400_ac_input_limit",
+            INPUT_LIMIT,
             400,
             "inputLimit",
             400,
@@ -72,7 +74,7 @@ async def test_entities(
             id="input_limit",
         ),
         pytest.param(
-            "number.solarflow_2400_ac_charge_limit",
+            CHARGE_LIMIT,
             90,
             "socSet",
             90,
@@ -137,33 +139,27 @@ async def test_set_value_kw_conversion_noise(
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_set_value_fractional_watts_not_rounded(
+@pytest.mark.parametrize(
+    ("entity_id", "value"),
+    [
+        pytest.param(OUTPUT_LIMIT, 42.5, id="fractional_watt"),
+        pytest.param(OUTPUT_LIMIT, 42.0000001, id="off_step_within_codec_tolerance"),
+        pytest.param(OUTPUT_LIMIT, math.nan, id="nan"),
+        pytest.param(CHARGE_LIMIT, 90.5, id="fractional_soc"),
+    ],
+)
+async def test_set_value_invalid_numeric_rejected(
     hass: HomeAssistant,
     mock_zendure: MagicMock,
+    entity_id: str,
+    value: float,
 ) -> None:
-    """Test genuinely fractional watt values are passed through without rounding."""
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: 42.5},
-        blocking=True,
-    )
-
-    mock_zendure.async_set.assert_awaited_once_with("outputLimit", 42.5)
-    assert type(mock_zendure.async_set.await_args.args[1]) is float
-
-
-@pytest.mark.usefixtures("init_integration")
-async def test_set_value_nan_rejected(
-    hass: HomeAssistant,
-    mock_zendure: MagicMock,
-) -> None:
-    """Test a non-finite NaN value raises a translated validation error."""
+    """Test non-finite and off-step values raise a translated validation error."""
     with pytest.raises(ServiceValidationError) as excinfo:
         await hass.services.async_call(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
-            {TargetKey.ENTITY_ID: OUTPUT_LIMIT, NumberServiceArgument.VALUE: math.nan},
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: value},
             blocking=True,
         )
 
@@ -230,9 +226,9 @@ async def test_missing_initial_upper_bound(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_read: AsyncMock,
-    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a power limit with no initial upper bound reports unknown."""
+    """Test a power limit with no initial upper bound is not created."""
     snapshot = build_snapshot()
     mock_read.return_value = replace(
         snapshot, properties={**snapshot.properties, "inverseMaxPower": None}
@@ -241,19 +237,27 @@ async def test_missing_initial_upper_bound(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
-    assert state.state == STATE_UNKNOWN
-
-    mock_read.return_value = replace(
-        snapshot, properties={**snapshot.properties, "inverseMaxPower": 600}
+    assert hass.states.get(OUTPUT_LIMIT) is None
+    assert (
+        entity_registry.async_get_entity_id(
+            "number", "zendure", "TESTDEV00000001_outputLimit"
+        )
+        is None
     )
-    freezer.tick(timedelta(seconds=15))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    assert (state := hass.states.get(OUTPUT_LIMIT)) is not None
-    assert state.state == "200.0"
-    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 600
+    assert (
+        entity_registry.async_get_entity_id(
+            "number", "zendure", "TESTDEV00000001_inputLimit"
+        )
+        == INPUT_LIMIT
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            "number", "zendure", "TESTDEV00000001_socSet"
+        )
+        == CHARGE_LIMIT
+    )
+    assert hass.states.get(INPUT_LIMIT) is not None
+    assert hass.states.get(CHARGE_LIMIT) is not None
 
 
 @pytest.mark.usefixtures("init_integration")
