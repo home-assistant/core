@@ -292,14 +292,18 @@ def _camel_to_snake(name: str) -> str:
     return "".join(["_" + c.lower() if c.isupper() else c for c in name]).lstrip("_")
 
 
-def _format_schema(schema: dict[str, Any]) -> Schema:
+def _format_schema(
+    schema: dict[str, Any], *, allow_undefined_objects: bool = False
+) -> Schema:
     """Format the schema to be compatible with Gemini API."""
     if subschemas := schema.get("allOf"):
         for subschema in subschemas:  # Gemini API does not support allOf keys
             if "type" in subschema:  # Fallback to first subschema with 'type' field
-                return _format_schema(subschema)
+                return _format_schema(
+                    subschema, allow_undefined_objects=allow_undefined_objects
+                )
         return _format_schema(
-            subschemas[0]
+            subschemas[0], allow_undefined_objects=allow_undefined_objects
         )  # Or, if not found, to any of the subschemas
 
     result = {}
@@ -323,9 +327,12 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
         elif key == "enum":
             val = [item for item in val if item is not None]
         elif key == "items":
-            val = _format_schema(val)
+            val = _format_schema(val, allow_undefined_objects=allow_undefined_objects)
         elif key == "properties":
-            val = {k: _format_schema(v) for k, v in val.items()}
+            val = {
+                k: _format_schema(v, allow_undefined_objects=allow_undefined_objects)
+                for k, v in val.items()
+            }
         result[key] = val
 
     if result.get("enum") and result.get("type") != "STRING":
@@ -335,8 +342,14 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
         result["type"] = "STRING"
         result["enum"] = [str(item) for item in result["enum"]]
 
-    if result.get("type") == "OBJECT" and not result.get("properties"):
-        # An object with undefined properties is not supported by Gemini API.
+    if (
+        not allow_undefined_objects
+        and result.get("type") == "OBJECT"
+        and not result.get("properties")
+    ):
+        # Gemini only fills an object with undefined properties in the tool calls of
+        # normal requests. In structured output it leaves the object empty, and Live
+        # models refuse to call the tool.
         # Fallback to JSON string. This will probably fail for most tools that want it,
         # but we don't have a better fallback strategy so far.
         result["properties"] = {"json": {"type": "STRING"}}
@@ -345,13 +358,17 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
 
 
 def _format_tool(
-    tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
+    tool: llm.Tool,
+    custom_serializer: Callable[[Any], Any] | None,
+    *,
+    allow_undefined_objects: bool = False,
 ) -> Tool:
     """Format tool specification."""
 
     if tool.parameters.schema:
         parameters = _format_schema(
-            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer)
+            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer),
+            allow_undefined_objects=allow_undefined_objects,
         )
     else:
         parameters = None
@@ -696,7 +713,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         tools: ToolListUnion | None = None
         if chat_log.llm_api:
             tools = [
-                _format_tool(tool, chat_log.llm_api.custom_serializer)
+                _format_tool(
+                    tool,
+                    chat_log.llm_api.custom_serializer,
+                    allow_undefined_objects=True,
+                )
                 for tool in chat_log.llm_api.tools
             ]
 
