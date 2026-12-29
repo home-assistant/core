@@ -457,6 +457,8 @@ class NewZWaveNumericSensor(NewZWaveSensor):
             return
         registry_entry = registry.entities[entity_id]
 
+        # The sensor platform only preserves the registry entry unit for sensors
+        # with a device class, so store the unit before it is overwritten.
         if self.device_class is None:
             if (
                 registry_entry.original_device_class is not None
