@@ -32,7 +32,7 @@
       'open_world': True,
       'read_only': False,
     }),
-    'description': "Expose entities to voice assistants, or stop exposing them. An assistant can see and control the entities that are exposed to it, so only change this when the user asks for it. Do not expose locks, alarms, garage doors or other security devices unless the user names them. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Cloud. Returns the entity IDs that changed.",
+    'description': "Expose entities to voice assistants, or stop exposing them. An assistant can see and control the entities that are exposed to it, so only change this when the user asks for it. Do not expose locks, alarms, garage doors or other security devices unless the user names them. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Cloud. A YAML filter of Home Assistant Cloud replaces these settings for Alexa and Google Assistant. Returns the entity IDs that changed.",
     'parameters': dict({
       'additionalProperties': False,
       'properties': dict({
@@ -78,7 +78,7 @@
       'open_world': False,
       'read_only': True,
     }),
-    'description': "Get the entities that are exposed to the voice assistants. An assistant can only see and control the entities that are exposed to it. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Cloud. Returns the exposed entity IDs of each assistant, and 'expose_new', which tells if Home Assistant exposes new entities of common types to that assistant.",
+    'description': "Get the entities that are exposed to the voice assistants. An assistant can only see and control the entities that are exposed to it. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Cloud. Returns the exposed entity IDs of each assistant, and 'expose_new', which tells if Home Assistant exposes new entities of common types to that assistant. The result shows the stored settings: an assistant cannot use a disabled entity, and a YAML filter of Home Assistant Cloud replaces these settings for Alexa and Google Assistant.",
     'parameters': dict({
       'additionalProperties': False,
       'properties': dict({
