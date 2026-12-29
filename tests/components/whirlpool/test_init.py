@@ -140,17 +140,38 @@ async def test_setup_connect_failed(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_unload_entry(hass: HomeAssistant) -> None:
+async def test_unload_entry(
+    hass: HomeAssistant, mock_refrigerator_api: MagicMock
+) -> None:
     """Test successful unload of entry."""
     entry = await init_integration(hass)
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert entry.state is ConfigEntryState.LOADED
+    mock_refrigerator_api.register_attr_callback.assert_called_once()
+    mock_refrigerator_api.unregister_attr_callback.assert_not_called()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not hass.data.get(DOMAIN)
+    mock_refrigerator_api.unregister_attr_callback.assert_called_once_with(
+        *mock_refrigerator_api.register_attr_callback.call_args.args
+    )
+
+
+async def test_callback_unregistered_when_adding_entity_fails(
+    hass: HomeAssistant, mock_refrigerator_api: MagicMock
+) -> None:
+    """Test the appliance callback is unregistered if the first state write raises."""
+    mock_refrigerator_api.get_offset_temp.side_effect = KeyError
+    await init_integration(hass)
+
+    assert hass.states.get("select.beer_fridge_temperature_level") is None
+    mock_refrigerator_api.register_attr_callback.assert_called_once()
+    mock_refrigerator_api.unregister_attr_callback.assert_called_once_with(
+        *mock_refrigerator_api.register_attr_callback.call_args.args
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

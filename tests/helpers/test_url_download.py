@@ -6,6 +6,7 @@ from datetime import timedelta
 import errno
 import hashlib
 import io
+import logging
 import os
 from pathlib import Path
 import ssl
@@ -395,6 +396,123 @@ async def test_redirect_not_allowed(
         await async_download_url(
             hass, str(server.make_url("/redirect").with_query(to=target))
         )
+
+
+async def test_warn_only_allowed(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that warn-only reports nothing for allowlisted URLs."""
+    result = await async_download_url(
+        hass,
+        str(server.make_url("/redirect").with_query(to="/file")),
+        DownloadOptions(allowlist_warn_only=True),
+    )
+
+    assert result.content == BODY
+    assert result.not_allowed_origins == ()
+
+
+async def test_allowed_reports_no_origins(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a download without warn-only reports no origins."""
+    result = await async_download_url(hass, _url(server, "/file"))
+
+    assert result.not_allowed_origins == ()
+
+
+async def test_warn_only_url_not_allowed(
+    hass: HomeAssistant, server: TestServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that warn-only downloads a URL that isn't allowlisted and reports it."""
+    hass.config.allowlist_external_urls = set()
+    origin = str(server.make_url("/").origin())
+
+    with caplog.at_level(logging.DEBUG, logger=url_download.__name__):
+        result = await async_download_url(
+            hass,
+            _url(server, "/file?token=abc"),
+            DownloadOptions(allowlist_warn_only=True),
+        )
+
+    assert result.content == BODY
+    assert result.not_allowed_origins == (f"{origin}/",)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == url_download.__name__
+    ]
+    assert f"Downloading from {origin}, which is not in allowlist_external_urls" in (
+        messages
+    )
+    assert not any("token" in message for message in messages)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "target", "expected"),
+    [
+        pytest.param("{server}/redirect", "{other}/file", ("{other}",), id="other"),
+        pytest.param("{server}/redirect", "/file", ("{server}",), id="relative"),
+        pytest.param(None, "/file", ("{server}",), id="same_origin_twice"),
+        pytest.param(
+            None, "{other}/file", ("{server}", "{other}"), id="both_not_allowed"
+        ),
+    ],
+)
+async def test_warn_only_redirect_not_allowed(
+    hass: HomeAssistant,
+    server: TestServer,
+    other_server: TestServer,
+    allowed: str | None,
+    target: str,
+    expected: tuple[str, ...],
+) -> None:
+    """Test that warn-only follows redirects that aren't allowlisted and reports them."""
+    origins = {
+        "server": str(server.make_url("/").origin()),
+        "other": str(other_server.make_url("/").origin()),
+    }
+    hass.config.allowlist_external_urls = (
+        set() if allowed is None else {allowed.format(**origins)}
+    )
+
+    result = await async_download_url(
+        hass,
+        str(server.make_url("/redirect").with_query(to=target.format(**origins))),
+        DownloadOptions(allowlist_warn_only=True),
+    )
+
+    assert result.content == BODY
+    assert result.not_allowed_origins == tuple(
+        f"{origin.format(**origins)}/" for origin in expected
+    )
+
+
+async def test_warn_only_dot_segment_not_allowed(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that warn-only still rejects an encoded dot segment."""
+    hass.config.allowlist_external_urls = set()
+    url = f"{server.make_url('/').origin()}/file/..%2Fprivate"
+
+    with pytest.raises(UrlNotAllowedError):
+        await async_download_url(hass, url, DownloadOptions(allowlist_warn_only=True))
+
+
+async def test_warn_only_to_file(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that the to-file variant reports origins that aren't allowlisted."""
+    hass.config.allowlist_external_urls = set()
+    target = tmp_path / "download.txt"
+
+    async with async_download_url_to_file(
+        hass,
+        _url(server, "/file"),
+        DownloadOptions(allowlist_warn_only=True),
+        target=target,
+    ) as download:
+        assert download.not_allowed_origins == (_url(server, "/"),)
+
+    assert target.read_bytes() == BODY
 
 
 async def test_redirect_invalid_scheme(hass: HomeAssistant, server: TestServer) -> None:

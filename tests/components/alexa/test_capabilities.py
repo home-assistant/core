@@ -14,6 +14,7 @@ from homeassistant.components.climate import (
     ClimateEntityStateAttribute,
     HVACMode,
 )
+from homeassistant.components.cover import CoverState
 from homeassistant.components.lock import LockState
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.valve import ValveEntityFeature
@@ -840,6 +841,25 @@ async def test_report_remote_activity(hass: HomeAssistant) -> None:
 
     properties = await reported_properties(hass, "remote#dvd")
     properties.assert_equal("Alexa.ModeController", "mode", "activity.DVD")
+
+
+@pytest.mark.parametrize(
+    ("state", "power_state"),
+    [
+        (CoverState.CLOSED, "OFF"),
+        (CoverState.CLOSING, "ON"),
+        (CoverState.OPEN, "ON"),
+        (CoverState.OPENING, "ON"),
+    ],
+)
+async def test_report_cover_power_state(
+    hass: HomeAssistant, state: CoverState, power_state: str
+) -> None:
+    """Test PowerController reports cover power state correctly."""
+    hass.states.async_set("cover.test", state, {"supported_features": 15})
+
+    properties = await reported_properties(hass, "cover.test")
+    properties.assert_equal("Alexa.PowerController", "powerState", power_state)
 
 
 async def test_report_cover_range_value(hass: HomeAssistant) -> None:

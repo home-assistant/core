@@ -78,12 +78,13 @@ from homeassistant.components.device_automation import (
 )
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
+    SOURCE_REAUTH,
     ConfigEntriesFlowManager,
     ConfigSubentryFlowManager,
     FlowResult,
     OptionsFlowManager,
 )
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import CONF_NAME, STATE_OFF, STATE_ON
 from homeassistant.core import (
     Context,
     EntityServiceResponse,
@@ -1004,6 +1005,53 @@ async def _validate_translation(
     )
 
 
+async def _validate_unused_translation_placeholders(
+    hass: HomeAssistant,
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+    category: str,
+    component: str,
+    key: str,
+    placeholders: Mapping[str, str] | None,
+    *,
+    exempt: frozenset[str] = frozenset(),
+) -> None:
+    """Raise if a placeholder is passed that no translation of the category uses.
+
+    Placeholders are often built once and shared by several steps, errors or
+    issues, so a placeholder counts as used when any text of the category uses it.
+    """
+    if not placeholders or component in ignore_translations_for_mock_domains:
+        return
+    translations = await async_get_translations(hass, "en", category, [component])
+    if not translations:
+        # Mostly mock integrations, which have no translations at all
+        return
+    used = {
+        placeholder
+        for translation in translations.values()
+        for _, placeholder, _, _ in string.Formatter().parse(translation)
+        if placeholder is not None
+    }
+    if not (unused := placeholders.keys() - used - exempt):
+        return
+    full_key = f"component.{component}.{category}.{key}"
+    if full_key not in translation_errors:
+        for k in translation_errors:
+            if k.endswith(".") and f"{full_key}.".startswith(k):
+                full_key = k
+                break
+    if (current := translation_errors.get(full_key)) is not None:
+        if current in {"used", "unused"}:
+            # This translation key is in the ignore list, mark it as used
+            translation_errors[full_key] = "used"
+        return
+    translation_errors[full_key] = (
+        f"Placeholder(s) {', '.join(f'`{p}`' for p in sorted(unused))} passed to "
+        f"{full_key}, but no {category} translation of {component} uses them"
+    )
+
+
 async def _validate_abort_translation_not_duplicated(
     hass: HomeAssistant,
     translation_errors: dict[str, str],
@@ -1151,9 +1199,12 @@ async def _check_config_flow_result_translations(
     result: FlowResult[FlowContext, str],
     translation_errors: dict[str, str],
     ignore_translations_for_mock_domains: set[str],
+    repair_issue: ir.IssueEntry | None = None,
 ) -> None:
-    if result["type"] is FlowResultType.CREATE_ENTRY:
-        # No need to check translations for a completed flow
+    if result["type"] is FlowResultType.CREATE_ENTRY and not result.get(
+        "description_placeholders"
+    ):
+        # The description of a completed flow is optional
         return
 
     key_prefix = ""
@@ -1167,8 +1218,11 @@ async def _check_config_flow_result_translations(
     elif isinstance(manager, repairs.RepairsFlowManager):
         category = "issues"
         integration = flow.handler
-        issue_id = flow.issue_id
-        issue = ir.async_get(flow.hass).async_get_issue(integration, issue_id)
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            # Completing the flow deleted the issue
+            issue = repair_issue
+        else:
+            issue = ir.async_get(flow.hass).async_get_issue(integration, flow.issue_id)
         if issue is None:
             # Issue was deleted mid-flow (e.g., config entry removed), skip check
             return
@@ -1218,6 +1272,44 @@ async def _check_config_flow_result_translations(
                     f"{key_prefix}error.{error}",
                     description_placeholders,
                 )
+
+        if step_id:
+            await _validate_unused_translation_placeholders(
+                flow.hass,
+                translation_errors,
+                ignore_translations_for_mock_domains,
+                category,
+                integration,
+                f"{key_prefix}step.{step_id}",
+                result.get("description_placeholders"),
+                # ConfigFlow.async_show_form passes the entry title as name
+                exempt=frozenset({CONF_NAME})
+                if flow.source == SOURCE_REAUTH
+                else frozenset(),
+            )
+        return
+
+    if result["type"] in (
+        FlowResultType.CREATE_ENTRY,
+        FlowResultType.EXTERNAL_STEP,
+        FlowResultType.MENU,
+        FlowResultType.SHOW_PROGRESS,
+    ):
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            key = f"create_entry.{result.get('description') or 'default'}"
+        elif result["type"] is FlowResultType.SHOW_PROGRESS:
+            key = f"progress.{result['progress_action']}"
+        else:
+            key = f"step.{result.get('step_id')}"
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            result.get("translation_domain") or integration,
+            f"{key_prefix}{key}",
+            result.get("description_placeholders"),
+        )
         return
 
     if result["type"] is FlowResultType.ABORT:
@@ -1254,6 +1346,15 @@ async def _check_config_flow_result_translations(
             f"{key_prefix}abort.{result['reason']}",
             description_placeholders,
         )
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            integration,
+            f"{key_prefix}abort.{result['reason']}",
+            result.get("description_placeholders"),
+        )
 
 
 async def _check_create_issue_translations(
@@ -1289,6 +1390,18 @@ async def _check_create_issue_translations(
             f"{issue.translation_key}.description",
             issue.translation_placeholders,
         )
+    if issue.translation_key in ir.FRONTEND_HANDLED_ISSUES.get(issue.domain, ()):
+        # The frontend uses the placeholders with its own translations
+        return
+    await _validate_unused_translation_placeholders(
+        issue_registry.hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "issues",
+        issue.domain,
+        issue.translation_key,
+        issue.translation_placeholders,
+    )
 
 
 def _get_request_quality_scale(
@@ -1319,6 +1432,15 @@ async def _check_exception_translation(
             )
         return
     await _validate_translation(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "exceptions",
+        exception.translation_domain,
+        f"{exception.translation_key}.message",
+        exception.translation_placeholders,
+    )
+    await _validate_unused_translation_placeholders(
         hass,
         translation_errors,
         ignore_translations_for_mock_domains,
@@ -1362,6 +1484,15 @@ async def _check_service_registration_translation(
         "services",
         domain,
         f"{service_name}.",
+        description_placeholders,
+    )
+    await _validate_unused_translation_placeholders(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "services",
+        domain,
+        service_name,
         description_placeholders,
     )
     # Service `name` and `description` should be compulsory
@@ -1419,6 +1550,8 @@ async def check_translations(
     - issue registry entries
     - action (service) exceptions
     - system health info keys
+    - placeholders passed to any of the above that no translation of the
+      integration's category uses
     """
     if not isinstance(ignore_missing_translations, list):
         ignore_missing_translations = [ignore_missing_translations]
@@ -1447,9 +1580,14 @@ async def check_translations(
     async def _flow_manager_async_handle_step(
         self: FlowManager, flow: FlowHandler, *args
     ) -> FlowResult:
+        repair_issue = None
+        if isinstance(self, repairs.RepairsFlowManager):
+            repair_issue = ir.async_get(self.hass).async_get_issue(
+                flow.handler, flow.issue_id
+            )
         result = await _original_flow_manager_async_handle_step(self, flow, *args)
         await _check_config_flow_result_translations(
-            self, flow, result, translation_errors, ignored_domains
+            self, flow, result, translation_errors, ignored_domains, repair_issue
         )
         return result
 
