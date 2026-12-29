@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.template.render_info import render_info_cv
 from homeassistant.helpers.template.states import _collect_state
 
 from .base import BaseTemplateExtension, TemplateFunction
@@ -76,13 +77,14 @@ class ConfigEntryExtension(BaseTemplateExtension):
         sources = entity_sources(hass)
         # Track registered entities that are not added yet, e.g. during startup,
         # so the template renders again when they are.
-        for entity_entry in ent_reg.entities.values():
-            if (
-                entity_entry.platform == entry_name
-                and not entity_entry.disabled
-                and entity_entry.entity_id not in sources
-            ):
-                _collect_state(hass, entity_entry.entity_id)
+        if (render_info := render_info_cv.get()) is not None and render_info.collecting:
+            for entity_entry in ent_reg.entities.values():
+                if (
+                    entity_entry.platform == entry_name
+                    and not entity_entry.disabled
+                    and entity_entry.entity_id not in sources
+                ):
+                    _collect_state(hass, entity_entry.entity_id)
 
         return [
             entity_id
