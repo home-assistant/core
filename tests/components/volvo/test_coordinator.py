@@ -486,11 +486,20 @@ async def test_token_refresh_forbidden_is_retried(
         assert aioclient_mock.call_count == 1
         assert not hass.config_entries.flow.async_progress()
 
+    # Once the retries are used up, each coordinator due gets the 403 and stops
     await _tick(32, **forbidden)
-    assert aioclient_mock.call_count == 1
+    assert aioclient_mock.call_count == 4
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+    # Once the retries are used up, a reload contacts Volvo again right away
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, json=SERVER_TOKEN_RESPONSE)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")

@@ -1,13 +1,14 @@
 """Test Volvo init."""
 
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from http import HTTPStatus
 import time
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from volvocarsapi.api import VolvoCarsApi
 from volvocarsapi.auth import (
@@ -73,10 +74,16 @@ async def test_token_refresh_success(
 
 
 @pytest.mark.parametrize(
-    ("token_response"),
+    ("token_response", "expected_state"),
     [
-        (HTTPStatus.INTERNAL_SERVER_ERROR),
-        (HTTPStatus.NOT_FOUND),
+        pytest.param(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            ConfigEntryState.SETUP_RETRY,
+            id="server_error",
+        ),
+        pytest.param(
+            HTTPStatus.NOT_FOUND, ConfigEntryState.SETUP_ERROR, id="client_error"
+        ),
     ],
 )
 async def test_token_refresh_fail(
@@ -84,13 +91,14 @@ async def test_token_refresh_fail(
     aioclient_mock: AiohttpClientMocker,
     setup_integration: Callable[[], Awaitable[bool]],
     token_response: HTTPStatus,
+    expected_state: ConfigEntryState,
 ) -> None:
     """Test where token refresh fails."""
 
     aioclient_mock.post(VOLVOID_SERVER.token_url, status=token_response)
 
     assert not await setup_integration()
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is expected_state
 
 
 async def test_token_refresh_reauth(
@@ -119,7 +127,7 @@ async def test_token_refresh_forbidden_retries_setup(
     aioclient_mock: AiohttpClientMocker,
     setup_integration: Callable[[], Awaitable[bool]],
 ) -> None:
-    """Test a forbidden token refresh retries setup until the grace period ends."""
+    """Test a forbidden token refresh retries setup with backoff until the grace ends."""
     # The token expired long ago, like after Home Assistant was stopped
     hass.config_entries.async_update_entry(
         mock_config_entry,
@@ -136,12 +144,26 @@ async def test_token_refresh_forbidden_retries_setup(
 
     assert not await setup_integration()
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not hass.config_entries.flow.async_progress()
+    assert aioclient_mock.call_count == 1
 
-    # The grace period counts from the first forbidden refresh, across retries
-    freezer.tick(TOKEN_REFRESH_FORBIDDEN_GRACE)
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    # Setup retries follow the backoff instead of the default setup retry delays
+    async def _advance(delta: timedelta) -> None:
+        freezer.tick(delta)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    for minutes in (2, 4, 8, 16):
+        aioclient_mock.clear_requests()
+        aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+        for _ in range(minutes - 1):
+            await _advance(timedelta(minutes=1))
+        assert aioclient_mock.call_count == 0
+        await _advance(timedelta(minutes=1, seconds=1))
+        assert aioclient_mock.call_count == 1
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+        assert not hass.config_entries.flow.async_progress()
+
+    await _advance(timedelta(minutes=32, seconds=1))
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()

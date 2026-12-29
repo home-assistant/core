@@ -82,20 +82,19 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
         """Refresh a token, retrying a 403 with backoff before asking to reauth."""
         refresh_token = token["refresh_token"]
         forbidden = self._forbidden.get(self._entry_id)
+        now = time.monotonic()
 
         if forbidden is not None and forbidden.refresh_token != refresh_token:
             forbidden = None
 
-        if forbidden is not None and time.time() < forbidden.next_attempt:
-            raise self._transient_error(forbidden.error)
+        if forbidden is not None and now < forbidden.next_attempt:
+            raise self._transient_error(forbidden.error, forbidden.next_attempt - now)
 
         try:
             new_token = await self._implementation.async_refresh_token(token)
         except OAuth2TokenRequestReauthError as err:
             if err.status != HTTPStatus.FORBIDDEN:
                 raise
-
-            now = time.time()
 
             if forbidden is None:
                 forbidden = ForbiddenRefresh(
@@ -110,19 +109,20 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
                 forbidden.retry_delay *= 2
 
             forbidden.error = err
-            forbidden.next_attempt = now + forbidden.retry_delay
+            next_attempt = now + forbidden.retry_delay
 
             if (
-                forbidden.next_attempt - forbidden.first_forbidden
+                next_attempt - forbidden.first_forbidden
                 > TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds()
             ):
                 raise
 
+            forbidden.next_attempt = next_attempt
             _LOGGER.debug(
                 "Token refresh forbidden, retrying in %s seconds",
                 forbidden.retry_delay,
             )
-            raise self._transient_error(err) from err
+            raise self._transient_error(err, forbidden.retry_delay) from err
 
         self._forbidden.pop(self._entry_id, None)
         _LOGGER.debug("Token refreshed: %s", async_redact_data(new_token, _TO_REDACT))
@@ -130,10 +130,10 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
         return new_token
 
     def _transient_error(
-        self, err: OAuth2TokenRequestReauthError
+        self, err: OAuth2TokenRequestReauthError, retry_after: float
     ) -> OAuth2TokenRequestTransientError:
         # pylint: disable-next=home-assistant-exception-not-translated
-        return OAuth2TokenRequestTransientError(
+        transient = OAuth2TokenRequestTransientError(
             request_info=err.request_info,
             history=err.history,
             status=err.status,
@@ -141,6 +141,9 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
             headers=err.headers,
             domain=self.service_domain,
         )
+        # Keeps setup retries in line with the backoff
+        transient.retry_after = retry_after
+        return transient
 
 
 class VolvoAuth(AccessTokenManager):
