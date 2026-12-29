@@ -513,8 +513,7 @@ async def test_feature_flags(
         ("has_presets", MediaPlayerEntityFeature.SELECT_SOUND_MODE),
     ]
 
-    # While playing, Play alone cannot enable the play/pause toggle.
-    dmr_device_mock.transport_state = TransportState.PLAYING
+    # Clear all feature properties
     dmr_device_mock.valid_play_modes = set()
     for feat_prop, _ in FEATURE_FLAGS:
         setattr(dmr_device_mock, feat_prop, False)
@@ -675,28 +674,27 @@ async def test_attributes(
 
 
 @pytest.mark.parametrize(
-    ("can_play", "expected"),
+    ("state", "can_play", "can_pause"),
     [
-        pytest.param(False, MediaPlayerEntityFeature(0), id="no-actions"),
-        pytest.param(True, MediaPlayerEntityFeature.PLAY, id="cannot-pause"),
+        pytest.param(TransportState.PLAYING, False, False, id="no-actions"),
+        pytest.param(TransportState.PLAYING, True, False, id="cannot-pause"),
+        pytest.param(TransportState.PAUSED_PLAYBACK, False, True, id="cannot-play"),
     ],
 )
 async def test_play_pause_unavailable(
     hass: HomeAssistant,
     dmr_device_mock: Mock,
     mock_entity_id: str,
+    state: TransportState,
     can_play: bool,
-    expected: MediaPlayerEntityFeature,
+    can_pause: bool,
 ) -> None:
-    """Do not enable the toggle when the current stream cannot be paused."""
-    dmr_device_mock.has_play = dmr_device_mock.has_pause = True
-    dmr_device_mock.transport_state = TransportState.PLAYING
+    """Reject a toggle if the next action is unavailable."""
+    dmr_device_mock.transport_state = state
     dmr_device_mock.can_play = can_play
-    dmr_device_mock.can_pause = False
+    dmr_device_mock.can_pause = can_pause
+    await async_update_entity(hass, mock_entity_id)
 
-    attrs = await get_attrs(hass, mock_entity_id)
-    mask = MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE
-    assert attrs[EntityStateAttribute.SUPPORTED_FEATURES] & mask == expected
     with pytest.raises(ServiceNotSupported):
         await hass.services.async_call(
             mp.DOMAIN,
@@ -704,6 +702,9 @@ async def test_play_pause_unavailable(
             {TargetKey.ENTITY_ID: mock_entity_id},
             blocking=True,
         )
+
+    dmr_device_mock.async_play.assert_not_awaited()
+    dmr_device_mock.async_pause.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -746,7 +747,6 @@ async def test_play_pause(
     unavailable: MediaPlayerService,
 ) -> None:
     """Test toggling a renderer that advertises only the currently valid action."""
-    dmr_device_mock.has_play = dmr_device_mock.has_pause = True
     dmr_device_mock.transport_state = state
     dmr_device_mock.can_play = can_play
     dmr_device_mock.can_pause = can_pause

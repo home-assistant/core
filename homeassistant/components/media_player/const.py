@@ -181,7 +181,6 @@ class MediaPlayerEntityFeature(IntFlag):
     MEDIA_ANNOUNCE = 1048576
     MEDIA_ENQUEUE = 2097152
     SEARCH_MEDIA = 4194304
-    PLAY_PAUSE = 8388608
 
 
 class MediaPlayerDeviceClass(StrEnum):

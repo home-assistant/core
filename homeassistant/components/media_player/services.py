@@ -6,8 +6,10 @@ from typing import Any
 
 import probatio
 
-from homeassistant.core import HomeAssistant, SupportsResponse, callback
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.target import TargetSelection
 
 from .const import (
     DATA_COMPONENT,
@@ -17,8 +19,10 @@ from .const import (
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     RepeatMode,
 )
+from .entity import MediaPlayerEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +92,19 @@ def _rewrite_enqueue(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+async def _async_media_play_pause(player: MediaPlayerEntity, call: ServiceCall) -> None:
+    """Check only the next action for players with state-dependent controls."""
+    can_toggle = (
+        player.support_pause
+        if player.state == MediaPlayerState.PLAYING
+        else player.support_play
+    )
+    if can_toggle:
+        await player.async_media_play_pause()
+    elif player.entity_id in TargetSelection(call.data).entity_ids:
+        raise ServiceNotSupported(call.domain, call.service, player.entity_id)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the media_player services."""
@@ -126,11 +143,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY_PAUSE,
         None,
-        "async_media_play_pause",
-        [
-            MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,
-            MediaPlayerEntityFeature.PLAY_PAUSE,
-        ],
+        _async_media_play_pause,
+        [MediaPlayerEntityFeature.PLAY, MediaPlayerEntityFeature.PAUSE],
     )
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY,

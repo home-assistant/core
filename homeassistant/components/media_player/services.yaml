@@ -70,9 +70,8 @@ media_play_pause:
     entity:
       domain: media_player
       supported_features:
-        - - media_player.MediaPlayerEntityFeature.PAUSE
-          - media_player.MediaPlayerEntityFeature.PLAY
-        - media_player.MediaPlayerEntityFeature.PLAY_PAUSE
+        - media_player.MediaPlayerEntityFeature.PAUSE
+        - media_player.MediaPlayerEntityFeature.PLAY
 
 media_play:
   target:

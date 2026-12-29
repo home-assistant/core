@@ -37,7 +37,12 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import STATE_OFF, EntityStateAttribute, TargetKey
+from homeassistant.const import (
+    ENTITY_MATCH_ALL,
+    STATE_OFF,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -96,6 +101,36 @@ def test_support_properties(hass: HomeAssistant, property_suffix: str) -> None:
     assert getattr(entity2, f"support_{property_suffix}") is True
     assert getattr(entity3, f"support_{property_suffix}") is True
     assert getattr(entity4, f"support_{property_suffix}") is False
+
+
+async def test_play_pause_all(hass: HomeAssistant) -> None:
+    """Skip indirect targets that cannot toggle and preserve native toggles."""
+    await async_setup_component(hass, DOMAIN, {})
+    playing = MediaPlayerEntity()
+    playing.entity_id = "media_player.playing"
+    playing._attr_state = media_player.MediaPlayerState.PLAYING
+    playing._attr_supported_features = media_player.MediaPlayerEntityFeature.PLAY
+    paused = MediaPlayerEntity()
+    paused.entity_id = "media_player.paused"
+    paused._attr_state = media_player.MediaPlayerState.PAUSED
+    paused._attr_supported_features = (
+        media_player.MediaPlayerEntityFeature.PLAY
+        | media_player.MediaPlayerEntityFeature.PAUSE
+    )
+    await hass.data[DATA_COMPONENT].async_add_entities([playing, paused])
+
+    with (
+        patch.object(playing, "async_media_play_pause") as skipped,
+        patch.object(paused, "async_media_play_pause") as toggle,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
+            blocking=True,
+        )
+    skipped.assert_not_awaited()
+    toggle.assert_awaited_once_with()
 
 
 async def test_get_image_http(

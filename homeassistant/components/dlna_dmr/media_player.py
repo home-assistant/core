@@ -600,19 +600,10 @@ class DlnaDmrEntity(MediaPlayerEntity):
             supported_features |= MediaPlayerEntityFeature.VOLUME_SET
         if self._device.has_volume_mute:
             supported_features |= MediaPlayerEntityFeature.VOLUME_MUTE
-        can_play = self._device.can_play
-        can_pause = self._device.can_pause
-        if can_play:
+        if self._device.can_play:
             supported_features |= MediaPlayerEntityFeature.PLAY
-        if can_pause:
+        if self._device.can_pause:
             supported_features |= MediaPlayerEntityFeature.PAUSE
-        # CurrentTransportActions may list only the next action of a toggle.
-        playing = self.state == MediaPlayerState.PLAYING
-        if can_play != can_pause and (
-            (playing and can_pause and self._device.has_play)
-            or (not playing and can_play and self._device.has_pause)
-        ):
-            supported_features |= MediaPlayerEntityFeature.PLAY_PAUSE
         if self._device.can_stop:
             supported_features |= MediaPlayerEntityFeature.STOP
         if self._device.can_previous:
