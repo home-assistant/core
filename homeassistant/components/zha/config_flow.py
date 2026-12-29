@@ -351,13 +351,14 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
             # Advanced path: let the user choose
             return await self.async_step_setup_strategy_advanced()
 
-        # Allow onboarding for new users to just create a new network automatically
+        # Allow onboarding for new users to just create a new network automatically, but
+        # only if the adapter has none yet: it may already be in use by other software
         if (
             not onboarding.async_is_onboarded(self.hass)
             and not self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
             and not self._radio_mgr.backups
         ):
-            return await self.async_step_setup_strategy_recommended()
+            return await self.async_step_choose_formation_strategy()
 
         return self.async_show_menu(
             step_id="choose_setup_strategy",

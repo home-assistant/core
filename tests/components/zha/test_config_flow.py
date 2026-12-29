@@ -1448,8 +1448,16 @@ async def test_user_port_config(probe_mock, hass: HomeAssistant) -> None:
 
 
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_hardware_not_onboarded(hass: HomeAssistant) -> None:
+async def test_hardware_not_onboarded(mock_app: AsyncMock, hass: HomeAssistant) -> None:
     """Test hardware flow."""
+    # The adapter does not hold a network until one is formed
+    mock_app.load_network_info.side_effect = NetworkNotFormed()
+
+    async def form_network() -> None:
+        mock_app.load_network_info.side_effect = None
+
+    mock_app.form_network.side_effect = form_network
+
     data = {
         "name": "Yellow",
         "radio_type": "efr32",
@@ -1473,6 +1481,7 @@ async def test_hardware_not_onboarded(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
+    mock_app.form_network.assert_awaited_once()
     assert result_create["title"] == ""
     assert result_create["data"] == {
         CONF_DEVICE: {
@@ -2015,6 +2024,69 @@ async def test_onboarding_auto_formation_new_hardware(
         },
         CONF_RADIO_TYPE: "znp",
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(
+            SOURCE_USB,
+            UsbServiceInfo(
+                device="/dev/ttyZIGBEE",
+                pid="AAAA",
+                vid="AAAA",
+                serial_number="1234",
+                description="zigbee radio",
+                manufacturer="test",
+            ),
+            id="usb",
+        ),
+        pytest.param(
+            config_entries.SOURCE_HARDWARE,
+            {
+                "name": "Yellow",
+                "radio_type": "efr32",
+                "port": {
+                    "path": "/dev/ttyAMA1",
+                    "baudrate": 115200,
+                    "flow_control": "hardware",
+                },
+            },
+            id="hardware",
+        ),
+    ],
+)
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+async def test_onboarding_does_not_form_over_existing_network(
+    source: str,
+    data: UsbServiceInfo | dict[str, Any],
+    mock_app: AsyncMock,
+    hass: HomeAssistant,
+) -> None:
+    """Test onboarding never replaces a network the adapter already holds."""
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded", return_value=False
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+        await hass.async_block_till_done()
+
+    # The network was only read, not changed
+    mock_app.load_network_info.assert_awaited()
+    mock_app.form_network.assert_not_called()
+    mock_app.write_network_info.assert_not_called()
+    mock_app.reset_network_info.assert_not_called()
+
+    # The user has to pick what happens to the network
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "choose_formation_strategy"
+    assert result["menu_options"] == [
+        config_flow.FORMATION_REUSE_SETTINGS,
+        config_flow.FORMATION_UPLOAD_MANUAL_BACKUP,
+        config_flow.FORMATION_FORM_NEW_NETWORK,
+    ]
 
 
 async def test_formation_strategy_reuse_settings(
