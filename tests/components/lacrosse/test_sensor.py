@@ -298,6 +298,17 @@ async def test_yaml_import_reserves_ids_for_failed_receiver(
     assert generated is not None
     assert generated.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
+    entity_registry.async_update_entity(
+        "sensor.test_battery_3", new_entity_id="sensor.renamed_battery"
+    )
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = entity_registry.async_get("sensor.renamed_battery")
+    assert reloaded is not None
+    assert reloaded.unique_id == generated.unique_id
+    assert reloaded.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
     receivers["/dev/ttyUSB1"].open.side_effect = None
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -314,7 +325,7 @@ async def test_yaml_import_reserves_ids_for_failed_receiver(
         assert entity is not None
         assert entity.unique_id == unique_id
         assert entity.disabled_by is None
-    assert entity_registry.async_get("sensor.test_battery_3") == generated
+    assert entity_registry.async_get("sensor.renamed_battery") == reloaded
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
@@ -500,6 +511,60 @@ async def test_yaml_import(
     assert not issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_cannot_connect_/dev/ttyUSB0"
     )
+
+
+@pytest.mark.usefixtures("mock_lacrosse", "mock_usb_serial_by_id")
+async def test_yaml_import_after_integration_setup(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test YAML can be imported after the integration has already set up."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": {
+                "platform": DOMAIN,
+                "sensors": {"outdoor": {"id": 1, "type": "temperature"}},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    entity = entity_registry.async_get("sensor.outdoor")
+    assert entity is not None
+    assert entity.disabled_by is None
+
+
+@pytest.mark.usefixtures("mock_lacrosse", "mock_usb_serial_by_id")
+async def test_yaml_import_with_invalid_and_other_platforms(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test valid imports proceed when other YAML platforms are invalid or unrelated."""
+    config = {
+        "sensor": [
+            {"platform": "time_date", "display_options": ["date"]},
+            {"platform": DOMAIN, "device": "/dev/ttyUSB1", "sensors": "invalid"},
+            {
+                "platform": DOMAIN,
+                "device": "/dev/ttyUSB0",
+                "sensors": {"outdoor": {"id": 1, "type": "temperature"}},
+            },
+        ]
+    }
+    assert await async_setup_component(hass, DOMAIN, config)
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert entity_registry.async_get("sensor.outdoor") is not None
+    assert hass.states.get("sensor.date") is not None
+    assert (
+        "Invalid config for 'sensor' from integration 'lacrosse': "
+        "expected dictionary for dictionary value 'sensors'"
+    ) in caplog.text
 
 
 @pytest.mark.usefixtures("mock_lacrosse", "mock_setup_entry")

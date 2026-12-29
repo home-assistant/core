@@ -640,12 +640,29 @@ async def test_empty_sensor_menu(hass: HomeAssistant) -> None:
     assert result["menu_options"] == ["add_sensor"]
 
 
+@pytest.mark.parametrize(
+    "sensor_2",
+    [
+        pytest.param(
+            {"id": 2, CONF_SENSOR_NAME: "LaCrosse sensor 2"}, id="stored-name"
+        ),
+        pytest.param({"id": 2}, id="missing-name"),
+    ],
+)
 async def test_sensor_selection_uses_custom_device_name(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
+    sensor_2: dict[str, int | str],
 ) -> None:
     """Test the sensor selector reflects the device's customized name."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            "sensors": {**config_entry.data["sensors"], "sensor_2": sensor_2},
+        },
+    )
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, sensor_device_key(config_entry.entry_id, "sensor_1"))},
