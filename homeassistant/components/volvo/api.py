@@ -96,6 +96,7 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
             if err.status != HTTPStatus.FORBIDDEN:
                 raise
 
+            now = time.monotonic()
             if forbidden is None:
                 forbidden = ForbiddenRefresh(
                     refresh_token=refresh_token,
