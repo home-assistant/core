@@ -30,6 +30,7 @@ from aiohomeconnect.model.error import (
     HomeConnectApiError,
     HomeConnectError,
     HomeConnectRequestError,
+    HomeConnectResponseError,
     InternalServerError,
     TooManyRequestsError,
     UnauthorizedError,
@@ -744,6 +745,12 @@ async def test_event_listener_token_refresh_reauth_error(
             "DEBUG",
             "Non-breaking error",
             id="request_error",
+        ),
+        pytest.param(
+            HomeConnectResponseError(),
+            "DEBUG",
+            "Non-breaking error",
+            id="response_error",
         ),
         pytest.param(
             EventStreamInterruptedError(),

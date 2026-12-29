@@ -4,7 +4,7 @@ from datetime import timedelta
 import logging
 from typing import override
 
-import serial
+import serialx
 from teleinfo import decode, read_frame
 
 from homeassistant.config_entries import ConfigEntry
@@ -42,15 +42,15 @@ class TeleinfoCoordinator(DataUpdateCoordinator[dict[str, str]]):
 
         try:
             frame = await self.hass.async_add_executor_job(read_frame, port)
-        except serial.SerialException as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
         except TimeoutError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="timeout_error",
+            ) from err
+        except (OSError, serialx.SerialException) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
             ) from err
 
         try:
