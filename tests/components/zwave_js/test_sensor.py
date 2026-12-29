@@ -1146,10 +1146,9 @@ async def test_multilevel_sensor_signal_strength(
             None,
             0,
             "A",
-            # The sensor platform keeps the registry entry unit and converts the value.
-            UnitOfElectricCurrent.MILLIAMPERE,
+            UnitOfElectricCurrent.AMPERE,
             SensorDeviceClass.CURRENT,
-            "50000.0",
+            "50.0",
             id="current_milliampere_to_ampere",
         ),
         pytest.param(
@@ -1161,10 +1160,9 @@ async def test_multilevel_sensor_signal_strength(
             None,
             0,
             "W",
-            # The sensor platform keeps the registry entry unit and converts the value.
-            UnitOfPower.BTU_PER_HOUR,
+            UnitOfPower.WATT,
             SensorDeviceClass.POWER,
-            "170.607081756654",
+            "50.0",
             id="power_btu_per_hour_to_watt",
         ),
         pytest.param(
@@ -3248,7 +3246,6 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
     assert "sensor.private" not in entity_entry.options
-    assert DOMAIN not in entity_entry.options
 
 
 async def _report_power(
@@ -3438,7 +3435,6 @@ async def test_temperature_sensor_uses_new_unit_system_after_invalid_scale(
     entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
     assert entity_entry
     assert "sensor.private" not in entity_entry.options
-    assert DOMAIN not in entity_entry.options
 
 
 async def test_new_sensor_no_rediscovery_without_scale_change(

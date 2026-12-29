@@ -126,8 +126,6 @@ from .models import (
 
 PARALLEL_UPDATES = 0
 
-OPTION_HAD_DEVICE_CLASS = "had_device_class"
-
 
 def convert_nested_attr(
     statistics: ControllerStatistics | NodeStatistics, key: str
@@ -445,7 +443,9 @@ class NewZWaveNumericSensor(NewZWaveSensor):
 
     @callback
     def _async_reset_temporary_unit(self) -> None:
-        """Clear the registry entry unit when the entity regains its device class."""
+        """Clear the registry entry unit when the entity gains a device class."""
+        if self.device_class is None:
+            return
         registry = er.async_get(self.hass)
         if TYPE_CHECKING:
             assert self.unique_id is not None
@@ -455,23 +455,11 @@ class NewZWaveNumericSensor(NewZWaveSensor):
             )
         ):
             return
-        registry_entry = registry.entities[entity_id]
-
-        # Adding this entity overwrites the original device class in the registry
-        # entry, so remember that the entity had one.
-        if self.device_class is None:
-            if registry_entry.original_device_class is not None:
-                registry.async_update_entity_options(
-                    entity_id, DOMAIN, {OPTION_HAD_DEVICE_CLASS: True}
-                )
-            return
-
-        if OPTION_HAD_DEVICE_CLASS not in registry_entry.options.get(DOMAIN, {}):
+        if registry.entities[entity_id].original_device_class is not None:
             return
         # The sensor platform converts to the registry entry unit, so clear the unit
         # before the sensor platform compares it with the native unit.
         registry.async_update_entity(entity_id, unit_of_measurement=None)
-        registry.async_update_entity_options(entity_id, DOMAIN, None)
 
     def _get_scale_type(self) -> IntEnum | None:
         """Return the scale type of the value."""
