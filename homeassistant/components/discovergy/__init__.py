@@ -9,9 +9,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.httpx_client import create_async_httpx_client
 
-from .const import DOMAIN
+from .const import DOMAIN, STATISTIC_DESCRIPTIONS
 from .coordinator import (
-    STATISTIC_DESCRIPTIONS,
     DiscovergyConfigEntry,
     DiscovergyStatisticsCoordinator,
     DiscovergyUpdateCoordinator,

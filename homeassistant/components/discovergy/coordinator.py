@@ -23,14 +23,12 @@ from homeassistant.components.recorder.statistics import (
     get_last_statistics,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util, slugify
-from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
-from .const import DOMAIN, ELECTRICITY_ENERGY_SCALE, GAS_VOLUME_SCALE
+from .const import DOMAIN, STATISTIC_DESCRIPTIONS, StatisticDescription
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,18 +39,6 @@ _INITIAL_BACKFILL = timedelta(days=365)
 _MAX_FETCH_WINDOW = timedelta(days=93)
 
 
-@dataclass(frozen=True, kw_only=True)
-class _StatisticDescription:
-    """Describe a counter imported as external statistic."""
-
-    key: str
-    suffix: str
-    name: str
-    scale: int
-    unit_class: str
-    unit: str
-
-
 @dataclass(kw_only=True)
 class _CounterState:
     """Last imported hour of a counter."""
@@ -61,38 +47,6 @@ class _CounterState:
     last_start: datetime | None
     last_value: float | None
     total: float
-
-
-STATISTIC_DESCRIPTIONS: dict[str, tuple[_StatisticDescription, ...]] = {
-    "ELECTRICITY": (
-        _StatisticDescription(
-            key="energy",
-            suffix="energy",
-            name="consumption",
-            scale=ELECTRICITY_ENERGY_SCALE,
-            unit_class=EnergyConverter.UNIT_CLASS,
-            unit=UnitOfEnergy.KILO_WATT_HOUR,
-        ),
-        _StatisticDescription(
-            key="energyOut",
-            suffix="energy_out",
-            name="production",
-            scale=ELECTRICITY_ENERGY_SCALE,
-            unit_class=EnergyConverter.UNIT_CLASS,
-            unit=UnitOfEnergy.KILO_WATT_HOUR,
-        ),
-    ),
-    "GAS": (
-        _StatisticDescription(
-            key="volume",
-            suffix="volume",
-            name="consumption",
-            scale=GAS_VOLUME_SCALE,
-            unit_class=VolumeConverter.UNIT_CLASS,
-            unit=UnitOfVolume.CUBIC_METERS,
-        ),
-    ),
-}
 
 
 def _get_last_statistics(
@@ -175,7 +129,7 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
             update_interval=timedelta(hours=1),
         )
 
-    def _statistic_id(self, description: _StatisticDescription) -> str:
+    def _statistic_id(self, description: StatisticDescription) -> str:
         """Return the external statistic id of a counter."""
         return f"{DOMAIN}:{slugify(self.meter.full_serial_number)}_{description.suffix}"
 
@@ -275,7 +229,7 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
 
     def _add_statistics(
         self,
-        description: _StatisticDescription,
+        description: StatisticDescription,
         state: _CounterState,
         readings: list[Reading],
     ) -> None:
