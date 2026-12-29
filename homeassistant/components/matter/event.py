@@ -153,7 +153,8 @@ class MatterButtonEventEntity(MatterEventEntityBase):
     @callback
     def _handle_switch_event(self, data: MatterNodeEvent) -> None:
         """Handle a Switch cluster event."""
-        # pass the event data as-is (such as the advanced Position data)
+        # pass the event data on (such as the advanced Position data),
+        # except for the press count, which has a standard attribute
         event_data = dict(data.data or {})
         event_type: str | None
         match data.event_id:
@@ -170,7 +171,7 @@ class MatterButtonEventEntity(MatterEventEntityBase):
             case clusters.Switch.Events.LongRelease.event_id:
                 event_type = ButtonEventType.LONG_PRESS_END
             case clusters.Switch.Events.MultiPressComplete.event_id:
-                presses = event_data.get("totalNumberOfPressesCounted")
+                presses = event_data.pop("totalNumberOfPressesCounted", None)
                 if not isinstance(presses, int) or presses < 1:
                     # a count of 0 means the multi-press sequence was aborted,
                     # e.g. because the number of presses exceeded MultiPressMax;
