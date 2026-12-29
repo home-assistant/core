@@ -306,7 +306,7 @@ DISCOVERY_SCHEMAS = [
         # a Matter 1.5 doorbell may also list its Generic Switch subset
         not_device_type=(device_types.Doorbell,),
         absent_semantic_tags=(ROTARY_SWITCH_TAG,),
-        # a latching switch isn't pressed, so the button event types don't fit
+        # a latching switch only reports its new position, so no button event type fits
         featuremap_contains=SwitchFeature.kMomentarySwitch,
         optional_attributes=(
             clusters.Switch.Attributes.NumberOfPositions,
