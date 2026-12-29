@@ -9,6 +9,8 @@ from uuid import uuid4
 from aiohttp import ClientError, web_exceptions
 import probatio
 from pydaikin.daikin_base import Appliance
+from pydaikin.daikin_brp072c import DaikinBRP072C
+from pydaikin.daikin_skyfi import DaikinSkyFi
 from pydaikin.discovery import Discovery, is_unsupported
 from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 from pydaikin.factory import DaikinFactory
@@ -35,6 +37,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the Daikin config flow."""
         self.host: str | None = None
+        self._reauth_uuid: str | None = None
 
     @property
     def schema(self) -> probatio.Schema:
@@ -160,20 +163,39 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             key = uuid = password = None
+            adapter: type[Appliance]
             if field == CONF_API_KEY:
                 key = user_input[field]
-                # Keep the UUID that is already registered with the adapter
-                uuid = reauth_entry.data.get(CONF_UUID) or str(uuid4())
+                adapter = DaikinBRP072C
+                # Keep the UUID that is already registered with the adapter,
+                # and do not register a new one for every attempt
+                uuid = reauth_entry.data.get(CONF_UUID)
+                if uuid is None:
+                    if self._reauth_uuid is None:
+                        self._reauth_uuid = str(uuid4())
+                    uuid = self._reauth_uuid
             else:
                 password = user_input[field]
-            device, errors = await self._connect(host, key, uuid, password)
-            if device is not None:
-                await self.async_set_unique_id(device.mac)
-                self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data_updates={field: user_input[field], CONF_UUID: uuid},
-                )
+                adapter = DaikinSkyFi
+            if not user_input[field]:
+                # Without a credential the library would try the adapters that
+                # need none
+                errors = {"base": "invalid_auth"}
+            else:
+                device, errors = await self._connect(host, key, uuid, password)
+                if device is not None and not isinstance(device, adapter):
+                    # The library fell back to an adapter type that does not
+                    # check the credential
+                    device, errors = None, {"base": "cannot_connect"}
+                if device is not None:
+                    # The adapter has registered the UUID by now, the device
+                    # can only be compared afterwards
+                    await self.async_set_unique_id(device.mac)
+                    self._abort_if_unique_id_mismatch()
+                    return self.async_update_reload_and_abort(
+                        reauth_entry,
+                        data_updates={field: user_input[field], CONF_UUID: uuid},
+                    )
 
         return self.async_show_form(
             step_id="reauth_confirm",

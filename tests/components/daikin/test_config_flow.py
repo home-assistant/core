@@ -8,6 +8,10 @@ import time
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiohttp import ClientError, web_exceptions
+from pydaikin.daikin_base import Appliance
+from pydaikin.daikin_brp069 import DaikinBRP069
+from pydaikin.daikin_brp072c import DaikinBRP072C
+from pydaikin.daikin_skyfi import DaikinSkyFi
 from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -257,6 +261,11 @@ def _entry_with_credentials(
     return entry
 
 
+def _adapter(adapter: type[Appliance], mac: str = MAC) -> AsyncMock:
+    """Return a factory that finds an adapter of the given type."""
+    return AsyncMock(return_value=MagicMock(spec=adapter, mac=mac))
+
+
 @pytest.mark.parametrize(
     "state",
     [
@@ -307,6 +316,7 @@ async def test_reauth(
 ) -> None:
     """Test reauth asks for the stored kind of credential and reloads once."""
     entry = _entry_with_credentials(hass, credentials, state)
+    mock_daikin.side_effect = _adapter(DaikinSkyFi if password else DaikinBRP072C)
 
     result = await entry.start_reauth_flow(hass)
 
@@ -341,6 +351,14 @@ async def test_reauth(
 
 
 @pytest.mark.parametrize(
+    ("credentials", "field", "adapter"),
+    [
+        ({CONF_API_KEY: "old", CONF_UUID: "uuid"}, CONF_API_KEY, DaikinBRP072C),
+        ({CONF_PASSWORD: "old"}, CONF_PASSWORD, DaikinSkyFi),
+    ],
+    ids=["api_key", "password"],
+)
+@pytest.mark.parametrize(
     ("s_effect", "reason"),
     [
         (web_exceptions.HTTPForbidden, "invalid_auth"),
@@ -348,40 +366,153 @@ async def test_reauth(
         (ClientError, "cannot_connect"),
         (DaikinException, "cannot_connect"),
         (Exception, "unknown"),
+        # The library found an adapter type that takes no credential
+        (_adapter(DaikinBRP069), "cannot_connect"),
+    ],
+    ids=[
+        "forbidden",
+        "timeout",
+        "client_error",
+        "daikin_exception",
+        "unknown",
+        "unauthenticated_fallback",
     ],
 )
 async def test_reauth_errors(
     hass: HomeAssistant,
     mock_daikin: MagicMock,
     mock_setup_entry: AsyncMock,
-    s_effect: type[Exception],
+    credentials: dict[str, str],
+    field: str,
+    adapter: type[Appliance],
+    s_effect: type[Exception] | AsyncMock,
     reason: str,
 ) -> None:
     """Test reauth shows the error, keeps the entry and recovers."""
-    entry = _entry_with_credentials(hass, {CONF_API_KEY: "old", CONF_UUID: "uuid"})
+    entry = _entry_with_credentials(hass, credentials)
+    data = dict(entry.data)
     result = await entry.start_reauth_flow(hass)
 
     mock_daikin.side_effect = s_effect
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={CONF_API_KEY: "wrong"}
+        result["flow_id"], user_input={field: "wrong"}
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
     assert result["errors"] == {"base": reason}
-    assert entry.data[CONF_API_KEY] == "old"
+    assert entry.data == data
     assert len(mock_setup_entry.mock_calls) == 0
 
-    mock_daikin.side_effect = AsyncMock(return_value=mock_daikin)
+    mock_daikin.side_effect = _adapter(adapter)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={CONF_API_KEY: "new"}
+        result["flow_id"], user_input={field: "new"}
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data[CONF_API_KEY] == "new"
+    assert entry.data == {**data, field: "new"}
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("credentials", "field"),
+    [
+        ({CONF_API_KEY: "old", CONF_UUID: "uuid"}, CONF_API_KEY),
+        ({CONF_PASSWORD: "old"}, CONF_PASSWORD),
+    ],
+    ids=["api_key", "password"],
+)
+async def test_reauth_empty_credential(
+    hass: HomeAssistant,
+    mock_daikin: MagicMock,
+    mock_setup_entry: AsyncMock,
+    credentials: dict[str, str],
+    field: str,
+) -> None:
+    """Test reauth rejects an empty credential without contacting the adapter."""
+    entry = _entry_with_credentials(hass, credentials)
+    data = dict(entry.data)
+    result = await entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={field: ""}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert len(mock_daikin.mock_calls) == 0
+    assert entry.data == data
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
+async def test_reauth_keeps_new_uuid(
+    hass: HomeAssistant, mock_daikin: MagicMock, mock_setup_entry: AsyncMock
+) -> None:
+    """Test reauth uses one new UUID for all attempts of an entry without one."""
+    entry = _entry_with_credentials(hass, {CONF_API_KEY: "old"})
+    result = await entry.start_reauth_flow(hass)
+
+    with patch(
+        "homeassistant.components.daikin.config_flow.uuid4",
+        side_effect=["first-uuid", "second-uuid"],
+    ):
+        mock_daikin.side_effect = web_exceptions.HTTPForbidden
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_API_KEY: "wrong"}
+        )
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert entry.data[CONF_UUID] is None
+
+        mock_daikin.side_effect = _adapter(DaikinBRP072C)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_API_KEY: "new"}
+        )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert [call.kwargs["uuid"] for call in mock_daikin.call_args_list] == [
+        "first-uuid",
+        "first-uuid",
+    ]
+    assert entry.data[CONF_UUID] == "first-uuid"
+
+
+async def test_reauth_host_unique_id(
+    hass: HomeAssistant, mock_daikin: MagicMock, mock_setup_entry: AsyncMock
+) -> None:
+    """Test reauth of a SKYFi entry, which is identified by its host."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=HOST,
+        title=HOST,
+        data={
+            CONF_HOST: HOST,
+            KEY_MAC: HOST,
+            CONF_API_KEY: None,
+            CONF_UUID: None,
+            CONF_PASSWORD: "old",
+        },
+        state=ConfigEntryState.SETUP_ERROR,
+    )
+    entry.add_to_hass(hass)
+    mock_daikin.side_effect = _adapter(DaikinSkyFi, HOST)
+    result = await entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_PASSWORD: "new"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.unique_id == HOST
+    assert entry.data[CONF_PASSWORD] == "new"
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -403,9 +534,8 @@ async def test_reauth_abort(
 ) -> None:
     """Test reauth aborts and keeps the entry if another device answers."""
     entry = _entry_with_credentials(hass, {CONF_API_KEY: "old", CONF_UUID: "uuid"})
-    type(mock_daikin).mac = PropertyMock(return_value=mac)
-    if s_effect:
-        mock_daikin.side_effect = s_effect
+    data = dict(entry.data)
+    mock_daikin.side_effect = s_effect or _adapter(DaikinBRP072C, mac)
     result = await entry.start_reauth_flow(hass)
 
     result = await hass.config_entries.flow.async_configure(
@@ -415,7 +545,7 @@ async def test_reauth_abort(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
-    assert entry.data[CONF_API_KEY] == "old"
+    assert entry.data == data
     assert len(mock_setup_entry.mock_calls) == 0
 
 

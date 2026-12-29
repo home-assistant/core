@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 from aiohttp import ClientConnectionError
 from aiohttp.web_exceptions import HTTPForbidden
 from freezegun.api import FrozenDateTimeFactory
+from pydaikin.daikin_brp072c import DaikinBRP072C
 from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -338,6 +339,8 @@ async def test_reauth_reloads_failed_entry(hass: HomeAssistant, mock_daikin) -> 
     config_entry.add_to_hass(hass)
     type(mock_daikin).mac = PropertyMock(return_value=MAC)
     type(mock_daikin).values = PropertyMock(return_value=DATA)
+    # The flow only accepts the adapter type that checks the key
+    mock_daikin.__class__ = DaikinBRP072C
 
     async def mock_daikin_factory(*args, **kwargs):
         """Reject every key but the new one."""
