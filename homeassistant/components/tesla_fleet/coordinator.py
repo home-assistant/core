@@ -197,7 +197,7 @@ class TeslaFleetVehicleDataCoordinator(
             data = response["response"]
 
         except VehicleOffline:
-            self.data["state"] = TeslaFleetState.ASLEEP
+            self.data["state"] = TeslaFleetState.ASLEEP.value
             self._rate_limit_cleared()
             return self.data
         except RateLimited as e:

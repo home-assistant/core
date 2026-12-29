@@ -69,7 +69,7 @@ async def test_sub_channel_sensors(
 ) -> None:
     """Test PTZ position sensor entities on a sub channel."""
 
-    def mock_supported(ch, capability, sub_channel=None):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability in {"ptz_pan_position", "ptz_tilt_position"}:
             return sub_channel == 1
         return sub_channel is None
@@ -92,15 +92,19 @@ async def test_sub_channel_sensors(
         eid for eid in hass.states.async_entity_ids(SENSOR_DOMAIN) if "_position" in eid
     ]
     assert sorted(position_ids) == [
-        f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_pan_position",
-        f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_tilt_position",
+        f"{Platform.SENSOR}.{TEST_CAM_NAME}_lens_1_ptz_pan_position",
+        f"{Platform.SENSOR}.{TEST_CAM_NAME}_lens_1_ptz_tilt_position",
     ]
     assert (
-        hass.states.get(f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_pan_position").state
+        hass.states.get(
+            f"{Platform.SENSOR}.{TEST_CAM_NAME}_lens_1_ptz_pan_position"
+        ).state
         == "1200"
     )
     assert (
-        hass.states.get(f"{Platform.SENSOR}.{TEST_CAM_NAME}_ptz_tilt_position").state
+        hass.states.get(
+            f"{Platform.SENSOR}.{TEST_CAM_NAME}_lens_1_ptz_tilt_position"
+        ).state
         == "300"
     )
 

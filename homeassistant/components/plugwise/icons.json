@@ -40,7 +40,7 @@
           "off": "mdi:mailbox-outline"
         }
       },
-      "slave_boiler_state": {
+      "secondary_boiler_state": {
         "default": "mdi:fire",
         "state": {
           "off": "mdi:circle-off-outline"
@@ -105,7 +105,7 @@
           "off": "mdi:circle-off-outline"
         }
       },
-      "gateway_mode": {
+      "select_gateway_mode": {
         "default": "mdi:cog-outline",
         "state": {
           "away": "mdi:pause",
@@ -113,7 +113,7 @@
           "vacation": "mdi:beach"
         }
       },
-      "regulation_mode": {
+      "select_regulation_mode": {
         "default": "mdi:hvac",
         "state": {
           "bleeding_cold": "mdi:water-circle",

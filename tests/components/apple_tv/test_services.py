@@ -12,7 +12,7 @@ from homeassistant.components.apple_tv.services import (
     AppleTVService,
     AppleTVServiceArgument,
 )
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -29,7 +29,7 @@ async def test_set_keyboard_text(
         DOMAIN,
         AppleTVService.SET_KEYBOARD_TEXT,
         {
-            ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+            CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
             AppleTVServiceArgument.TEXT: "Star Wars",
         },
         blocking=True,
@@ -47,7 +47,7 @@ async def test_append_keyboard_text(
         DOMAIN,
         AppleTVService.APPEND_KEYBOARD_TEXT,
         {
-            ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+            CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
             AppleTVServiceArgument.TEXT: " Episode IV",
         },
         blocking=True,
@@ -64,7 +64,7 @@ async def test_clear_keyboard_text(
     await hass.services.async_call(
         DOMAIN,
         AppleTVService.CLEAR_KEYBOARD_TEXT,
-        {ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id},
+        {CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id},
         blocking=True,
     )
     mock_atv.keyboard.text_clear.assert_called_once()
@@ -82,7 +82,7 @@ async def test_set_keyboard_text_not_connected(
             DOMAIN,
             AppleTVService.SET_KEYBOARD_TEXT,
             {
-                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 AppleTVServiceArgument.TEXT: "test",
             },
             blocking=True,
@@ -101,7 +101,7 @@ async def test_set_keyboard_text_not_focused(
             DOMAIN,
             AppleTVService.SET_KEYBOARD_TEXT,
             {
-                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 AppleTVServiceArgument.TEXT: "test",
             },
             blocking=True,
@@ -128,7 +128,7 @@ async def test_set_keyboard_text_not_supported(
             DOMAIN,
             AppleTVService.SET_KEYBOARD_TEXT,
             {
-                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 AppleTVServiceArgument.TEXT: "test",
             },
             blocking=True,
@@ -147,7 +147,7 @@ async def test_set_keyboard_text_protocol_error(
             DOMAIN,
             AppleTVService.SET_KEYBOARD_TEXT,
             {
-                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 AppleTVServiceArgument.TEXT: "test",
             },
             blocking=True,

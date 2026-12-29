@@ -1,6 +1,6 @@
 """LLM tools for the config integration."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from contextlib import suppress
 import heapq
 from typing import TYPE_CHECKING, Any, Literal, override
@@ -24,6 +24,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_RESTORED,
+    CONF_ENTITY_ID,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
 )
@@ -40,6 +41,7 @@ from homeassistant.helpers import (
     label_registry as lr,
     translation,
 )
+from homeassistant.helpers.collection import DATA_HELPER_COLLECTIONS
 from homeassistant.helpers.entity import entity_sources, get_unit_of_measurement
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -61,8 +63,15 @@ from homeassistant.loader import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
+from .config_entries import async_set_config_entry_disabled_by
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
+from .helper_flow import (
+    HelperFlowResult,
+    async_get_flow_manager,
+    async_get_helper_item,
+    helper_field_serializer,
+)
 
 _SEARCH_LIMIT = 15
 _STATUS_VALUES = ["loaded", "error", "not_loaded"]
@@ -214,6 +223,7 @@ def _iter_searchable_matches(
     descriptions: dict[str, Any],
     title_trans: dict[str, str],
     category: str | None,
+    storage_helpers: Container[str],
 ) -> Iterator[tuple[int, str, str, str, list[str]]]:
     """Yield (rank, sort_name, domain, name, categories) for matching config-flow integrations.
 
@@ -242,7 +252,7 @@ def _iter_searchable_matches(
     seen: set[str] = set()
     for domain, meta, brand in sources:
         # Exclude YAML-only, hardware, virtual, and IoT-standard-only entries for now.
-        if domain in seen or not meta.get("config_flow"):
+        if domain in seen or not (meta.get("config_flow") or domain in storage_helpers):
             continue
         name = (
             meta.get("name") or title_trans.get(f"component.{domain}.title") or domain
@@ -403,6 +413,67 @@ class ReloadConfigEntryTool(Tool):
         return ToolResult(data={"result": result})
 
 
+class SetConfigEntryEnabledTool(Tool):
+    """LLM tool to enable or disable a config entry."""
+
+    name = "config__set_config_entry_enabled"
+    title = "Enable or disable config entry"
+    description = (
+        "Enable or disable a config entry and its devices and entities without "
+        "deleting the configuration. Use config__get_config_entries to find the entry_id. "
+        "If require_restart is true in the result, tell the user to restart Home "
+        "Assistant to apply the change."
+    )
+    integration = DOMAIN
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entry_id", description="The config entry ID (e.g. 'hue:8K2M')."
+            ): _NON_EMPTY_STRING,
+            probatio.Required(
+                "enabled", description="True to enable the entry, false to disable it."
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the updated entry and whether Home Assistant needs a restart."""
+        args = self.parameters(tool_input.tool_args)
+        entry_id: str = args["entry_id"]
+        try:
+            entry = _resolve_short_entry_id(hass, entry_id)
+        except HomeAssistantError as err:
+            return _error_result(str(err))
+
+        if entry.source == config_entries.SOURCE_IGNORE:
+            return _error_result(f"Config entry '{entry_id}' is ignored.")
+
+        disabled_by = (
+            None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
+        )
+        try:
+            require_restart = await async_set_config_entry_disabled_by(
+                hass, entry.entry_id, disabled_by
+            )
+        except config_entries.UnknownEntry:
+            return _error_result(f"Config entry '{entry_id}' not found.")
+
+        return ToolResult(
+            data={
+                "result": {
+                    **_format_config_entry(entry, entry_id),
+                    "require_restart": require_restart,
+                }
+            }
+        )
+
+
 class SearchIntegrationsTool(Tool):
     """LLM Tool to search available integrations and helpers."""
 
@@ -469,7 +540,13 @@ class SearchIntegrationsTool(Tool):
         )
 
         matches = list(
-            _iter_searchable_matches(query, descriptions, title_trans, category)
+            _iter_searchable_matches(
+                query,
+                descriptions,
+                title_trans,
+                category,
+                hass.data.get(DATA_HELPER_COLLECTIONS, {}),
+            )
         )
         best = heapq.nsmallest(offset + _SEARCH_LIMIT, matches)[offset:]
         result: JsonObjectType = {
@@ -491,7 +568,8 @@ class SearchIntegrationsTool(Tool):
 def _resolve_short_flow_id(
     hass: HomeAssistant, flow_id: str
 ) -> tuple[
-    data_entry_flow.FlowManager[Any, Any, Any], ConfigFlowResult | SubentryFlowResult
+    data_entry_flow.FlowManager[Any, Any, Any],
+    ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
 ]:
     """Resolve an active flow from a '<domain>:<suffix>' short ID."""
     domain, sep, suffix = flow_id.partition(":")
@@ -502,13 +580,20 @@ def _resolve_short_flow_id(
     matches: list[
         tuple[
             data_entry_flow.FlowManager[Any, Any, Any],
-            ConfigFlowResult | SubentryFlowResult,
+            ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
         ]
     ] = [
         (flow_mgr, flw)
         for flw in flow_mgr.async_progress_by_handler(domain)
         if flw["flow_id"].endswith(suffix)
     ]
+
+    helper_mgr = async_get_flow_manager(hass)
+    matches.extend(
+        (helper_mgr, flw)
+        for flw in helper_mgr.async_progress_by_handler(domain)
+        if flw["flow_id"].endswith(suffix)
+    )
 
     options_mgr = hass.config_entries.options
     subentry_mgr = hass.config_entries.subentries
@@ -561,7 +646,7 @@ def _build_external_step_error(domain: str, *, is_new_entry: bool = True) -> Too
 async def _async_finalize_flow_step(
     hass: HomeAssistant,
     flow_mgr: data_entry_flow.FlowManager[Any, Any, Any],
-    result: ConfigFlowResult | SubentryFlowResult,
+    result: ConfigFlowResult | SubentryFlowResult | HelperFlowResult,
     domain: str,
     language: str | None,
     *,
@@ -571,6 +656,7 @@ async def _async_finalize_flow_step(
 ) -> ToolResult:
     """Handle external/OAuth steps or format a DataEntryFlow result with translations."""
     flow_type = result["type"]
+    is_helper = flow_mgr is async_get_flow_manager(hass)
     if (
         flow_type is data_entry_flow.FlowResultType.EXTERNAL_STEP
         or result.get("step_id") == "pick_implementation"
@@ -623,7 +709,12 @@ async def _async_finalize_flow_step(
         flow_id=flow_id,
         fallback_title=title_trans.get(f"component.{domain}.title"),
         fallback_abort_description=fallback_abort,
+        custom_serializer=(
+            helper_field_serializer if is_helper else cv.custom_serializer
+        ),
     )
+    if is_helper and flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY:
+        formatted["entity_id"] = result["data"][CONF_ENTITY_ID]
     if flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY and isinstance(
         created_entry := result.get("result"), ConfigEntry
     ):
@@ -772,7 +863,8 @@ class StartFlowTool(Tool):
         "Assistant and return its initial step.\n"
         "- 'config' (default): set up a new integration or helper instance by 'domain'.\n"
         "- 'options': update runtime options on a loaded config entry by 'entry_id' "
-        "(requires supports_options).\n"
+        "(requires supports_options), or change a helper without a config entry, "
+        "like a counter or input_boolean, by 'entity_id'.\n"
         "- 'reconfigure': update connection or authentication settings on an existing "
         "config entry by 'entry_id' (requires supports_reconfigure), or on an existing "
         "subentry by also passing 'subentry_id'.\n"
@@ -809,6 +901,14 @@ class StartFlowTool(Tool):
                 ),
             ): _NON_EMPTY_STRING,
             probatio.Optional(
+                "entity_id",
+                description=(
+                    "The entity_id of a helper without a config entry when "
+                    "flow_type is 'options' (e.g. 'counter.visitors'). Submit all "
+                    "its fields, as a field that is left out is reset."
+                ),
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
                 "subentry_type",
                 description=(
                     "Subentry type key from supported_subentry_types when adding a "
@@ -835,11 +935,19 @@ class StartFlowTool(Tool):
         flow_type: str = args["flow_type"]
         domain: str | None = args.get("domain")
         entry_id: str | None = args.get("entry_id")
+        entity_id: str | None = args.get("entity_id")
         subentry_type: str | None = args.get("subentry_type")
         subentry_id: str | None = args.get("subentry_id")
 
         if domain is not None and entry_id is not None:
             return _error_result("Cannot specify both 'domain' and 'entry_id'.")
+        if entity_id is not None and (
+            flow_type != "options" or domain is not None or entry_id is not None
+        ):
+            return _error_result(
+                "'entity_id' is only valid when flow_type is 'options', without "
+                "'domain' and 'entry_id'."
+            )
         if (subentry_type is not None or subentry_id is not None) and flow_type not in (
             "subentry",
             "reconfigure",
@@ -861,11 +969,24 @@ class StartFlowTool(Tool):
                 )
             if domain is None:
                 return _error_result("'domain' is required when flow_type is 'config'.")
-            flow_mgr = hass.config_entries.flow
+            flow_mgr = (
+                async_get_flow_manager(hass)
+                if domain in hass.data.get(DATA_HELPER_COLLECTIONS, {})
+                else hass.config_entries.flow
+            )
             handler = domain
             target_domain = domain
             context = {"source": config_entries.SOURCE_USER}
             unsupported_msg = f"Integration '{domain}' does not exist or does not support config flows."
+        elif entity_id is not None:
+            try:
+                target_domain, item_id = async_get_helper_item(hass, entity_id)
+            except HomeAssistantError as err:
+                return _error_result(str(err))
+            flow_mgr = async_get_flow_manager(hass)
+            handler = target_domain
+            context = {"item_id": item_id}
+            unsupported_msg = f"Helper '{entity_id}' does not support options."
         else:
             if entry_id is None:
                 return _error_result(
@@ -974,7 +1095,7 @@ class ConfigureFlowTool(Tool):
         "- To cancel/abort the flow, set 'abort' to true."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
@@ -2420,6 +2541,7 @@ def async_get_tools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
+            SetConfigEntryEnabledTool(),
             SearchIntegrationsTool(),
             GetFlowsInProgressTool(),
             StartFlowTool(),

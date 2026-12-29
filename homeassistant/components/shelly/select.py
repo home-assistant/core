@@ -189,6 +189,18 @@ RPC_SELECT_ENTITIES: Final = (
         entity_class=RpcLedStripPaletteSelect,
     ),
     RpcSelectDescription(
+        key="plugpm_ui_led_mode",
+        components=("plugpm_ui",),
+        translation_key="led_mode",
+        entity_category=EntityCategory.CONFIG,
+        options=["power", "switch", "off"],
+        method=lambda device, _id, option: device.plugpm_ui_setconfig(
+            {"leds": {"mode": option}}
+        ),
+        supported=lambda _: True,
+        entity_class=RpcUiLedModeSelect,
+    ),
+    RpcSelectDescription(
         key="plugs_ui_led_mode",
         components=("plugs_ui",),
         translation_key="led_mode",

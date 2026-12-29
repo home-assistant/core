@@ -19,6 +19,7 @@ from sofar_modbus import (
     BatteryTowerSilentError,
     InverterSilentError,
     SofarInverter,
+    SofarLegacyInverter,
     UpdateReport,
 )
 
@@ -36,19 +37,23 @@ from .const import ATTR_MANUFACTURER, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
 
 _LOGGER = logging.getLogger(__name__)
 
+type SofarDevice = SofarInverter | SofarLegacyInverter
 
-class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
+
+class SofarDataUpdateCoordinator[DeviceT: SofarDevice](
+    DataUpdateCoordinator[UpdateReport]
+):
     """Class to manage fetching Sofar data."""
 
     config_entry: SofarConfigEntry
-    device: SofarInverter
+    device: DeviceT
 
     def __init__(
         self,
         hass: HomeAssistant,
         entry: SofarConfigEntry,
         name: str,
-        device: SofarInverter,
+        device: DeviceT,
         poll: Callable[[], Awaitable[UpdateReport]],
         interval: timedelta,
         *,
@@ -160,15 +165,17 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
 class SofarRuntimeData:
     """Class to hold runtime data."""
 
-    readings: SofarDataUpdateCoordinator
-    settings: SofarDataUpdateCoordinator
-    packs: SofarDataUpdateCoordinator
+    readings: SofarDataUpdateCoordinator[SofarInverter]
+    settings: SofarDataUpdateCoordinator[SofarInverter]
+    packs: SofarDataUpdateCoordinator[SofarInverter]
     inverter_device_id: str
     served_components: frozenset[str]
     added_battery_strings: set[int] = field(default_factory=set)
     added_battery_packs: set[tuple[int, int]] = field(default_factory=set)
 
-    def coordinator_for(self, component: str) -> SofarDataUpdateCoordinator:
+    def coordinator_for(
+        self, component: str
+    ) -> SofarDataUpdateCoordinator[SofarInverter]:
         """Which coordinator owns a given component's data."""
         if component == BATTERY_PACKS:
             return self.packs

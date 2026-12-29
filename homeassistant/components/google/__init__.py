@@ -125,7 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoogleConfigEntry) -> No
     )
     entry.runtime_data = GoogleRuntimeData(
         service=calendar_service,
-        store=LocalCalendarStore(hass, entry.entry_id),
+        store=LocalCalendarStore(hass, entry),
     )
 
     if entry.unique_id is None:
@@ -159,7 +159,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: GoogleConfigEntry) -> N
     if hasattr(entry, "runtime_data"):
         store = entry.runtime_data.store
     else:
-        store = LocalCalendarStore(hass, entry.entry_id)
+        store = LocalCalendarStore(hass, entry)
     await store.async_remove()
 
 
