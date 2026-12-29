@@ -10,6 +10,8 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
+from homeassistant.components.tessie.const import TessieCoverStates
+from homeassistant.components.tessie.cover import TessieRearTrunkEntity
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -85,6 +87,42 @@ async def test_covers(
                 )
                 mock_close.assert_called_once()
             assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+
+async def test_trunk_commands_do_not_skip_on_cached_state(
+    hass: HomeAssistant,
+) -> None:
+    """Test trunk commands are sent even when cached state already matches."""
+    await setup_platform(hass, [Platform.COVER])
+
+    trunk = hass.data[COVER_DOMAIN].get_entity("cover.test_trunk")
+    assert isinstance(trunk, TessieRearTrunkEntity)
+
+    trunk.coordinator.data["vehicle_state_rt"] = TessieCoverStates.OPEN
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.open_rear_trunk",
+        return_value=TEST_RESPONSE,
+    ) as mock_open:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: "cover.test_trunk"},
+            blocking=True,
+        )
+        mock_open.assert_awaited_once()
+
+    trunk.coordinator.data["vehicle_state_rt"] = TessieCoverStates.CLOSED
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.close_rear_trunk",
+        return_value=TEST_RESPONSE,
+    ) as mock_close:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.CLOSE,
+            {TargetKey.ENTITY_ID: "cover.test_trunk"},
+            blocking=True,
+        )
+        mock_close.assert_awaited_once()
 
 
 async def test_errors(hass: HomeAssistant) -> None:
