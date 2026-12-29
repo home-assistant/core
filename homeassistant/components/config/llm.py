@@ -3,6 +3,7 @@
 from collections.abc import Container, Iterator, Mapping
 from contextlib import suppress
 import heapq
+import logging
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import probatio
@@ -96,6 +97,8 @@ _STATUS_STATES: dict[str, set[ConfigEntryState]] = {
         ConfigEntryState.UNLOAD_IN_PROGRESS,
     },
 }
+_LOGGER = logging.getLogger(__name__)
+
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
 _MAX_REFRESH_TOKENS = 100
 _DOMAIN_STRING = probatio.All(str, probatio.Strip, probatio.Lower, probatio.NonEmpty())
@@ -1555,9 +1558,10 @@ class DeleteRefreshTokensTool(Tool):
         "access at once: a user must log in again, and a deleted long-lived "
         "access token cannot be restored. With user_id, the long-lived access "
         "tokens of the user stay. This does not work for the user who talks to "
-        "you, because it could end this conversation: that user manages their "
-        "sessions and tokens on their profile page. Only call this when the "
-        "user asks for it."
+        "you, because it could end this conversation, and not for the owner: "
+        "they manage their sessions and tokens on their profile page. 'failed' "
+        "lists the sessions whose removal gave an error. Only call this when "
+        "the user asks for it."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
@@ -1609,20 +1613,32 @@ class DeleteRefreshTokensTool(Tool):
                 "Home Assistant made this user for itself. Its tokens cannot be "
                 "removed."
             )
+        if user.is_owner:
+            raise HomeAssistantError(
+                "The sessions and tokens of the owner cannot be removed here. "
+                "The owner removes them on their profile page."
+            )
         if llm_context.context and llm_context.context.user_id == user.id:
             raise HomeAssistantError(
                 "The sessions and tokens of the user who talks to you cannot be "
                 "removed here. The user removes them on their profile page."
             )
 
+        removed: list[JsonValueType] = []
+        failed: list[JsonValueType] = []
         for token in tokens:
-            hass.auth.async_remove_refresh_token(token)
-        return ToolResult(
-            data={
-                "user_id": user.id,
-                "removed": list[JsonValueType](token.id for token in tokens),
-            }
-        )
+            # A callback of the removal can fail, the other sessions must still go
+            try:
+                hass.auth.async_remove_refresh_token(token)
+            except Exception:
+                _LOGGER.exception("Error removing refresh token %s", token.id)
+                failed.append(token.id)
+            else:
+                removed.append(token.id)
+        result: JsonObjectType = {"user_id": user.id, "removed": removed}
+        if failed:
+            result["failed"] = failed
+        return ToolResult(data=result)
 
 
 class GetEntitySettingsTool(Tool):
