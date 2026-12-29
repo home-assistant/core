@@ -175,7 +175,7 @@ class OctoPrintConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._sessions.pop().close()
 
         if discovery is None or not discovery.upnp_uuid:
-            _LOGGER.error(
+            _LOGGER.debug(
                 "Failed to retrieve discovery info from OctoPrint; "
                 "ensure the Discovery plugin is enabled"
             )
