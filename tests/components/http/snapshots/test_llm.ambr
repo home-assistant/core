@@ -16,6 +16,10 @@
       'use_x_frame_options': True,
     }),
     'pending': None,
+    'server': dict({
+      'port': 8123,
+      'ssl': False,
+    }),
     'stable': dict({
       'cors_allowed_origins': list([
         'https://cast.home-assistant.io',
@@ -63,6 +67,10 @@
       ]),
       'use_x_forwarded_for': True,
       'use_x_frame_options': True,
+    }),
+    'server': dict({
+      'port': 8123,
+      'ssl': False,
     }),
     'stable': dict({
       'cors_allowed_origins': list([

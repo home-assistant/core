@@ -81,20 +81,25 @@ class GetConfigTool(Tool):
     title = "Get HTTP configuration"
     description = (
         "Get the configuration of the web server of Home Assistant, to check how "
-        "Home Assistant can be reached and how it is protected. "
+        "Home Assistant can be reached and how it is protected. 'server' gives "
+        "the port that the running server listens on and whether it uses HTTPS "
+        "now: in recovery mode these can differ from the configuration. "
         "'active_config_type' tells which configuration the server runs with: "
         "'stable', 'pending', or 'default' when the server could not start "
-        "with the others. 'pending' is a changed configuration on trial: "
-        "unless the user confirms it, Home Assistant goes back to 'stable' at "
-        "'revert_at'. A pending configuration with an 'error' failed and is not "
-        "used. The server uses HTTPS only when ssl_certificate is set. "
-        "ssl_peer_certificate makes clients show a certificate. With "
-        "use_x_forwarded_for, Home Assistant is behind a reverse proxy and "
-        "takes the address of a client from the proxies in trusted_proxies. "
-        "login_attempts_threshold is the number of failed logins after which an "
-        "address is banned, and -1 means addresses are never banned for failed "
-        "logins. http__list_ip_bans lists the banned addresses. The user "
-        "changes this configuration in the settings of Home Assistant."
+        "with the others, and 'default_legacy_port' is the default "
+        "configuration on port 8123. 'pending' is a changed configuration on "
+        "trial: unless the user confirms it, Home Assistant goes back to "
+        "'stable' at 'revert_at'. A pending configuration with an 'error' "
+        "failed and is not used. HTTPS needs ssl_certificate. With "
+        "ssl_peer_certificate, clients must show a certificate, but only when "
+        "the server uses HTTPS, and for remote access only with "
+        "ssl_peer_certificate_remote. With use_x_forwarded_for, Home Assistant "
+        "is behind a reverse proxy and takes the address of a client from the "
+        "proxies in trusted_proxies. login_attempts_threshold is the number of "
+        "failed logins after which an address is banned: addresses are never "
+        "banned for failed logins when it is below 1 or when ip_ban_enabled is "
+        "false. http__list_ip_bans lists the banned addresses. The user changes "
+        "this configuration in the settings of Home Assistant."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -110,6 +115,10 @@ class GetConfigTool(Tool):
         revert_at = store.revert_deadline
         return ToolResult(
             data={
+                "server": {
+                    "port": hass.http.server_port,
+                    "ssl": hass.http.context is not None,
+                },
                 "active_config_type": store.active_config_type,
                 "stable": cast(JsonObjectType, store.stable),
                 "pending": cast(JsonObjectType | None, store.pending),

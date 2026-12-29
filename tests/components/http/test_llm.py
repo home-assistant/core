@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from pytest_homeassistant.common import MockUser
@@ -172,3 +173,20 @@ async def test_get_config(
     assert tool_result.data == snapshot(exclude=props("created_at", "revert_at"))
     # The trial of a configuration from YAML ends at a time that is not fixed
     assert (tool_result.data["revert_at"] is not None) is reverts
+
+
+async def test_get_config_live_server(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the state of the running server is not taken from the configuration."""
+    llm_api = await _async_get_api(
+        hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT, {}
+    )
+    hass.http.server_port = 8124
+    hass.http.context = Mock()
+
+    tool_result = await llm_api.async_call_tool(llm.ToolInput(GET_CONFIG_TOOL, {}))
+
+    assert tool_result.data["server"] == {"port": 8124, "ssl": True}
+    assert tool_result.data["stable"]["server_port"] == 8123
+    assert "ssl_certificate" not in tool_result.data["stable"]
