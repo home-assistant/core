@@ -18,6 +18,7 @@ from homeassistant.components.backup import (
     ManagerBackup,
     store,
 )
+from homeassistant.components.backup.const import DATA_MANAGER
 from homeassistant.components.backup.manager import AgentBackupStatus
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -286,6 +287,8 @@ async def test_create_backup(
     create_backup: AsyncMock,
 ) -> None:
     """Test a backup is started with the automatic backup settings."""
+    # The settings have a password, so the new backup is encrypted
+    create_backup.return_value[1].result().backup.protected = True
     hass_storage[DOMAIN] = _storage(automatic_backups_configured=True)
     await setup_backup_integration(hass, remote_agents=[REMOTE_AGENT_ID])
     llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
@@ -305,6 +308,7 @@ async def test_create_backup(
         password="hunter2",
     )
     await hass.async_block_till_done()
+    assert hass.data[DATA_MANAGER].config.data.last_completed_automatic_backup
 
 
 async def test_create_backup_not_configured(
