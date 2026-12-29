@@ -981,7 +981,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
 
             return await self.async_step_finish_addon_setup_user()
 
-        if addon_info.state is AddonState.NOT_RUNNING:
+        if addon_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
             return await self.async_step_configure_addon_user()
 
         return await self.async_step_install_addon()

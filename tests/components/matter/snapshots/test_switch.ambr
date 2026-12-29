@@ -332,7 +332,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-0000000000000064-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-0000000000000064-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -382,7 +382,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-0000000000000041-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-0000000000000041-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -1240,7 +1240,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-0000000000000021-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-0000000000000021-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -1290,7 +1290,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-000000000000000C-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-000000000000000C-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -1440,7 +1440,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-00000000000000D1-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-00000000000000D1-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -1847,7 +1847,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-0000000000000004-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-0000000000000004-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -2958,7 +2958,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'child_lock',
-    'unique_id': '00000000000004D2-0000000000000096-MatterNodeDevice-1-EveTrvChildLock-516-1',
+    'unique_id': '00000000000004D2-0000000000000096-MatterNodeDevice-1-ThermostatKeypadLockout-516-1',
     'unit_of_measurement': None,
   })
 # ---

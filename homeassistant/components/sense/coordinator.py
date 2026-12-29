@@ -66,7 +66,7 @@ class SenseTrendCoordinator(SenseCoordinator):
     ) -> None:
         """Initialize."""
         super().__init__(hass, config_entry, gateway, "Trends", None)
-        self._statistics = SenseStatistics(hass, gateway, config_entry.entry_id)
+        self._statistics = SenseStatistics(hass, gateway, config_entry)
 
     @override
     async def _async_update_data(self) -> None:

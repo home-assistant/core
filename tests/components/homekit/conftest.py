@@ -25,7 +25,7 @@ from homeassistant.core import Event, HomeAssistant
 def iid_storage(hass: HomeAssistant) -> Generator[AccessoryIIDStorage]:
     """Mock the iid storage."""
     with patch.object(AccessoryIIDStorage, "_async_schedule_save"):
-        yield AccessoryIIDStorage(hass, "")
+        yield AccessoryIIDStorage(hass, MockConfigEntry(domain=DOMAIN, entry_id=""))
 
 
 @pytest.fixture

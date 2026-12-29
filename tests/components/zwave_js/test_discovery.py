@@ -276,6 +276,76 @@ async def test_device_specific_schema_wins_over_generic_cover(
     assert not entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
 
 
+@pytest.mark.parametrize(
+    (
+        "node_state_fixture",
+        "endpoint_device_class",
+        "platform_domain",
+        "losing_domain",
+    ),
+    [
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            COVER_DOMAIN,
+            FAN_DOMAIN,
+            id="generic_cover_over_generic_fan",
+        ),
+        pytest.param(
+            "fortrezz_ssa3_siren_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            SELECT_DOMAIN,
+            FAN_DOMAIN,
+            id="siren_select_over_generic_fan",
+        ),
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            COVER_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_cover_over_valve_control",
+        ),
+        pytest.param(
+            "fan_generic_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            FAN_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_fan_over_valve_control",
+        ),
+    ],
+)
+async def test_schema_wins_over_generic_schema(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    node_state_fixture: str,
+    endpoint_device_class: dict[str, Any],
+    platform_domain: str,
+    losing_domain: str,
+) -> None:
+    """Test values that also match a generic schema by the endpoint device class."""
+    node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
+    node_state["endpoints"][0]["deviceClass"] = {
+        **node_state["deviceClass"],
+        **endpoint_device_class,
+    }
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique_id = (
+        f"{client.driver.controller.home_id}.{node.node_id}-"
+        f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(losing_domain, DOMAIN, unique_id)
+
+
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
     """Test FirmwareVersionRange exception."""
     with pytest.raises(ValueError):
@@ -716,7 +786,7 @@ def config_parameter_node_fixture(
 
 
 @pytest.mark.parametrize(
-    ("metadata", "entity_id", "expected_state"),
+    ("metadata", "entity_id", "expected_category", "expected_state"),
     [
         pytest.param(
             {
@@ -728,8 +798,9 @@ def config_parameter_node_fixture(
                 "allowManualEntry": False,
             },
             "select.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
             "Low",
-            id="enumerated",
+            id="writeable_enumerated",
         ),
         pytest.param(
             {
@@ -740,8 +811,9 @@ def config_parameter_node_fixture(
                 "allowManualEntry": False,
             },
             "number.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
             "1.0",
-            id="range",
+            id="writeable_range",
         ),
         pytest.param(
             {
@@ -753,33 +825,123 @@ def config_parameter_node_fixture(
                 "allowManualEntry": True,
             },
             "number.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
             "1.0",
-            id="manual_entry",
+            id="writeable_manual_entry",
         ),
         pytest.param(
             {"readable": True, "writeable": True, "min": 0, "max": 1},
             "switch.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
             STATE_ON,
-            id="boolean",
+            id="writeable_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "Low",
+            id="read_only_enumerated",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_range",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": True,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_manual_entry",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 0,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_undefined",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 1,
+            },
+            "binary_sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            STATE_ON,
+            id="read_only_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="range_without_writeable",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "min": 0,
+                "max": 1,
+            },
+            "binary_sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            STATE_ON,
+            id="boolean_without_writeable",
         ),
     ],
 )
-async def test_writeable_config_parameter_discovery(
+async def test_config_parameter_discovery(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
     config_parameter_node: Node,
     integration: MockConfigEntry,
     entity_id: str,
+    expected_category: EntityCategory,
     expected_state: str,
 ) -> None:
-    """Test the entity created for a writeable configuration parameter."""
+    """Test the entity created for a configuration parameter."""
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.unique_id == (
         f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
     )
-    assert entry.entity_category is EntityCategory.CONFIG
+    assert entry.entity_category is expected_category
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
     entity_registry.async_update_entity(entity_id, disabled_by=None)
@@ -796,7 +958,7 @@ async def test_writeable_config_parameter_discovery(
     [
         pytest.param(
             {"readable": True, "writeable": True, "min": 0, "max": 0},
-            id="undefined",
+            id="writeable_undefined",
         ),
         pytest.param(
             {"readable": False, "writeable": True, "min": 0, "max": 1},
@@ -823,15 +985,23 @@ async def test_writeable_config_parameter_discovery(
             },
             id="write_only_enumerated",
         ),
+        pytest.param(
+            {"readable": False, "writeable": False, "min": 0, "max": 1},
+            id="inaccessible_boolean",
+        ),
+        pytest.param(
+            {"readable": False, "writeable": False, "min": 0, "max": 99},
+            id="inaccessible_range",
+        ),
     ],
 )
-async def test_writeable_config_parameter_no_entity(
+async def test_config_parameter_no_entity(
     entity_registry: er.EntityRegistry,
     client: MagicMock,
     config_parameter_node: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test writeable configuration parameters that must not get an entity."""
+    """Test configuration parameters that must not get an entity."""
     unique_id = (
         f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
     )
@@ -842,6 +1012,28 @@ async def test_writeable_config_parameter_no_entity(
     assert not entity_registry.async_get_entity_id(Platform.SELECT, DOMAIN, unique_id)
     assert not entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
     assert not entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{"readable": True, "writeable": False, "min": 0, "max": 99, "unit": "mV"}],
+)
+async def test_config_parameter_sensor_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the unit of a read-only configuration parameter sensor."""
+    entity_id = "sensor.smart_plug_with_two_usb_ports_test_parameter"
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "mV"
 
 
 async def test_nabu_casa_zwa2(

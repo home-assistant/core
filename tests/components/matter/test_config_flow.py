@@ -1259,6 +1259,10 @@ async def test_addon_running_already_configured(
         ]
     ],
 )
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_installed(
     hass: HomeAssistant,
     supervisor: MagicMock,
@@ -1266,8 +1270,10 @@ async def test_addon_installed(
     addon_info: AsyncMock,
     start_addon: AsyncMock,
     setup_entry: AsyncMock,
+    addon_state: str,
 ) -> None:
     """Test add-on already installed but not running on Supervisor."""
+    addon_info.return_value.state = addon_state
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
