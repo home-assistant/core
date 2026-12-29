@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass, RssiError
 from zwave_js_server.const.command_class.energy_production import (
@@ -101,6 +101,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType, Undefined
@@ -433,6 +434,32 @@ class NewZWaveNumericSensor(NewZWaveSensor):
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
         self._scale_type = self._get_scale_type()
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Reset a unit that comes from a scale without a device class."""
+        self._async_reset_temporary_unit()
+        await super().async_prepare_to_add_to_hass()
+
+    @callback
+    def _async_reset_temporary_unit(self) -> None:
+        """Clear the registry entry unit when the entity gains a device class."""
+        if self.device_class is None:
+            return
+        registry = er.async_get(self.hass)
+        if TYPE_CHECKING:
+            assert self.unique_id is not None
+        if not (
+            entity_id := registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, self.unique_id
+            )
+        ):
+            return
+        if registry.entities[entity_id].original_device_class is not None:
+            return
+        # The sensor platform converts to the registry entry unit, so clear the unit
+        # before the sensor platform compares it with the native unit.
+        registry.async_update_entity(entity_id, unit_of_measurement=None)
 
     def _get_scale_type(self) -> IntEnum | None:
         """Return the scale type of the value."""
