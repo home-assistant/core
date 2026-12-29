@@ -5,6 +5,7 @@ from fnmatch import fnmatchcase
 from typing import override
 
 import probatio
+from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
@@ -155,14 +156,18 @@ class GetDatabaseUsageTool(Tool):
         "table, and the rows and estimated bytes of each entity and statistic, the "
         "largest first. Use this to answer which entities fill the database, or how "
         "much a group of entities uses, and to suggest recorder settings that save "
-        "space. 'settings' gives the recorder options, which are set in YAML. "
-        "'recorded' is false for entities the recorder no longer records: their "
-        "rows stay until they are purged. 'count', 'rows' and 'bytes' of 'entities' "
+        "space. 'settings' gives the recorder options, which are set in YAML. It "
+        "does not give the include and exclude filters: a suggested filter must "
+        "keep the ones the user has. 'recorded' tells if these filters let the "
+        "recorder record an entity, not if it records now. Rows of entities that "
+        "are no longer recorded stay until they are purged. 'count', 'rows' and "
+        "'bytes' of 'entities' "
         "and 'statistics' sum all matching items, also those left out by the limit. "
         "An entity_id or statistic_id of null holds rows without a known ID. Byte "
         "figures are estimates, approximate on MySQL and MariaDB, and null when the "
-        "database cannot report table sizes. The report can be up to an hour old: "
-        "'generated_at' gives its time."
+        "database cannot report table sizes. The tool uses the last report, which "
+        "can be up to an hour old: 'generated_at' gives its time. Without a report, "
+        "it analyzes the database, which can take minutes on a large database."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -195,9 +200,10 @@ class GetDatabaseUsageTool(Tool):
             probatio.Optional(
                 "refresh",
                 description=(
-                    "Analyze the database again instead of using the last report. "
-                    "This can take minutes on a large database. Only use it when "
-                    "the user asks for current figures."
+                    "Analyze the database again instead of using the last report, "
+                    "unless that report is less than a minute old. This can take "
+                    "minutes on a large database. Only use it when the user asks "
+                    "for current figures."
                 ),
                 default=False,
             ): cv.boolean,
@@ -222,7 +228,12 @@ class GetDatabaseUsageTool(Tool):
                 raise HomeAssistantError("The recorder database is being migrated.")
             if not await asyncio.shield(instance.async_db_ready):
                 raise HomeAssistantError("The recorder database is not available.")
-            usage = await cache.async_refresh(instance)
+            try:
+                usage = await cache.async_refresh(instance)
+            except SQLAlchemyError as err:
+                raise HomeAssistantError(
+                    "The recorder database could not be analyzed."
+                ) from err
         return ToolResult(
             data=_format_usage(
                 hass,

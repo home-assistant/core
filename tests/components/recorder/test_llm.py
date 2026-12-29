@@ -9,6 +9,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+from sqlalchemy.exc import OperationalError
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
@@ -311,3 +312,17 @@ async def test_get_database_usage_unavailable(
         await _call(llm_api)
 
     mock_usage.assert_not_called()
+
+
+async def test_get_database_usage_database_error(llm_api: llm.APIInstance) -> None:
+    """Test a database error while analyzing becomes a tool error."""
+    with (
+        patch(
+            GET_DATABASE_USAGE,
+            side_effect=OperationalError("SELECT", {}, Exception("connection lost")),
+        ),
+        pytest.raises(
+            HomeAssistantError, match="The recorder database could not be analyzed"
+        ),
+    ):
+        await _call(llm_api)
