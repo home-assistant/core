@@ -34,12 +34,12 @@ from .const import (
     CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
     DOMAIN,
     SIREN_TONE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -56,16 +56,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_number(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_number(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave number entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        else:
-            entities.append(ZwaveNumberEntity(config_entry, driver, info))
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -83,7 +78,7 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -94,14 +89,7 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
             self._target_value = self.get_zwave_value(TARGET_VALUE_PROPERTY)
 
         # Entity class attributes
-        # Old style schemas (valve control) still name the entity by hint.
-        # Remove the isinstance check when valve control is migrated.
-        self._attr_name = self.generate_name(
-            include_value_name=True,
-            alternate_value_name=(
-                info.platform_hint if isinstance(info, ZwaveDiscoveryInfo) else None
-            ),
-        )
+        self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -137,6 +125,22 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
         if (target_value := self._target_value) is None:
             raise HomeAssistantError("Missing target value on device.")
         await self._async_set_value(target_value, value)
+
+
+class ZWaveValveControlNumberEntity(ZwaveNumberEntity):
+    """Representation of a Z-Wave thermostat valve control number."""
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize a ZWaveValveControlNumberEntity entity."""
+        super().__init__(config_entry, driver, info)
+
+        # Entity class attributes
+        self._attr_name = self.generate_name(alternate_value_name="Valve control")
 
 
 class ZWaveConfigParameterNumberEntity(ZwaveNumberEntity):
@@ -356,5 +360,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_registry_enabled_default=False,
         ),
         entity_class=ZWaveConfigParameterNumberEntity,
+    ),
+]
+
+# Tried after the schemas of all platforms.
+GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Valve control for thermostats
+    NewZWaveDiscoverySchema(
+        platform=Platform.NUMBER,
+        device_class_generic={"Thermostat"},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=NumberEntityDescription(key="valve_control"),
+        entity_class=ZWaveValveControlNumberEntity,
     ),
 ]
