@@ -128,6 +128,34 @@ async def test_trunk_commands_do_not_skip_on_cached_state(
         mock_command.assert_awaited_once()
 
 
+async def test_trunk_command_failure_leaves_state_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    """Test a failed trunk command leaves the cover state unchanged."""
+    await setup_platform(hass, [Platform.COVER])
+    entity_id = "cover.test_trunk"
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+    with (
+        patch(
+            "tesla_fleet_api.tessie.Vehicle.open_rear_trunk",
+            side_effect=ERROR_UNKNOWN,
+        ) as mock_open,
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    mock_open.assert_awaited_once()
+    assert error.value.__cause__ == ERROR_UNKNOWN
+    assert error.value.translation_domain == "tessie"
+    assert error.value.translation_key == "cannot_connect"
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+
 async def test_errors(hass: HomeAssistant) -> None:
     """Tests errors are handled."""
 
