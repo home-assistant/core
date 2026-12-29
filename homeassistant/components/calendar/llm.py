@@ -203,11 +203,15 @@ class UpdateEventTool(Tool):
     name = "calendar__update_event"
     title = "Update calendar event"
     description = (
-        "Replace an event of a calendar. Use calendar__list_events first to get "
-        "the event. The new event replaces the whole event, so also give the "
-        "values that stay the same: the tool removes a description, location or "
-        "rrule that you leave out. Not all calendars support this. Only change "
-        "an event when the user asks for it."
+        "Update an event of a calendar. Use calendar__list_events first to get "
+        "the event. Give the summary, start and end also when they stay the "
+        "same. A description, location or rrule that you leave out stays the "
+        "same, and an empty string removes the description or location. For a "
+        "recurring event without recurrence_id, start and end set the first "
+        "occurrence of the whole series: give the times of the first "
+        "occurrence, or use recurrence_id with 'THISANDFUTURE' to keep the "
+        "earlier occurrences. Not all calendars support this. Only change an "
+        "event when the user asks for it."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=True
