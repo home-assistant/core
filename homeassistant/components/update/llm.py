@@ -163,7 +163,7 @@ class GetReleaseNotesTool(Tool):
         "installing the update, which the user must know before the install. "
         f"Returns at most {_MAX_RELEASE_NOTES} characters. The returned notes "
         "are incomplete when 'truncated' is true. 'release_notes' is null when "
-        "the update only has a release_url."
+        "the update has no release notes text."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=True
