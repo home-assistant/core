@@ -21,8 +21,6 @@ from .entity import TokenUsage, get_device_info
 
 PARALLEL_UPDATES = 0
 
-USAGE_SUBENTRY_TYPES = ("ai_task_data", "conversation", "live", "stt", "tts")
-
 
 @dataclass(frozen=True, kw_only=True)
 class GoogleGenerativeAIUsageSensorEntityDescription(SensorEntityDescription):
@@ -62,8 +60,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up token usage sensors for Google Generative AI subentries."""
     for subentry in config_entry.subentries.values():
-        if subentry.subentry_type not in USAGE_SUBENTRY_TYPES:
-            continue
         async_add_entities(
             (
                 GoogleGenerativeAIUsageSensor(subentry, description)

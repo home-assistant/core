@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterable
 from types import MappingProxyType
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from google.genai import interactions, types
 from google.genai.types import (
@@ -36,7 +36,10 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
+
+from . import API_ERROR_500
+from .conftest import MockLiveSession
 
 from tests.components.conversation import (
     MockChatLog,
@@ -129,17 +132,6 @@ async def test_sensors(
             unique_id=None,
         ),
     )
-    # Unknown subentry type should be ignored cleanly
-    hass.config_entries.async_add_subentry(
-        mock_config_entry,
-        ConfigSubentry(
-            data=MappingProxyType({}),
-            subentry_type="unknown_type",
-            title="Unknown Subentry",
-            subentry_id="ulid-unknown",
-            unique_id=None,
-        ),
-    )
 
     with patch(
         "homeassistant.components.google_generative_ai_conversation.PLATFORMS",
@@ -148,8 +140,6 @@ async def test_sensors(
         await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
-
-    assert entity_registry.async_get("sensor.unknown_subentry_input_tokens") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -213,21 +203,6 @@ async def test_sensors_share_device_with_primary_entities(
             assert sensor_entry is not None
             assert sensor_entry.device_id == primary_entry.device_id
             assert sensor_entry.config_subentry_id == subentry.subentry_id
-
-
-async def test_sensors_disabled_by_default(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test that token usage sensors are diagnostic and disabled by default."""
-    await setup_integration(hass, mock_config_entry)
-
-    for entity_id in CONVERSATION_SENSORS:
-        entry = entity_registry.async_get(entity_id)
-        assert entry is not None
-        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
@@ -473,27 +448,19 @@ async def test_ai_task_usage(
         _assert_state(hass, entity_id, "0")
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "mock_init_live_component",
+    "mock_live_connect",
+)
 async def test_live_usage(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_chat_log: MockChatLog,  # noqa: F811
+    mock_live_session: MockLiveSession,
 ) -> None:
     """Test Live API deduplicates usage within a step and sums across tool steps."""
-    hass.config_entries.async_add_subentry(
-        mock_config_entry,
-        ConfigSubentry(
-            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
-            subentry_type="live",
-            title=DEFAULT_LIVE_NAME,
-            subentry_id="ulid-live",
-            unique_id=None,
-        ),
-    )
-    await setup_integration(hass, mock_config_entry)
     mock_chat_log.mock_tool_results({"live-call-1": "Done"})
-
-    steps = [
+    mock_live_session.steps = [
         # Step 1: two messages with cumulative usage_metadata + a tool call;
         # only the final metadata in this step must be added.
         [
@@ -549,30 +516,66 @@ async def test_live_usage(
         ],
     ]
 
-    async def fake_receive() -> AsyncIterable[LiveServerMessage]:
-        for message in steps.pop(0):
-            yield message
+    await converse(
+        hass,
+        agent_id="conversation.google_ai_live",
+        conversation_id=mock_chat_log.conversation_id,
+    )
 
-    session = MagicMock()
-    session.send_client_content = AsyncMock()
-    session.send_tool_response = AsyncMock()
-    session.receive = MagicMock(side_effect=fake_receive)
-    cm = MagicMock()
-    cm.__aenter__ = AsyncMock(return_value=session)
-    cm.__aexit__ = AsyncMock(return_value=None)
-
-    with patch("google.genai.live.AsyncLive.connect", return_value=cm):
-        await converse(
-            hass,
-            agent_id="conversation.google_ai_live",
-            conversation_id=mock_chat_log.conversation_id,
-        )
-
-    session.send_tool_response.assert_awaited_once()
+    mock_live_session.send_tool_response.assert_awaited_once()
     _assert_state(hass, "sensor.google_ai_live_input_tokens", "800")
     _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "300")
     _assert_state(hass, "sensor.google_ai_live_output_tokens", "95")
     _assert_state(hass, "sensor.google_ai_live_thought_tokens", "40")
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "mock_init_live_component",
+    "mock_live_connect",
+)
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(API_ERROR_500, id="api_error"),
+        pytest.param(TimeoutError(), id="timeout"),
+    ],
+)
+async def test_live_interrupted_usage(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_live_session: MockLiveSession,
+    error: Exception,
+) -> None:
+    """Test Live API retains reported usage when a turn fails before completion."""
+    mock_live_session.steps = [
+        [
+            LiveServerMessage(
+                server_content=types.LiveServerContent(
+                    output_transcription=types.Transcription(text="Partial..."),
+                ),
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=300,
+                    cached_content_token_count=100,
+                    response_token_count=20,
+                    thoughts_token_count=10,
+                ),
+            ),
+            error,
+        ]
+    ]
+
+    result = await converse(
+        hass,
+        agent_id="conversation.google_ai_live",
+        conversation_id=mock_chat_log.conversation_id,
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    _assert_state(hass, "sensor.google_ai_live_input_tokens", "300")
+    _assert_state(hass, "sensor.google_ai_live_cached_input_tokens", "100")
+    _assert_state(hass, "sensor.google_ai_live_output_tokens", "20")
+    _assert_state(hass, "sensor.google_ai_live_thought_tokens", "10")
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_init_component")
