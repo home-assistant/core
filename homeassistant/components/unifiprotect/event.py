@@ -36,6 +36,7 @@ from homeassistant.components.event import (
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_at
 
@@ -1106,38 +1107,31 @@ async def async_setup_entry(
         hass, Platform.EVENT, data, SENSOR_EVENT_DESCRIPTIONS
     )
 
-    # The public bootstrap is primed only with an API key and supported NVR
-    # firmware; without it there are no fobs or alarm hubs to expose.
     api = data.api
-    if api.has_public_bootstrap:
-        async_add_entities(
-            [
-                *(
-                    ProtectFobButtonEventEntity(data, fob)
-                    for fob in api.public_bootstrap.fobs.values()
-                ),
-                *(
-                    entity
-                    for hub in api.public_bootstrap.alarm_hubs.values()
-                    for entity in _async_alarm_hub_event_entities(data, hub)
-                ),
-            ]
-        )
+    entities: list[Entity] = [
+        ProtectFobButtonEventEntity(data, fob)
+        for fob in api.public_bootstrap.fobs.values()
+    ]
+    entities.extend(
+        entity
+        for hub in api.public_bootstrap.alarm_hubs.values()
+        for entity in _async_alarm_hub_event_entities(data, hub)
+    )
 
     if api.is_public_only:
-        public_entities = [
+        entities.extend(
             entity
             for public, _ in data.get_public_cameras()
             if public is not None
             for entity in _async_public_event_entities(data, public)
-        ]
-        public_entities.extend(
+        )
+        entities.extend(
             entity
             for public, _ in data.get_public_devices(ModelType.SENSOR)
             if public is not None
             for entity in _async_sensor_event_entities(data, public, public)
         )
-        async_add_entities(public_entities)
+        async_add_entities(entities)
         return
 
     # Everything below is driven by the private bootstrap, which public-only
@@ -1156,7 +1150,7 @@ async def async_setup_entry(
             )
 
     data.async_subscribe_adopt(_add_new_device)
-    entities = _async_event_entities(data)
+    entities.extend(_async_event_entities(data))
     entities.extend(
         entity
         for public, private in data.get_public_devices(ModelType.SENSOR)

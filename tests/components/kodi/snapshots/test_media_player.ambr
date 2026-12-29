@@ -5,7 +5,7 @@
       'area_id': None,
       'config_entry_id': <ANY>,
       'config_subentry_id': None,
-      'configuration_url': None,
+      'configuration_url': 'http://1.1.1.1:8080',
       'connections': set({
       }),
       'disabled_by': None,
@@ -26,7 +26,7 @@
       'name': 'name',
       'name_by_user': None,
       'serial_number': None,
-      'sw_version': None,
+      'sw_version': '21.2',
       'via_device_id': None,
     }),
   ])
@@ -90,7 +90,7 @@
       'area_id': None,
       'config_entry_id': <ANY>,
       'config_subentry_id': None,
-      'configuration_url': None,
+      'configuration_url': 'http://1.1.1.1:8080',
       'connections': set({
       }),
       'disabled_by': None,
@@ -111,7 +111,7 @@
       'name': 'name',
       'name_by_user': None,
       'serial_number': None,
-      'sw_version': None,
+      'sw_version': '21.2',
       'via_device_id': None,
     }),
   ])

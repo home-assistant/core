@@ -32,6 +32,7 @@ from homeassistant.components.homeassistant_hardware.firmware_config_flow import
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
 from . import repairs
@@ -291,7 +292,13 @@ class ZhaRadioManager:
             self.radio_type = radio
             self.device_settings = dev_config
 
-            repairs.async_delete_blocking_issues(self.hass)
+            # Finding a radio only resolves the wrong firmware repair, the network
+            # settings repair stays until ZHA sets up successfully
+            ir.async_delete_issue(
+                self.hass,
+                DOMAIN,
+                repairs.wrong_silabs_firmware.ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+            )
             return ProbeResult.RADIO_TYPE_DETECTED
 
         # Disabled entries are skipped since their linked issues are hidden

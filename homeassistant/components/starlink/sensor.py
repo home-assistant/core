@@ -30,6 +30,8 @@ from homeassistant.util.dt import now
 from .coordinator import StarlinkConfigEntry, StarlinkData
 from .entity import StarlinkEntity
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -121,10 +123,35 @@ def fraction_obstructed_to_percentage(data: StarlinkData) -> float | None:
     return fraction_obstructed * 100
 
 
+CONNECTION_STATES = [
+    "actuator_activity",
+    "booting",
+    "cable_test",
+    "connected",
+    "inhibit_rf",
+    "no_downlink",
+    "no_pings",
+    "no_sats",
+    "obstructed",
+    "searching",
+    "sky_search",
+    "sleeping",
+    "stowed",
+    "thermal_shutdown",
+]
+
+
+def connection_state(data: StarlinkData) -> str | None:
+    """Return the connection state, or None if the dish reports an unknown one."""
+    state = data.status["state"].lower()
+    return state if state in CONNECTION_STATES else None
+
+
 SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
         key="ping",
         translation_key="ping",
+        device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
         suggested_display_precision=0,
@@ -234,6 +261,23 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         suggested_unit_of_measurement=UnitOfTime.MINUTES,
         value_fn=lambda data: data.status["obstruction_interval"],
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="connection_state",
+        translation_key="connection_state",
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=CONNECTION_STATES,
+        value_fn=connection_state,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="gps_satellites",
+        translation_key="gps_satellites",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.status["gps_sats"],
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(
