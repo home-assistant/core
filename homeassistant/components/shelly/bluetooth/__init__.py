@@ -70,18 +70,23 @@ async def async_connect_scanner(
     ]
     ble_filter = entry.options.get(CONF_BLE_FILTER, {})
     min_rssi: float | None = ble_filter.get(CONF_BLE_MIN_RSSI)
-    await async_start_scanner(
-        device=device,
-        active=firmware_active,
-        event_type=BLE_SCAN_RESULT_EVENT,
-        data_version=BLE_SCAN_RESULT_VERSION,
-        allowed_addresses=ble_filter.get(CONF_BLE_ALLOWED_ADDRESSES),
-        min_rssi=None if min_rssi is None else int(min_rssi),
-    )
 
     @hass_callback
     def _async_unload() -> None:
         for callback in unload_callbacks:
             callback()
+
+    try:
+        await async_start_scanner(
+            device=device,
+            active=firmware_active,
+            event_type=BLE_SCAN_RESULT_EVENT,
+            data_version=BLE_SCAN_RESULT_VERSION,
+            allowed_addresses=ble_filter.get(CONF_BLE_ALLOWED_ADDRESSES),
+            min_rssi=None if min_rssi is None else int(min_rssi),
+        )
+    except BaseException:
+        _async_unload()
+        raise
 
     return _async_unload
