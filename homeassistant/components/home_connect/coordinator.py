@@ -219,20 +219,50 @@ class HomeConnectRuntimeData:
                             appliance_coordinator.data.info.connected = True
                             appliance_coordinator.call_all_event_listeners()
 
-                    elif event_message.type == EventType.PAIRED:
+                    elif event_message.type != EventType.DEPAIRED:
+                        # The paired event can be missed,
+                        # e.g. while the event stream is disconnected
+                        try:
+                            appliance = await self.client.get_specific_appliance(
+                                event_message_ha_id
+                            )
+                        except UnauthorizedError:
+                            raise
+                        except HomeConnectError as error:
+                            # The next event from the appliance tries again
+                            _LOGGER.debug(
+                                "Ignoring %s event from unknown appliance %s,"
+                                " fetching the appliance failed: %s",
+                                event_message.type,
+                                event_message_ha_id,
+                                error,
+                            )
+                            continue
                         appliance_coordinator = HomeConnectApplianceCoordinator(
                             self.hass,
                             self.config_entry,
                             self.client,
                             self.global_listeners,
-                            await self.client.get_specific_appliance(
-                                event_message_ha_id
-                            ),
+                            appliance,
                         )
                         await appliance_coordinator.async_register_shutdown()
                         self.appliance_coordinators[event_message.ha_id] = (
                             appliance_coordinator
                         )
+                        if event_message.type not in (
+                            EventType.CONNECTED,
+                            EventType.PAIRED,
+                        ):
+                            # The other event types don't refresh the data
+                            await appliance_coordinator.attempt_refresh_and_call_listeners()
+
+                    else:
+                        _LOGGER.debug(
+                            "Ignoring %s event from unknown appliance %s",
+                            event_message.type,
+                            event_message_ha_id,
+                        )
+                        continue
 
                     await appliance_coordinator.event_listener(event_message)
 
