@@ -1,0 +1,154 @@
+# serializer version: 1
+# name: test_get_automations
+  dict({
+    'actions': list([
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'type': 'toggle',
+      }),
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'type': 'turn_off',
+      }),
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'type': 'turn_on',
+      }),
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'number',
+        'entity_id': '<number_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'value',
+            'required': True,
+            'type': 'float',
+          }),
+        ]),
+        'type': 'set_value',
+      }),
+    ]),
+    'conditions': list([
+      dict({
+        'condition': 'device',
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'for',
+            'optional': True,
+            'required': False,
+            'type': 'positive_time_period_dict',
+          }),
+        ]),
+        'type': 'is_off',
+      }),
+      dict({
+        'condition': 'device',
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'for',
+            'optional': True,
+            'required': False,
+            'type': 'positive_time_period_dict',
+          }),
+        ]),
+        'type': 'is_on',
+      }),
+    ]),
+    'device_id': '<device_id>',
+    'triggers': list([
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'for',
+            'optional': True,
+            'required': False,
+            'type': 'positive_time_period_dict',
+          }),
+        ]),
+        'platform': 'device',
+        'type': 'changed_states',
+      }),
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'for',
+            'optional': True,
+            'required': False,
+            'type': 'positive_time_period_dict',
+          }),
+        ]),
+        'platform': 'device',
+        'type': 'turned_off',
+      }),
+      dict({
+        'device_id': '<device_id>',
+        'domain': 'light',
+        'entity_id': '<light_entry_id>',
+        'extra_fields': list([
+          dict({
+            'name': 'for',
+            'optional': True,
+            'required': False,
+            'type': 'positive_time_period_dict',
+          }),
+        ]),
+        'platform': 'device',
+        'type': 'turned_on',
+      }),
+    ]),
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'device_automation__get_automations': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "Get the triggers, conditions and actions that a device offers to automations, like the button presses of a remote. Copy an item, without its 'extra_fields' key, into the triggers, conditions or actions of an automation. 'extra_fields' lists the keys that you can add to the item, like a duration or a brightness. Add the keys that are marked as required. The entity_id of an item is the ID of the entity registry entry, which automations use. Use search__search to find the device_id.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'device_id': dict({
+            'format': 'strip',
+            'type': 'string',
+          }),
+          'type': dict({
+            'description': 'Only get the triggers, conditions or actions (default: all).',
+            'enum': list([
+              'triggers',
+              'conditions',
+              'actions',
+            ]),
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'device_id',
+        ]),
+        'type': 'object',
+      }),
+      'title': 'Get device automations',
+    }),
+  })
+# ---
