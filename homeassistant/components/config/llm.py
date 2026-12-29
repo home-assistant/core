@@ -1424,7 +1424,7 @@ class ListUsersTool(Tool):
             }
             for credentials in user.credentials:
                 if credentials.auth_provider_type == "homeassistant":
-                    info["username"] = credentials.data.get("username")
+                    info["username"] = credentials.data["username"]
             users.append(info)
         users.sort(key=lambda user: (str(user["name"]).casefold(), str(user["id"])))
         return ToolResult(data={"users": list[JsonValueType](users)})
