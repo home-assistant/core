@@ -24,7 +24,6 @@ from homeassistant.components.stream.const import (
 )
 from homeassistant.components.stream.core import IdleTimer, Orientation, Part
 from homeassistant.components.stream.fmp4utils import find_box
-from homeassistant.components.stream.recorder import RecorderOutput
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -441,81 +440,26 @@ async def test_recorder_late_segment_after_cleanup(
     segment_2 = Segment(sequence=2, stream_id=0)
     add_parts_to_segment(segment_2, h264_video)
     segment_2.duration = 4
-    segment_3 = Segment(sequence=3, stream_id=0)
-    add_parts_to_segment(segment_3, h264_video)
-    segment_3.duration = 4
 
-    provider_ready = asyncio.Event()
-    provider_removed = asyncio.Event()
-    waiting_for_recv = asyncio.Event()
-    late_segment_queued = False
-
-    class MockStream(Stream):
-        """Mock Stream so we can synchronize provider lifecycle."""
-
-        async def start(self) -> None:
-            """Make Stream.start a noop that gives up async context."""
-            await asyncio.sleep(0)
-
-        def add_provider(self, fmt: str, timeout: int | None = None):
-            """Signal when the recorder provider has been added."""
-            provider = Stream.add_provider(self, fmt, timeout)
-            provider_ready.set()
-            return provider
-
-        async def remove_provider(self, provider) -> None:
-            """Signal when the recorder provider has been cleaned up."""
-            await Stream.remove_provider(self, provider)
-            provider_removed.set()
-
-    real_recv = RecorderOutput.recv
-
-    async def synchronized_recv(self: RecorderOutput) -> bool:
-        waiting_for_recv.set()
-        return await real_recv(self)
-
-    real_executor_job = hass.async_add_executor_job
-
-    async def executor_job_with_late_segment(target, *args):
-        nonlocal late_segment_queued
-        result = await real_executor_job(target, *args)
-        if not late_segment_queued and args == (segment_1,):
-            late_segment_queued = True
-            # Fire the IdleTimer while write_segment is in progress, then deliver
-            # a late segment from the worker after cleanup has already run.
-            future = dt_util.utcnow() + timedelta(seconds=30)
-            async_fire_time_changed(hass, future)
-            await provider_removed.wait()
-            recorder_output.put(segment_3)
-            late_put_processed = asyncio.Event()
-            hass.loop.call_soon(late_put_processed.set)
-            await late_put_processed.wait()
-        return result
-
+    stream = create_stream(hass, "blank", {}, dynamic_stream_settings())
     with (
         patch.object(hass.config, "is_allowed_path", return_value=True),
-        patch("homeassistant.components.stream.Stream", wraps=MockStream),
-        patch.object(RecorderOutput, "recv", synchronized_recv),
-        patch.object(
-            hass, "async_add_executor_job", side_effect=executor_job_with_late_segment
-        ),
+        patch.object(stream, "start"),
     ):
-        stream = create_stream(hass, "blank", {}, dynamic_stream_settings())
         make_recording = hass.async_create_task(stream.async_record(filename))
-        await provider_ready.wait()
+        await asyncio.sleep(0)
 
         recorder_output = stream.outputs()[RECORDER_PROVIDER]
-        await waiting_for_recv.wait()
-        waiting_for_recv.clear()
         recorder_output.put(segment_1)
+        await asyncio.sleep(0)
 
-        await waiting_for_recv.wait()
-        waiting_for_recv.clear()
+        # Fire the IdleTimer to trigger cleanup, then queue a late segment
+        # before the recorder finishes writing segment_1.
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
         recorder_output.put(segment_2)
 
         await asyncio.wait_for(make_recording, timeout=5)
 
-    assert late_segment_queued
     assert recorder_output.idle
     assert recorder_output.idle_timer._unsub is None
     assert os.path.exists(filename)

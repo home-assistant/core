@@ -89,11 +89,11 @@ class HlsStreamOutput(StreamOutput):
         Technically it should not change per the hls spec, but some cameras adjust
         their GOPs periodically so we need to account for this change.
         """
-        if self._cleaned_up:
-            return
         super()._async_put(segment)
+        if not self._segments:
+            return
         self._target_duration = (
-            max((s.duration for s in self._segments), default=segment.duration)
+            max(s.duration for s in self._segments)
             or self.stream_settings.min_segment_duration
         )
 
