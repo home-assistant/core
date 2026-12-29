@@ -1,6 +1,7 @@
 """Tests for the Google Generative AI Conversation integration conversation platform."""
 
 import datetime as dt
+import json
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -37,7 +38,6 @@ from homeassistant.components.google_generative_ai_conversation.entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
     _create_thinking_config,
-    _escape_decode,
     _format_schema,
 )
 from homeassistant.components.llm import LLMTools
@@ -185,7 +185,7 @@ async def test_function_call(
                                         "args": {
                                             "param1": [
                                                 "test_value",
-                                                "param1\\'s value",
+                                                "param1's value",
                                             ],
                                             "param2": 2.7,
                                         },
@@ -303,6 +303,61 @@ async def test_function_call(
         )
 
     assert mock_create.call_args[1].get("history") == snapshot
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
+async def test_tool_arguments_unchanged(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test tool arguments keep their line breaks, quotes and backslashes."""
+    text = 'Line "one"\nC:\\temp \\d+'
+    args = {"config": json.dumps({"message": text}), "text": text}
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {"function_call": {"name": "test_tool", "args": args}}
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+    ]
+    mock_chat_log.mock_tool_results({"mock-tool-call": {"result": "Test response"}})
+
+    await conversation.async_converse(
+        hass,
+        "Please call the test function",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.google_ai_conversation",
+    )
+
+    assert [
+        tool_call.tool_args
+        for content in mock_chat_log.content
+        if isinstance(content, AssistantContent)
+        for tool_call in content.tool_calls or []
+    ] == [args]
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -589,21 +644,6 @@ async def test_conversation_agent(
         mock_config_entry.entry_id
     )
     assert agent.supported_languages == "*"
-
-
-async def test_escape_decode() -> None:
-    """Test _escape_decode."""
-    assert _escape_decode(
-        {
-            "param1": ["test_value", "param1\\'s value"],
-            "param2": "param2\\'s value",
-            "param3": {"param31": "Cheminée", "param32": "Chemin\\303\\251e"},
-        }
-    ) == {
-        "param1": ["test_value", "param1's value"],
-        "param2": "param2's value",
-        "param3": {"param31": "Cheminée", "param32": "Cheminée"},
-    }
 
 
 @pytest.mark.parametrize(

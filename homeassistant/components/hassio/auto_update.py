@@ -28,6 +28,7 @@ from .const import (
     DEFAULT_CORE_AUTO_UPDATE_DELAY,
     DEFAULT_CORE_AUTO_UPDATE_WINDOW_END,
     DEFAULT_CORE_AUTO_UPDATE_WINDOW_START,
+    DOMAIN,
     JOBS_COORDINATOR,
     OPTION_CORE_AUTO_UPDATE,
     OPTION_CORE_AUTO_UPDATE_DELAY,
@@ -159,7 +160,11 @@ class _AutoUpdateStore(Store[AutoUpdateStoreData]):
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the store."""
         super().__init__(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     @override

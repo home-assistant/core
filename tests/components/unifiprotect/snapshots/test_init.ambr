@@ -24,7 +24,7 @@
     'labels': set({
     }),
     'manufacturer': 'Ubiquiti',
-    'model': 'UNVR-PRO',
+    'model': 'UniFi NVR Pro',
     'model_id': 'UNVR-PRO',
     'name': 'UnifiProtect',
     'name_by_user': None,

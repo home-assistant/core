@@ -79,6 +79,9 @@ safe-outputs:
     target: "${{ needs.prepare.outputs.pr_number }}"
     # Re-runs (new commits, reopen, manual dispatch) minimize the previous run's comment.
     hide-older-comments: true
+  messages:
+    # Blank, to drop the visible footer line but keep the hidden marker.
+    footer: " "
   needs:
     - prepare
 jobs:

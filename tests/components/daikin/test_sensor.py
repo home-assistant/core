@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC, TIMEOUT_SEC
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, Platform
+from homeassistant.const import CONF_HOST, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -153,3 +153,26 @@ async def test_outside_temperature_while_off(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(entity_id).state == "11.5"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(("energy", "state"), [(1.234, "1.23"), (None, STATE_UNKNOWN)])
+async def test_compressor_energy_today(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+    energy: float | None,
+    state: str,
+) -> None:
+    """Test the compressor energy of today, also when the unit reports none."""
+    zone_device.support_energy_consumption = True
+    zone_device.today_total_energy_consumption = energy
+
+    with patch("homeassistant.components.daikin.PLATFORMS", [Platform.SENSOR]):
+        await _async_setup_daikin(hass, zone_device)
+
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{zone_device.mac}-total_energy_today"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == state
