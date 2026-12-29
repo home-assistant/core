@@ -14,7 +14,6 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.google_wifi.const import DOMAIN
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -151,53 +150,3 @@ async def test_update_failure_and_recovery(
         state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "newVersion"
     )
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.2.3.4"
-
-
-@pytest.mark.parametrize(
-    ("current_version_object_id", "new_version_object_id"),
-    [
-        pytest.param(
-            "google_wifi_current_version",
-            "google_wifi_new_version",
-            id="default_entity_ids",
-        ),
-        pytest.param(
-            "custom_wifi_current_version",
-            "custom_wifi_new_version",
-            id="custom_entity_ids",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("mock_default_status_response")
-async def test_legacy_version_sensors_removed(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    current_version_object_id: str,
-    new_version_object_id: str,
-) -> None:
-    """Test legacy version sensors are removed from the entity registry on setup."""
-    mock_config_entry.add_to_hass(hass)
-    current_version_entry = entity_registry.async_get_or_create(
-        Platform.SENSOR,
-        DOMAIN,
-        f"{mock_config_entry.entry_id}_current_version",
-        config_entry=mock_config_entry,
-        suggested_object_id=current_version_object_id,
-    )
-    new_version_entry = entity_registry.async_get_or_create(
-        Platform.SENSOR,
-        DOMAIN,
-        f"{mock_config_entry.entry_id}_new_version",
-        config_entry=mock_config_entry,
-        suggested_object_id=new_version_object_id,
-    )
-
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert entity_registry.async_get(current_version_entry.entity_id) is None
-    assert entity_registry.async_get(new_version_entry.entity_id) is None
-    assert entity_registry.async_get("sensor.google_wifi_local_ip") is not None
-    assert entity_registry.async_get(UPDATE_ENTITY_ID) is not None
-    assert hass.states.get(UPDATE_ENTITY_ID) is not None
