@@ -83,6 +83,8 @@ def _latest_power_value(
 class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator to manage Growatt data fetching."""
 
+    config_entry: GrowattConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -100,11 +102,12 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.plant_id = plant_id
         self.previous_values: dict[str, Any] = {}
         self._pre_reset_values: dict[str, float] = {}
-        # Populated during _sync_update_data when request_device_list_scan() was called.
-        # Consumed by _async_scan_for_new_devices to avoid a separate executor job
-        # and the extra login() call that would otherwise be required (Classic API).
+        # Populated by async_fetch_device_list_v1() (V1 API), or during
+        # _sync_update_data when request_device_list_scan() was called (Classic API).
+        # The latter avoids a separate executor job and the extra login() call that
+        # would otherwise be required.
         # Thread safety: written in the executor thread, read on the event loop after
-        # async_refresh() awaits the executor job — ordering guarantees safe access.
+        # the executor job is awaited — ordering guarantees safe access.
         self.device_list: list[dict[str, str]] | None = None
         self.rate_limited_until: dt.datetime | None = None
         # Flag set on the event loop (request_device_list_scan) and consumed in the
@@ -162,6 +165,9 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         translation_key="auth_failed",
                         translation_placeholders={"error": err.error_msg or str(err)},
                     ) from err
+                _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
+                self.device_list = None
+            except RequestException as err:
                 _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
                 self.device_list = None
         else:
@@ -420,6 +426,14 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         so no extra login is needed and there is no thread-safety concern.
         """
         self._fetch_device_list = True
+
+    async def async_fetch_device_list_v1(self) -> None:
+        """Fetch the device list without refreshing the plant data (V1 API only)."""
+        self.device_list = None
+        try:
+            await self.hass.async_add_executor_job(self._sync_fetch_device_list)
+        except ConfigEntryAuthFailed:
+            self.config_entry.async_start_reauth(self.hass)
 
     def get_currency(self):
         """Get the currency."""
