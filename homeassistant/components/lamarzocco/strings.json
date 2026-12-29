@@ -93,6 +93,12 @@
       }
     },
     "button": {
+      "connect_bluetooth": {
+        "name": "Connect Bluetooth"
+      },
+      "disconnect_bluetooth": {
+        "name": "Disconnect Bluetooth"
+      },
       "start_backflush": {
         "name": "Start backflush"
       }
@@ -220,6 +226,9 @@
     },
     "bluetooth_connection_failed": {
       "message": "Error while connecting to machine via Bluetooth"
+    },
+    "bluetooth_disconnect_failed": {
+      "message": "Error while disconnecting from machine via Bluetooth"
     },
     "bluetooth_required_offline": {
       "message": "Bluetooth is required when offline mode is enabled, but no Bluetooth device was found"
