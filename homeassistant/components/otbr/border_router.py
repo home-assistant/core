@@ -30,7 +30,7 @@ class OTBRBorderRouter(ThreadBorderRouter):
     @override
     async def async_get_supported_features(self) -> BorderRouterFeature:
         features = BorderRouterFeature.RESET
-        if await self._data.get_active_dataset_tlvs() is None:
+        if not await self._data.get_active_dataset_tlvs():
             features |= BorderRouterFeature.SET_ACTIVE_DATASET
         if (
             not is_multiprotocol_url(self._data.url)

@@ -148,7 +148,7 @@ async def _async_set_active_dataset(
     await border_router.async_validate_active_dataset_tlvs(dataset)
     if reset:
         await border_router.async_reset()
-    if await border_router.async_get_active_dataset_tlvs() is not None:
+    if await border_router.async_get_active_dataset_tlvs():
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_dataset"
         )
@@ -170,7 +170,7 @@ async def async_create_network(
     await _async_set_active_dataset(
         border_router, new_network_dataset_tlvs(channel), reset
     )
-    if (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()) is None:
+    if not (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()):
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
         )

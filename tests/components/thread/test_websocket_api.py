@@ -676,17 +676,22 @@ async def test_create_network_no_dataset_afterwards(
         pytest.param({"reset": True}, 1, id="reset"),
     ],
 )
+@pytest.mark.parametrize(
+    "active_dataset",
+    [pytest.param(None, id="no_dataset"), pytest.param(b"", id="empty_dataset")],
+)
 async def test_set_network(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     options: dict[str, bool],
     resets: int,
+    active_dataset: bytes | None,
 ) -> None:
     """Test a border router without a network is given a stored dataset."""
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
     border_router = _mock_border_router(
-        **{"async_get_active_dataset_tlvs.return_value": None}
+        **{"async_get_active_dataset_tlvs.return_value": active_dataset}
     )
     async_register_border_router(hass, "test", border_router)
     await dataset_store.async_add_dataset(hass, "test", DATASET_2)
