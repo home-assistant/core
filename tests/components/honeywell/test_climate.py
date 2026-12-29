@@ -51,6 +51,7 @@ from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util.dt import utcnow
 
 from . import init_integration, reset_mock
+from .conftest import SETPOINTCOOL, SETPOINTHEAT
 
 FAN_ACTION = "fan_action"
 ENTITY_ID = "climate.device1"
@@ -1755,7 +1756,12 @@ async def test_set_hold_until_away_preset(
     [
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_PERMANENT_HOLD,
             0,
@@ -1763,8 +1769,27 @@ async def test_set_hold_until_away_preset(
             id="away_heat_permanent_hold",
         ),
         pytest.param(
+            HVACMode.HEAT,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT - 1,
+                "setpoint_cool": None,
+            },
+            "heat",
+            MODE_PERMANENT_HOLD,
+            0,
+            PRESET_HOLD,
+            id="away_heat_setpoint_changed",
+        ),
+        pytest.param(
             HVACMode.COOL,
-            {"away": True, "hvac_mode": HVACMode.COOL},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.COOL,
+                "setpoint_heat": None,
+                "setpoint_cool": SETPOINTCOOL,
+            },
             "cool",
             0,
             MODE_PERMANENT_HOLD,
@@ -1772,8 +1797,27 @@ async def test_set_hold_until_away_preset(
             id="away_cool_permanent_hold",
         ),
         pytest.param(
+            HVACMode.COOL,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.COOL,
+                "setpoint_heat": None,
+                "setpoint_cool": SETPOINTCOOL + 1,
+            },
+            "cool",
+            0,
+            MODE_PERMANENT_HOLD,
+            PRESET_HOLD,
+            id="away_cool_setpoint_changed",
+        ),
+        pytest.param(
             HVACMode.HEAT_COOL,
-            {"away": True, "hvac_mode": HVACMode.HEAT_COOL},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT_COOL,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": SETPOINTCOOL,
+            },
             "auto",
             MODE_PERMANENT_HOLD,
             MODE_PERMANENT_HOLD,
@@ -1781,8 +1825,41 @@ async def test_set_hold_until_away_preset(
             id="away_auto_permanent_hold",
         ),
         pytest.param(
+            HVACMode.HEAT_COOL,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT_COOL,
+                "setpoint_heat": SETPOINTHEAT - 1,
+                "setpoint_cool": SETPOINTCOOL,
+            },
+            "auto",
+            MODE_PERMANENT_HOLD,
+            MODE_PERMANENT_HOLD,
+            PRESET_HOLD,
+            id="away_auto_heat_setpoint_changed",
+        ),
+        pytest.param(
+            HVACMode.HEAT_COOL,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT_COOL,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": SETPOINTCOOL + 1,
+            },
+            "auto",
+            MODE_PERMANENT_HOLD,
+            MODE_PERMANENT_HOLD,
+            PRESET_HOLD,
+            id="away_auto_cool_setpoint_changed",
+        ),
+        pytest.param(
             STATE_UNAVAILABLE,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_PERMANENT_HOLD,
             0,
@@ -1791,7 +1868,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "cool",
             MODE_PERMANENT_HOLD,
             MODE_PERMANENT_HOLD,
@@ -1800,7 +1882,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "off",
             MODE_PERMANENT_HOLD,
             0,
@@ -1809,7 +1896,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.OFF,
-            {"away": True, "hvac_mode": HVACMode.OFF},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.OFF,
+                "setpoint_heat": None,
+                "setpoint_cool": None,
+            },
             "off",
             MODE_PERMANENT_HOLD,
             0,
@@ -1818,7 +1910,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.COOL,
-            {"away": True, "hvac_mode": HVACMode.COOL},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.COOL,
+                "setpoint_heat": None,
+                "setpoint_cool": SETPOINTCOOL,
+            },
             "cool",
             MODE_PERMANENT_HOLD,
             0,
@@ -1827,7 +1924,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT_COOL,
-            {"away": True, "hvac_mode": HVACMode.HEAT_COOL},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT_COOL,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": SETPOINTCOOL,
+            },
             "auto",
             MODE_PERMANENT_HOLD,
             0,
@@ -1836,7 +1938,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_TEMPORARY_HOLD,
             0,
@@ -1845,7 +1952,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             0,
             0,
@@ -1854,7 +1966,12 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": False, "hvac_mode": HVACMode.HEAT},
+            {
+                "away": False,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_PERMANENT_HOLD,
             0,
@@ -1863,7 +1980,21 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": "invalid", "hvac_mode": HVACMode.HEAT},
+            {"away": True, "hvac_mode": HVACMode.HEAT},
+            "heat",
+            MODE_PERMANENT_HOLD,
+            0,
+            PRESET_HOLD,
+            id="missing_setpoint_heat",
+        ),
+        pytest.param(
+            HVACMode.HEAT,
+            {
+                "away": "invalid",
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_PERMANENT_HOLD,
             0,
@@ -1872,12 +2003,45 @@ async def test_set_hold_until_away_preset(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {"away": True, "hvac_mode": 123},
+            {
+                "away": True,
+                "hvac_mode": 123,
+                "setpoint_heat": SETPOINTHEAT,
+                "setpoint_cool": None,
+            },
             "heat",
             MODE_PERMANENT_HOLD,
             0,
             PRESET_HOLD,
             id="invalid_hvac_mode_extra_data",
+        ),
+        pytest.param(
+            HVACMode.HEAT,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": "18",
+                "setpoint_cool": None,
+            },
+            "heat",
+            MODE_PERMANENT_HOLD,
+            0,
+            PRESET_HOLD,
+            id="invalid_setpoint_type",
+        ),
+        pytest.param(
+            HVACMode.HEAT,
+            {
+                "away": True,
+                "hvac_mode": HVACMode.HEAT,
+                "setpoint_heat": True,
+                "setpoint_cool": None,
+            },
+            "heat",
+            MODE_PERMANENT_HOLD,
+            0,
+            PRESET_HOLD,
+            id="invalid_bool_setpoint",
         ),
         pytest.param(
             HVACMode.HEAT,
@@ -1925,7 +2089,17 @@ async def test_restore_away_manual_cancel(
     """Test manually cancelling a restored away hold clears away state."""
     mock_restore_cache_with_extra_data(
         hass,
-        [(State(ENTITY_ID, HVACMode.HEAT), {"away": True, "hvac_mode": HVACMode.HEAT})],
+        [
+            (
+                State(ENTITY_ID, HVACMode.HEAT),
+                {
+                    "away": True,
+                    "hvac_mode": HVACMode.HEAT,
+                    "setpoint_heat": SETPOINTHEAT,
+                    "setpoint_cool": None,
+                },
+            )
+        ],
     )
     device.system_mode = "heat"
     device.raw_ui_data["StatusHeat"] = MODE_PERMANENT_HOLD
@@ -1987,7 +2161,12 @@ async def test_restore_away_round_trip(
         for stored in hass_storage[RESTORE_STATE_KEY]["data"]
         if stored["state"]["entity_id"] == ENTITY_ID
     ]
-    assert saved["extra_data"] == {"away": True, "hvac_mode": HVACMode.HEAT}
+    assert saved["extra_data"] == {
+        "away": True,
+        "hvac_mode": HVACMode.HEAT,
+        "setpoint_heat": SETPOINTHEAT,
+        "setpoint_cool": None,
+    }
 
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
