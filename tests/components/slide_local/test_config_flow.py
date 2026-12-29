@@ -504,6 +504,13 @@ async def test_zeroconf(
     assert result["result"].unique_id == "12:34:56:78:90:ab"
 
 
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        pytest.param(None, "unknown", id="no-response"),
+        pytest.param(AuthenticationFailed, "invalid_auth", id="invalid-auth"),
+    ],
+)
 @DISCOVERY_PARAMS
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery_api_v1_device_code(
@@ -511,6 +518,8 @@ async def test_discovery_api_v1_device_code(
     mock_slide_api: AsyncMock,
     source: str,
     discovery_info: ZeroconfServiceInfo,
+    response: type[Exception] | None,
+    error: str,
 ) -> None:
     """Test a discovered API v1 Slide accepts its device code."""
     result = await hass.config_entries.flow.async_init(
@@ -519,12 +528,12 @@ async def test_discovery_api_v1_device_code(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "zeroconf_confirm"
 
-    mock_slide_api.slide_info.side_effect = [None, None]
+    mock_slide_api.slide_info.side_effect = [None, response]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "wrong"}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "unknown"}
+    assert result["errors"] == {"base": error}
     assert not hass.config_entries.async_entries(DOMAIN)
 
     mock_slide_api.slide_info.side_effect = [None, get_data()]
