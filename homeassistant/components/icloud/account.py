@@ -730,7 +730,7 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
-        self.available = True
+        self.available = self.api is not None
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
