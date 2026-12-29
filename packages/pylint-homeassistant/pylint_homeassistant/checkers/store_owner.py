@@ -18,6 +18,17 @@ from pylint_homeassistant.helpers.ast_utils import extended_ancestors
 _STORE_QNAME = "homeassistant.helpers.storage.Store"
 
 
+def _has_owner(node: nodes.Call) -> bool:
+    """Return True if *node* passes an owner, or can pass one through ``**kwargs``."""
+    for keyword in node.keywords:
+        match keyword:
+            case nodes.Keyword(arg="owner", value=nodes.Const(value=None)):
+                return False
+            case nodes.Keyword(arg="owner" | None):
+                return True
+    return False
+
+
 def _uses_store_init(classes: Iterable[nodes.ClassDef]) -> bool:
     """Return True if the first ``__init__`` in *classes* is the one of ``Store``."""
     for class_node in classes:
@@ -71,12 +82,7 @@ class StoreOwnerChecker(BaseChecker):
 
     def visit_call(self, node: nodes.Call) -> None:
         """Flag a call that creates a ``Store`` without an owner."""
-        if not self._is_home_assistant:
-            return
-        # keyword.arg is None for **kwargs, which can contain the owner
-        if any(keyword.arg in ("owner", None) for keyword in node.keywords):
-            return
-        if _calls_store_init(node):
+        if self._is_home_assistant and not _has_owner(node) and _calls_store_init(node):
             self.add_message("home-assistant-store-missing-owner", node=node)
 
 
