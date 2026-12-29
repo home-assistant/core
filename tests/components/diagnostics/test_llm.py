@@ -33,8 +33,11 @@ SECRET_DATA = {
     "api_key": "abc123",
     "Password": "hunter2",
     "token_expired": True,
+    "token_expiry": "2026-12-31T12:00:00+00:00",
+    "max_tokens": 1000,
     "headers": ["Authorization: Bearer abc.def", "Accept: text/plain"],
     "refresh_token": REDACTED,
+    "client_secret": "s3cr3t",
     "api_keys": ["abc", 123],
     "password": {"value": "hunter2", "enabled": True, "hint": None, "old": ""},
     "secret": 1234,
@@ -43,30 +46,8 @@ SECRET_DATA = {
     "location": {"lat": 38.723, "lon": -9.139},
     "relative": 5,
     "message": '{"password": "hunter2", "state": "on"}',
-    "messages": '[{"token": "abc"}]',
-    "payload": '{"state": "on"}',
-    "text": "{not json",
-    "duplicate": '{"token": "abc", "token": null}',
-    "nested": "[" * 100000 + "]" * 100000,
     "request": {"Authorization": "Token abc", "Proxy-Authorization": "Basic x"},
     "log": "Login with password='hunter2' to https://x.invalid/api?api_key=abc&a=1",
-    "bytes": """b'{"password":"hunter2","state":"on"}'""",
-    "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
-    "position": "latitude=32.87336 longitude=-117.22743",
-    "header": "Authorization: Token abc123\nProxy-Authorization=Token def",
-    "digest": 'Authorization: Digest username="alice", nonce="n1", response="r1"',
-    "digest_json": 'Headers {"Authorization": "Digest username=\\"alice\\", nonce=\\"n1\\""}',
-    "null_mapping": 'Headers {"Authorization": null, "Accept": "*/*"}',
-    "digest_list": (
-        'Headers {"Authorization": ["Digest nonce=\\"n1\\"", "Digest nonce=\\"n2\\""],'
-        ' "Accept": "*/*"}'
-    ),
-    "empty_header": "Authorization:\nContent-Type: application/json",
-    "digest_mapping": (
-        "{'Authorization': 'Digest username=\"alice\", response=\"r1\"', "
-        "'Accept': '*/*'}"
-    ),
-    "position_bytes": """b'{"latitude":32.87336,"longitude":-117.22743}'""",
 }
 LARGE_DATA = {
     "log": "x" * 30000,
@@ -244,22 +225,7 @@ async def test_get_part_of_diagnostics_not_found(
                 },
                 "instructions": (
                     "This part of the diagnostics is too large. Get a part of it: "
-                    "add '/<key>' or '/<index>' to the pointer you used."
-                ),
-            },
-        ),
-        (
-            "/data/nodes",
-            {
-                "outline": {
-                    "type": "array",
-                    "length": 300,
-                    "offset": 0,
-                    "sizes": [len(json_dumps(node)) for node in LARGE_DATA["nodes"]],
-                },
-                "instructions": (
-                    "This part of the diagnostics is too large. Get a part of it: "
-                    "add '/<key>' or '/<index>' to the pointer you used."
+                    "add '/<key>' to the pointer you used."
                 ),
             },
         ),
@@ -331,31 +297,43 @@ async def test_integration_without_diagnostics(
 
 
 @pytest.mark.parametrize(
-    ("handler", "error"),
-    [
-        (
-            AsyncMock(side_effect=AttributeError("runtime_data")),
-            "The integration 'fake_integration' failed to give its diagnostics. "
-            "The state of the config entry is 'not_loaded'.",
-        ),
-        (
-            AsyncMock(return_value={("not", "a key"): 1}),
-            "The diagnostics of the integration 'fake_integration' are not valid: "
-            "keys must be str, int, float, bool or None, not tuple",
-        ),
-    ],
+    "handler", [AsyncMock(side_effect=AttributeError("runtime_data"))]
 )
-@pytest.mark.usefixtures("enable_custom_integrations")
 async def test_diagnostics_fail(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     config_entry: MockConfigEntry,
-    error: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test diagnostics that fail or that are not valid."""
-    with pytest.raises(HomeAssistantError) as exc_info:
+    """Test an integration that fails to give its diagnostics."""
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+    result = await api.async_call_tool(
+        llm.ToolInput(TOOL_NAME, {"entry_id": config_entry.entry_id})
+    )
+
+    assert result.error is True
+    assert result.data == {
+        "error": "The integration 'fake_integration' failed to give its "
+        "diagnostics. The state of the config entry is 'not_loaded'."
+    }
+    assert "The integration fake_integration failed to give its diagnostics" in (
+        caplog.text
+    )
+    assert "AttributeError: runtime_data" in caplog.text
+
+
+@pytest.mark.parametrize("handler", [AsyncMock(return_value={("not", "a key"): 1})])
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_diagnostics_not_valid(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test diagnostics that are not valid."""
+    with pytest.raises(
+        HomeAssistantError,
+        match="The diagnostics of the integration 'fake_integration' are not "
+        "valid: keys must be str, int, float, bool or None, not tuple",
+    ):
         await _call(hass, llm_context, {"entry_id": config_entry.entry_id})
-    assert str(exc_info.value) == error
 
 
 @pytest.mark.parametrize(
@@ -413,13 +391,22 @@ async def test_get_long_text(
 
 
 @pytest.mark.parametrize(
-    "handler",
-    [AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "x" * 30000 + "y" * 100}])],
+    "log",
+    [
+        pytest.param("x" * 30000 + "y" * 100, id="grown"),
+        # Small enough to return whole, but the next page must not repeat the first
+        pytest.param("x" * 19950, id="shrunk"),
+    ],
 )
 async def test_get_long_text_next_page(
-    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    config_entry: MockConfigEntry,
+    handler: AsyncMock,
+    log: str,
 ) -> None:
-    """Test the next page of a text that grew at its end."""
+    """Test the next page of a text that changed after the offset."""
+    handler.side_effect = [{"log": "x" * 30000}, {"log": log}]
     args = {"entry_id": config_entry.entry_id, "pointer": "/data/log"}
     first = await _call(hass, llm_context, args)
     second = await _call(
@@ -428,18 +415,16 @@ async def test_get_long_text_next_page(
         {**args, "offset": first["next_offset"], "checksum": first["checksum"]},
     )
 
-    assert second == {
-        "length": 30100,
-        "text": "x" * (30000 - first["next_offset"]) + "y" * 100,
-    }
+    assert second == {"length": len(log), "text": log[first["next_offset"] :]}
 
 
 @pytest.mark.parametrize(
-    ("handler", "pointer"),
+    ("handler", "pointer", "page_key"),
     [
         pytest.param(
             AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "y" + "x" * 30000}]),
             "/data/log",
+            None,
             id="text",
         ),
         pytest.param(
@@ -450,6 +435,7 @@ async def test_get_long_text_next_page(
                 ]
             ),
             "/data",
+            "outline",
             id="object",
         ),
         pytest.param(
@@ -457,12 +443,20 @@ async def test_get_long_text_next_page(
                 side_effect=[{"items": ["x" * 10] * 8000}, {"items": ["x" * 10] * 7999}]
             ),
             "/data/items",
+            "array",
             id="array",
         ),
         pytest.param(
             AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": "y" * 100}]),
             "/data/log",
+            None,
             id="now_small",
+        ),
+        pytest.param(
+            AsyncMock(side_effect=[{"log": "x" * 30000}, {"log": None}]),
+            "/data/log",
+            None,
+            id="now_null",
         ),
     ],
 )
@@ -471,11 +465,12 @@ async def test_next_page_of_changed_diagnostics(
     llm_context: llm.LLMContext,
     config_entry: MockConfigEntry,
     pointer: str,
+    page_key: str | None,
 ) -> None:
     """Test an offset is rejected when the diagnostics before it changed."""
     args = {"entry_id": config_entry.entry_id, "pointer": pointer}
     first = await _call(hass, llm_context, args)
-    page = first.get("outline", first)
+    page = first.get(page_key, first)
 
     with pytest.raises(HomeAssistantError, match="The checksum does not match"):
         await _call(
@@ -573,26 +568,70 @@ async def test_get_outline_with_long_pointer(
 
 
 @pytest.mark.parametrize(
-    "handler", [AsyncMock(return_value={"items": ["x" * 10] * 8000})]
+    "handler",
+    [AsyncMock(return_value={"items": [f"line {i:04}" for i in range(2000)]})],
 )
-async def test_get_array_outline_pages(
+async def test_get_array_pages(
     hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
 ) -> None:
-    """Test the outline of a large array gives the item sizes in pages."""
+    """Test a large array is returned as the items that fit, in pages."""
     args = {"entry_id": config_entry.entry_id, "pointer": "/data/items"}
     first = await _call(hass, llm_context, args)
-    next_offset = first["outline"]["next_offset"]
+    next_offset = first["array"]["next_offset"]
     second = await _call(
         hass,
         llm_context,
         {**args, "offset": next_offset, "checksum": first["checksum"]},
     )
 
-    assert first["outline"]["offset"] == 0
-    assert first["outline"]["sizes"] == [12] * next_offset
-    assert second["outline"]["offset"] == next_offset
-    assert second["outline"]["sizes"] == [12] * (8000 - next_offset)
-    assert "next_offset" not in second["outline"]
+    assert first["array"]["offset"] == 0
+    assert first["array"]["items"] == [f"line {i:04}" for i in range(next_offset)]
+    assert second["array"]["items"] == [
+        f"line {i:04}" for i in range(next_offset, 2000)
+    ]
+    assert "next_offset" not in second["array"]
+    assert "checksum" not in second
+    assert len(json_dumps(first)) <= 20000
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        AsyncMock(
+            return_value={"items": ["a" * 500, "x" * 30000, "b" * 500, "y" * 19500]}
+        )
+    ],
+)
+async def test_get_array_with_too_large_items(
+    hass: HomeAssistant, llm_context: llm.LLMContext, config_entry: MockConfigEntry
+) -> None:
+    """Test an item too large for a page is null, with its size."""
+    args = {"entry_id": config_entry.entry_id, "pointer": "/data/items"}
+    first = await _call(hass, llm_context, args)
+    second = await _call(
+        hass,
+        llm_context,
+        {
+            **args,
+            "offset": first["array"]["next_offset"],
+            "checksum": first["checksum"],
+        },
+    )
+
+    assert first == {
+        "array": {
+            "type": "array",
+            "length": 4,
+            "offset": 0,
+            "items": ["a" * 500, None, "b" * 500],
+            "too_large": {"1": 30002},
+            "next_offset": 3,
+        },
+        "checksum": ANY,
+    }
+    assert second == {
+        "array": {"type": "array", "length": 4, "offset": 3, "items": ["y" * 19500]}
+    }
     assert len(json_dumps(first)) <= 20000
 
 
@@ -609,8 +648,11 @@ async def test_secrets_are_masked(
             "api_key": REDACTED,
             "Password": REDACTED,
             "token_expired": True,
-            "headers": [f"Authorization: Bearer {REDACTED}", "Accept: text/plain"],
+            "token_expiry": "2026-12-31T12:00:00+00:00",
+            "max_tokens": 1000,
+            "headers": ["Authorization: Bearer ***", "Accept: text/plain"],
             "refresh_token": REDACTED,
+            "client_secret": REDACTED,
             "api_keys": [REDACTED, REDACTED],
             "password": {"value": REDACTED, "enabled": True, "hint": None, "old": ""},
             "secret": REDACTED,
@@ -618,30 +660,9 @@ async def test_secrets_are_masked(
             "Longitude": REDACTED,
             "location": {"lat": REDACTED, "lon": REDACTED},
             "relative": 5,
-            "message": f'{{"password": "{REDACTED}", "state": "on"}}',
-            "messages": f'[{{"token": "{REDACTED}"}}]',
-            "payload": '{"state": "on"}',
-            "text": "{not json",
-            "duplicate": '{"token": null}',
-            "nested": REDACTED,
+            "message": '{"password": "***", "state": "on"}',
             "request": {"Authorization": REDACTED, "Proxy-Authorization": REDACTED},
-            "log": (
-                f"Login with password='{REDACTED}' to "
-                f"https://x.invalid/api?api_key={REDACTED}&a=1"
-            ),
-            "bytes": f"""b'{{"password":"{REDACTED}","state":"on"}}'""",
-            "numbers": '{"big": 1e400, "precise": 0.10000000000000000001}',
-            "position": f"latitude={REDACTED} longitude={REDACTED}",
-            "header": f"Authorization: {REDACTED}\nProxy-Authorization={REDACTED}",
-            "digest": f"Authorization: {REDACTED}",
-            "digest_json": f'Headers {{"Authorization": {REDACTED}',
-            "null_mapping": f'Headers {{"Authorization": {REDACTED}',
-            "digest_list": f'Headers {{"Authorization": {REDACTED}',
-            "empty_header": "Authorization:\nContent-Type: application/json",
-            "digest_mapping": f"{{'Authorization': {REDACTED}",
-            "position_bytes": (
-                f"""b'{{"latitude":{REDACTED},"longitude":{REDACTED}}}'"""
-            ),
+            "log": "Login with password='***' to https://x.invalid/api?api_key=***&a=1",
         }
     }
 

@@ -671,14 +671,6 @@ class MergedAPI(API):
 # Best effort, as text can hold credentials that an LLM does not need. The
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
-# The rest of the line after an authorization header with another scheme.
-# Text can be raw headers, JSON or Python reprs, so mask too much rather than
-# parse quotes, escapes and lists.
-_TEXT_AUTHORIZATION_HEADER = re.compile(
-    r"(\bauthorization[\"']?[ \t]*+[:=][ \t]*+)"
-    r"(?![\"']?(?:bearer|basic)\s)[^\r\n]+",
-    re.IGNORECASE,
-)
 # A key is a whole word before : or =, possessive so it is never rescanned
 _TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
 _TEXT_SEPARATOR_VALUE = re.compile(
@@ -690,29 +682,20 @@ _TEXT_SECRET_KEY = re.compile(
 )
 
 
-def mask_secrets_in_text(
-    text: str, mask: str = "***", extra_key: re.Pattern[str] | None = None
-) -> str:
-    """Mask the values of authorization schemes and keys that name a secret.
-
-    Values of keys that match extra_key are masked too.
-    """
-    text = _TEXT_AUTHORIZATION_HEADER.sub(rf"\1{mask}", text)
-    text = _TEXT_AUTHORIZATION.sub(rf"\1{mask}", text)
+def mask_secrets_in_text(text: str) -> str:
+    """Mask the values of authorization schemes and keys that name a secret."""
+    text = _TEXT_AUTHORIZATION.sub(r"\1***", text)
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
         # Keys inside a masked value were masked with it
-        if key.start() < position or not (
-            _TEXT_SECRET_KEY.search(key[0])
-            or (extra_key is not None and extra_key.search(key[0]))
-        ):
+        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
             continue
         if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
             continue
         quote = value[1][0] if value[1][0] in "\"'" else ""
         end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
-        parts.append(f"{text[position : value.start(1)]}{quote}{mask}{end_quote}")
+        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
         position = value.end()
     parts.append(text[position:])
     return "".join(parts)
