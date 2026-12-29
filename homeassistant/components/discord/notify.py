@@ -101,6 +101,15 @@ class DiscordNotificationService(BaseNotificationService):
             if self.file_exists(image)
         ]
 
+    def _open_files(
+        self, images: list[tuple[str | bytearray, str]]
+    ) -> list[nextcord.File]:
+        """Open a file for each image, from its path or its downloaded content."""
+        return [
+            nextcord.File(image if isinstance(image, str) else BytesIO(image), filename)
+            for image, filename in images
+        ]
+
     async def async_get_file_from_url(
         self, url: str, verify_ssl: bool, max_file_size: int
     ) -> bytearray | None:
@@ -152,7 +161,7 @@ class DiscordNotificationService(BaseNotificationService):
         """Login to Discord, send message to channel(s) and log out."""
         nextcord.VoiceClient.warn_nacl = False
         discord_bot = nextcord.Client()
-        images: list[tuple[BytesIO | str, str]] = []
+        images: list[tuple[str | bytearray, str]] = []
         embedding = None
 
         if NotifyServiceArgument.TARGET not in kwargs:
@@ -204,15 +213,13 @@ class DiscordNotificationService(BaseNotificationService):
                 if file is not None:
                     filename = os.path.basename(url)
 
-                    images.append((BytesIO(file), filename))
+                    images.append((file, filename))
 
         await discord_bot.login(self.token)
 
         try:
             for channelid in kwargs[NotifyServiceArgument.TARGET]:
                 channelid = int(channelid)
-                # Must create new instances of File for each channel.
-                files = [nextcord.File(image, filename) for image, filename in images]
                 try:
                     channel = cast(
                         Messageable, await discord_bot.fetch_channel(channelid)
@@ -223,7 +230,17 @@ class DiscordNotificationService(BaseNotificationService):
                     except nextcord.NotFound:
                         _LOGGER.warning("Channel not found for ID: %s", channelid)
                         continue
-                await channel.send(message, files=files, embeds=embeds)
+                # Sending consumes the files, so each channel needs its own.
+                files = (
+                    await self.hass.async_add_executor_job(self._open_files, images)
+                    if images
+                    else []
+                )
+                try:
+                    await channel.send(message, files=files, embeds=embeds)
+                finally:
+                    for opened_file in files:
+                        opened_file.close()
         except (nextcord.HTTPException, nextcord.NotFound) as error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

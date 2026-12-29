@@ -280,6 +280,14 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property_key={None},
 )
 
+CONFIG_PARAMETER_READABLE_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.CONFIGURATION}, readable=True
+)
+
+CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.CONFIGURATION}, readable=True, writeable=True
+)
+
 DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.DOOR_LOCK},
     property={CURRENT_MODE_PROPERTY},
@@ -306,16 +314,4 @@ SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
     property={TARGET_VALUE_PROPERTY},
     type={ValueType.NUMBER},
-)
-
-WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_POSITION_PROPERTY_KEYS,
-)
-
-WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_TILT_PROPERTY_KEYS,
 )

@@ -324,13 +324,13 @@ aiohomekit==4.0.1
 aiohortos==0.3.1
 
 # homeassistant.components.hp_printer
-aiohpprinter==3.11.0
+aiohpprinter==3.12.0
 
 # homeassistant.components.mcp_server
 aiohttp_sse==2.2.0
 
 # homeassistant.components.hue
-aiohue==4.9.5
+aiohue==4.9.6
 
 # homeassistant.components.imap
 aioimaplib==2.0.3
@@ -421,7 +421,7 @@ aiopjlink2==2.0.0
 aiopnsense==1.6.2
 
 # homeassistant.components.proxmoxve
-aioproxmox==0.2.3
+aioproxmox==0.3.1
 
 # homeassistant.components.ptdevices
 aioptdevices==2026.11.1
@@ -1252,7 +1252,7 @@ goslide-api==0.7.4
 gotailwind==0.4.0
 
 # homeassistant.components.govee_ble
-govee-ble==1.4.0
+govee-ble==1.5.2
 
 # homeassistant.components.govee_light_local
 govee-local-api==3.3.1
@@ -1324,7 +1324,7 @@ hanna-cloud==0.0.7
 harbor-python==1.7.0
 
 # homeassistant.components.cloud
-hass-nabucasa==2.11.0
+hass-nabucasa==2.11.1
 
 # homeassistant.components.splunk
 hass-splunk==0.2.0
@@ -1377,7 +1377,7 @@ holidays==0.111
 home-assistant-frontend==20261223.0
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.12.1
+home-assistant-intents==2026.12.28
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
@@ -1693,7 +1693,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.11.0
+meteoalarmapi==0.12.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
@@ -2603,7 +2603,7 @@ pyotp==2.10.0
 pyoverkiz[nexity]==2.3.4
 
 # homeassistant.components.palazzetti
-pypalazzetti==0.3.0
+pypalazzetti==0.3.1
 
 # homeassistant.components.paperless_ngx
 pypaperless==5.2.3
@@ -3004,7 +3004,7 @@ pywillow==0.1.2
 pywizlight==0.6.7
 
 # homeassistant.components.wmspro
-pywmspro==0.4.2
+pywmspro==0.5.1
 
 # homeassistant.components.ws66i
 pyws66i==1.1
@@ -3025,7 +3025,7 @@ pyzerproc==0.4.8
 pyzonneplan==0.3.2
 
 # homeassistant.components.qbittorrent
-qbittorrent-api==2026.5.1
+qbittorrent-api==2026.12.1
 
 # homeassistant.components.qbus
 qbusmqttapi==1.6.1
@@ -3488,7 +3488,7 @@ vegehub==0.1.26
 vehicle==3.0.0
 
 # homeassistant.components.velbus
-velbus-aio==2026.12.3
+velbus-aio==2026.12.4
 
 # homeassistant.components.venstar
 venstarcolortouch==0.22
@@ -3521,7 +3521,7 @@ vobject==0.9.9
 voip-utils==0.7.0
 
 # homeassistant.components.volkszaehler
-volkszaehler==0.4.0
+volkszaehler==0.6.0
 
 # homeassistant.components.volvo
 volvocarsapi==0.7.0

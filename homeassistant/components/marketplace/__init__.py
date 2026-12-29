@@ -66,6 +66,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Set once the old plugin path is served, a route can not be removed on reload
 DATA_LEGACY_PLUGIN_PATH: HassKey[None] = HassKey(f"{DOMAIN}_legacy_plugin_path")
+DATA_CREATED_WWW_DIRECTORY: HassKey[None] = HassKey(f"{DOMAIN}_created_www_directory")
 
 
 class LegacyPanelRedirectView(HomeAssistantView):
@@ -160,18 +161,19 @@ async def _async_serve_legacy_plugin_path(
 
 
 async def _async_ensure_www_directory(hass: HomeAssistant) -> bool:
-    """Create the www directory when it is missing, return if it was created.
+    """Create the www directory when it is missing, return if created this run.
 
     The frontend only registers /local when www/ exists at startup, so creating
     it here makes the next start serve what the Marketplace installs into it.
     """
     www_directory = hass.config.path("www")
     if await async_exists(hass, www_directory):
-        return False
+        return DATA_CREATED_WWW_DIRECTORY in hass.data
 
     await hass.async_add_executor_job(
         partial(os.makedirs, www_directory, exist_ok=True)
     )
+    hass.data[DATA_CREATED_WWW_DIRECTORY] = None
     LOGGER.info(
         "Created %s, dashboard resources are served after a restart", www_directory
     )
