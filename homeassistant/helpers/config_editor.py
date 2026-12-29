@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from hashlib import sha256
 import os
 from typing import Any, cast, override
 import uuid
@@ -12,6 +13,7 @@ import probatio
 
 from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
@@ -20,6 +22,12 @@ ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
 
 type Config = dict[str, Any]
+
+
+def config_hash(config: Config) -> str:
+    """Return a short hash that changes when the stored config changes."""
+    # JSON would turn the keys 1 and "1" into the same key.
+    return sha256(repr(config).encode()).hexdigest()[:12]
 
 
 class InvalidConfigKey(probatio.Invalid):
@@ -67,8 +75,25 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         async with self._lock:
             return self._get_value(await self._async_read(), key)
 
-    async def async_save(self, key: str, value: Config) -> None:
-        """Validate and save an item without storing schema defaults."""
+    def _check_hash(self, data: _DataT, key: str, expected_hash: str | None) -> None:
+        """Raise if the stored item is not the one the caller read."""
+        if expected_hash is None:
+            return
+        stored = self._get_value(data, key)
+        if stored is None or config_hash(stored) != expected_hash:
+            raise HomeAssistantError(
+                "The configuration changed or was deleted. Read it again before editing."
+            )
+
+    async def async_save(
+        self, key: str, value: Config, *, expected_hash: str | None = None
+    ) -> asyncio.Task[None]:
+        """Validate and save an item without storing schema defaults.
+
+        Return the task that applies the saved config.
+
+        With expected_hash, only replace the item if its stored config has that hash.
+        """
         try:
             self.key_schema(key)
         except probatio.Invalid as err:
@@ -77,17 +102,26 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         await self.async_validate(self.hass, key, value)
         async with self._lock:
             current = await self._async_read()
+            self._check_hash(current, key, expected_hash)
             self._write_value(current, key, value)
             await self.hass.async_add_executor_job(
                 _write, self.hass.config.path(self.path), current
             )
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_CREATE_UPDATE, key))
+        return self.hass.async_create_task(
+            self.post_write_hook(ACTION_CREATE_UPDATE, key)
+        )
 
-    async def async_delete(self, key: str) -> Config | None:
-        """Delete an item and return its stored config if it existed."""
+    async def async_delete(
+        self, key: str, *, expected_hash: str | None = None
+    ) -> Config | None:
+        """Delete an item and return its stored config if it existed.
+
+        With expected_hash, only delete the item if its stored config has that hash.
+        """
         async with self._lock:
             current = await self._async_read()
+            self._check_hash(current, key, expected_hash)
             if (value := self._delete_value(current, key)) is None:
                 return None
             await self.hass.async_add_executor_job(
