@@ -837,21 +837,23 @@ async def test_2fa_code_success(hass: HomeAssistant, service_2fa: MagicMock) -> 
 
 
 @pytest.mark.parametrize(
-    ("code_from_apple_device", "expected_device_calls"),
+    ("delivery_method", "code_from_apple_device", "expected_device_calls"),
     [
-        pytest.param(True, 1, id="apple-device-code-after-sms-delivery"),
-        pytest.param(False, 0, id="sms-code"),
+        pytest.param("trusted_device", True, 0, id="active-device-challenge"),
+        pytest.param("sms", True, 1, id="apple-device-code-after-sms-delivery"),
+        pytest.param("sms", False, 0, id="sms-code"),
     ],
 )
 async def test_2fa_code_source(
     hass: HomeAssistant,
     service_2fa: MagicMock,
+    delivery_method: str,
     code_from_apple_device: bool,
     expected_device_calls: int,
 ) -> None:
-    """Route device codes correctly even when the library selected SMS delivery."""
+    """Preserve an active device challenge and switch routes only when needed."""
     service = service_2fa.return_value
-    service.two_factor_delivery_method = "sms"
+    service.two_factor_delivery_method = delivery_method
     result = await _submit_user_form(hass)
     assert result["step_id"] == CONF_VERIFICATION_CODE
 
@@ -926,7 +928,7 @@ async def test_2fa_sms_code_requires_sms_delivery(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == USERNAME
-    service.use_existing_trusted_device_code.assert_called_once()
+    service.use_existing_trusted_device_code.assert_not_called()
     service.validate_2fa_code.assert_called_once_with("654321")
 
 
@@ -1301,8 +1303,9 @@ async def test_consent_to_the_terms_is_kept_when_logging_in_again(
     assert service_mock.call_args_list[2].kwargs["accept_terms"] is True
 
 
-@pytest.mark.usefixtures("service_password_update")
-async def test_password_update(hass: HomeAssistant) -> None:
+async def test_password_update(
+    hass: HomeAssistant, service_password_update: MagicMock
+) -> None:
     """Test that password reauthentication works successfully."""
     config_entry = MockConfigEntry(
         domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
@@ -1313,6 +1316,17 @@ async def test_password_update(hass: HomeAssistant) -> None:
     result = await config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["step_id"] == "reauth_confirm"
+    assert not result["errors"]
+    service_password_update.assert_not_called()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_PASSWORD: ""}
+    )
+    assert result["errors"] == {CONF_PASSWORD: "invalid_auth"}
+    service_password_update.assert_not_called()
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={CONF_PASSWORD: PASSWORD_2}

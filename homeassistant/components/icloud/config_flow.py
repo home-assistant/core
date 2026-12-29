@@ -584,18 +584,19 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         self._session_entry = entry
         self._forced_2fa = account.requires_verification_code
 
-        # If the API is not None, it means the existing entry was successfully authenticated before,
-        # so we can proceed to the reauth_confirm step to trigger 2FA challenge.
-        return await self.async_step_reauth_confirm()
+        # A live session can go straight to its outstanding challenge.
+        return await self._validate_and_create_entry(None, "reauth_confirm")
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Initialise re-authentication confirmation.
-
-        Update password for a config entry that can't authenticate (if changed)
-        and trigger 2FA challenge if needed.
-        """
+        """Only try credentials when the user submits a password."""
+        if user_input is None:
+            return self._show_setup_form(step_id="reauth_confirm")
+        if not user_input[CONF_PASSWORD]:
+            return self._show_setup_form(
+                errors={CONF_PASSWORD: "invalid_auth"}, step_id="reauth_confirm"
+            )
         return await self._validate_and_create_entry(user_input, "reauth_confirm")
 
     def _session_is_current(self) -> bool:
@@ -765,11 +766,13 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         try:
             if self._requires_2fa:
                 if self._code_from_apple_device:
-                    await self._async_session_job(
-                        self.api.use_existing_trusted_device_code
-                    )
-                    if form := self._reset_stale_challenge():
-                        return form
+                    # Switching routes discards the active device challenge.
+                    if self.api.two_factor_delivery_method != "trusted_device":
+                        await self._async_session_job(
+                            self.api.use_existing_trusted_device_code
+                        )
+                        if form := self._reset_stale_challenge():
+                            return form
                 elif self.api.two_factor_delivery_method != "sms":
                     errors["base"] = "sms_code_not_requested"
                     return await self._show_verification_code_form(errors)
