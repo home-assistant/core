@@ -1,5 +1,6 @@
 """Tests for the LaCrosse sensor platform."""
 
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -7,12 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from serial import SerialException
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lacrosse.const import (
-    CONF_SENSOR_NAME,
-    DOMAIN,
-    sensor_device_key,
-)
-from homeassistant.components.lacrosse.sensor import TYPES, sensor_entity_key
+from homeassistant.components.lacrosse.const import CONF_SENSOR_NAME, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
@@ -43,7 +39,7 @@ async def test_battery_icons(hass: HomeAssistant) -> None:
         pytest.param(("temperature", "humidity"), id="temperature-humidity"),
         pytest.param(("temperature", "battery"), id="temperature-battery"),
         pytest.param(("humidity", "battery"), id="humidity-battery"),
-        pytest.param(tuple(TYPES), id="all-types"),
+        pytest.param(("battery", "humidity", "temperature"), id="all-types"),
     ],
 )
 async def test_import_creates_all_entities(
@@ -74,7 +70,7 @@ async def test_import_creates_all_entities(
 
     entry = result["result"]
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    assert len(entities) == len(TYPES)
+    assert len(entities) == 3
     assert {entity.original_name for entity in entities} == {
         "Temperature",
         "Humidity",
@@ -83,16 +79,22 @@ async def test_import_creates_all_entities(
     sensor_key = next(iter(entry.data["sensors"]))
     assert CONF_SENSOR_NAME not in entry.data["sensors"][sensor_key]
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_{sensor_key}"), entry.entry_id
     )
     assert device is not None
     assert device.name == "Outdoor"
+    legacy_entities = {
+        "battery": ("sensor.outdoor_battery", f"{entry.entry_id}_outdoor_battery"),
+        "humidity": ("sensor.outdoor_humidity", f"{entry.entry_id}_outdoor_humidity"),
+        "temperature": (
+            "sensor.outdoor_temperature",
+            f"{entry.entry_id}_outdoor_temperature",
+        ),
+    }
     for sensor_type in sensor_types:
-        entity_id = f"sensor.outdoor_{sensor_type}"
+        entity_id, unique_id = legacy_entities[sensor_type]
         assert (
-            entity_registry.async_get_entity_id(
-                "sensor", DOMAIN, f"{entry.entry_id}_outdoor_{sensor_type}"
-            )
+            entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
             == entity_id
         )
         entity = entity_registry.async_get(entity_id)
@@ -100,17 +102,219 @@ async def test_import_creates_all_entities(
         assert entity.disabled_by is None
         assert hass.states.get(entity_id) is not None
 
-    for sensor_type in set(TYPES) - set(sensor_types):
+    generated_unique_ids = {
+        "battery": f"{entry.entry_id}_{sensor_key}_battery",
+        "humidity": f"{entry.entry_id}_{sensor_key}_humidity",
+        "temperature": f"{entry.entry_id}_{sensor_key}_temperature",
+    }
+    for sensor_type in {"battery", "humidity", "temperature"} - set(sensor_types):
         entity_id = entity_registry.async_get_entity_id(
             "sensor",
             DOMAIN,
-            f"{entry.entry_id}_{sensor_entity_key(sensor_key, sensor_type)}",
+            generated_unique_ids[sensor_type],
         )
         assert entity_id is not None
         entity = entity_registry.async_get(entity_id)
         assert entity is not None
         assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
         assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.usefixtures("mock_usb_serial_by_id")
+@pytest.mark.parametrize(
+    ("slow_device", "fast_device"),
+    [
+        pytest.param("/dev/ttyUSB0", "/dev/ttyUSB1", id="first-receiver-slow"),
+        pytest.param("/dev/ttyUSB1", "/dev/ttyUSB0", id="second-receiver-slow"),
+    ],
+)
+async def test_yaml_import_prioritizes_all_receivers(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_lacrosse: MagicMock,
+    slow_device: str,
+    fast_device: str,
+) -> None:
+    """Test configured entities take priority over generated disabled entities."""
+    receivers = {"/dev/ttyUSB0": MagicMock(), "/dev/ttyUSB1": MagicMock()}
+    fast_opened = Event()
+
+    def wait_for_fast_receiver() -> None:
+        assert fast_opened.wait(timeout=5)
+
+    receivers[slow_device].open.side_effect = wait_for_fast_receiver
+    receivers[fast_device].open.side_effect = fast_opened.set
+    mock_lacrosse.side_effect = lambda device, baud: receivers[device]
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB0",
+                    "sensors": {
+                        "test_temperature": {
+                            "id": 1,
+                            "type": "temperature",
+                            "name": "Test",
+                        },
+                        "test_humidity": {
+                            "id": 1,
+                            "type": "humidity",
+                            "name": "Test",
+                        },
+                    },
+                },
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB1",
+                    "sensors": {
+                        "test_battery": {
+                            "id": 2,
+                            "type": "battery",
+                            "name": "Other",
+                        }
+                    },
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    entity = entity_registry.async_get("sensor.test_battery")
+    assert entity is not None
+    assert entity.disabled_by is None
+    generated = entity_registry.async_get("sensor.test_battery_2")
+    assert generated is not None
+    assert generated.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("mock_usb_serial_by_id")
+async def test_yaml_import_with_existing_receiver(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_lacrosse: MagicMock,
+) -> None:
+    """Test a preexisting entry waits for new YAML receivers."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        unique_id="/dev/ttyUSB0",
+        data={
+            "device": "/dev/ttyUSB0",
+            "baud": 57600,
+            "sensors": {
+                "stable": {
+                    "id": 1,
+                    CONF_SENSOR_NAME: "Test",
+                    "_legacy_configured_types": ["temperature"],
+                    "_legacy_entity_keys": {"temperature": ["test_temperature"]},
+                }
+            },
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB0",
+                    "sensors": {
+                        "test_temperature": {
+                            "id": 1,
+                            "type": "temperature",
+                            "name": "Test",
+                        }
+                    },
+                },
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB1",
+                    "sensors": {
+                        "test_battery": {"id": 2, "type": "battery", "name": "Other"}
+                    },
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    entity = entity_registry.async_get("sensor.test_battery")
+    assert entity is not None
+    assert entity.disabled_by is None
+    generated = entity_registry.async_get("sensor.test_battery_2")
+    assert generated is not None
+    assert generated.unique_id == f"{entry.entry_id}_stable_battery"
+    assert generated.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("mock_usb_serial_by_id")
+async def test_yaml_import_reserves_ids_for_failed_receiver(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_lacrosse: MagicMock,
+) -> None:
+    """Test a failed receiver's IDs remain available for a later import."""
+    receivers = {"/dev/ttyUSB0": MagicMock(), "/dev/ttyUSB1": MagicMock()}
+    receivers["/dev/ttyUSB1"].open.side_effect = SerialException("unavailable")
+    mock_lacrosse.side_effect = lambda device, baud: receivers[device]
+    later_sensors = {
+        "test_battery": {"id": 2, "type": "battery", "name": "Other"},
+        "test_battery_2": {"id": 3, "type": "battery", "name": "Another"},
+    }
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB0",
+                    "sensors": {
+                        "test_temperature": {
+                            "id": 1,
+                            "type": "temperature",
+                            "name": "Test",
+                        }
+                    },
+                },
+                {
+                    "platform": DOMAIN,
+                    "device": "/dev/ttyUSB1",
+                    "sensors": later_sensors,
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get("sensor.test_battery") is None
+    assert entity_registry.async_get("sensor.test_battery_2") is None
+    generated = entity_registry.async_get("sensor.test_battery_3")
+    assert generated is not None
+    assert generated.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    receivers["/dev/ttyUSB1"].open.side_effect = None
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={"device": "/dev/ttyUSB1", "baud": 57600, "sensors": later_sensors},
+    )
+    await hass.async_block_till_done()
+
+    for entity_id, unique_id in (
+        ("sensor.test_battery", f"{result['result'].entry_id}_test_battery"),
+        ("sensor.test_battery_2", f"{result['result'].entry_id}_test_battery_2"),
+    ):
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.unique_id == unique_id
+        assert entity.disabled_by is None
+    assert entity_registry.async_get("sensor.test_battery_3") == generated
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
@@ -134,7 +338,7 @@ async def test_import_sensor_uses_default_name_when_yaml_name_is_missing(
     sensor_key = next(iter(entry.data["sensors"]))
     assert CONF_SENSOR_NAME not in entry.data["sensors"][sensor_key]
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_{sensor_key}"), entry.entry_id
     )
     assert device is not None
     assert device.name == "LaCrosse sensor 1"
@@ -169,11 +373,13 @@ async def test_import_reserves_legacy_entity_ids(
     await hass.async_block_till_done()
 
     entry = result["result"]
-    for sensor_type in ("temperature", "humidity"):
-        entity_id = f"sensor.garden_{sensor_type}"
+    for entity_id, unique_id in (
+        ("sensor.garden_temperature", f"{entry.entry_id}_garden_temperature"),
+        ("sensor.garden_humidity", f"{entry.entry_id}_garden_humidity"),
+    ):
         entity = entity_registry.async_get(entity_id)
         assert entity is not None
-        assert entity.unique_id == f"{entry.entry_id}_garden_{sensor_type}"
+        assert entity.unique_id == unique_id
         assert entity.disabled_by is None
         assert hass.states.get(entity_id) is not None
 
@@ -183,7 +389,7 @@ async def test_import_reserves_legacy_entity_ids(
     generated_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entry.entry_id}_{sensor_entity_key(first_key, 'humidity')}",
+        f"{entry.entry_id}_{first_key}_humidity",
     )
     assert generated_id is not None
     assert generated_id != "sensor.garden_humidity"
@@ -193,7 +399,7 @@ async def test_import_reserves_legacy_entity_ids(
     )
 
 
-@pytest.mark.usefixtures("mock_lacrosse")
+@pytest.mark.usefixtures("mock_lacrosse", "mock_usb_serial_by_id")
 @pytest.mark.parametrize(
     "sensor_types",
     [
@@ -207,27 +413,34 @@ async def test_import_reserves_legacy_entity_ids_across_receivers(
     sensor_types: tuple[str, str],
 ) -> None:
     """Test generated measurements do not claim a later receiver's legacy ID."""
-    entries = []
-    for device, sensor_type in zip(
-        ("/dev/ttyUSB0", "/dev/ttyUSB1"), sensor_types, strict=True
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={
-                "device": device,
-                "baud": 57600,
-                "sensors": {
-                    f"garden_{sensor_type}": {
-                        "id": 1,
-                        "type": sensor_type,
-                        "name": "Garden",
-                    }
-                },
-            },
-        )
-        await hass.async_block_till_done()
-        entries.append(result["result"])
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": DOMAIN,
+                    "device": device,
+                    "sensors": {
+                        f"garden_{sensor_type}": {
+                            "id": 1,
+                            "type": sensor_type,
+                            "name": "Garden",
+                        }
+                    },
+                }
+                for device, sensor_type in zip(
+                    ("/dev/ttyUSB0", "/dev/ttyUSB1"), sensor_types, strict=True
+                )
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    entries_by_device = {
+        entry.data["device"]: entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    }
+    entries = [entries_by_device["/dev/ttyUSB0"], entries_by_device["/dev/ttyUSB1"]]
 
     for entry, sensor_type in zip(entries, sensor_types, strict=True):
         entity_id = f"sensor.garden_{sensor_type}"
@@ -241,7 +454,7 @@ async def test_import_reserves_legacy_entity_ids_across_receivers(
     generated_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entries[0].entry_id}_{sensor_entity_key(sensor_key, sensor_types[1])}",
+        f"{entries[0].entry_id}_{sensor_key}_{sensor_types[1]}",
     )
     assert generated_id is not None
     assert generated_id != f"sensor.garden_{sensor_types[1]}"
@@ -257,7 +470,7 @@ async def test_import_reserves_legacy_entity_ids_across_receivers(
         entity_registry.async_get_entity_id(
             "sensor",
             DOMAIN,
-            f"{entries[0].entry_id}_{sensor_entity_key(sensor_key, sensor_types[1])}",
+            f"{entries[0].entry_id}_{sensor_key}_{sensor_types[1]}",
         )
         == "sensor.renamed"
     )

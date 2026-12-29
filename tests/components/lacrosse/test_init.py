@@ -12,12 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 from serial import SerialException
 
-from homeassistant.components.lacrosse.const import (
-    CONF_SENSOR_NAME,
-    DOMAIN,
-    sensor_device_key,
-)
-from homeassistant.components.lacrosse.sensor import sensor_entity_key
+from homeassistant.components.lacrosse.const import CONF_SENSOR_NAME, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -48,26 +43,43 @@ async def test_receivers_with_same_sensor_key(
     await hass.async_block_till_done()
 
     device_ids = set()
-    for entry in (config_entry, second_entry):
+    for entry, device_identifier, unique_id in (
+        (
+            config_entry,
+            f"{config_entry.entry_id}_sensor_1",
+            f"{config_entry.entry_id}_sensor_1_temperature",
+        ),
+        (
+            config_entry,
+            f"{config_entry.entry_id}_sensor_2",
+            f"{config_entry.entry_id}_sensor_2_temperature",
+        ),
+        (
+            second_entry,
+            f"{second_entry.entry_id}_sensor_1",
+            f"{second_entry.entry_id}_sensor_1_temperature",
+        ),
+        (
+            second_entry,
+            f"{second_entry.entry_id}_sensor_2",
+            f"{second_entry.entry_id}_sensor_2_temperature",
+        ),
+    ):
         assert not entry.subentries
-        for sensor_key in entry.data["sensors"]:
-            device = device_registry.async_get_device_by_identifier(
-                (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)),
-                entry.entry_id,
-            )
-            assert device is not None
-            device_ids.add(device.id)
-            entity_id = entity_registry.async_get_entity_id(
-                "sensor",
-                DOMAIN,
-                f"{entry.entry_id}_{sensor_entity_key(sensor_key, 'temperature')}",
-            )
-            assert entity_id is not None
-            entity = entity_registry.async_get(entity_id)
-            assert entity.config_entry_id == entry.entry_id
-            assert entity.config_subentry_id is None
-            assert entity.device_id == device.id
-            assert hass.states.get(entity_id) is not None
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_identifier), entry.entry_id
+        )
+        assert device is not None
+        assert device.identifiers == {(DOMAIN, device_identifier)}
+        device_ids.add(device.id)
+        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        assert entity_id is not None
+        entity = entity_registry.async_get(entity_id)
+        assert entity.unique_id == unique_id
+        assert entity.config_entry_id == entry.entry_id
+        assert entity.config_subentry_id is None
+        assert entity.device_id == device.id
+        assert hass.states.get(entity_id) is not None
 
     assert len(device_ids) == 4
     assert await hass.config_entries.async_reload(config_entry.entry_id)
@@ -172,17 +184,15 @@ async def test_setup_and_unload(
     entity_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
+        f"{entry.entry_id}_sensor_1_temperature",
     )
     assert entity_id is not None
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry is not None
-    assert entity_entry.unique_id == (
-        f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}"
-    )
+    assert entity_entry.unique_id == f"{entry.entry_id}_sensor_1_temperature"
 
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_sensor_1"), entry.entry_id
     )
     assert device is not None
     assert entity_entry.device_id == device.id
@@ -206,12 +216,12 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
     """Test entity IDs survive a sensor ID change and reload."""
     entry = config_entry
     key = "sensor_1"
-    unique_id = f"{entry.entry_id}_{sensor_entity_key(key, 'temperature')}"
+    unique_id = f"{entry.entry_id}_sensor_1_temperature"
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_sensor_1"), entry.entry_id
     )
     assert device is not None
     assert device.model == "Sensor ID 1"
@@ -237,9 +247,7 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
 
     assert entity_registry.async_get(entity_id).unique_id == unique_id
     updated_device = device_registry.async_get(device.id)
-    assert updated_device.identifiers == {
-        (DOMAIN, sensor_device_key(entry.entry_id, key))
-    }
+    assert updated_device.identifiers == {(DOMAIN, f"{entry.entry_id}_sensor_1")}
     assert updated_device.model == "Sensor ID 7"
 
 
@@ -273,7 +281,7 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
     await hass.async_block_till_done()
     key = next(iter(entry.data["sensors"]))
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_{key}"), entry.entry_id
     )
     assert device is not None
     assert device.name == expected_name
@@ -311,9 +319,7 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
     assert updated_device.name == expected_name
     assert updated_device.name_by_user == "My sensor"
     assert updated_device.area_id == area.id
-    assert updated_device.identifiers == {
-        (DOMAIN, sensor_device_key(entry.entry_id, key))
-    }
+    assert updated_device.identifiers == {(DOMAIN, f"{entry.entry_id}_{key}")}
     assert {
         entity.entity_id: (entity.unique_id, entity.name, entity.disabled_by)
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
@@ -345,7 +351,7 @@ async def test_sensor_names_stay_in_sync(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(config_entry.entry_id, sensor_key)),
+        (DOMAIN, f"{config_entry.entry_id}_{sensor_key}"),
         config_entry.entry_id,
     )
     assert device is not None
@@ -361,7 +367,7 @@ async def test_sensor_names_stay_in_sync(
     assert device_registry.async_get(device.id).name == original_name
     assert CONF_SENSOR_NAME not in config_entry.data["sensors"][other_sensor_key]
     other_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(config_entry.entry_id, other_sensor_key)),
+        (DOMAIN, f"{config_entry.entry_id}_{other_sensor_key}"),
         config_entry.entry_id,
     )
     assert other_device is not None
@@ -432,11 +438,11 @@ async def test_ui_sensors_on_yaml_entry_use_sensor_keys(
         (f"{entry.entry_id}_battery", "sensor.battery"),
         (
             f"{entry.entry_id}_{sensor_keys[1]}_temperature",
-            f"sensor.lacrosse_{sensor_keys[1].lower()}_temperature",
+            "sensor.lacrosse_sensor_1_temperature",
         ),
         (
             f"{entry.entry_id}_{sensor_keys[1]}_humidity",
-            f"sensor.lacrosse_{sensor_keys[1].lower()}_humidity",
+            "sensor.lacrosse_sensor_1_humidity",
         ),
         (
             f"{entry.entry_id}_{sensor_keys[2]}_temperature",
@@ -487,7 +493,7 @@ async def test_remove_sensor_device(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_sensor_1"), entry.entry_id
     )
     assert device is not None
     await client.send_json_auto_id(
@@ -498,13 +504,13 @@ async def test_remove_sensor_device(
     assert set(entry.data["sensors"]) == {"sensor_2"}
     assert device_registry.async_get(device.id) is None
     remaining_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, "sensor_2")), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_sensor_2"), entry.entry_id
     )
     assert remaining_device is not None
     temperature_entity_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
+        f"{entry.entry_id}_sensor_1_temperature",
     )
     assert temperature_entity_id is None
     assert entry.state is ConfigEntryState.LOADED
@@ -596,7 +602,7 @@ async def test_add_sensor_to_running_hub(
     )
     assert CONF_SENSOR_NAME not in entry.data["sensors"][key]
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
+        (DOMAIN, f"{entry.entry_id}_{key}"), entry.entry_id
     )
     assert device is not None
     assert device.name == expected_name
@@ -611,7 +617,7 @@ async def test_add_sensor_to_running_hub(
     temperature_entity_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entry.entry_id}_{sensor_entity_key(key, 'temperature')}",
+        f"{entry.entry_id}_{key}_temperature",
     )
     assert temperature_entity_id is not None
     assert hass.states.get(temperature_entity_id) is not None
