@@ -244,6 +244,7 @@ async def test_get_database_usage_settings(
 )
 async def test_get_database_usage_cached(
     llm_api: llm.APIInstance,
+    hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     refresh: bool,
     runs: int,
@@ -253,6 +254,9 @@ async def test_get_database_usage_cached(
 
     with patch(GET_DATABASE_USAGE, wraps=get_database_usage) as mock_usage:
         await _call(llm_api)
+        # A callback of the run stores the report. It is still queued when the
+        # run ended before the event loop started to wait for it.
+        await hass.async_block_till_done()
         freezer.tick(REFRESH_INTERVAL)
         result = await _call(llm_api, refresh=refresh)
 
