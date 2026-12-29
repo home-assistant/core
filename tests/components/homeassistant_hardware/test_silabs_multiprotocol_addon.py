@@ -355,12 +355,23 @@ async def test_option_flow_addon_installed_same_device_do_not_uninstall_multi_pa
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    "zha_entries",
+    [
+        pytest.param([], id="no_zha"),
+        pytest.param(
+            [MockConfigEntry(domain=ZHA_DOMAIN, source=SOURCE_IGNORE)],
+            id="ignored_zha_discovery",
+        ),
+    ],
+)
 @pytest.mark.usefixtures(
     "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
 )
 async def test_option_flow_addon_not_installed_revert_firmware(
     hass: HomeAssistant,
     uninstall_addon: AsyncMock,
+    zha_entries: list[MockConfigEntry],
 ) -> None:
     """Test reverting the firmware when the multi pan addon is not installed."""
     config_entry = MockConfigEntry(
@@ -370,6 +381,9 @@ async def test_option_flow_addon_not_installed_revert_firmware(
         title="Test HW",
     )
     config_entry.add_to_hass(hass)
+
+    for zha_entry in zha_entries:
+        zha_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
