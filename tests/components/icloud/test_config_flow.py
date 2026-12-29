@@ -405,7 +405,20 @@ async def test_setup_lock_preserves_options(
     )
     assert result["step_id"] == "user"
     assert result["errors"] == {CONF_PASSWORD: "account_locked"}
-    assert result["data_schema"]({}) == {**options, CONF_PASSWORD: ""}
+    defaults = result["data_schema"]({})
+    assert defaults == {**options, CONF_PASSWORD: ""}
+
+    _accept_2fa_code(api)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**defaults, CONF_PASSWORD: PASSWORD}
+    )
+    assert result["step_id"] == CONF_VERIFICATION_CODE
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_VERIFICATION_CODE: "654321"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WITH_FAMILY] is family
+    assert result["data"][CONF_INCLUDE_COMPLETED] is completed
 
 
 @pytest.mark.usefixtures("service_authenticated")
