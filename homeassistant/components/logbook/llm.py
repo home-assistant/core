@@ -1,6 +1,6 @@
 """LLM tools for the logbook integration."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, override
 
 import probatio
@@ -16,6 +16,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    parse_datetime_as_utc,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
@@ -28,15 +29,6 @@ _DEFAULT_TIME_SPAN = timedelta(days=1)
 # Without a filter, the logbook has an entry for each change in the home.
 _MAX_UNFILTERED_SPAN = timedelta(hours=24)
 _MAX_ENTRIES = 200
-
-
-def _parse_time(value: str) -> datetime | None:
-    """Parse a datetime string, assuming local time when no offset is given."""
-    try:
-        parsed = dt_util.parse_datetime(value, raise_on_error=True)
-    except ValueError:
-        return None
-    return dt_util.as_utc(parsed)
 
 
 def _error(message: str) -> ToolResult:
@@ -102,11 +94,13 @@ class GetEventsTool(Tool):
         args = self.parameters(tool_input.tool_args)
         now = dt_util.utcnow()
 
-        end_time = _parse_time(args["end_time"]) if "end_time" in args else now
+        end_time = (
+            parse_datetime_as_utc(args["end_time"]) if "end_time" in args else now
+        )
         if end_time is None:
             return _error("Invalid end_time")
         start_time = (
-            _parse_time(args["start_time"])
+            parse_datetime_as_utc(args["start_time"])
             if "start_time" in args
             else end_time - _DEFAULT_TIME_SPAN
         )
