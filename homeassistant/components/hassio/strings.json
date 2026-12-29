@@ -159,7 +159,7 @@
       "title": "App could not be restarted"
     },
     "issue_addon_watchdog_restart_failed_no_fix": {
-      "description": "The watchdog could not recover app {addon} and stopped trying. Its configuration may be invalid or the app may be unhealthy. Check the [app configuration and logs]({addon_url}) and Supervisor logs to resolve the problem.",
+      "description": "The watchdog could not recover app {addon} and stopped trying. Its configuration may be invalid or the app may be unhealthy. Check the [configuration]({addon_url}/config) and [logs]({addon_url}/logs) of the app, as well as the Supervisor logs, to resolve the problem. If the app is still stopped after you fix the cause, start it from the [app page]({addon_url}).",
       "title": "[%key:component::hassio::issues::issue_addon_watchdog_restart_failed::title%]"
     },
     "issue_core_deprecated_tcp_api_request": {
