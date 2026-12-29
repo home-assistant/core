@@ -45,7 +45,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -1961,7 +1961,7 @@ async def async_setup_entry(
     )
 
     for energysite in entry.runtime_data.energysites:
-        if (coordinator := energysite.local_components_coordinator) is None:
+        if energysite.local_components_coordinator is None:
             continue
         if energysite.match_battery_units() is not None:
             async_add_entities(
@@ -1969,12 +1969,7 @@ async def async_setup_entry(
                 config_subentry_id=energysite.subentry_id,
             )
             continue
-        # The gateway was unreachable at startup, so add the units once it answers.
-        entry.async_on_unload(
-            coordinator.async_add_listener(
-                partial(_async_add_local_unit_sensors, energysite, async_add_entities)
-            )
-        )
+        _async_discover_local_units(entry, energysite, async_add_entities)
 
     if entry.runtime_data.stream is not None:
         entities.extend(
@@ -2320,15 +2315,38 @@ def _local_unit_sensors(
 
 
 @callback
-def _async_add_local_unit_sensors(
+def _async_discover_local_units(
+    entry: TeslemetryConfigEntry,
     energysite: TeslemetryEnergyData,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the battery unit sensors on the first answer from the local gateway."""
-    if energysite.local_battery_units is None and energysite.match_battery_units():
+    """Add the battery unit sensors once the local gateway reports the units."""
+    unsubscribes: list[CALLBACK_TYPE] = []
+
+    @callback
+    def unsubscribe() -> None:
+        while unsubscribes:
+            unsubscribes.pop()()
+
+    @callback
+    def add_units() -> None:
+        if energysite.match_battery_units() is None:
+            return
+        unsubscribe()
         async_add_entities(
             _local_unit_sensors(energysite), config_subentry_id=energysite.subentry_id
         )
+
+    # A coordinator only polls while it has listeners, and the status sensors
+    # are disabled by default.
+    for coordinator in (
+        energysite.local_status_coordinator,
+        energysite.local_components_coordinator,
+    ):
+        if TYPE_CHECKING:
+            assert coordinator
+        unsubscribes.append(coordinator.async_add_listener(add_units))
+    entry.async_on_unload(unsubscribe)
 
 
 class TeslemetryEnergyLocalUnitSensorEntity(

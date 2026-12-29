@@ -8,7 +8,11 @@ from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
-from tesla_fleet_api.tesla.powerwall import BatteryUnit, battery_units
+from tesla_fleet_api.tesla.powerwall import (
+    BatteryUnit,
+    battery_unit_readings,
+    battery_units,
+)
 from tesla_fleet_api.tesla.powerwall.dispatch import (
     DispatchRoute,
     select_dispatch_route,
@@ -142,10 +146,10 @@ class TeslemetryEnergyData:
     local_battery_units: dict[str, BatteryUnit] | None = None
 
     def match_battery_units(self) -> dict[str, BatteryUnit] | None:
-        """Return the battery units of a paired site, matched once the gateway answered.
+        """Return the battery units of a paired site, or None until they are known.
 
-        The status and components documents refresh on different intervals, so
-        the units are matched once, when both have answered.
+        The gateway can answer before it lists its Powerwalls or their battery
+        readings, so the units are matched once both documents hold them.
         """
         status = self.local_status_coordinator
         components = self.local_components_coordinator
@@ -157,11 +161,15 @@ class TeslemetryEnergyData:
             and status.last_update_success
             and components.last_update_success
         ):
-            self.local_battery_units = {
-                unit_id: unit
-                for unit in battery_units({}, status.data, components.data)
-                if (unit_id := unit.unit_id)
-            }
+            units = battery_units({}, status.data, components.data)
+            if any(unit.din for unit in units) and any(
+                battery_unit_readings(components.data, unit).full_pack_energy
+                is not None
+                for unit in units
+            ):
+                self.local_battery_units = {
+                    unit_id: unit for unit in units if (unit_id := unit.unit_id)
+                }
         return self.local_battery_units
 
     @property

@@ -1649,12 +1649,15 @@ def _async_local_battery_unit_devices(
     device_registry: dr.DeviceRegistry,
 ) -> set[tuple[str, str]]:
     """Return the device identifiers of the battery units of a paired site."""
-    if energysite.local_components_coordinator is None:
+    if energysite.subentry_id is None:
         return set()
     prefix = f"{energysite.id}-"
-    if (units := energysite.match_battery_units()) is not None:
+    if (
+        energysite.local_components_coordinator is not None
+        and (units := energysite.match_battery_units()) is not None
+    ):
         return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in units}
-    # Keep the battery unit devices of a gateway unreachable at startup.
+    # A paired site keeps its battery units while they cannot be read.
     return {
         identifier
         for device_entry in dr.async_entries_for_config_entry(

@@ -1,6 +1,8 @@
 """Test the Teslemetry sensor platform."""
 
+from collections.abc import Callable
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1860,20 +1862,61 @@ async def test_local_unit_sensors_unpaired(
     assert not _local_unit_entity_ids(entity_registry)
 
 
-async def test_local_unit_devices_kept_while_gateway_unreachable(
+def _powerwall_components_without_batteries() -> dict[str, Any]:
+    """Return the gateway components before it lists any battery."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    components["components"]["bms"] = []
+    return components
+
+
+@pytest.mark.parametrize(
+    ("status", "components", "interval"),
+    [
+        pytest.param(
+            lambda: deepcopy(POWERWALL_STATUS),
+            PowerwallConnectionError("offline"),
+            LOCAL_COMPONENTS_INTERVAL,
+            id="components_unreachable",
+        ),
+        pytest.param(
+            PowerwallConnectionError("offline"),
+            lambda: deepcopy(POWERWALL_COMPONENTS),
+            LOCAL_STATUS_INTERVAL,
+            id="status_unreachable",
+        ),
+        pytest.param(
+            lambda: deepcopy(POWERWALL_STATUS),
+            _powerwall_components_without_batteries,
+            LOCAL_COMPONENTS_INTERVAL,
+            id="no_batteries_yet",
+        ),
+        pytest.param(
+            lambda: {"control": {}},
+            lambda: deepcopy(POWERWALL_COMPONENTS),
+            LOCAL_STATUS_INTERVAL,
+            id="no_powerwalls_yet",
+        ),
+    ],
+)
+async def test_local_unit_devices_kept_until_units_known(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    mock_powerwall_status: AsyncMock,
     mock_powerwall_components: AsyncMock,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    status: Callable[[], dict[str, Any]] | Exception,
+    components: Callable[[], dict[str, Any]] | Exception,
+    interval: timedelta,
 ) -> None:
-    """Test unit devices survive a gateway unreachable at startup and recover."""
+    """Test unit devices survive an incomplete answer at startup and recover."""
     entry = await setup_paired_platform(hass, [Platform.SENSOR])
     entity_ids = _local_unit_entity_ids(entity_registry)
-    assert entity_ids
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
 
-    mock_powerwall_components.side_effect = PowerwallConnectionError("offline")
+    mock_powerwall_status.side_effect = status
+    mock_powerwall_components.side_effect = components
     with (
         patch(
             "homeassistant.components.teslemetry._async_get_rsa_key_pem",
@@ -1892,23 +1935,57 @@ async def test_local_unit_devices_kept_while_gateway_unreachable(
         assert _local_unit_entity_ids(entity_registry) == entity_ids
         assert hass.states.get(entity_ids[0]).state == STATE_UNAVAILABLE
 
-        # The first answer from the gateway matches the units and adds their entities
-        # without a reload.
+        # The first complete answer adds the entities without a reload.
+        mock_powerwall_status.side_effect = lambda: deepcopy(POWERWALL_STATUS)
         mock_powerwall_components.side_effect = lambda: deepcopy(POWERWALL_COMPONENTS)
-        freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+        freezer.tick(interval)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_ids[0]).state == "10.54"
 
-        # Later polls do not add the units again.
+        # Later polls do not add the units again, and the status is only polled
+        # to find them because its own sensors are disabled.
+        mock_powerwall_status.reset_mock()
         freezer.tick(LOCAL_COMPONENTS_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert hass.states.get(entity_ids[0]).state == "10.54"
+    mock_powerwall_status.assert_not_called()
+    assert [hass.states.get(entity_id).state for entity_id in entity_ids].count(
+        STATE_UNAVAILABLE
+    ) == 0
     assert "does not generate unique IDs" not in caplog.text
     (subentry_id,) = entry.subentries
     assert entity_registry.async_get(entity_ids[0]).config_subentry_id == subentry_id
+
+
+async def test_local_unit_devices_kept_on_cloud_fallback(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test unit devices survive a paired site falling back to cloud control."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            side_effect=OSError("key file unreadable"),
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    for unit_id in LOCAL_UNIT_IDS:
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{SITE_ID}-{unit_id}"), entry.entry_id
+        )
+    assert _local_unit_entity_ids(entity_registry) == entity_ids
 
 
 async def test_local_unit_sensor_missing_signal(
