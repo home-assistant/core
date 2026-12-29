@@ -29,6 +29,8 @@ from .entity import DaikinEntity, daikin_exception_handler
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 type DaikinZone = Sequence[str | int]
 
 DAIKIN_ZONE_TEMP_HEAT = "lztemp_h"

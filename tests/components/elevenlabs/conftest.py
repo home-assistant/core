@@ -131,6 +131,28 @@ def mock_async_client_invalid_key_code_error() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
+def mock_async_client_missing_permissions_error() -> Generator[AsyncMock]:
+    """Override async ElevenLabs client with an API key missing a permission."""
+    client_mock = _client_mock()
+    api_error = ApiError()
+    api_error.body = {
+        "detail": {
+            "type": "authentication_error",
+            "code": "unauthorized",
+            "status": "missing_permissions",
+            "message": "The API key you used is missing the permission voices_read to execute this operation.",
+        }
+    }
+    client_mock.voices.get_all.side_effect = api_error
+
+    with patch(
+        "homeassistant.components.elevenlabs.config_flow.AsyncElevenLabs",
+        return_value=client_mock,
+    ) as mock_async_client:
+        yield mock_async_client
+
+
+@pytest.fixture
 def mock_async_client_voices_error() -> Generator[AsyncMock]:
     """Override async ElevenLabs client with ApiError side effect."""
     client_mock = _client_mock()

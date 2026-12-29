@@ -99,6 +99,9 @@
           "low": "[%key:common::state::low%]",
           "mid": "[%key:common::state::medium%]"
         }
+      },
+      "volatile_organic_compounds_index": {
+        "name": "Volatile organic compounds index"
       }
     }
   },

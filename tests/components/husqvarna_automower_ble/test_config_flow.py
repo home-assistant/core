@@ -351,6 +351,22 @@ async def test_bluetooth_invalid(
     assert result["reason"] == "no_devices_found"
 
 
+async def test_bluetooth_manufacturer_data_timeout(hass: HomeAssistant) -> None:
+    """Test bluetooth discovery aborts if manufacturer data can't be read."""
+
+    with patch(
+        "homeassistant.components.husqvarna_automower_ble.config_flow.async_get_manufacturer_data",
+        side_effect=TimeoutError,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_BLUETOOTH},
+            data=AUTOMOWER_SERVICE_INFO_SERIAL,
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_devices_found"
+
+
 async def test_successful_reauth(
     hass: HomeAssistant,
     mock_automower_client: Mock,

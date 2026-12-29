@@ -1,5 +1,6 @@
 """Data update coordinator for the Roth Touchline integration."""
 
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import override
@@ -10,6 +11,7 @@ from pytouchline_extended import (
     TouchlineConnectionError,
     TouchlineController,
     TouchlineError,
+    TouchlineErrorCode,
 )
 
 from homeassistant.config_entries import ConfigEntry
@@ -31,11 +33,20 @@ UPDATE_INTERVAL = timedelta(minutes=1)
 type TouchlineConfigEntry = ConfigEntry[TouchlineCoordinator]
 
 
-class TouchlineCoordinator(DataUpdateCoordinator[dict[str, RoomStatus]]):
-    """Poll all thermostats on a Touchline controller, keyed by unique ID."""
+@dataclass(frozen=True)
+class TouchlineData:
+    """The state of the controller and its thermostats, keyed by unique ID."""
+
+    rooms: dict[str, RoomStatus]
+    error_code: TouchlineErrorCode | int | None
+    # Left out of the comparison, as its clock changes on every poll.
+    controller: ControllerStatus = field(compare=False)
+
+
+class TouchlineCoordinator(DataUpdateCoordinator[TouchlineData]):
+    """Poll a Touchline controller and all its thermostats."""
 
     config_entry: TouchlineConfigEntry
-    controller_status: ControllerStatus
 
     def __init__(self, hass: HomeAssistant, entry: TouchlineConfigEntry) -> None:
         """Initialize the coordinator."""
@@ -52,8 +63,8 @@ class TouchlineCoordinator(DataUpdateCoordinator[dict[str, RoomStatus]]):
         )
 
     @override
-    async def _async_update_data(self) -> dict[str, RoomStatus]:
-        """Fetch the state of all thermostats from the controller."""
+    async def _async_update_data(self) -> TouchlineData:
+        """Fetch the state of the controller and all thermostats."""
         try:
             state = await self.controller.fetch_async()
         except TouchlineConnectionError as err:
@@ -69,7 +80,6 @@ class TouchlineCoordinator(DataUpdateCoordinator[dict[str, RoomStatus]]):
                 translation_placeholders={"url": self.controller.url},
             ) from err
 
-        self.controller_status = state.controller
         rooms: dict[str, RoomStatus] = {}
         for room in state.rooms:
             if room.controller_id is None or room.device_id is None:
@@ -82,4 +92,8 @@ class TouchlineCoordinator(DataUpdateCoordinator[dict[str, RoomStatus]]):
                     },
                 )
             rooms[f"{room.controller_id}_{room.device_id}"] = room
-        return rooms
+        return TouchlineData(
+            rooms=rooms,
+            error_code=state.controller.error_code,
+            controller=state.controller,
+        )
