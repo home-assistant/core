@@ -45,6 +45,7 @@ from homeassistant.helpers.url_download import (
     DownloadTooManyRedirectsError,
     DownloadUrlInvalidError,
     UrlNotAllowedError,
+    add_file_extension,
     async_download_url,
     async_download_url_to_file,
 )
@@ -141,6 +142,13 @@ async def _disposition(request: web.Request) -> web.Response:
     )
 
 
+async def _typed(request: web.Request) -> web.Response:
+    headers = {}
+    if "disposition" in request.query:
+        headers[hdrs.CONTENT_DISPOSITION] = request.query["disposition"]
+    return web.Response(body=BODY, headers=headers, content_type=request.query["type"])
+
+
 def _make_app() -> web.Application:
     app = web.Application()
     app.router.add_get("/file", _file)
@@ -156,6 +164,8 @@ def _make_app() -> web.Application:
     app.router.add_get("/basic", _basic)
     app.router.add_get("/digest", _digest)
     app.router.add_get("/disposition", _disposition)
+    app.router.add_get("/typed/{name}", _typed)
+    app.router.add_get("/typed/", _typed)
     return app
 
 
@@ -1034,6 +1044,71 @@ async def test_filename(
     result = await async_download_url(hass, _url(server, path))
 
     assert result.filename == filename
+
+
+@pytest.mark.parametrize(
+    ("path", "filename"),
+    [
+        pytest.param("/typed/photo?type=image/jpeg", "photo.jpg", id="image"),
+        pytest.param("/typed/clip?type=video/mp4", "clip.mp4", id="video"),
+        pytest.param("/typed/song?type=audio/mpeg", "song.mp3", id="audio"),
+        pytest.param("/typed/photo.png?type=image/jpeg", "photo.png", id="extension"),
+        pytest.param("/typed/report?type=application/pdf", "report", id="other_type"),
+        pytest.param(
+            "/typed/photo?type=image/x-unknown", "photo", id="unknown_media_type"
+        ),
+        pytest.param(
+            "/typed/file?type=image/png&disposition=attachment;+filename%3Dchart",
+            "chart.png",
+            id="disposition",
+        ),
+        pytest.param("/typed/?type=image/jpeg", None, id="no_name"),
+    ],
+)
+async def test_filename_extension(
+    hass: HomeAssistant, server: TestServer, path: str, filename: str | None
+) -> None:
+    """Test that the extension of a media type is added to a name without one."""
+    result = await async_download_url(hass, _url(server, path))
+
+    assert result.filename == filename
+
+
+async def test_filename_extension_off(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that the file name is kept when adding the extension is off."""
+    result = await async_download_url(
+        hass,
+        _url(server, "/typed/photo?type=image/jpeg"),
+        DownloadOptions(add_file_extension=False),
+    )
+
+    assert result.filename == "photo"
+
+
+async def test_filename_extension_to_file(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a download to a file gets the extension too."""
+    async with async_download_url_to_file(
+        hass, _url(server, "/typed/photo?type=image/jpeg")
+    ) as download:
+        assert download.filename == "photo.jpg"
+
+
+@pytest.mark.parametrize(
+    ("name", "content_type", "expected"),
+    [
+        ("photo", "image/jpeg", "photo.jpg"),
+        ("photo", "IMAGE/PNG", "photo.png"),
+        ("photo.gif", "image/png", "photo.gif"),
+        ("photo", None, "photo"),
+        ("data", "application/octet-stream", "data"),
+        ("photo", "image/x-unknown", "photo"),
+    ],
+)
+def test_add_file_extension(name: str, content_type: str | None, expected: str) -> None:
+    """Test the extension of a media type added to a name."""
+    assert add_file_extension(name, content_type) == expected
 
 
 async def test_download_to_temp_file(hass: HomeAssistant, server: TestServer) -> None:
