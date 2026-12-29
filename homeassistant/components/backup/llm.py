@@ -230,8 +230,9 @@ class CreateBackupTool(Tool):
         "is done. After the backup, the retention settings can delete older "
         "backups. Only use this when the user asks for a backup."
     )
+    # Backups can be uploaded to remote locations, like cloud storage
     annotations = ToolAnnotations(
-        read_only=False, destructive=True, idempotent=False, open_world=False
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
     integration = DOMAIN
 
