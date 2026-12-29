@@ -652,6 +652,21 @@ async def test_tts_audio_stream_without_message(hass: HomeAssistant) -> None:
             id="unsupported_format",
         ),
         pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/LPC")],
+            "Unsupported audio MIME type: audio/LPC",
+            id="compressed_audio",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/L16; rate=24000; channels=2")],
+            "Unsupported audio MIME type: audio/L16; rate=24000; channels=2",
+            id="stereo",
+        ),
+        pytest.param(
+            [_stream_chunk(b"\x00\x00", "audio/L16;rate=0")],
+            "Unsupported audio MIME type: audio/L16;rate=0",
+            id="invalid_rate",
+        ),
+        pytest.param(
             [
                 _stream_chunk(b"\x00\x00", "audio/L16;rate=24000"),
                 _stream_chunk(b"\x01\x00", "audio/L16;rate=48000"),
