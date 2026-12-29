@@ -327,7 +327,8 @@ class GetRelatedTool(Tool):
         "it uses. For a config entry or an integration: its devices and entities. "
         "Before renaming or deleting an entity, use item_type='entity' and "
         "include_disabled=true to look for references, even for an automation, "
-        "script or scene. The search skips dashboards and automations disabled "
+        "script or scene. This also finds what still uses an entity that no longer "
+        "exists. The search skips dashboards and automations disabled "
         "in the entity registry. An empty result does not rule out references. "
         "Returns the ID and name of each related item, grouped by type."
     )
@@ -390,17 +391,23 @@ class GetRelatedTool(Tool):
                 item_id = async_resolve_short_config_entry_id(hass, item_id).entry_id
             else:
                 _name(hass, item_type, item_id)
+            exists = True
         except KeyError, HomeAssistantError:
+            exists = False
+
+        related: dict[str, set[str]] = {}
+        # An entity that no longer exists can still be in use
+        if exists or item_type is ItemType.ENTITY:
+            related = Searcher(
+                hass,
+                entity_sources(hass),
+                include_disabled_entities=args["include_disabled"],
+            ).async_search(item_type, item_id)
+        if not exists and not related:
             return ToolResult(
                 data={"error": f"The {item_type} '{item_id}' does not exist."},
                 error=True,
             )
-
-        related = Searcher(
-            hass,
-            entity_sources(hass),
-            include_disabled_entities=args["include_disabled"],
-        ).async_search(item_type, item_id)
 
         result: JsonObjectType = {}
         has_more = False

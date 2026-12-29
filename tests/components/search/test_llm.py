@@ -491,6 +491,16 @@ async def test_get_related_entities(
             id="automation_calling_script",
         ),
         pytest.param(
+            {"item_type": "entity", "item_id": "light.gone"},
+            {
+                "automation": {
+                    "total": 1,
+                    "results": {"automation.light_on": "Light on"},
+                }
+            },
+            id="automation_using_removed_entity",
+        ),
+        pytest.param(
             {"item_type": "device", "item_id": "<device>", "type": "script"},
             {"script": {"total": 1, "results": {"script.wake": "Wake"}}},
             id="script_of_device",
@@ -715,6 +725,11 @@ async def test_get_related_pages(
             {"item_type": "entity", "item_id": "light.unknown"},
             "The entity 'light.unknown' does not exist.",
             id="unknown_entity",
+        ),
+        pytest.param(
+            {"item_type": "entity", "item_id": "unknown"},
+            "The entity 'unknown' does not exist.",
+            id="invalid_entity_id",
         ),
         pytest.param(
             {"item_type": "automation", "item_id": "light.enabled"},
