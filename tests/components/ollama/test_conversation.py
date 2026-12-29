@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 import datetime as dt
+from itertools import chain
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -16,6 +17,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import conversation, ollama
 from homeassistant.components.conversation import trace
 from homeassistant.components.llm import LLMTools
+from homeassistant.components.ollama.entity import OllamaBaseLLMEntity
+from homeassistant.components.ollama.models import MessageHistory
 from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -707,6 +710,31 @@ async def test_message_history_trimming(
         assert args[4].kwargs["messages"][4]["content"] == "response 4"
         assert args[4].kwargs["messages"][5]["role"] == "user"
         assert args[4].kwargs["messages"][5]["content"] == "message 5"
+
+
+@pytest.mark.parametrize("max_history", [1, 2, 3])
+def test_message_history_trimming_with_tool_calls(max_history: int) -> None:
+    """Test that trimming keeps whole rounds, including their tool messages."""
+    rounds = [
+        [
+            Message(role="user", content=f"question {i}"),
+            Message(role="assistant", content=f"calling {i}"),
+            Message(role="tool", content=f"result {i}"),
+            Message(role="assistant", content=f"answer {i}"),
+        ]
+        for i in range(4)
+    ]
+    system = Message(role="system", content="prompt")
+    current = Message(role="user", content="current question")
+    history = MessageHistory([system, *chain.from_iterable(rounds), current])
+
+    OllamaBaseLLMEntity._trim_history(None, history, max_history)
+
+    assert history.messages == [
+        system,
+        *chain.from_iterable(rounds[-max_history:]),
+        current,
+    ]
 
 
 async def test_message_history_unlimited(
