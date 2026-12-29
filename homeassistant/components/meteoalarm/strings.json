@@ -50,6 +50,11 @@
       }
     }
   },
+  "exceptions": {
+    "warnings_unknown": {
+      "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."
+    }
+  },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
       "description": "Configuring MeteoAlarm using YAML is being removed, but your configuration for {province} ({country}) could not be imported because MeteoAlarm could not be reached.\n\nCheck your internet connection and restart Home Assistant to try again, or remove the `meteoalarm` binary sensor from your configuration.yaml and add the integration in the UI.",
@@ -79,6 +84,18 @@
         }
       },
       "title": "MeteoAlarm region {province} may be only part of an area name"
+    }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Gets every current weather warning for a location or region, most severe first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The location or region to get the warnings for.",
+          "name": "Location or region"
+        }
+      },
+      "name": "Get warnings"
     }
   }
 }
