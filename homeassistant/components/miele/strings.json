@@ -257,6 +257,9 @@
           "plate_step_9": "5",
           "plate_step_boost": "Boost",
           "plate_step_boost_2": "Boost 2",
+          "plate_step_residual_heat_1": "Residual heat I",
+          "plate_step_residual_heat_2": "Residual heat II",
+          "plate_step_residual_heat_3": "Residual heat III",
           "plate_step_warming": "Warming"
         }
       },
@@ -1067,6 +1070,7 @@
           "pre_dishwash": "Pre-cleaning",
           "pre_heating": "Pre-heating",
           "pre_wash": "Pre-wash",
+          "preparation": "Preparation",
           "process_finished": "Process finished",
           "process_running": "Process running",
           "program_running": "Program running",
