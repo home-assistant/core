@@ -32,7 +32,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.aiohttp import MockStreamReader
 
 from .common import MockConfigEntry, setup_platform
-from .device_mocks import FRONT_DEVICE_ID
+from .device_mocks import FRONT_DEVICE_ID, FRONT_DOOR_DEVICE_ID, INGRESS_DEVICE_ID
 
 SMALLEST_VALID_JPEG = (
     "ffd8ffe000104a46494600010101004800480000ffdb00430003020202020203020202030303030406040404040408060"
@@ -242,7 +242,8 @@ async def test_camera_handle_mjpeg_stream(
 
     # Stop the history updating so we can update the values manually
     front_camera_mock.async_history = AsyncMock()
-    front_camera_mock.last_history[0]["recording"]["status"] = "not ready"
+    front_camera_mock.last_history = front_camera_mock.last_history[:1]
+    front_camera_mock.last_history[0]["recording"] = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -254,7 +255,7 @@ async def test_camera_handle_mjpeg_stream(
 
     # If the history id hasn't changed the camera will not check again for the video url
     # until the FORCE_REFRESH_INTERVAL has passed
-    front_camera_mock.last_history[0]["recording"]["status"] = "ready"
+    front_camera_mock.last_history[0]["recording"] = {"status": "ready"}
     front_camera_mock.async_recording_url = AsyncMock(return_value="http://dummy.url")
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -286,77 +287,225 @@ async def test_camera_handle_mjpeg_stream(
         assert not await stream_reader.read(-1)
 
 
-async def test_camera_image(
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+async def test_camera_skips_newer_event_without_ready_recording(
     hass: HomeAssistant,
-    mock_ring_client,
-    mock_ring_devices,
+    mock_ring_devices: Mock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test camera will return still image when available."""
+    """Use a ready clip behind a newer history marker."""
     await setup_platform(hass, Platform.CAMERA)
 
-    front_camera_mock = mock_ring_devices.get_device(765432)
-
-    state = hass.states.get("camera.front_live_view")
-    assert state is not None
-
-    # history not updated yet
-    front_camera_mock.async_history.assert_not_called()
-    front_camera_mock.async_recording_url.assert_not_called()
-    with (
-        patch(
-            "homeassistant.components.ring.camera.ffmpeg.async_get_image",
-            return_value=SMALLEST_VALID_JPEG_BYTES,
-        ),
-        pytest.raises(HomeAssistantError),
-    ):
-        image = await async_get_image(hass, "camera.front_live_view")
+    front_camera = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    front_camera.async_history.side_effect = None
+    front_camera.last_history = [
+        {"id": 4, "kind": "live_view_started", "recording": None},
+        {"id": 3, "kind": "live_view_started", "recording": {"status": "not ready"}},
+        {"id": 2, "kind": "motion", "recording": {"status": "ready"}},
+        {"id": 1, "kind": "ding", "recording": {"status": "ready"}},
+    ]
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    # history updated so image available
-    front_camera_mock.async_history.assert_called_once()
-    front_camera_mock.async_recording_url.assert_called_once()
+
+    state = hass.states.get("camera.front_last_recording")
+    assert state is not None
+    assert state.attributes["last_video_id"] == 2
+    assert state.attributes["video_url"] == "http://dummy.url"
+    front_camera.async_recording_url.assert_awaited_with(2)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+async def test_last_recording_image(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Get a still from the last recording when it becomes available."""
+    await setup_platform(hass, Platform.CAMERA)
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+
+    with pytest.raises(HomeAssistantError):
+        await async_get_image(hass, "camera.front_last_recording")
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     with patch(
         "homeassistant.components.ring.camera.ffmpeg.async_get_image",
         return_value=SMALLEST_VALID_JPEG_BYTES,
-    ):
-        image = await async_get_image(hass, "camera.front_live_view")
-        assert image.content == SMALLEST_VALID_JPEG_BYTES
+    ) as get_frame:
+        image = await async_get_image(hass, "camera.front_last_recording")
+    assert image.content == SMALLEST_VALID_JPEG_BYTES
+    get_frame.assert_awaited_once()
+    device.async_take_snapshot.assert_not_awaited()
 
 
-async def test_camera_live_view_no_subscription(
-    hass: HomeAssistant,
-    mock_ring_client,
-    mock_ring_devices,
-    freezer: FrozenDateTimeFactory,
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+@pytest.mark.parametrize(
+    ("device_id", "camera_name"),
+    [
+        pytest.param(FRONT_DOOR_DEVICE_ID, "front_door", id="doorbell"),
+        pytest.param(FRONT_DEVICE_ID, "front", id="stickup-camera"),
+    ],
+)
+async def test_existing_cameras_without_capability_flags(
+    hass: HomeAssistant, mock_ring_devices: Mock, device_id: int, camera_name: str
 ) -> None:
-    """Test live view camera skips recording URL when no subscription."""
+    """Keep live view and subscribed recordings for unrecognized camera kinds."""
+    device = mock_ring_devices.get_device(device_id)
+    device.has_subscription = True
+    device.has_capability.side_effect = None
+    device.has_capability.return_value = False
     await setup_platform(hass, Platform.CAMERA)
 
-    front_camera_mock = mock_ring_devices.get_device(765432)
-    # Set device to not have subscription
-    front_camera_mock.has_subscription = False
-
-    state = hass.states.get("camera.front_live_view")
+    state = hass.states.get(f"camera.{camera_name}_live_view")
     assert state is not None
+    assert state.attributes["supported_features"] & CameraEntityFeature.STREAM
+    assert hass.states.get(f"camera.{camera_name}_last_recording") is not None
 
-    # Reset mock call counts
-    front_camera_mock.async_recording_url.reset_mock()
 
-    # Trigger coordinator update
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+async def test_audio_intercom_has_no_camera(hass: HomeAssistant) -> None:
+    """An audio-only intercom must not expose either camera entity."""
+    await setup_platform(hass, Platform.CAMERA)
+
+    assert hass.states.get("camera.ingress_live_view") is None
+    assert hass.states.get("camera.ingress_last_recording") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+@pytest.mark.parametrize("has_subscription", [True, False])
+async def test_video_intercom_live_view(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    has_subscription: bool,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A video intercom supplies snapshots and a live stream."""
+    device = mock_ring_devices.other[0]
+    device.kind = "intercom_handset_video"
+    device.has_subscription = has_subscription
+    device.async_take_snapshot.return_value = SMALLEST_VALID_JPEG_BYTES
+    mock_ring_devices.live_view_devices.append(device)
+    await setup_platform(hass, Platform.CAMERA)
+
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # For cameras without subscription, recording URL should NOT be fetched
-    front_camera_mock.async_recording_url.assert_not_called()
+    assert hass.states.get("camera.ingress_last_recording") is None
+    entity_id = "camera.ingress_live_view"
+    image = await async_get_image(hass, entity_id)
+    assert image.content == SMALLEST_VALID_JPEG_BYTES
+    device.async_take_snapshot.assert_awaited()
+    camera = get_camera_from_entity_id(hass, entity_id)
+    await camera.async_handle_async_webrtc_offer("offer", "session", Mock())
+    device.generate_async_webrtc_stream.assert_awaited_once()
 
-    # Requesting an image without subscription should raise an error
-    with pytest.raises(HomeAssistantError):
+
+@pytest.mark.usefixtures("mock_ring_client")
+@pytest.mark.parametrize("has_subscription", [True, False])
+async def test_live_view_snapshot(
+    hass: HomeAssistant, mock_ring_devices: Mock, has_subscription: bool
+) -> None:
+    """Get a live view snapshot before any recording exists."""
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.has_subscription = has_subscription
+    device.async_take_snapshot.return_value = SMALLEST_VALID_JPEG_BYTES
+    await setup_platform(hass, Platform.CAMERA)
+
+    image = await async_get_image(hass, "camera.front_live_view")
+
+    assert image.content == SMALLEST_VALID_JPEG_BYTES
+    device.async_take_snapshot.assert_awaited_once_with(max_wait=3)
+    device.async_recording_url.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_snapshot_unavailable_without_recording(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Report a snapshot error when the account has no recording to fall back to."""
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.has_subscription = False
+    device.async_take_snapshot.side_effect = ring_doorbell.RingTimeout()
+    await setup_platform(hass, Platform.CAMERA)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with pytest.raises(HomeAssistantError) as exc:
         await async_get_image(hass, "camera.front_live_view")
+    assert exc.value.translation_key == "api_timeout"
+    device.async_recording_url.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_snapshot_authentication_failure(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Start reauthentication even when a recording is available."""
+    await setup_platform(hass, Platform.CAMERA)
+    entry = hass.config_entries.async_entries("ring")[0]
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.async_take_snapshot.side_effect = ring_doorbell.AuthenticationError()
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("camera.front_live_view").attributes["video_url"]
+    assert not any(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image"
+        ) as get_frame,
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await async_get_image(hass, "camera.front_live_view")
+    assert exc.value.translation_key == "api_authentication"
+    get_frame.assert_not_called()
+    await hass.async_block_till_done()
+    assert any(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+@pytest.mark.parametrize(
+    "snapshot_result",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(ring_doorbell.RingTimeout(), id="timeout"),
+        pytest.param(TimeoutError(), id="body_read_timeout"),
+        pytest.param(ring_doorbell.RingError(), id="truncated_snapshot"),
+    ],
+)
+async def test_live_view_snapshot_falls_back_to_recording(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+    snapshot_result: bytes | ring_doorbell.RingError | TimeoutError,
+) -> None:
+    """Use a recording frame when the camera cannot supply a snapshot."""
+    await setup_platform(hass, Platform.CAMERA)
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.async_take_snapshot.side_effect = [snapshot_result]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with patch(
+        "homeassistant.components.ring.camera.ffmpeg.async_get_image",
+        return_value=SMALLEST_VALID_JPEG_BYTES,
+    ) as get_frame:
+        image = await async_get_image(hass, "camera.front_live_view")
+    assert image.content == SMALLEST_VALID_JPEG_BYTES
+    get_frame.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -419,16 +568,29 @@ async def test_camera_two_way_audio(
     assert msg["result"]["two_way_audio"] is expected_two_way_audio
 
 
+@pytest.mark.usefixtures("mock_ring_client")
+@pytest.mark.parametrize(
+    ("device_id", "entity_id"),
+    [
+        pytest.param(FRONT_DEVICE_ID, "camera.front_live_view", id="stickup-camera"),
+        pytest.param(
+            INGRESS_DEVICE_ID, "camera.ingress_live_view", id="video-intercom"
+        ),
+    ],
+)
 async def test_camera_webrtc(
     hass: HomeAssistant,
-    mock_ring_client: Mock,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    mock_ring_devices,
+    mock_ring_devices: Mock,
+    device_id: int,
+    entity_id: str,
     hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test WebRTC interactions."""
+    camera_mock = mock_ring_devices.get_device(device_id)
+    if device_id == INGRESS_DEVICE_ID:
+        camera_mock.kind = "intercom_handset_video"
+        mock_ring_devices.live_view_devices.append(camera_mock)
     caplog.set_level(logging.ERROR)
     await setup_platform(hass, Platform.CAMERA)
     client = await hass_ws_client(hass)
@@ -437,7 +599,7 @@ async def test_camera_webrtc(
     await client.send_json_auto_id(
         {
             "type": "camera/webrtc/offer",
-            "entity_id": "camera.front_live_view",
+            "entity_id": entity_id,
             "offer": "v=0\r\n",
         }
     )
@@ -447,9 +609,8 @@ async def test_camera_webrtc(
     subscription_id = response["id"]
     assert not caplog.text
 
-    front_camera_mock = mock_ring_devices.get_device(FRONT_DEVICE_ID)
-    front_camera_mock.generate_async_webrtc_stream.assert_called_once()
-    args = front_camera_mock.generate_async_webrtc_stream.call_args.args
+    camera_mock.generate_async_webrtc_stream.assert_called_once()
+    args = camera_mock.generate_async_webrtc_stream.call_args.args
     session_id = args[1]
     on_message = args[2]
 
@@ -480,7 +641,7 @@ async def test_camera_webrtc(
     await client.send_json_auto_id(
         {
             "type": "camera/webrtc/candidate",
-            "entity_id": "camera.front_live_view",
+            "entity_id": entity_id,
             "session_id": session_id,
             "candidate": {"candidate": "candidate", "sdpMLineIndex": 1},
         }
@@ -489,13 +650,13 @@ async def test_camera_webrtc(
     assert response
     assert response.get("success") is True
     assert not caplog.text
-    front_camera_mock.on_webrtc_candidate.assert_called_once()
+    camera_mock.on_webrtc_candidate.assert_called_once()
 
     # Invalid frontend candidate
     await client.send_json_auto_id(
         {
             "type": "camera/webrtc/candidate",
-            "entity_id": "camera.front_live_view",
+            "entity_id": entity_id,
             "session_id": session_id,
             "candidate": {"candidate": "candidate", "sdpMid": "1"},
         }
@@ -504,10 +665,10 @@ async def test_camera_webrtc(
     assert response
     assert response.get("success") is False
     assert response["error"]["code"] == "home_assistant_error"
-    error_msg = f"Error negotiating stream for {front_camera_mock.name}"
+    error_msg = f"Error negotiating stream for {camera_mock.name}"
     assert error_msg in response["error"].get("message")
     assert error_msg in caplog.text
-    front_camera_mock.on_webrtc_candidate.assert_called_once()
+    camera_mock.on_webrtc_candidate.assert_called_once()
 
     # Answer message
     caplog.clear()
@@ -519,7 +680,7 @@ async def test_camera_webrtc(
     assert not caplog.text
 
     # Unsubscribe/Close session
-    front_camera_mock.sync_close_webrtc_stream.assert_not_called()
+    camera_mock.sync_close_webrtc_stream.assert_not_called()
     await client.send_json_auto_id(
         {
             "type": "unsubscribe_events",
@@ -530,4 +691,4 @@ async def test_camera_webrtc(
     response = await client.receive_json()
     assert response
     assert response.get("success") is True
-    front_camera_mock.sync_close_webrtc_stream.assert_called_once()
+    camera_mock.sync_close_webrtc_stream.assert_called_once()

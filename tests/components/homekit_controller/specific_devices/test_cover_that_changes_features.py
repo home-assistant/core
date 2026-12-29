@@ -1,7 +1,7 @@
 """Test for a Home Assistant bridge that changes cover features at runtime."""
 
 from homeassistant.components.cover import CoverEntityFeature
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -28,7 +28,7 @@ async def test_cover_add_feature_at_runtime(
 
     cover_state = hass.states.get("cover.family_room_north")
     assert (
-        cover_state.attributes[ATTR_SUPPORTED_FEATURES]
+        cover_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is CoverEntityFeature.OPEN
         | CoverEntityFeature.STOP
         | CoverEntityFeature.CLOSE
@@ -46,7 +46,7 @@ async def test_cover_add_feature_at_runtime(
 
     cover_state = hass.states.get("cover.family_room_north")
     assert (
-        cover_state.attributes[ATTR_SUPPORTED_FEATURES]
+        cover_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         is CoverEntityFeature.OPEN
         | CoverEntityFeature.CLOSE
         | CoverEntityFeature.SET_POSITION

@@ -35,8 +35,6 @@ from pytest_homeassistant.components.infrared.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
@@ -59,7 +57,6 @@ from homeassistant.components.fujitsu_infrared.const import (
 )
 from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -271,7 +268,7 @@ async def test_set_temperature_sends_command_when_active(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 26.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 26.0
 
 
 @pytest.mark.parametrize("protocol", [PROTOCOL_EXTENDED])
@@ -371,7 +368,7 @@ async def test_set_temperature_no_command_when_off(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -400,7 +397,7 @@ async def test_set_temperature_with_hvac_mode(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -430,7 +427,7 @@ async def test_set_temperature_with_hvac_mode_off(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -511,7 +508,7 @@ async def test_set_fan_mode_no_command_when_off(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -553,7 +550,7 @@ async def test_swing_mode_maps_to_the_protocol_field(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_MODE] == swing_mode
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == swing_mode
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -575,7 +572,7 @@ async def test_set_swing_no_command_when_off(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_MODE] == SWING_BOTH
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_BOTH
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -613,9 +610,9 @@ async def test_receiver_updates_state_on_cool_signal(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_FAN_MODE] == expected_fan_mode
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
-    assert state.attributes[ATTR_SWING_MODE] == SWING_BOTH
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == expected_fan_mode
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_BOTH
 
     receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
     assert receiver_state is not None
@@ -647,7 +644,7 @@ async def test_receiver_converts_a_fahrenheit_signal(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -683,8 +680,8 @@ async def test_receiver_updates_state_on_off_signal(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_MEDIUM
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
     receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
     assert receiver_state is not None
@@ -712,7 +709,7 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
     # The frame is still from this unit's remote, so it is recognized.
     receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
@@ -745,7 +742,7 @@ async def test_receiver_ignores_another_protocol_family(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
     receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
     assert receiver_state is not None
@@ -817,10 +814,10 @@ async def test_receiver_ignores_unrecognised_signal(
         pytest.param(
             HVACMode.COOL,
             {
-                ATTR_FAN_MODE: FAN_HIGH,
-                ATTR_TEMPERATURE: 29.0,
+                ClimateEntityStateAttribute.FAN_MODE: FAN_HIGH,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 29.0,
                 ClimateEntityStateAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
-                ATTR_SWING_MODE: SWING_BOTH,
+                ClimateEntityStateAttribute.SWING_MODE: SWING_BOTH,
             },
             (HVACMode.COOL, FAN_HIGH, 29.0, SWING_BOTH),
             id="full_state",
@@ -833,7 +830,10 @@ async def test_receiver_ignores_unrecognised_signal(
         ),
         pytest.param(
             HVACMode.HEAT,
-            {ATTR_FAN_MODE: FAN_HIGH, ATTR_TEMPERATURE: 29.0},
+            {
+                ClimateEntityStateAttribute.FAN_MODE: FAN_HIGH,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 29.0,
+            },
             (HVACMode.OFF, FAN_HIGH, 29.0, SWING_OFF),
             id="mode_no_longer_configured_is_ignored",
         ),
@@ -862,9 +862,12 @@ async def test_state_restored_on_restart(
     assert state is not None
     expected_mode, expected_fan, expected_temp, expected_swing = expected
     assert state.state == expected_mode
-    assert state.attributes[ATTR_FAN_MODE] == expected_fan
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temp
-    assert state.attributes[ATTR_SWING_MODE] == expected_swing
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == expected_fan
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temp
+    )
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == expected_swing
 
 
 @pytest.mark.parametrize(
@@ -872,7 +875,7 @@ async def test_state_restored_on_restart(
     [
         pytest.param(
             {
-                ATTR_TEMPERATURE: 24,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 24,
                 ClimateEntityStateAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
             METRIC_SYSTEM,
@@ -881,7 +884,7 @@ async def test_state_restored_on_restart(
         ),
         pytest.param(
             {
-                ATTR_TEMPERATURE: 24,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 24,
                 ClimateEntityStateAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
             },
             US_CUSTOMARY_SYSTEM,
@@ -890,7 +893,7 @@ async def test_state_restored_on_restart(
         ),
         pytest.param(
             {
-                ATTR_TEMPERATURE: 75,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 75,
                 ClimateEntityStateAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
             },
             METRIC_SYSTEM,
@@ -899,16 +902,24 @@ async def test_state_restored_on_restart(
         ),
         pytest.param(
             {
-                ATTR_TEMPERATURE: 75,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 75,
                 ClimateEntityStateAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
             },
             US_CUSTOMARY_SYSTEM,
             75,
             id="fahrenheit_to_fahrenheit",
         ),
-        pytest.param({ATTR_TEMPERATURE: 24}, METRIC_SYSTEM, 24, id="legacy_celsius"),
         pytest.param(
-            {ATTR_TEMPERATURE: 75}, US_CUSTOMARY_SYSTEM, 75, id="legacy_fahrenheit"
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 24},
+            METRIC_SYSTEM,
+            24,
+            id="legacy_celsius",
+        ),
+        pytest.param(
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 75},
+            US_CUSTOMARY_SYSTEM,
+            75,
+            id="legacy_fahrenheit",
         ),
     ],
 )
@@ -934,7 +945,10 @@ async def test_restore_temperature_unit(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
     mock_infrared_emitter_entity.send_command_calls.clear()
     await _set_hvac_mode(hass, HVACMode.COOL)
@@ -957,7 +971,11 @@ async def test_restore_native_temperature(
         hass,
         [
             (
-                State(_CLIMATE_ENTITY_ID, HVACMode.COOL, {ATTR_TEMPERATURE: 75}),
+                State(
+                    _CLIMATE_ENTITY_ID,
+                    HVACMode.COOL,
+                    {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 75},
+                ),
                 {
                     "native_current_temperature": None,
                     "native_target_temperature": 23.0,

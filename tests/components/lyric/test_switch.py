@@ -15,14 +15,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -89,8 +82,8 @@ async def test_switch_on(
 @pytest.mark.parametrize(
     ("current_mode", "service", "mode"),
     [
-        pytest.param("Heat", SERVICE_TURN_ON, "EmergencyHeat", id="turn_on"),
-        pytest.param("EmergencyHeat", SERVICE_TURN_OFF, "Heat", id="turn_off"),
+        pytest.param("Heat", SwitchService.TURN_ON, "EmergencyHeat", id="turn_on"),
+        pytest.param("EmergencyHeat", SwitchService.TURN_OFF, "Heat", id="turn_off"),
     ],
 )
 async def test_turn_on_off(
@@ -106,7 +99,7 @@ async def test_turn_on_off(
     mock_lyric.get_locations.reset_mock()
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     mock_lyric.update_thermostat.assert_awaited_once_with(ANY, ANY, mode=mode)

@@ -7,11 +7,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -286,8 +284,10 @@ async def test_light_color_mode_color_temp(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
 
 
 async def test_updating_state(
@@ -301,7 +301,7 @@ async def test_updating_state(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_BRIGHTNESS] == 191
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 191
 
     mock_websocket.call_args[1]["on_device_status"](
         "dev_light_001",
@@ -318,4 +318,4 @@ async def test_updating_state(
 
     state = hass.states.get("light.bedroom_light")
     assert state is not None
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255

@@ -1,20 +1,28 @@
 """Tests for the Freedompro light."""
 
+from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def platforms_only_light() -> Generator[None]:
+    """Only set up the light platform."""
+    with patch("homeassistant.components.freedompro.PLATFORMS", [Platform.LIGHT]):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -27,22 +35,11 @@ def mock_freedompro_put_state():
 async def test_light_get_state(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test states of the light."""
-
-    entity_id = "light.lightbulb"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_ON
-    assert state.attributes.get("friendly_name") == "lightbulb"
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert (
-        entry.unique_id == "3WRRJR6RCZQZSND8VP0YTO3YXCSOFPKBMW8T51TU"
-        "-LQ*JHJZIZ9ORJNHB7DZNBNAOSEDECVTTZ48SABTCA3WA3M"
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 async def test_light_set_on(
@@ -139,7 +136,7 @@ async def test_light_set_brightness(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert int(state.attributes[ATTR_BRIGHTNESS]) == 0
+    assert int(state.attributes[LightEntityStateAttribute.BRIGHTNESS]) == 0
 
 
 async def test_light_set_hue(
@@ -176,5 +173,5 @@ async def test_light_set_hue(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert int(state.attributes[ATTR_BRIGHTNESS]) == 0
-    assert state.attributes[ATTR_HS_COLOR] == (0, 0)
+    assert int(state.attributes[LightEntityStateAttribute.BRIGHTNESS]) == 0
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (0, 0)

@@ -59,9 +59,7 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues:
-    status: exempt
-    comment: no general issues or repair.py
+  repair-issues: done
   stale-devices: done
 
   # Platinum

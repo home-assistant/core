@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.update import ATTR_INSTALLED_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
@@ -96,7 +96,7 @@ async def test_update_restore_last_state(
             State(
                 "update.pinecil_firmware",
                 STATE_ON,
-                attributes={ATTR_INSTALLED_VERSION: "v2.21"},
+                attributes={UpdateEntityStateAttribute.INSTALLED_VERSION: "v2.21"},
             ),
         ),
     )
@@ -109,4 +109,4 @@ async def test_update_restore_last_state(
     state = hass.states.get("update.pinecil_firmware")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.21"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.21"

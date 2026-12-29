@@ -31,6 +31,7 @@ from homeassistant.components.config.llm import (
     GetConfigEntriesTool,
     GetCoreConfigTool,
     GetDeviceSettingsTool,
+    GetEntityDetailsTool,
     GetEntitySettingsTool,
     GetFloorSettingsTool,
     GetFlowsInProgressTool,
@@ -38,6 +39,7 @@ from homeassistant.components.config.llm import (
     ReloadConfigEntryTool,
     RemoveEntityTool,
     SearchIntegrationsTool,
+    SetConfigEntryEnabledTool,
     StartFlowTool,
     UpdateAreaSettingsTool,
     UpdateCoreConfigTool,
@@ -58,6 +60,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
     SubentryFlowResult,
 )
+from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -70,14 +73,46 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     floor_registry as fr,
+    issue_registry as ir,
     label_registry as lr,
     llm,
     selector,
     translation,
 )
+from homeassistant.helpers.entity import EntityInfo, entity_sources
 from homeassistant.setup import async_setup_component
 
 TEST_DOMAIN = "test_llm_config"
+
+ENTRY_ID = "01J00000000000000000001001"
+SHORT_ENTRY_ID = "test:1001"
+
+
+@pytest.fixture
+def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Return a loaded config entry of the test integration."""
+    entry = MockConfigEntry(
+        domain="test",
+        title="Acme hub",
+        entry_id=ENTRY_ID,
+        state=ConfigEntryState.LOADED,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.fixture
+def device(
+    device_registry: dr.DeviceRegistry, mock_config_entry: MockConfigEntry
+) -> dr.DeviceEntry:
+    """Return a device of the config entry."""
+    return device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={("test", "plug")},
+        manufacturer="Acme",
+        model="Plug 2000",
+        name="Coffee plug",
+    )
 
 
 @pytest.fixture
@@ -135,6 +170,7 @@ async def test_async_get_tools(
     assert [tool.name for tool in ha_tools.tools] == [
         "config__get_config_entries",
         "config__reload_config_entry",
+        "config__set_config_entry_enabled",
         "config__search_integrations",
         "config__get_flows_in_progress",
         "config__start_flow",
@@ -144,6 +180,7 @@ async def test_async_get_tools(
         "config__get_entity_settings",
         "config__update_entity_settings",
         "config__remove_entity",
+        "config__get_entity_details",
         "config__get_floor_settings",
         "config__update_floor_settings",
         "config__create_floor",
@@ -167,6 +204,7 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
     tools = [
         GetConfigEntriesTool(),
         ReloadConfigEntryTool(),
+        SetConfigEntryEnabledTool(),
         SearchIntegrationsTool(),
         GetFlowsInProgressTool(),
         StartFlowTool(),
@@ -175,6 +213,7 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
         GetEntitySettingsTool(),
         UpdateEntitySettingsTool(),
         RemoveEntityTool(),
+        GetEntityDetailsTool(),
         GetFloorSettingsTool(),
         UpdateFloorSettingsTool(),
         CreateFloorTool(),
@@ -227,6 +266,13 @@ async def test_call_through_api(
         read_only=False, destructive=False, idempotent=True, open_world=False
     )
 
+    enable_tool = next(
+        tool for tool in api.tools if tool.name == "config__set_config_entry_enabled"
+    )
+    assert enable_tool.annotations == llm.ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+
     search_tool = next(
         tool for tool in api.tools if tool.name == "config__search_integrations"
     )
@@ -254,7 +300,7 @@ async def test_call_through_api(
     )
     assert configure_tool.integration == config_component.DOMAIN
     assert configure_tool.annotations == llm.ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
 
     result = await api.async_call_tool(
@@ -275,7 +321,7 @@ async def test_call_through_api(
 
 
 MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
-    "component.hue.exceptions.cannot_connect.message": (
+    "component.test_hue.exceptions.cannot_connect.message": (
         "Failed to connect to bridge at {host}."
     ),
 }
@@ -294,48 +340,48 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
                     "state": "loaded",
                 },
                 {
-                    "entry_id": "sun:1002",
-                    "domain": "sun",
+                    "entry_id": "test_sun:1002",
+                    "domain": "test_sun",
                     "title": "Sun",
                     "state": "not_loaded",
                 },
                 {
-                    "entry_id": "matter:1003",
-                    "domain": "matter",
+                    "entry_id": "test_matter:1003",
+                    "domain": "test_matter",
                     "title": "Matter",
                     "state": "setup_in_progress",
                 },
                 {
-                    "entry_id": "zwave_js:1004",
-                    "domain": "zwave_js",
+                    "entry_id": "test_zwave_js:1004",
+                    "domain": "test_zwave_js",
                     "title": "Z-Wave Stick",
                     "state": "setup_error",
                     "reason": "Failed to connect to Z-Wave stick",
                 },
                 {
-                    "entry_id": "hue:A8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:A8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge",
                     "state": "setup_retry",
                     "reason": "Failed to connect to bridge at 192.168.1.50",
                 },
                 {
-                    "entry_id": "hue:B8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:B8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge 2",
                     "state": "setup_error",
                     "reason": "auth_failed_key",
                 },
                 {
-                    "entry_id": "spotify:1005",
-                    "domain": "spotify",
+                    "entry_id": "test_spotify:1005",
+                    "domain": "test_spotify",
                     "title": "Spotify",
                     "state": "not_loaded",
                     "disabled_by": "user",
                 },
                 {
-                    "entry_id": "hue:1006",
-                    "domain": "hue",
+                    "entry_id": "test_hue:1006",
+                    "domain": "test_hue",
                     "title": "Ignored",
                     "state": "not_loaded",
                     "source": "ignore",
@@ -359,27 +405,27 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             {"status": "not_loaded"},
             [
                 {
-                    "entry_id": "sun:1002",
-                    "domain": "sun",
+                    "entry_id": "test_sun:1002",
+                    "domain": "test_sun",
                     "title": "Sun",
                     "state": "not_loaded",
                 },
                 {
-                    "entry_id": "matter:1003",
-                    "domain": "matter",
+                    "entry_id": "test_matter:1003",
+                    "domain": "test_matter",
                     "title": "Matter",
                     "state": "setup_in_progress",
                 },
                 {
-                    "entry_id": "spotify:1005",
-                    "domain": "spotify",
+                    "entry_id": "test_spotify:1005",
+                    "domain": "test_spotify",
                     "title": "Spotify",
                     "state": "not_loaded",
                     "disabled_by": "user",
                 },
                 {
-                    "entry_id": "hue:1006",
-                    "domain": "hue",
+                    "entry_id": "test_hue:1006",
+                    "domain": "test_hue",
                     "title": "Ignored",
                     "state": "not_loaded",
                     "source": "ignore",
@@ -388,11 +434,11 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             id="status_not_loaded",
         ),
         pytest.param(
-            {"domain": [TEST_DOMAIN, "  ZWAVE_JS  "], "status": "error"},
+            {"domain": [TEST_DOMAIN, "  TEST_ZWAVE_JS  "], "status": "error"},
             [
                 {
-                    "entry_id": "zwave_js:1004",
-                    "domain": "zwave_js",
+                    "entry_id": "test_zwave_js:1004",
+                    "domain": "test_zwave_js",
                     "title": "Z-Wave Stick",
                     "state": "setup_error",
                     "reason": "Failed to connect to Z-Wave stick",
@@ -401,18 +447,18 @@ MOCK_EXCEPTION_TRANSLATIONS: dict[str, str] = {
             id="domain_list_and_status_error",
         ),
         pytest.param(
-            {"domain": "  HUE  ", "status": "error"},
+            {"domain": "  TEST_HUE  ", "status": "error"},
             [
                 {
-                    "entry_id": "hue:A8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:A8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge",
                     "state": "setup_retry",
                     "reason": "Failed to connect to bridge at 192.168.1.50",
                 },
                 {
-                    "entry_id": "hue:B8K2M",
-                    "domain": "hue",
+                    "entry_id": "test_hue:B8K2M",
+                    "domain": "test_hue",
                     "title": "Hue Bridge 2",
                     "state": "setup_error",
                     "reason": "auth_failed_key",
@@ -438,7 +484,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     loaded_entry.add_to_hass(hass)
 
     not_loaded_entry = MockConfigEntry(
-        domain="sun",
+        domain="test_sun",
         title="Sun",
         entry_id="01J00000000000000000001002",
         state=ConfigEntryState.NOT_LOADED,
@@ -446,7 +492,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     not_loaded_entry.add_to_hass(hass)
 
     setup_in_progress_entry = MockConfigEntry(
-        domain="matter",
+        domain="test_matter",
         title="Matter",
         entry_id="01J00000000000000000001003",
         state=ConfigEntryState.SETUP_IN_PROGRESS,
@@ -454,7 +500,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     setup_in_progress_entry.add_to_hass(hass)
 
     error_entry = MockConfigEntry(
-        domain="zwave_js",
+        domain="test_zwave_js",
         title="Z-Wave Stick",
         entry_id="01J00000000000000000001004",
         state=ConfigEntryState.SETUP_ERROR,
@@ -463,7 +509,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     error_entry.add_to_hass(hass)
 
     translated_error_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Hue Bridge",
         entry_id="01J000000000000000000A8K2M",
     )
@@ -474,11 +520,11 @@ async def test_get_config_entries_filtering_and_error_reasons(
         None,
         "cannot_connect",
         {"host": "192.168.1.50"},
-        "hue",
+        "test_hue",
     )
 
     untranslated_exc_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Hue Bridge 2",
         entry_id="01J000000000000000000B8K2M",
     )
@@ -493,7 +539,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     )
 
     disabled_entry = MockConfigEntry(
-        domain="spotify",
+        domain="test_spotify",
         title="Spotify",
         entry_id="01J00000000000000000001005",
         state=ConfigEntryState.NOT_LOADED,
@@ -502,7 +548,7 @@ async def test_get_config_entries_filtering_and_error_reasons(
     disabled_entry.add_to_hass(hass)
 
     ignored_entry = MockConfigEntry(
-        domain="hue",
+        domain="test_hue",
         title="Ignored",
         entry_id="01J00000000000000000001006",
         source=config_entries.SOURCE_IGNORE,
@@ -540,6 +586,142 @@ async def test_get_config_entries_invalid_args(
     tool = GetConfigEntriesTool()
     with pytest.raises(probatio.Invalid):
         await tool.async_call(hass, llm.ToolInput(tool.name, invalid_args), llm_context)
+
+
+async def test_enable_disable_config_entry(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Disable and re-enable a config entry without reloading it twice."""
+    setup = AsyncMock(return_value=None)
+    unload = AsyncMock(return_value=None)
+    mock_integration(
+        hass,
+        MockModule(TEST_DOMAIN, async_setup_entry=setup, async_unload_entry=unload),
+    )
+    mock_platform(hass, f"{TEST_DOMAIN}.config_flow", None)
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, entry_id=ENTRY_ID, state=ConfigEntryState.LOADED
+    )
+    entry.add_to_hass(hass)
+    hass.config.components.add(TEST_DOMAIN)
+    entry_id = f"{TEST_DOMAIN}:1001"
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled", {"entry_id": entry_id, "enabled": False}
+    )
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled", {"entry_id": entry_id, "enabled": True}
+    )
+
+    with mock_config_flow(TEST_DOMAIN, config_entries.ConfigFlow):
+        disabled = await llm_api.async_call_tool(disable)
+        assert not disabled.error
+        assert disabled.data["result"]["disabled_by"] == "user"
+        assert disabled.data["result"]["state"] == "not_loaded"
+        assert disabled.data["result"]["require_restart"] is False
+        assert entry.disabled_by is ConfigEntryDisabler.USER
+        assert await llm_api.async_call_tool(disable) == disabled
+        unload.assert_awaited_once()
+
+        enabled = await llm_api.async_call_tool(enable)
+        assert not enabled.error
+        assert "disabled_by" not in enabled.data["result"]
+        assert enabled.data["result"]["state"] == "loaded"
+        assert enabled.data["result"]["require_restart"] is False
+        assert entry.disabled_by is None
+        assert await llm_api.async_call_tool(enable) == enabled
+        setup.assert_awaited_once()
+
+
+async def test_config_entry_disable_requires_restart(
+    hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
+) -> None:
+    """Report a restart when the integration cannot unload."""
+    mock_integration(hass, MockModule(mock_config_entry.domain))
+    hass.config.components.add(mock_config_entry.domain)
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+    )
+    result = await llm_api.async_call_tool(disable)
+    assert result.data["result"]["require_restart"] is True
+    assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
+    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": True},
+    )
+    result = await llm_api.async_call_tool(enable)
+    assert result.data["result"]["require_restart"] is True
+    assert mock_config_entry.disabled_by is None
+
+
+@pytest.mark.parametrize(
+    "invalid_args",
+    [
+        pytest.param({"enabled": False}, id="missing_entry_id"),
+        pytest.param({"entry_id": SHORT_ENTRY_ID}, id="missing_enabled"),
+        pytest.param(
+            {"entry_id": SHORT_ENTRY_ID, "enabled": "false"}, id="string_enabled"
+        ),
+    ],
+)
+async def test_set_config_entry_enabled_invalid_args(
+    hass: HomeAssistant, llm_context: llm.LLMContext, invalid_args: dict[str, Any]
+) -> None:
+    """Require an entry ID and an explicit boolean state."""
+    tool = SetConfigEntryEnabledTool()
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(hass, llm.ToolInput(tool.name, invalid_args), llm_context)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_set_config_entry_enabled_errors(
+    hass: HomeAssistant, llm_api: llm.APIInstance, enabled: bool
+) -> None:
+    """Reject missing and ignored entries."""
+    tool_input = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": enabled},
+    )
+    assert await llm_api.async_call_tool(tool_input) == llm.ToolResult(
+        data={"error": "Config entry 'test:1001' not found."}, error=True
+    )
+    entry = MockConfigEntry(
+        domain="test", entry_id=ENTRY_ID, source=config_entries.SOURCE_IGNORE
+    )
+    entry.add_to_hass(hass)
+    assert await llm_api.async_call_tool(tool_input) == llm.ToolResult(
+        data={"error": "Config entry 'test:1001' is ignored."}, error=True
+    )
+    assert entry.disabled_by is None
+
+
+async def test_config_entry_removed_during_disable(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Handle a config entry that disappears during reload."""
+    entry = MockConfigEntry(domain="test", entry_id=ENTRY_ID)
+    entry.add_to_hass(hass)
+
+    async def remove_entry(entry_id: str) -> bool:
+        await hass.config_entries.async_remove(entry_id)
+        return False
+
+    with patch.object(
+        hass.config_entries, "async_reload", side_effect=remove_entry
+    ) as mock_reload:
+        result = await llm_api.async_call_tool(
+            llm.ToolInput(
+                "config__set_config_entry_enabled",
+                {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+            )
+        )
+
+    mock_reload.assert_awaited_once_with(ENTRY_ID)
+    assert result == llm.ToolResult(
+        data={"error": "Config entry 'test:1001' not found."}, error=True
+    )
 
 
 async def test_reload_config_entry_success(
@@ -4978,3 +5160,687 @@ async def test_subentry_parent_entry_removed_mid_flow(
         data={"error": "Config entry or subentry no longer exists."}, error=True
     )
     assert hass.config_entries.subentries.async_progress() == []
+
+
+async def _get_entity_details(
+    hass: HomeAssistant, llm_context: llm.LLMContext, entity_id: str
+) -> Any:
+    """Call the entity details tool and return its result."""
+    tool = GetEntityDetailsTool()
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"entity_id": entity_id}), llm_context
+    )
+    return result.data["result"]
+
+
+async def test_get_entity_details(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Test getting an entity with its device and integration."""
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(device.id, area_id=area.id)
+    for unique_id, object_id, kwargs in (
+        ("switch", "switch.coffee_plug_switch", {}),
+        ("power", "sensor.coffee_plug_power", {}),
+        ("energy", "sensor.coffee_plug_energy", {}),
+        ("voltage", "sensor.coffee_plug_voltage", {}),
+        (
+            "restart",
+            "button.coffee_plug_restart",
+            {"disabled_by": er.RegistryEntryDisabler.INTEGRATION},
+        ),
+    ):
+        entity_registry.async_get_or_create(
+            object_id.partition(".")[0],
+            "test",
+            unique_id,
+            config_entry=mock_config_entry,
+            device_id=device.id,
+            has_entity_name=True,
+            original_name=unique_id.capitalize(),
+            suggested_object_id=object_id.partition(".")[2],
+            **kwargs,
+        )
+    hass.states.async_set(
+        "switch.coffee_plug_switch", "on", {"friendly_name": "Coffee plug Switch"}
+    )
+    hass.states.async_set("sensor.coffee_plug_power", "5.2")
+    hass.states.async_set("sensor.coffee_plug_energy", "unavailable")
+    # The voltage sensor is not added, so it has no state and is not counted
+
+    assert await _get_entity_details(
+        hass, llm_context, "switch.coffee_plug_switch"
+    ) == {
+        "entity": {
+            "entity_id": "switch.coffee_plug_switch",
+            "name": "Coffee plug Switch",
+            "state": "on",
+            "area_id": area.id,
+            "area": "Kitchen",
+            "disabled_by": None,
+            "hidden_by": None,
+            "integration": "test",
+        },
+        "device": {
+            "device_id": device.id,
+            "name": "Coffee plug",
+            "manufacturer": "Acme",
+            "model": "Plug 2000",
+            "disabled_by": None,
+            "other_entities": {"available": 1, "unavailable": 1, "disabled": 1},
+        },
+        "integrations": [
+            {
+                "entry_id": SHORT_ENTRY_ID,
+                "domain": "test",
+                "title": "Acme hub",
+                "state": "loaded",
+                "provides": ["entity", "device"],
+            }
+        ],
+        "issues": [],
+    }
+
+
+async def test_get_entity_details_setup_retry(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Test an entity whose config entry failed to set up."""
+    mock_config_entry.mock_state(
+        hass, ConfigEntryState.SETUP_RETRY, reason="Connection refused"
+    )
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "switch",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="coffee",
+        original_name="Coffee",
+    )
+    hass.states.async_set(
+        "switch.coffee",
+        "unavailable",
+        {"friendly_name": "Coffee plug Coffee", ATTR_RESTORED: True},
+    )
+
+    result = await _get_entity_details(hass, llm_context, "switch.coffee")
+    assert result["entity"] == {
+        "entity_id": "switch.coffee",
+        "name": "Coffee plug Coffee",
+        "state": "unavailable",
+        "restored": True,
+        "area_id": None,
+        "area": None,
+        "disabled_by": None,
+        "hidden_by": None,
+        "integration": "test",
+    }
+    assert result["integrations"] == [
+        {
+            "entry_id": SHORT_ENTRY_ID,
+            "domain": "test",
+            "title": "Acme hub",
+            "state": "setup_retry",
+            "reason": "Connection refused",
+            "provides": ["entity", "device"],
+        }
+    ]
+    assert result["notes"] == [
+        "The entity's state is restored: its integration does not provide the "
+        "entity right now."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("registry_kwargs", "states", "expected_entity", "expected_notes"),
+    [
+        pytest.param(
+            {"disabled_by": er.RegistryEntryDisabler.USER},
+            {},
+            {"state": None, "disabled_by": "user", "hidden_by": None},
+            ["The entity has no state because it is disabled."],
+            id="disabled",
+        ),
+        pytest.param(
+            {"hidden_by": er.RegistryEntryHider.USER},
+            {"switch.coffee": "off"},
+            # The name of the state, like a customized friendly name, comes first
+            {
+                "name": "Coffee",
+                "state": "off",
+                "disabled_by": None,
+                "hidden_by": "user",
+            },
+            None,
+            id="hidden",
+        ),
+        pytest.param(
+            {},
+            {},
+            {"state": None, "disabled_by": None, "hidden_by": None},
+            ["The entity has no state: its integration has not added it."],
+            id="not_added",
+        ),
+    ],
+)
+async def test_get_entity_details_entity_status(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+    registry_kwargs: dict[str, Any],
+    states: dict[str, str],
+    expected_entity: dict[str, Any],
+    expected_notes: list[str] | None,
+) -> None:
+    """Test a disabled, hidden or not added entity."""
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "switch",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="coffee",
+        original_name="Coffee",
+        **registry_kwargs,
+    )
+    for entity_id, state in states.items():
+        hass.states.async_set(entity_id, state, {"friendly_name": "Coffee"})
+
+    result = await _get_entity_details(hass, llm_context, "switch.coffee")
+    assert result["entity"] == {
+        "entity_id": "switch.coffee",
+        "name": "Coffee plug Coffee",
+        "area_id": None,
+        "area": None,
+        "integration": "test",
+        **expected_entity,
+    }
+    assert result.get("notes") == expected_notes
+
+
+async def test_get_entity_details_child_device(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Test an entity of a child device, which has the area of the parent device."""
+    area = area_registry.async_create("Kitchen")
+    parent, child = _create_parent_and_child(hass, device_registry)
+    device_registry.async_update_device(parent.id, area_id=area.id)
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "outlet_1",
+        config_entry=hass.config_entries.async_get_entry(child.config_entry_id),
+        device_id=child.id,
+        suggested_object_id="outlet_1",
+    )
+    hass.states.async_set("switch.outlet_1", "on")
+
+    result = await _get_entity_details(hass, llm_context, "switch.outlet_1")
+    assert result["entity"]["area_id"] == area.id
+    assert result["entity"]["area"] == "Kitchen"
+    assert result["device"] == {
+        "device_id": child.id,
+        "name": "Outlet 1",
+        "parent_device_id": parent.id,
+        "parent_device_name": "Power strip",
+        "disabled_by": None,
+        "other_entities": {"available": 0, "unavailable": 0, "disabled": 0},
+    }
+
+
+async def test_get_entity_details_without_device(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an entity with a config entry and no device, like a helper."""
+    entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "energy",
+        config_entry=mock_config_entry,
+        suggested_object_id="energy",
+    )
+    hass.states.async_set("sensor.energy", "12")
+
+    result = await _get_entity_details(hass, llm_context, "sensor.energy")
+    assert "device" not in result
+    assert result["integrations"] == [
+        {
+            "entry_id": SHORT_ENTRY_ID,
+            "domain": "test",
+            "title": "Acme hub",
+            "state": "loaded",
+            "provides": ["entity"],
+        }
+    ]
+    assert result["notes"] == ["The entity has no device."]
+
+
+async def test_get_entity_details_entry_differs_from_device(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Test an entity whose config entry is not the one of its device."""
+    helper_entry = MockConfigEntry(
+        domain="utility_meter",
+        title="Daily energy",
+        entry_id="01J00000000000000000002002",
+        state=ConfigEntryState.LOADED,
+    )
+    helper_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "sensor",
+        "utility_meter",
+        "daily",
+        config_entry=helper_entry,
+        device_id=device.id,
+        suggested_object_id="daily_energy",
+    )
+    hass.states.async_set("sensor.daily_energy", "1.5")
+
+    result = await _get_entity_details(hass, llm_context, "sensor.daily_energy")
+    assert result["integrations"] == [
+        {
+            "entry_id": "utility_meter:2002",
+            "domain": "utility_meter",
+            "title": "Daily energy",
+            "state": "loaded",
+            "provides": ["entity"],
+        },
+        {
+            "entry_id": SHORT_ENTRY_ID,
+            "domain": "test",
+            "title": "Acme hub",
+            "state": "loaded",
+            "provides": ["device"],
+        },
+    ]
+    assert "notes" not in result
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected_entity", "expected_integrations", "expected_notes"),
+    [
+        pytest.param(
+            {"light.porch": {"domain": "test", "config_entry": ENTRY_ID}},
+            {"integration": "test"},
+            [
+                {
+                    "entry_id": SHORT_ENTRY_ID,
+                    "domain": "test",
+                    "title": "Acme hub",
+                    "state": "loaded",
+                    "provides": ["entity"],
+                }
+            ],
+            [],
+            id="config_entry",
+        ),
+        pytest.param(
+            {"light.porch": {"domain": "template"}},
+            {"integration": "template"},
+            [{"domain": "template", "provides": ["entity"]}],
+            ["The entity has no config entry."],
+            id="yaml",
+        ),
+        pytest.param(
+            {},
+            {},
+            None,
+            ["The integration of the entity is unknown."],
+            id="unknown_source",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_config_entry")
+async def test_get_entity_details_without_registry_entry(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    sources: dict[str, EntityInfo],
+    expected_entity: dict[str, Any],
+    expected_integrations: list[dict[str, Any]] | None,
+    expected_notes: list[str],
+) -> None:
+    """Test an entity without a unique ID, which has only a state."""
+    hass.states.async_set("light.porch", "off", {"friendly_name": "Porch"})
+    entity_sources(hass).update(sources)
+
+    result = await _get_entity_details(hass, llm_context, "light.porch")
+    assert result["entity"] == {
+        "entity_id": "light.porch",
+        "name": "Porch",
+        "state": "off",
+        **expected_entity,
+    }
+    assert "device" not in result
+    assert result.get("integrations") == expected_integrations
+    assert result["notes"] == [
+        "The entity has no registry entry (no unique ID), so it has no settings "
+        "and no device.",
+        *expected_notes,
+    ]
+
+
+async def test_get_entity_details_yaml_platform(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a registry entry from a YAML platform, without a config entry."""
+    entity_registry.async_get_or_create(
+        "sensor", "template", "outside", suggested_object_id="outside"
+    )
+    hass.states.async_set("sensor.outside", "5")
+
+    result = await _get_entity_details(hass, llm_context, "sensor.outside")
+    assert result["integrations"] == [{"domain": "template", "provides": ["entity"]}]
+    assert result["notes"] == [
+        "The entity has no device.",
+        "The entity has no config entry.",
+    ]
+
+
+async def test_get_entity_details_missing_config_entry(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an entity whose config entry no longer exists."""
+    entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "energy",
+        config_entry=mock_config_entry,
+        suggested_object_id="energy",
+    )
+    hass.states.async_set("sensor.energy", "12")
+
+    # Removing a config entry also removes its entities, so only a patch gets here
+    with patch.object(hass.config_entries, "async_get_entry", return_value=None):
+        result = await _get_entity_details(hass, llm_context, "sensor.energy")
+    assert "integrations" not in result
+    assert result["notes"] == [
+        "The entity has no device.",
+        "The config entry of the entity no longer exists.",
+    ]
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+@pytest.mark.parametrize(
+    "mock_translations",
+    [
+        {
+            "issues": {
+                "component.test.issues.auth_failed.title": "Sign in to {name} again",
+            },
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("ignore_translations_for_mock_domains", "mock_translations")
+async def test_get_entity_details_issues(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the repair issues of the config entry."""
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "switch",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="coffee",
+    )
+    hass.states.async_set("switch.coffee", "on")
+    other_entry = MockConfigEntry(domain="test")
+    other_entry.add_to_hass(hass)
+    disabled_entry = MockConfigEntry(
+        domain="test", disabled_by=ConfigEntryDisabler.USER
+    )
+    disabled_entry.add_to_hass(hass)
+    entry_id = mock_config_entry.entry_id
+    for issue_id, config_entry_id, severity, kwargs in (
+        (
+            "reauth",
+            entry_id,
+            ir.IssueSeverity.ERROR,
+            {
+                "translation_key": "auth_failed",
+                "translation_placeholders": {"name": "Acme hub"},
+            },
+        ),
+        (
+            "api_warning",
+            entry_id,
+            ir.IssueSeverity.WARNING,
+            {"is_fixable": True, "issue_domain": "acme_cloud"},
+        ),
+        ("ignored", entry_id, ir.IssueSeverity.ERROR, {}),
+        # Only the config entry ID of the issue registry links an issue
+        (
+            "by_entity_in_data",
+            None,
+            ir.IssueSeverity.WARNING,
+            {"data": {"entity_id": "switch.coffee", "entry_id": entry_id}},
+        ),
+        ("other_entry", other_entry.entry_id, ir.IssueSeverity.WARNING, {}),
+        ("disabled_entry", disabled_entry.entry_id, ir.IssueSeverity.WARNING, {}),
+    ):
+        ir.async_create_issue(
+            hass,
+            "test",
+            issue_id,
+            config_entry_id=config_entry_id,
+            severity=severity,
+            **{"is_fixable": False, "translation_key": issue_id, **kwargs},
+        )
+    issue_registry.async_ignore("test", "ignored", True)
+
+    result = await _get_entity_details(hass, llm_context, "switch.coffee")
+    assert result["issues"] == [
+        {
+            "domain": "test",
+            "issue_id": "reauth",
+            "severity": "error",
+            "is_fixable": False,
+            "title": "Sign in to Acme hub again",
+        },
+        {
+            "domain": "test",
+            "issue_id": "api_warning",
+            "severity": "warning",
+            "is_fixable": True,
+            "issue_domain": "acme_cloud",
+        },
+        {
+            "domain": "test",
+            "issue_id": "ignored",
+            "severity": "error",
+            "is_fixable": False,
+            "ignored": True,
+        },
+    ]
+
+
+async def test_get_entity_details_unknown_entity(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an unknown entity."""
+    with pytest.raises(HomeAssistantError, match="Entity 'switch.unknown' not found."):
+        await _get_entity_details(hass, llm_context, "switch.unknown")
+
+
+@pytest.mark.parametrize(
+    "tool_args",
+    [pytest.param({}, id="no_entity_id"), pytest.param({"entity_id": " "}, id="empty")],
+)
+async def test_get_entity_details_invalid_args(
+    hass: HomeAssistant, llm_context: llm.LLMContext, tool_args: dict[str, Any]
+) -> None:
+    """Test invalid arguments."""
+    tool = GetEntityDetailsTool()
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(hass, llm.ToolInput(tool.name, tool_args), llm_context)
+
+
+async def test_get_entity_details_normalizes_entity_id(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Test an entity ID in another case, and a registry ID, find the entity."""
+    registry_entry = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "switch",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="coffee",
+    )
+    hass.states.async_set("switch.coffee", "on")
+
+    expected = await _get_entity_details(hass, llm_context, "switch.coffee")
+    assert expected["entity"]["entity_id"] == "switch.coffee"
+    assert expected["device"]["other_entities"] == {
+        "available": 0,
+        "unavailable": 0,
+        "disabled": 0,
+    }
+    for entity_id in ("Switch.Coffee", registry_entry.id):
+        assert await _get_entity_details(hass, llm_context, entity_id) == expected
+
+
+async def test_get_entity_details_entity_area(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    mock_config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Test the area of the entity overrides the area of its device."""
+    device_registry.async_update_device(
+        device.id, area_id=area_registry.async_create("Kitchen").id
+    )
+    office = area_registry.async_create("Office")
+    entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "temperature",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        has_entity_name=True,
+        original_name="Temperature",
+        suggested_object_id="temperature",
+    )
+    entity_registry.async_update_entity("sensor.temperature", area_id=office.id)
+    hass.states.async_set("sensor.temperature", "21")
+
+    result = await _get_entity_details(hass, llm_context, "sensor.temperature")
+    assert result["entity"]["area_id"] == office.id
+    assert result["entity"]["area"] == "Office"
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+@pytest.mark.usefixtures("ignore_translations_for_mock_domains")
+async def test_get_entity_details_subentries(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test only the subentry of the entity and its device, and their issues."""
+    entry = MockConfigEntry(
+        domain="test",
+        title="Broker",
+        entry_id=ENTRY_ID,
+        state=ConfigEntryState.LOADED,
+        subentries_data=[
+            ConfigSubentryData(
+                data={},
+                subentry_id=f"01J000000000000000000{index}A001",
+                subentry_type="device",
+                title=f"Plug {index}",
+                unique_id=None,
+            )
+            for index in range(1, 4)
+        ],
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id="01J0000000000000000002A001",
+        identifiers={("test", "plug_2")},
+        name="Plug 2",
+    )
+    entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "plug_2",
+        config_entry=entry,
+        config_subentry_id="01J0000000000000000002A001",
+        device_id=device.id,
+        suggested_object_id="plug_2",
+    )
+    hass.states.async_set("switch.plug_2", "on")
+    for issue_id, subentry_id in (
+        ("entry_wide", None),
+        ("plug_1", "01J0000000000000000001A001"),
+        ("plug_2", "01J0000000000000000002A001"),
+    ):
+        ir.async_create_issue(
+            hass,
+            "test",
+            issue_id,
+            config_entry_id=entry.entry_id,
+            config_subentry_id=subentry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=issue_id,
+        )
+
+    result = await _get_entity_details(hass, llm_context, "switch.plug_2")
+    assert [
+        subentry["title"] for subentry in result["integrations"][0]["subentries"]
+    ] == ["Plug 2"]
+    assert [issue["issue_id"] for issue in result["issues"]] == [
+        "entry_wide",
+        "plug_2",
+    ]
+
+    # An entity of the entry outside its subentries gets no subentries
+    entity_registry.async_get_or_create(
+        "sensor", "test", "broker", config_entry=entry, suggested_object_id="broker"
+    )
+    hass.states.async_set("sensor.broker", "ok")
+    result = await _get_entity_details(hass, llm_context, "sensor.broker")
+    assert "subentries" not in result["integrations"][0]

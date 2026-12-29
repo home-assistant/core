@@ -17,24 +17,23 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.overkiz import DOMAIN
-from homeassistant.components.overkiz.const import UPDATE_INTERVAL_ALL_ASSUMED_STATE
+from homeassistant.components.overkiz.const import (
+    UPDATE_INTERVAL_ALL_ASSUMED_STATE,
+    OverkizServiceArgument,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -1007,7 +1006,7 @@ async def test_is_closed_falls_back_to_position(
 
     state = hass.states.get(POSITIONABLE_VENETIAN_BLIND.entity_id)
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await async_deliver_events(
         hass,
@@ -1029,7 +1028,7 @@ async def test_is_closed_falls_back_to_position(
 
     state = hass.states.get(POSITIONABLE_VENETIAN_BLIND.entity_id)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 async def test_cover_tilt_services(
@@ -1043,8 +1042,8 @@ async def test_cover_tilt_services(
 
     state = hass.states.get(PERGOLA.entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.attributes["supported_features"] == (
         CoverEntityFeature.OPEN_TILT
         | CoverEntityFeature.CLOSE_TILT
@@ -1136,7 +1135,12 @@ async def test_cover_state_updates(
     """Test cover state updates via events and execution tracking."""
     await setup_overkiz_integration(fixture=SHUTTER.fixture)
 
-    assert hass.states.get(SHUTTER.entity_id).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(SHUTTER.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     # Position update via device state change event
     await async_deliver_events(
@@ -1173,7 +1177,7 @@ async def test_cover_state_updates(
     )
 
     state = hass.states.get(SHUTTER.entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
     assert state.state == CoverState.OPEN
 
     # Position update to closed
@@ -1211,7 +1215,7 @@ async def test_cover_state_updates(
     )
 
     state = hass.states.get(SHUTTER.entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     assert state.state == CoverState.CLOSED
 
     # Execution tracking: state stays OPENING until execution completes
@@ -1411,7 +1415,12 @@ async def test_awning_direct_position_mapping(
     """Test awning deployment uses direct mapping while vertical covers invert."""
     await setup_overkiz_integration(fixture=AWNING.fixture)
 
-    assert hass.states.get(AWNING.entity_id).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(AWNING.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     mock_client.execute_action_group.reset_mock()
     await hass.services.async_call(
@@ -1444,7 +1453,12 @@ async def test_awning_direct_position_mapping(
             )
         ],
     )
-    assert hass.states.get(AWNING.entity_id).attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get(AWNING.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
 
 async def test_moving_offset_missing_closure_states(
@@ -1552,7 +1566,7 @@ async def test_tilt_position_none_value(
     )
 
     state = hass.states.get(PERGOLA.entity_id)
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1654,11 +1668,17 @@ async def test_cover_speed_supported(
     await setup_overkiz_integration(fixture=LOW_SPEED.fixture)
 
     state = hass.states.get(LOW_SPEED.entity_id)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & CoverEntityFeature.SPEED
+    )
     assert state.attributes["supported_speeds"] == ["fast", "slow"]
 
     state = hass.states.get(DEPRECATED_LOW_SPEED_ENTITY_ID)
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & CoverEntityFeature.SPEED
+    )
     assert "supported_speeds" not in state.attributes
 
 
@@ -1936,9 +1956,9 @@ async def test_set_cover_position_and_tilt_executes_single_command(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
-            ATTR_POSITION: 30,
-            ATTR_TILT_POSITION: 80,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            OverkizServiceArgument.POSITION: 30,
+            OverkizServiceArgument.TILT_POSITION: 80,
         },
         blocking=True,
     )
@@ -1977,9 +1997,9 @@ async def test_set_cover_position_and_tilt_inverts_boundaries(
         DOMAIN,
         "set_cover_position_and_tilt",
         {
-            ATTR_ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
-            ATTR_POSITION: position,
-            ATTR_TILT_POSITION: tilt_position,
+            TargetKey.ENTITY_ID: DYNAMIC_EXTERIOR_VENETIAN_BLIND.entity_id,
+            OverkizServiceArgument.POSITION: position,
+            OverkizServiceArgument.TILT_POSITION: tilt_position,
         },
         blocking=True,
     )
@@ -2014,9 +2034,9 @@ async def test_set_cover_position_and_tilt_unsupported_command_raises(
             DOMAIN,
             "set_cover_position_and_tilt",
             {
-                ATTR_ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
-                ATTR_POSITION: 50,
-                ATTR_TILT_POSITION: 50,
+                TargetKey.ENTITY_ID: DYNAMIC_VENETIAN_BLIND.entity_id,
+                OverkizServiceArgument.POSITION: 50,
+                OverkizServiceArgument.TILT_POSITION: 50,
             },
             blocking=True,
         )
@@ -2102,4 +2122,7 @@ async def test_cover_position_from_closure_states(
 
     state = hass.states.get(device.entity_id)
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == expected_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION)
+        == expected_position
+    )

@@ -14,12 +14,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -243,7 +240,12 @@ async def test_updating_brightness(
         40,
     )
 
-    assert hass.states.get("light.standing_light").attributes[ATTR_BRIGHTNESS] == 178
+    assert (
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 178
+    )
 
     await trigger_update(
         hass,
@@ -254,7 +256,12 @@ async def test_updating_brightness(
         20,
     )
 
-    assert hass.states.get("light.standing_light").attributes[ATTR_BRIGHTNESS] == 51
+    assert (
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 51
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["hue_rgbw_color_bulb"])
@@ -276,7 +283,9 @@ async def test_updating_hs(
         40,
     )
 
-    assert hass.states.get("light.standing_light").attributes[ATTR_HS_COLOR] == (
+    assert hass.states.get("light.standing_light").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (
         144.0,
         60,
     )
@@ -290,7 +299,9 @@ async def test_updating_hs(
         20,
     )
 
-    assert hass.states.get("light.standing_light").attributes[ATTR_HS_COLOR] == (
+    assert hass.states.get("light.standing_light").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (
         72.0,
         60,
     )
@@ -316,11 +327,15 @@ async def test_updating_color_temp(
     )
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_MODE
+        ]
         is ColorMode.COLOR_TEMP
     )
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_TEMP_KELVIN]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN
+        ]
         == 3000
     )
 
@@ -334,7 +349,9 @@ async def test_updating_color_temp(
     )
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_TEMP_KELVIN]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN
+        ]
         == 2000
     )
 
@@ -351,7 +368,9 @@ async def test_color_modes(
     await setup_integration(hass, mock_config_entry)
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_MODE
+        ]
         is ColorMode.HS
     )
 
@@ -365,7 +384,9 @@ async def test_color_modes(
     )
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_MODE
+        ]
         is ColorMode.COLOR_TEMP
     )
 
@@ -379,7 +400,9 @@ async def test_color_modes(
     )
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_MODE
+        ]
         is ColorMode.HS
     )
 
@@ -419,7 +442,9 @@ async def test_color_mode_after_startup(
     )
 
     assert (
-        hass.states.get("light.standing_light").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.standing_light").attributes[
+            LightEntityStateAttribute.COLOR_MODE
+        ]
         is ColorMode.COLOR_TEMP
     )
 
@@ -715,3 +740,56 @@ async def test_lamp_switch_not_used_when_off_in_supported_levels(
         "lamp",
         argument=argument,
     )
+
+
+@pytest.mark.parametrize("device_fixture", ["zwave_rgbw_controller"])
+async def test_color_light_with_level_on_other_component(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a color light whose switchLevel lives on another component."""
+    await setup_integration(hass, mock_config_entry)
+
+    states = hass.states.async_all(Platform.LIGHT)
+    assert [state.state for state in states] == [STATE_ON]
+    assert states[0].attributes[LightEntityStateAttribute.HS_COLOR] == (90.0, 50.0)
+    assert states[0].attributes[LightEntityStateAttribute.BRIGHTNESS] is None
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: states[0].entity_id,
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.TRANSITION: 2,
+        },
+        blocking=True,
+    )
+    assert devices.execute_device_command.mock_calls == [
+        call(
+            "4c6a8a6c-7b3e-4b8e-9f2a-1d2e3f4a5b6c",
+            Capability.SWITCH,
+            Command.ON,
+            "rgb",
+        )
+    ]
+
+    devices.execute_device_command.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {
+            TargetKey.ENTITY_ID: states[0].entity_id,
+            LightServiceArgument.TRANSITION: 2,
+        },
+        blocking=True,
+    )
+    assert devices.execute_device_command.mock_calls == [
+        call(
+            "4c6a8a6c-7b3e-4b8e-9f2a-1d2e3f4a5b6c",
+            Capability.SWITCH,
+            Command.OFF,
+            "rgb",
+        )
+    ]

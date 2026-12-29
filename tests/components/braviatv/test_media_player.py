@@ -21,31 +21,19 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -80,10 +68,10 @@ LABELLED_INPUTS = [
 ]
 
 BASE_ATTRIBUTES = {
-    ATTR_ASSUMED_STATE: True,
-    ATTR_DEVICE_CLASS: MediaPlayerDeviceClass.TV,
-    ATTR_FRIENDLY_NAME: "BRAVIA TV-Model",
-    ATTR_SUPPORTED_FEATURES: (
+    EntityStateAttribute.ASSUMED_STATE: True,
+    EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
+    EntityStateAttribute.FRIENDLY_NAME: "BRAVIA TV-Model",
+    EntityStateAttribute.SUPPORTED_FEATURES: (
         MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.VOLUME_MUTE
@@ -100,24 +88,29 @@ BASE_ATTRIBUTES = {
     ),
 }
 
-VOLUME_ATTRIBUTES = {ATTR_MEDIA_VOLUME_LEVEL: 0.25, ATTR_MEDIA_VOLUME_MUTED: False}
+VOLUME_ATTRIBUTES = {
+    MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.25,
+    MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+}
 
 HDMI_ATTRIBUTES = {
-    ATTR_INPUT_SOURCE: "HDMI 1",
-    ATTR_INPUT_SOURCE_LIST: SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID: "extInput:hdmi?port=1",
-    ATTR_MEDIA_TITLE: "HDMI 1",
+    MediaPlayerEntityStateAttribute.INPUT_SOURCE: "HDMI 1",
+    MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: SOURCE_LIST,
+    MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: "extInput:hdmi?port=1",
+    MediaPlayerEntityStateAttribute.MEDIA_TITLE: "HDMI 1",
 }
 
 CHANNEL_ATTRIBUTES = {
-    ATTR_INPUT_SOURCE_LIST: SOURCE_LIST,
-    ATTR_MEDIA_CHANNEL: "TVP 1",
-    ATTR_MEDIA_CONTENT_ID: "001",
-    ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-    ATTR_MEDIA_DURATION: 3600,
-    ATTR_MEDIA_POSITION: 1800,
-    ATTR_MEDIA_POSITION_UPDATED_AT: datetime(2026, 8, 22, 12, 0, tzinfo=UTC),
-    ATTR_MEDIA_TITLE: "News",
+    MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: SOURCE_LIST,
+    MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: "TVP 1",
+    MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: "001",
+    MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+    MediaPlayerEntityStateAttribute.MEDIA_DURATION: 3600,
+    MediaPlayerEntityStateAttribute.MEDIA_POSITION: 1800,
+    MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: datetime(
+        2026, 8, 22, 12, 0, tzinfo=UTC
+    ),
+    MediaPlayerEntityStateAttribute.MEDIA_TITLE: "News",
 }
 
 
@@ -150,7 +143,11 @@ async def test_media_player(
             {"volume": 25, "mute": True, "target": "speaker"},
             {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
             STATE_ON,
-            {**HDMI_ATTRIBUTES, **VOLUME_ATTRIBUTES, ATTR_MEDIA_VOLUME_MUTED: True},
+            {
+                **HDMI_ATTRIBUTES,
+                **VOLUME_ATTRIBUTES,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True,
+            },
         ),
         (
             "active",
@@ -172,11 +169,11 @@ async def test_media_player(
             {"uri": "tv:dvbt?trip=1.2.3&srvName=TVP1", "dispNum": "001"},
             STATE_ON,
             {
-                ATTR_INPUT_SOURCE_LIST: SOURCE_LIST,
-                ATTR_MEDIA_CHANNEL: "001",
-                ATTR_MEDIA_CONTENT_ID: "001",
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-                ATTR_MEDIA_TITLE: "001",
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: SOURCE_LIST,
+                MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: "001",
+                MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: "001",
+                MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+                MediaPlayerEntityStateAttribute.MEDIA_TITLE: "001",
                 **VOLUME_ATTRIBUTES,
             },
         ),
@@ -186,9 +183,9 @@ async def test_media_player(
             {"uri": "com.sony.dtv.com.netflix.ninja", "title": "Netflix"},
             STATE_ON,
             {
-                ATTR_INPUT_SOURCE_LIST: SOURCE_LIST,
-                ATTR_MEDIA_CONTENT_ID: "com.sony.dtv.com.netflix.ninja",
-                ATTR_MEDIA_TITLE: "Netflix",
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: SOURCE_LIST,
+                MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: "com.sony.dtv.com.netflix.ninja",
+                MediaPlayerEntityStateAttribute.MEDIA_TITLE: "Netflix",
                 **VOLUME_ATTRIBUTES,
             },
         ),
@@ -198,9 +195,9 @@ async def test_media_player(
             {},
             STATE_ON,
             {
-                ATTR_INPUT_SOURCE_LIST: SOURCE_LIST,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.APP,
-                ATTR_MEDIA_TITLE: "Smart TV",
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST: SOURCE_LIST,
+                MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: MediaType.APP,
+                MediaPlayerEntityStateAttribute.MEDIA_TITLE: "Smart TV",
                 **VOLUME_ATTRIBUTES,
             },
         ),
@@ -209,7 +206,10 @@ async def test_media_player(
             {"mute": True, "target": "speaker"},
             BRAVIA_PLAYING_INFO,
             STATE_ON,
-            {**HDMI_ATTRIBUTES, ATTR_MEDIA_VOLUME_MUTED: False},
+            {
+                **HDMI_ATTRIBUTES,
+                MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+            },
         ),
         ("standby", BRAVIA_VOLUME_INFO, BRAVIA_PLAYING_INFO, STATE_OFF, {}),
     ],
@@ -390,7 +390,9 @@ async def test_source_list_skips_incomplete_items(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI 1"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "HDMI 1"
+    ]
 
 
 async def test_source_list_adds_label(
@@ -412,14 +414,14 @@ async def test_source_list_adds_label(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "HDMI 1",
         "HDMI 2",
         "Game console",
         "HDMI 3",
         "HDMI 4",
     ]
-    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI 2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI 2"
 
 
 @pytest.mark.parametrize(

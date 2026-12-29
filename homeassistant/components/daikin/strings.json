@@ -18,6 +18,11 @@
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]"
         },
+        "data_description": {
+          "api_key": "Only for BRP072C adapters: the key printed on the label of the adapter. Leave empty for all other adapters.",
+          "host": "IP address or hostname of the Wi-Fi adapter of your Daikin AC.",
+          "password": "Only for SKYFi adapters: the password of the adapter. Leave empty for all other adapters."
+        },
         "description": "Enter the IP address of your Daikin AC.\nIf your device is set up with a password or API-key, please use that, in all other cases leave the fields blank.",
         "title": "Configure Daikin AC"
       }
@@ -40,8 +45,14 @@
       "energy_consumption": {
         "name": "Energy consumption (today)"
       },
+      "fan_speed": {
+        "name": "Fan speed"
+      },
       "heat_energy_consumption": {
         "name": "Heat energy consumption (last hour)"
+      },
+      "heat_exchanger_temperature": {
+        "name": "Heat exchanger temperature"
       },
       "inside_temperature": {
         "name": "Inside temperature"
@@ -60,6 +71,9 @@
     }
   },
   "exceptions": {
+    "cannot_connect": {
+      "message": "Cannot connect to the Daikin adapter at {host}."
+    },
     "demand_control_invalid_device": {
       "message": "No Daikin config entry found for the given device."
     },
@@ -68,6 +82,9 @@
     },
     "error_communicating": {
       "message": "Error communicating with Daikin device: {error}"
+    },
+    "not_ready": {
+      "message": "The Daikin adapter at {host} is not ready yet."
     },
     "unsupported_device": {
       "message": "This Daikin adapter has no local control API. Control the device through the Daikin cloud/Onecta app."

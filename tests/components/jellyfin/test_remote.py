@@ -1,17 +1,27 @@
 """Tests for the Jellyfin remote platform."""
 
-from unittest.mock import MagicMock
+from collections.abc import Generator
+from unittest.mock import MagicMock, patch
 
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.remote import (
     DOMAIN as R_DOMAIN,
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import STATE_ON, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.jellyfin.PLATFORMS", [Platform.REMOTE]):
+        yield
 
 
 async def test_remote(
@@ -21,20 +31,10 @@ async def test_remote(
     init_integration: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Jellyfin remote."""
-    state = hass.states.get("remote.jellyfin_device")
-    state2 = hass.states.get("remote.jellyfin_device_two")
-    state3 = hass.states.get("remote.jellyfin_device_three")
-    state4 = hass.states.get("remote.jellyfin_device_four")
-
-    assert state
-    assert state2
-    # Doesn't support remote control; remote not created
-    assert state3 is None
-    assert state4
-
-    assert state.state == STATE_ON
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 async def test_services(

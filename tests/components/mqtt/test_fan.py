@@ -56,13 +56,7 @@ from homeassistant.components.mqtt.fan import (
     CONF_PRESET_MODE_STATE_TOPIC,
     MQTT_FAN_ATTRIBUTES_BLOCKED,
 )
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from tests.components.fan import common
@@ -136,7 +130,7 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "StAtE_On")
     state = hass.states.get("fan.test")
@@ -320,7 +314,7 @@ async def test_controlling_state_via_topic_no_percentage_topics(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "preset-mode-state-topic", "smart")
     state = hass.states.get("fan.test")
@@ -393,7 +387,7 @@ async def test_controlling_state_via_topic_and_json_message(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", '{"val":"ON"}')
     state = hass.states.get("fan.test")
@@ -512,7 +506,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("direction") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(
         hass,
@@ -613,7 +607,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -622,7 +616,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -631,7 +625,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "forward")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -640,7 +634,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "reverse")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -649,7 +643,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_oscillate(hass, "fan.test", True)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -658,7 +652,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_oscillate(hass, "fan.test", False)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -667,7 +661,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     with pytest.raises(MultipleInvalid):
         await common.async_set_percentage(hass, "fan.test", -1)
 
@@ -681,7 +675,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -690,7 +684,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_set_preset_mode(hass, "fan.test", "low")
@@ -703,7 +697,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -712,7 +706,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -721,7 +715,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -775,7 +769,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test1")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test1", 33)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -783,7 +777,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test1")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test1", 66)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -791,7 +785,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test1")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test1", 100)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -799,7 +793,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test1")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test2", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -807,7 +801,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test2")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test2", 100)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -815,7 +809,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test2")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test3", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -823,7 +817,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test3")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test3", 100)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -831,7 +825,7 @@ async def test_sending_mqtt_commands_with_alternate_speed_range(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test3")
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -862,7 +856,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -871,7 +865,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -880,7 +874,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await common.async_set_percentage(hass, "fan.test", -1)
@@ -895,7 +889,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -904,7 +898,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_set_preset_mode(hass, "fan.test", "low")
@@ -921,7 +915,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -930,7 +924,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -939,7 +933,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=25)
     assert mqtt_mock.async_publish.call_count == 2
@@ -952,7 +946,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_any_call(
@@ -961,7 +955,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", preset_mode="whoosh")
     assert mqtt_mock.async_publish.call_count == 2
@@ -974,7 +968,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_turn_on(hass, "fan.test", preset_mode="freaking-high")
@@ -1016,7 +1010,7 @@ async def test_sending_mqtt_command_templates_(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1025,7 +1019,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1034,7 +1028,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "forward")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1047,7 +1041,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get("direction") == "forward"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "reverse")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1060,7 +1054,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get("direction") == "reverse"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await common.async_set_percentage(hass, "fan.test", -1)
@@ -1079,7 +1073,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1092,7 +1086,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_set_preset_mode(hass, "fan.test", "low")
@@ -1113,7 +1107,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1126,7 +1120,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1139,7 +1133,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=25)
     assert mqtt_mock.async_publish.call_count == 2
@@ -1156,7 +1150,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_any_call(
@@ -1165,7 +1159,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", preset_mode="whoosh")
     assert mqtt_mock.async_publish.call_count == 2
@@ -1182,7 +1176,7 @@ async def test_sending_mqtt_command_templates_(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_turn_on(hass, "fan.test", preset_mode="low")
@@ -1218,7 +1212,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_set_preset_mode(hass, "fan.test", "medium")
@@ -1231,7 +1225,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1240,7 +1234,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1249,7 +1243,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -1288,7 +1282,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
 
     state = hass.states.get("fan.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1297,7 +1291,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1306,7 +1300,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=25)
     assert mqtt_mock.async_publish.call_count == 2
@@ -1319,7 +1313,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_any_call(
@@ -1328,7 +1322,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_turn_on(hass, "fan.test", preset_mode="auto")
@@ -1347,7 +1341,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_any_call(
@@ -1356,7 +1350,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", preset_mode="silent")
     assert mqtt_mock.async_publish.call_count == 2
@@ -1369,7 +1363,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1378,7 +1372,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", preset_mode="silent")
     assert mqtt_mock.async_publish.call_count == 2
@@ -1391,7 +1385,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1400,7 +1394,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "forward")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1409,7 +1403,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_oscillate(hass, "fan.test", True)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1422,7 +1416,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=50)
     assert mqtt_mock.async_publish.call_count == 2
@@ -1435,7 +1429,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_off(hass, "fan.test")
     mqtt_mock.async_publish.assert_any_call(
@@ -1444,7 +1438,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_direction(hass, "fan.test", "reverse")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1453,7 +1447,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_oscillate(hass, "fan.test", False)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1466,7 +1460,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 33)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1475,7 +1469,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 50)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1484,7 +1478,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 100)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1493,7 +1487,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1502,7 +1496,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(MultipleInvalid):
         await common.async_set_percentage(hass, "fan.test", 101)
@@ -1522,7 +1516,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1531,7 +1525,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
         await common.async_set_preset_mode(hass, "fan.test", "freaking-high")
@@ -1540,7 +1534,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -1628,41 +1622,41 @@ async def test_attributes(
     await common.async_turn_on(hass, "fan.test")
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is None
     assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_turn_off(hass, "fan.test")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is None
     assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_oscillate(hass, "fan.test", True)
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is True
     assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_set_direction(hass, "fan.test", "reverse")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is True
     assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) == "reverse"
 
     await common.async_oscillate(hass, "fan.test", False)
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is False
 
     await common.async_set_direction(hass, "fan.test", "forward")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is False
     assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) == "forward"
 
@@ -1982,7 +1976,7 @@ async def test_supported_features(
     state = hass.states.get(f"fan.{name}")
     assert (state is not None) == success
     if success:
-        assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == features
+        assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == features
         return
     assert error_message in caplog.text
 

@@ -9,7 +9,6 @@ from tesla_fleet_api.exceptions import UnsupportedVehicle
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
     SelectService,
     SelectServiceArgument,
 )
@@ -52,7 +51,7 @@ async def test_select(
         mock_set.assert_called_once()
     assert mock_set.call_args[1]["seat"] == "front_left"
     assert mock_set.call_args[1]["level"] == 1
-    assert hass.states.get(entity_id) == snapshot(name=SERVICE_SELECT_OPTION)
+    assert hass.states.get(entity_id) == snapshot(name=SelectService.SELECT_OPTION)
 
     # Test site operation mode
     entity_id = "select.energy_site_operation_mode"

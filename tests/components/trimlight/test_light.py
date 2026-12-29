@@ -15,13 +15,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -88,17 +84,37 @@ async def test_turn_on_off(
 
 
 @pytest.mark.parametrize(
-    ("ic_type", "attribute", "color", "warm_white", "cold_white"),
+    (
+        "ic_type",
+        "service_argument",
+        "state_attribute",
+        "color",
+        "warm_white",
+        "cold_white",
+    ),
     [
         pytest.param(
-            TrimlightICType.RGB, ATTR_RGB_COLOR, (40, 50, 60), None, None, id="rgb"
+            TrimlightICType.RGB,
+            LightServiceArgument.RGB_COLOR,
+            LightEntityStateAttribute.RGB_COLOR,
+            (40, 50, 60),
+            None,
+            None,
+            id="rgb",
         ),
         pytest.param(
-            TrimlightICType.RGBW, ATTR_RGBW_COLOR, (40, 50, 60, 70), 70, None, id="rgbw"
+            TrimlightICType.RGBW,
+            LightServiceArgument.RGBW_COLOR,
+            LightEntityStateAttribute.RGBW_COLOR,
+            (40, 50, 60, 70),
+            70,
+            None,
+            id="rgbw",
         ),
         pytest.param(
             TrimlightICType.RGBCW,
-            ATTR_RGBWW_COLOR,
+            LightServiceArgument.RGBWW_COLOR,
+            LightEntityStateAttribute.RGBWW_COLOR,
             (40, 50, 60, 70, 80),
             80,
             70,
@@ -109,7 +125,8 @@ async def test_turn_on_off(
 async def test_color(
     hass: HomeAssistant,
     mock_trimlight: MagicMock,
-    attribute: str,
+    service_argument: str,
+    state_attribute: str,
     color: tuple[int, ...],
     warm_white: int | None,
     cold_white: int | None,
@@ -121,7 +138,7 @@ async def test_color(
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             LightServiceArgument.BRIGHTNESS: 80,
-            attribute: color,
+            service_argument: color,
         },
         blocking=True,
     )
@@ -136,8 +153,8 @@ async def test_color(
         cold_white=cold_white,
     )
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_BRIGHTNESS] == 80
-    assert state.attributes[attribute] == color
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 80
+    assert state.attributes[state_attribute] == color
 
 
 async def test_brightness_and_poll(
@@ -149,7 +166,10 @@ async def test_brightness_and_poll(
 
     async def check_optimistic_state(**kwargs: bool | int | None) -> None:
         # The target must be visible before the client finishes writing it.
-        assert hass.states.get(ENTITY_ID).attributes[ATTR_BRIGHTNESS] == 80
+        assert (
+            hass.states.get(ENTITY_ID).attributes[LightEntityStateAttribute.BRIGHTNESS]
+            == 80
+        )
 
     mock_trimlight.set_light_state.side_effect = check_optimistic_state
     await hass.services.async_call(
@@ -168,7 +188,9 @@ async def test_brightness_and_poll(
         warm_white=None,
         cold_white=None,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (10, 20, 30)
+    assert hass.states.get(ENTITY_ID).attributes[
+        LightEntityStateAttribute.RGB_COLOR
+    ] == (10, 20, 30)
     mock_trimlight.get_light_state.assert_awaited_once_with()
 
     mock_trimlight.get_light_state.return_value = replace(
@@ -179,7 +201,10 @@ async def test_brightness_and_poll(
     await hass.async_block_till_done()
 
     assert mock_trimlight.get_light_state.await_count == 2
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_BRIGHTNESS] == 64
+    assert (
+        hass.states.get(ENTITY_ID).attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 64
+    )
 
 
 async def test_commands_do_not_postpone_polling(
@@ -228,7 +253,9 @@ async def test_command_during_poll(
         write_requested.set()
         # The library serializes the write behind the in-flight read.
         await poll_returned.wait()
-        assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (40, 50, 60)
+        assert hass.states.get(ENTITY_ID).attributes[
+            LightEntityStateAttribute.RGB_COLOR
+        ] == (40, 50, 60)
 
     mock_trimlight.get_light_state.side_effect = get_state
     mock_trimlight.set_light_state.side_effect = set_state
@@ -242,22 +269,32 @@ async def test_command_during_poll(
         {TargetKey.ENTITY_ID: ENTITY_ID, LightServiceArgument.RGB_COLOR: (40, 50, 60)},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (40, 50, 60)
+    assert hass.states.get(ENTITY_ID).attributes[
+        LightEntityStateAttribute.RGB_COLOR
+    ] == (40, 50, 60)
 
     mock_trimlight.get_light_state.side_effect = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (10, 20, 30)
+    assert hass.states.get(ENTITY_ID).attributes[
+        LightEntityStateAttribute.RGB_COLOR
+    ] == (10, 20, 30)
 
 
 @pytest.mark.parametrize(
     ("ic_type", "attribute"),
     [
-        pytest.param(TrimlightICType.RGB, ATTR_RGB_COLOR, id="rgb"),
-        pytest.param(TrimlightICType.RGBW, ATTR_RGBW_COLOR, id="rgbw"),
-        pytest.param(TrimlightICType.RGBCW, ATTR_RGBWW_COLOR, id="rgbww"),
+        pytest.param(
+            TrimlightICType.RGB, LightEntityStateAttribute.RGB_COLOR, id="rgb"
+        ),
+        pytest.param(
+            TrimlightICType.RGBW, LightEntityStateAttribute.RGBW_COLOR, id="rgbw"
+        ),
+        pytest.param(
+            TrimlightICType.RGBCW, LightEntityStateAttribute.RGBWW_COLOR, id="rgbww"
+        ),
     ],
 )
 async def test_unknown_output(
@@ -274,8 +311,8 @@ async def test_unknown_output(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] is ColorMode.UNKNOWN
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is ColorMode.UNKNOWN
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
     assert state.attributes[attribute] is None
 
     await hass.services.async_call(
@@ -295,7 +332,7 @@ async def test_unknown_output(
     )
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_COLOR_MODE] is ColorMode.UNKNOWN
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is ColorMode.UNKNOWN
 
 
 @pytest.mark.parametrize(
@@ -303,14 +340,14 @@ async def test_unknown_output(
     [
         pytest.param(
             TrimlightICType.RGBW,
-            ATTR_RGBW_COLOR,
+            LightEntityStateAttribute.RGBW_COLOR,
             None,
             50,
             id="rgbw",
         ),
         pytest.param(
             TrimlightICType.RGBCW,
-            ATTR_RGBWW_COLOR,
+            LightEntityStateAttribute.RGBWW_COLOR,
             40,
             None,
             id="rgbww",
@@ -336,7 +373,7 @@ async def test_missing_white_channel(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_COLOR_MODE] is ColorMode.UNKNOWN
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is ColorMode.UNKNOWN
     assert state.attributes[attribute] is None
 
 
@@ -387,12 +424,16 @@ async def test_command_error(
             blocking=True,
         )
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (40, 50, 60)
+    assert hass.states.get(ENTITY_ID).attributes[
+        LightEntityStateAttribute.RGB_COLOR
+    ] == (40, 50, 60)
     mock_trimlight.get_light_state.assert_awaited_once_with()
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_RGB_COLOR] == (10, 20, 30)
+    assert hass.states.get(ENTITY_ID).attributes[
+        LightEntityStateAttribute.RGB_COLOR
+    ] == (10, 20, 30)
     assert mock_trimlight.set_light_state.await_count == 1

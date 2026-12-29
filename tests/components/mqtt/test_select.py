@@ -50,7 +50,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.typing import ConfigType
 
@@ -189,7 +189,7 @@ async def test_run_select_service_optimistic(
 
     state = hass.states.get("select.test_select")
     assert state.state == "milk"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         SELECT_DOMAIN,
@@ -235,7 +235,7 @@ async def test_run_select_service_optimistic_with_command_template(
 
     state = hass.states.get("select.test_select")
     assert state.state == "milk"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         SELECT_DOMAIN,

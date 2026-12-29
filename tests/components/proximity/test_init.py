@@ -18,10 +18,10 @@ from homeassistant.components.proximity.const import (
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     CONF_ZONE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant
@@ -1272,7 +1272,10 @@ async def test_sensor_unique_ids(
     assert entity
     assert entity.unique_id == f"{mock_config.entry_id}_{t1.id}_dist_to_zone"
     state = hass.states.get(sensor_t1)
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Home Test tracker 1 distance"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Home Test tracker 1 distance"
+    )
 
     entity = entity_registry.async_get("sensor.home_test2_distance")
     assert entity

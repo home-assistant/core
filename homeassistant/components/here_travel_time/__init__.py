@@ -56,9 +56,6 @@ def alert_for_multiple_entries(hass: HomeAssistant) -> None:
             is_fixable=False,
             severity=IssueSeverity.WARNING,
             translation_key="multiple_here_travel_time_entries",
-            translation_placeholders={
-                "pricing_page": "https://www.here.com/get-started/pricing",
-            },
         )
     else:
         async_delete_issue(

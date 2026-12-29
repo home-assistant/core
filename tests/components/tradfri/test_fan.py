@@ -19,11 +19,11 @@ from homeassistant.components.fan import (
     FanServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 
@@ -49,7 +49,7 @@ async def test_fan_available(
     )
     assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == ["Auto"]
     assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 57
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 57
 
     await command_store.trigger_observe_callback(
         hass, device, {ATTR_REACHABLE_STATE: 0}
@@ -171,7 +171,7 @@ async def test_services(
     )
     assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == ["Auto"]
     assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 57
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 57
 
     await hass.services.async_call(
         FAN_DOMAIN,

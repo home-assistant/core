@@ -9,8 +9,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -398,4 +398,7 @@ async def test_source_list_exclusion(
 
     state = hass.states.get(ENTITY_ID_ZONE_1)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == expected_sources
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == expected_sources
+    )

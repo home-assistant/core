@@ -14,10 +14,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -258,6 +256,6 @@ async def test_partial_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] is None
-    assert state.attributes[ATTR_HS_COLOR] is None
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
