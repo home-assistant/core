@@ -194,24 +194,21 @@ class MatterEventEntity(MatterEventEntityBase):
     Deprecated and disabled by default in HA 2027.1, remove in 2027.7,
     except where it has no replacement, so it stays enabled there:
     - rotary endpoints, until a dedicated rotary event entity replaces it
-    - latching switches, as no standard button event type fits them
+    - latching switches (with their own discovery schema), as no standard
+      button event type fits them
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
         super().__init__(*args, **kwargs)
-        feature_map = int(
-            self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
-        )
-        if (
-            not feature_map & SwitchFeature.kMomentarySwitch
-            or ROTARY_SWITCH_TAG.on_endpoint(self._endpoint)
-        ):
-            # not covered by MatterButtonEventEntity
+        if ROTARY_SWITCH_TAG.on_endpoint(self._endpoint):
             self._attr_translation_key = "button"
             self._attr_entity_registry_enabled_default = True
         # fill the event types based on the features the switch supports
         event_types: list[str] = []
+        feature_map = int(
+            self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
+        )
         if feature_map & SwitchFeature.kLatchingSwitch:
             # a latching switch only supports switch_latched event
             event_types.append("switch_latched")
@@ -325,7 +322,7 @@ DISCOVERY_SCHEMAS = [
             device_class=EventDeviceClass.BUTTON,
             translation_key="button_deprecated",
             # Deprecated and disabled by default in HA 2027.1, remove in 2027.7,
-            # except where it has no replacement (see MatterEventEntity)
+            # except on rotary endpoints (see MatterEventEntity)
             entity_registry_enabled_default=False,
         ),
         entity_class=MatterEventEntity,
@@ -359,6 +356,7 @@ DISCOVERY_SCHEMAS = [
             clusters.Switch.Attributes.CurrentPosition,
             clusters.Switch.Attributes.FeatureMap,
         ),
+        # not deprecated, as MatterButtonEventEntity doesn't cover latching switches;
         # a latching switch cannot ring, so doorbells are not excluded here
         device_type=(device_types.GenericSwitch,),
         featuremap_contains=SwitchFeature.kLatchingSwitch,
