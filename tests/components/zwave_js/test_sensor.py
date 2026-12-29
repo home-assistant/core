@@ -3291,7 +3291,7 @@ async def test_power_sensor_restores_unit_after_reload(
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
-    # The original unit must be known after the reload
+    # The sensor must return to its original unit after the reload
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert state.state == "0.5"
@@ -3330,7 +3330,7 @@ async def test_power_sensor_restores_unit_after_multiple_scale_changes(
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
-    # The second wrong report must not replace the original unit
+    # The second wrong report must not prevent the return to the original unit
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert state.state == "0.5"
@@ -3382,25 +3382,35 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
     )
 
 
+@pytest.mark.parametrize(
+    "fallback_unit",
+    [
+        pytest.param(None, id="without_unit"),
+        pytest.param("K", id="with_unit"),
+    ],
+)
 async def test_temperature_sensor_uses_new_unit_system_after_invalid_scale(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     multisensor_6: Node,
     integration: MockConfigEntry,
+    fallback_unit: str | None,
 ) -> None:
     """Test a unit system change during an invalid scale is respected."""
     # Temporarily report an invalid scale
     multisensor_6.receive_event(
-        _air_temperature_metadata_updated_event(multisensor_6, 255, None)
+        _air_temperature_metadata_updated_event(multisensor_6, 255, fallback_unit)
     )
     multisensor_6.receive_event(
         _air_temperature_value_updated_event(multisensor_6, 20, 9)
     )
     await hass.async_block_till_done()
-    # The sensor must have lost its unit before the unit system changes
+    # The sensor must use the invalid scale before the unit system changes
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
-    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == fallback_unit
+    )
 
     # Let the user change the unit system
     hass.config.units = US_CUSTOMARY_SYSTEM
