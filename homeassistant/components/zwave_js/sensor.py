@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass, RssiError
 from zwave_js_server.const.command_class.energy_production import (
@@ -101,6 +101,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType, Undefined
@@ -124,6 +125,8 @@ from .models import (
 )
 
 PARALLEL_UPDATES = 0
+
+OPTION_PREVIOUS_UNIT = "previous_unit_of_measurement"
 
 
 def convert_nested_attr(
@@ -433,6 +436,47 @@ class NewZWaveNumericSensor(NewZWaveSensor):
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
         self._scale_type = self._get_scale_type()
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Keep the unit while the scale has no device class."""
+        self._async_update_previous_unit()
+        await super().async_prepare_to_add_to_hass()
+
+    @callback
+    def _async_update_previous_unit(self) -> None:
+        """Store or restore the unit the entity had with a device class."""
+        registry = er.async_get(self.hass)
+        if TYPE_CHECKING:
+            assert self.unique_id is not None
+        if not (
+            entity_id := registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, self.unique_id
+            )
+        ):
+            return
+        registry_entry = registry.entities[entity_id]
+
+        if self.device_class is None:
+            if (
+                registry_entry.original_device_class is not None
+                and registry_entry.unit_of_measurement is not None
+            ):
+                registry.async_update_entity_options(
+                    entity_id,
+                    DOMAIN,
+                    {OPTION_PREVIOUS_UNIT: registry_entry.unit_of_measurement},
+                )
+            return
+
+        if (options := registry_entry.options.get(DOMAIN)) is None:
+            return
+        # The sensor platform converts to the registry entry unit, so this must run
+        # before the sensor platform compares that unit with the native unit.
+        registry.async_update_entity(
+            entity_id, unit_of_measurement=options[OPTION_PREVIOUS_UNIT]
+        )
+        registry.async_update_entity_options(entity_id, DOMAIN, None)
 
     def _get_scale_type(self) -> IntEnum | None:
         """Return the scale type of the value."""
