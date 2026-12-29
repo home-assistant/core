@@ -22,10 +22,13 @@ from homeassistant.util import dt as dt_util
 from .conftest import mock_evohome_api, setup_evohome
 from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID
 
+# Fixed, as the tests can run long after they are collected
+_FAR_FUTURE: Final = "2099-01-01T00:00:00+00:00"
+
 _TOKENS_BASE: Final[dict[str, str]] = {
     SZ_REFRESH_TOKEN: REFRESH_TOKEN,
     SZ_ACCESS_TOKEN: ACCESS_TOKEN,
-    SZ_ACCESS_TOKEN_EXPIRES: (dt_util.utcnow() + timedelta(hours=1)).isoformat(),
+    SZ_ACCESS_TOKEN_EXPIRES: _FAR_FUTURE,
 }
 
 TEST_TOKENS: Final = [
@@ -34,9 +37,7 @@ TEST_TOKENS: Final = [
         _TOKENS_BASE
         | {
             SZ_SESSION_ID: SESSION_ID,
-            SZ_SESSION_ID_EXPIRES: (
-                dt_util.utcnow() + timedelta(minutes=15)
-            ).isoformat(),
+            SZ_SESSION_ID_EXPIRES: _FAR_FUTURE,
         },
         id="with_session_id",
     ),
