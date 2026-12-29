@@ -346,6 +346,31 @@ async def test_vacuum_removed_during_fetch(
     assert str(exc_info.value) == f"Vacuum '{VACUUM}' not found."
 
 
+async def test_set_area_mapping_keeps_stored_segment(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    vacuum: MockVacuumWithCleanArea,
+) -> None:
+    """Test a stored segment that the vacuum does not report now is accepted."""
+    entity_registry.async_update_entity_options(
+        VACUUM, DOMAIN, {"area_mapping": {"kitchen": ["other_map_1"]}}
+    )
+    areas = [
+        {"area_id": "kitchen", "segment_ids": ["other_map_1"]},
+        {"area_id": "living_room", "segment_ids": ["seg_1"]},
+    ]
+
+    result = await _async_call_tool(
+        hass, SET_AREA_MAPPING_TOOL, {"entity_id": VACUUM, "areas": areas}
+    )
+
+    assert result == llm.ToolResult(data={"entity_id": VACUUM, "areas": areas})
+    assert entity_registry.async_get(VACUUM).options[DOMAIN]["area_mapping"] == {
+        "kitchen": ["other_map_1"],
+        "living_room": ["seg_1"],
+    }
+
+
 async def test_set_area_mapping_keeps_segment_id(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

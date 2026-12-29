@@ -180,7 +180,11 @@ class SetAreaMappingTool(Tool):
             raise HomeAssistantError(f"Areas not found: {', '.join(unknown_areas)}")
 
         segments = await entity.async_get_segments()
-        segment_ids = {segment.id for segment in segments}
+        options = _get_options(entity)
+        # The stored mapping can hold segments of a map that is not active now
+        segment_ids = {segment.id for segment in segments}.union(
+            *options.get("area_mapping", {}).values()
+        )
         if unknown_segments := sorted(
             {
                 segment_id
@@ -197,7 +201,7 @@ class SetAreaMappingTool(Tool):
             entity_id,
             DOMAIN,
             {
-                **_get_options(entity),
+                **options,
                 "area_mapping": area_mapping,
                 "last_seen_segments": [asdict(segment) for segment in segments],
             },
