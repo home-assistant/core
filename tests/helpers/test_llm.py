@@ -671,6 +671,29 @@ async def test_intent_tool_accepts_marker_wrapped_alternatives(
         await tool.async_call(hass, llm.ToolInput(tool.name, {"days": 1}), llm_context)
 
 
+async def test_intent_tool_refuses_argument_removed_from_parameters(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool refuses an argument that its parameters no longer have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Optional("name"): cv.string,
+            probatio.Optional("hidden"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+    tool.parameters = probatio.Schema({probatio.Optional("name"): cv.string})
+
+    with pytest.raises(
+        probatio.Invalid, match=r"^Unknown arguments: hidden\. Valid arguments: name$"
+    ):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"hidden": "value"}), llm_context
+        )
+
+
 async def test_intent_tool_without_slot_schema_passes_arguments(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
