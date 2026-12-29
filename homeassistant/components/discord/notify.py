@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import logging
+import mimetypes
 import os.path
 import re
 from typing import Any, cast, override
@@ -85,12 +86,15 @@ async def async_setup_entry(
         )
 
 
-def _attachment_filename(url: str, filename: str | None) -> str:
+def _attachment_filename(
+    url: str, filename: str | None, content_type: str | None
+) -> str:
     """Return the file name for an attachment.
 
     Prefer the name in the requested URL, since an embed can refer to it. Discord
     needs an extension to show an image, so use the name from the download if the
-    requested name has no extension.
+    requested name has no extension. If that name has none either, add the extension
+    of the media type.
     """
     requested = ""
     if URL(url).name:
@@ -98,7 +102,14 @@ def _attachment_filename(url: str, filename: str | None) -> str:
         requested = os.path.basename(re.split(r"[?#]", url, maxsplit=1)[0])
     if os.path.splitext(requested)[1]:
         return requested
-    return filename or requested or DEFAULT_FILENAME
+    name = filename or requested or DEFAULT_FILENAME
+    if (
+        not os.path.splitext(name)[1]
+        and content_type is not None
+        and content_type.startswith(("image/", "video/", "audio/"))
+    ):
+        name += mimetypes.guess_extension(content_type, strict=False) or ""
+    return name
 
 
 class DiscordNotificationService(BaseNotificationService):
@@ -166,7 +177,8 @@ class DiscordNotificationService(BaseNotificationService):
                 _LOGGER.error("Skipping attachment: %s", err)
                 continue
             not_allowed_origins.update(dict.fromkeys(result.not_allowed_origins))
-            files.append((result.content, _attachment_filename(url, result.filename)))
+            filename = _attachment_filename(url, result.filename, result.content_type)
+            files.append((result.content, filename))
         if not_allowed_origins:
             self._async_warn_url_not_allowed(list(not_allowed_origins))
         return files

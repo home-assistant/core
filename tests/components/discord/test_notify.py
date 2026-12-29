@@ -191,6 +191,18 @@ async def test_send_message_local_images_opened_in_executor_and_closed(
             "other.jpg",
             id="from_header",
         ),
+        pytest.param(
+            "/download?file=photo.jpg",
+            {"Content-Type": "image/jpeg"},
+            "download.jpg",
+            id="extension_from_content_type",
+        ),
+        pytest.param(
+            "/download",
+            {"Content-Type": "application/octet-stream"},
+            "download",
+            id="no_media_type",
+        ),
         pytest.param("/", {}, "attachment", id="default"),
     ],
 )
