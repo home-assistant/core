@@ -580,4 +580,5 @@ async def test_action_zha_not_loaded(
     with pytest.raises(HomeAssistantError) as exc_info:
         await device_action.async_call_action_from_config(hass, config, {}, None)
 
+    assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "no_gateway"
