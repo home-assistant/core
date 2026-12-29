@@ -281,6 +281,81 @@ async def test_websocket_command_connection_error_recovers_on_ws_push(
 
 
 @pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
+async def test_websocket_push_during_failed_recovery_poll_keeps_polling(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_wled: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling stays active if a WS push overlaps a recovery poll that fails."""
+    connection_connected = asyncio.Future()
+    connection_finished = asyncio.Future()
+
+    async def connect(callback: Callable[[WLEDDevice], None]):
+        connection_connected.set_result(callback)
+        await connection_finished
+
+    mock_wled.listen.side_effect = connect
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    callback = await connection_connected
+    mock_wled.connected = True
+    await hass.async_block_till_done()
+
+    mock_wled.master.side_effect = WLEDConnectionError
+    mock_wled.segment.side_effect = WLEDConnectionError
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: "light.wled_websocket"},
+            blocking=True,
+        )
+
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # Start a recovery poll that pauses mid-flight; deliver a WS push while it
+    # is pending (clearing update_interval), then fail the in-flight poll.
+    poll_started = asyncio.Event()
+    finish_poll = asyncio.Future[None]()
+    device_data = deepcopy(mock_wled.update.return_value)
+
+    async def slow_failing_update() -> WLEDDevice:
+        poll_started.set()
+        await finish_poll
+        raise WLEDConnectionError
+
+    mock_wled.update.side_effect = slow_failing_update
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await poll_started.wait()
+
+    callback(deepcopy(device_data))
+    finish_poll.set_result(None)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # Polling was restored on UpdateFailed, so the next poll recovers availability
+    mock_wled.update.side_effect = None
+    mock_wled.update.return_value = device_data
+    num_updates = mock_wled.update.call_count
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_wled.update.call_count == num_updates + 1
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_ON
+
+    connection_finished.set_exception(WLEDConnectionClosedError)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
 async def test_websocket_error(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,

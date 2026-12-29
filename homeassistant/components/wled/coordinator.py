@@ -270,6 +270,8 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
                 translation_placeholders={"error": str(error)},
             ) from error
         except WLEDError as error:
+            if self.update_interval is None:
+                self.update_interval = SCAN_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="invalid_response_wled_error",
