@@ -31,6 +31,29 @@ class EvoBinarySensorDescription(BinarySensorEntityDescription):
 
 
 # there is no known low battery fault for a controller
+CONTROLLER_SENSORS: Final = (
+    EvoBinarySensorDescription(
+        key="gateway_connection",
+        translation_key="gateway_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.GWY_X_CL,
+    ),
+    # not every system has these, and the vendor's API doesn't say which do
+    EvoBinarySensorDescription(
+        key="boiler_connection",
+        translation_key="boiler_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_registry_enabled_default=False,
+        fault_type=FaultType.SYS_B_CL,
+    ),
+    EvoBinarySensorDescription(
+        key="ch_valve_connection",
+        translation_key="ch_valve_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_registry_enabled_default=False,
+        fault_type=FaultType.SYS_C_CL,
+    ),
+)
 ZONE_SENSORS: Final = (
     EvoBinarySensorDescription(
         key="actuator_battery",
@@ -44,6 +67,18 @@ ZONE_SENSORS: Final = (
         device_class=BinarySensorDeviceClass.BATTERY,
         fault_type=FaultType.ZON_S_LB,
     ),
+    EvoBinarySensorDescription(
+        key="actuator_connection",
+        translation_key="actuator_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.ZON_A_CL,
+    ),
+    EvoBinarySensorDescription(
+        key="sensor_connection",
+        translation_key="sensor_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.ZON_S_CL,
+    ),
 )
 DHW_SENSORS: Final = (
     EvoBinarySensorDescription(
@@ -51,6 +86,18 @@ DHW_SENSORS: Final = (
         translation_key="sensor_battery",
         device_class=BinarySensorDeviceClass.BATTERY,
         fault_type=FaultType.DHW_S_LB,
+    ),
+    EvoBinarySensorDescription(
+        key="actuator_connection",
+        translation_key="actuator_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.DHW_A_CL,
+    ),
+    EvoBinarySensorDescription(
+        key="sensor_connection",
+        translation_key="sensor_connection",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        fault_type=FaultType.DHW_S_CL,
     ),
 )
 
@@ -67,6 +114,10 @@ async def async_setup_entry(
     for coordinator in entry.runtime_data.locations:
         tcs = coordinator.tcs
 
+        entities.extend(
+            EvoBinarySensor(coordinator, tcs, description)
+            for description in CONTROLLER_SENSORS
+        )
         entities.extend(
             EvoBinarySensor(coordinator, z, description)
             for z in tcs.zones
@@ -93,7 +144,7 @@ class EvoBinarySensor(CoordinatorEntity[EvoLocationCoordinator], BinarySensorEnt
     def __init__(
         self,
         coordinator: EvoLocationCoordinator,
-        evo_device: evo.HotWater | evo.Zone,
+        evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
         description: EvoBinarySensorDescription,
     ) -> None:
         """Initialize an Evohome binary sensor."""
@@ -113,8 +164,20 @@ class EvoBinarySensor(CoordinatorEntity[EvoLocationCoordinator], BinarySensorEnt
     @property
     @override
     def is_on(self) -> bool:
-        """Return True if the fault is active."""
-        return any(
-            fault[SZ_FAULT_TYPE] == self.entity_description.fault_type
-            for fault in self._evo_device.active_faults
+        """Return True if the fault is active (or, if a connection, if it is not)."""
+        faults = {f[SZ_FAULT_TYPE] for f in self._evo_device.active_faults}
+
+        if self.device_class is not BinarySensorDeviceClass.CONNECTIVITY:
+            return self.entity_description.fault_type in faults
+
+        # if the gateway is offline, then so is everything behind it
+        tcs = (
+            self._evo_device
+            if isinstance(self._evo_device, evo.ControlSystem)
+            else self._evo_device.tcs
+        )
+        faults |= {f[SZ_FAULT_TYPE] for f in tcs.gateway.active_faults}
+
+        return faults.isdisjoint(
+            {self.entity_description.fault_type, FaultType.GWY_X_CL}
         )
