@@ -2303,14 +2303,22 @@ async def test_search_media_acts_as_calling_user(
 
 
 @pytest.mark.parametrize(
-    ("request_url", "external_url", "remote", "cloud", "expected_prefix"),
+    (
+        "request_url",
+        "external_url",
+        "remote",
+        "cloud",
+        "artwork_base",
+        "expected_prefix",
+    ),
     [
         pytest.param(
             "https://ha.example.org",
             None,
             "192.168.1.20",
             False,
-            "http://localhost:8095/",
+            "https://music.example.org",
+            "https://music.example.org/",
             id="internal-only",
         ),
         pytest.param(
@@ -2318,7 +2326,8 @@ async def test_search_media_acts_as_calling_user(
             "https://remote.example.org",
             "192.168.1.20",
             False,
-            "http://localhost:8095/",
+            "https://music.example.org",
+            "https://music.example.org/",
             id="distinct",
         ),
         pytest.param(
@@ -2326,7 +2335,8 @@ async def test_search_media_acts_as_calling_user(
             "https://ha.example.org:8443",
             "fd00::1",
             False,
-            "http://localhost:8095/",
+            "https://music.example.org",
+            "https://music.example.org/",
             id="other-port",
         ),
         pytest.param(
@@ -2334,6 +2344,7 @@ async def test_search_media_acts_as_calling_user(
             "https://ha.example.org",
             "192.168.1.20",
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="shared",
         ),
@@ -2342,6 +2353,7 @@ async def test_search_media_acts_as_calling_user(
             "https://ha.example.org:443/",
             "192.168.1.20",
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="default-port",
         ),
@@ -2350,7 +2362,8 @@ async def test_search_media_acts_as_calling_user(
             "https://remote.example.org",
             "127.0.0.1",
             False,
-            "http://localhost:8095/",
+            "https://music.example.org",
+            "https://music.example.org/",
             id="localhost",
         ),
         pytest.param(
@@ -2358,6 +2371,7 @@ async def test_search_media_acts_as_calling_user(
             "https://remote.example.org",
             "203.0.113.42",
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="forwarded-remote",
         ),
@@ -2366,6 +2380,7 @@ async def test_search_media_acts_as_calling_user(
             None,
             "2001:db8::42",
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="forwarded-no-external-url",
         ),
@@ -2374,6 +2389,7 @@ async def test_search_media_acts_as_calling_user(
             None,
             "127.0.0.1",
             True,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="cloud",
         ),
@@ -2382,6 +2398,7 @@ async def test_search_media_acts_as_calling_user(
             None,
             None,
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="missing-address",
         ),
@@ -2390,8 +2407,72 @@ async def test_search_media_acts_as_calling_user(
             None,
             "unknown",
             False,
+            "https://music.example.org",
             "/api/media_player_proxy/",
             id="invalid-address",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            None,
+            "192.168.1.20",
+            False,
+            "http://192.168.1.30:8095",
+            "http://192.168.1.30:8095/",
+            id="direct-http",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "http://192.168.1.30:8095",
+            "/api/media_player_proxy/",
+            id="mixed-content",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "https://localhost:8095",
+            "/api/media_player_proxy/",
+            id="localhost-artwork",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "https://music.localhost.:8095",
+            "/api/media_player_proxy/",
+            id="localhost-subdomain",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "https://127.0.0.2:8095",
+            "/api/media_player_proxy/",
+            id="ipv4-loopback",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "https://[::1]:8095",
+            "/api/media_player_proxy/",
+            id="ipv6-loopback",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "https://[::ffff:127.0.0.1]:8095",
+            "/api/media_player_proxy/",
+            id="mapped-loopback",
         ),
     ],
 )
@@ -2403,11 +2484,13 @@ async def test_internal_thumbnails(
     external_url: str | None,
     remote: str | None,
     cloud: bool,
+    artwork_base: str,
     expected_prefix: str,
 ) -> None:
     """Test direct artwork is limited to unambiguous internal requests."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
-    artwork = f"{music_assistant_client.server_info.base_url}/imageproxy/cover?size=0"
+    music_assistant_client.server_info.base_url = artwork_base
+    artwork = f"{artwork_base}/imageproxy/cover?size=0"
     tracks = create_library_tracks_from_fixture()[:1]
     music_assistant_client.music.get_library_tracks.return_value = tracks
     music_assistant_client.get_media_item_image_url.return_value = artwork

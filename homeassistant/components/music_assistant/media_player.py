@@ -54,7 +54,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, http, network
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
-from homeassistant.util.network import is_local
+from homeassistant.util.network import is_ip_address, is_local, is_loopback
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
 from .const import (
@@ -949,18 +949,37 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         request = http.current_request.get()
         if request is None or request.remote is None:
             return False
+        if not (server := self.mass.server_info) or not server.base_url:
+            return False
         try:
-            if not is_local(ip_address(request.remote)):
-                return False
-            if not (external_url := self.hass.config.external_url):
-                return True
-
-            # With split DNS the same host and port can also serve remote clients.
+            remote = ip_address(request.remote)
             current = request.url
-            external = URL(external_url)
+            artwork = URL(server.base_url)
+            host = (artwork.host or "").rstrip(".")
         except ValueError:
             return False
-        return (current.host, current.port) != (external.host, external.port)
+        if not is_local(remote):
+            return False
+
+        # Loopback points at the browser, and HTTPS pages cannot rely on HTTP images.
+        if (
+            not host
+            or host == "localhost"
+            or host.endswith(".localhost")
+            or (is_ip_address(host) and is_loopback(ip_address(host)))
+            or (current.scheme == "https" and artwork.scheme != "https")
+        ):
+            return False
+
+        # With split DNS the same host and port can also serve remote clients.
+        if not (external_url := self.hass.config.external_url):
+            return True
+        try:
+            external = URL(external_url)
+            shared = (current.host, current.port) == (external.host, external.port)
+        except ValueError:
+            return False
+        return not shared
 
     def _proxy_thumbnail(self, item: BrowseMedia) -> None:
         """Route Music Assistant's local artwork through Home Assistant."""
