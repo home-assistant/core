@@ -48,7 +48,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from .const import DOMAIN, ENERGY_HISTORY_FIELDS
+from .const import ENERGY_HISTORY_FIELDS
 from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
 from .entity import (
     TeslemetryEnergyHistoryEntity,
@@ -1941,16 +1941,18 @@ async def async_setup_entry(
         or description.value_fn(config_coordinator.data) is not None
     )
 
+    # A paired site keeps its subentry while its gateway is unreachable.
+    unpaired_unique_ids = {
+        f"{energysite.id}-{description.key}"
+        for energysite in entry.runtime_data.energysites
+        if energysite.subentry_id is None
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+    }
     entity_registry = er.async_get(hass)
-    for energysite in entry.runtime_data.energysites:
-        # A paired site keeps its subentry while its gateway is unreachable.
-        if energysite.subentry_id is not None:
-            continue
-        for config_description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS:
-            if entity_id := entity_registry.async_get_entity_id(
-                Platform.SENSOR, DOMAIN, f"{energysite.id}-{config_description.key}"
-            ):
-                entity_registry.async_remove(entity_id)
+    # Another account's entry can own the sensors of a site they share.
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SENSOR and entity.unique_id in unpaired_unique_ids:
+            entity_registry.async_remove(entity.entity_id)
 
     if entry.runtime_data.stream is not None:
         entities.extend(

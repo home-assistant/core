@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     async_capture_events,
     async_fire_time_changed,
     mock_restore_cache_with_extra_data,
@@ -1874,6 +1875,26 @@ async def test_local_config_sensors_removed_with_subentry(
         await hass.async_block_till_done()
 
     assert not _local_config_entity_ids(entity_registry)
+
+
+async def test_local_config_sensors_kept_for_other_account(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an unpaired account keeps the sensors of an account paired with the site."""
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="other-account")
+    other_entry.add_to_hass(hass)
+    for key in LOCAL_CONFIG_KEYS:
+        entity_registry.async_get_or_create(
+            Platform.SENSOR, DOMAIN, f"{SITE_ID}-{key}", config_entry=other_entry
+        )
+
+    with patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert _local_config_entity_ids(entity_registry).keys() == set(LOCAL_CONFIG_KEYS)
 
 
 @pytest.mark.parametrize(
