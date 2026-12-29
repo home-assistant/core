@@ -4,8 +4,12 @@
   },
   "config": {
     "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "existing_entry_not_loaded": "Your existing Honeywell Lyric entry is not working right now, so Home Assistant can't tell if it uses the same account. Get that entry working, sign in to it again, or delete it. Then add this account.",
       "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "no_locations": "Honeywell did not return any locations for this account. This sometimes happens for a short time, so wait a few minutes and try again. If it keeps happening, check that your thermostat shows up in the Resideo or First Alert app when you sign in with the same account.",
+      "wrong_account": "You signed in with a different Honeywell account. Sign in with the account you used to set up this entry. To use another account, add it as a new entry."
     },
     "create_entry": {
       "default": "[%key:common::config_flow::create_entry::authenticated%]"

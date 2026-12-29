@@ -1,8 +1,11 @@
 """Test the Honeywell Lyric config flow."""
 
+from collections.abc import Generator
 from http import HTTPStatus
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -14,14 +17,38 @@ from homeassistant.components.application_credentials import (
     async_import_client_credential,
 )
 from homeassistant.components.lyric.const import DOMAIN, OAUTH2_AUTHORIZE, OAUTH2_TOKEN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import (
+    ConfigEntryDisabler,
+    ConfigEntryState,
+    ConfigFlowResult,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.setup import async_setup_component
 
-CLIENT_ID = "1234"
-CLIENT_SECRET = "5678"
+from .conftest import location_json, user_json
+
+CLIENT_ID = "mock-client-id"
+CLIENT_SECRET = "mock-client-secret"
+
+LOCATIONS_URL = "https://api.honeywellhome.com/v2/locations"
+
+ACCOUNT_ID = 1001
+OTHER_ACCOUNT_ID = 1002
+
+ACCOUNT_LOCATIONS = [
+    location_json(
+        1, [], [user_json(OTHER_ACCOUNT_ID, False), user_json(ACCOUNT_ID, True)]
+    )
+]
+OTHER_ACCOUNT_LOCATIONS = [
+    location_json(
+        1, [], [user_json(OTHER_ACCOUNT_ID, True), user_json(ACCOUNT_ID, False)]
+    )
+]
+NO_CURRENT_USER_LOCATIONS = [location_json(1, [], [user_json(ACCOUNT_ID, False)])]
 
 
 @pytest.fixture
@@ -32,6 +59,87 @@ async def mock_impl(hass: HomeAssistant) -> None:
 
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET), "cred"
+    )
+
+
+@pytest.fixture
+def mock_setup_entry() -> Generator[AsyncMock]:
+    """Mock setting up and unloading config entries."""
+    with (
+        patch(
+            "homeassistant.components.lyric.async_setup_entry", return_value=None
+        ) as mock_setup,
+        patch("homeassistant.components.lyric.async_unload_entry", return_value=None),
+    ):
+        yield mock_setup
+
+
+def create_entry(unique_id: str, access_token: str) -> MockConfigEntry:
+    """Return a config entry for an account."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=unique_id,
+        data={"auth_implementation": "cred", "token": {"access_token": access_token}},
+    )
+
+
+async def async_sign_in(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    flow_id: str,
+    locations_response: dict[str, Any],
+    access_token: str = "mock-access-token",
+) -> ConfigFlowResult:
+    """Sign in at Honeywell and finish the flow."""
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass,
+        {
+            "flow_id": flow_id,
+            "redirect_uri": "https://example.com/auth/external/callback",
+        },
+    )
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        OAUTH2_TOKEN,
+        json={
+            "refresh_token": "mock-refresh-token",
+            "access_token": access_token,
+            "type": "Bearer",
+            "expires_in": 60,
+        },
+    )
+    aioclient_mock.get(f"{LOCATIONS_URL}?apikey={CLIENT_ID}", **locations_response)
+
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    await hass.async_block_till_done()
+    return result
+
+
+async def async_add_account(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    locations_response: dict[str, Any],
+    access_token: str = "mock-access-token",
+) -> ConfigFlowResult:
+    """Add an account from the user step."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    return await async_sign_in(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        result["flow_id"],
+        locations_response,
+        access_token,
     )
 
 
@@ -49,6 +157,7 @@ async def test_full_flow(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
+    mock_setup_entry: AsyncMock,
 ) -> None:
     """Check full flow."""
     result = await hass.config_entries.flow.async_init(
@@ -69,29 +178,17 @@ async def test_full_flow(
         f"&state={state}&appSelect=1"
     )
 
-    client = await hass_client_no_auth()
-    resp = await client.get(f"/auth/external/callback?code=abcd&state={state}")
-    assert resp.status == HTTPStatus.OK
-    assert resp.headers["content-type"] == "text/html; charset=utf-8"
-
-    aioclient_mock.post(
-        OAUTH2_TOKEN,
-        json={
-            "refresh_token": "mock-refresh-token",
-            "access_token": "mock-access-token",
-            "type": "Bearer",
-            "expires_in": 60,
-        },
+    result = await async_sign_in(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        result["flow_id"],
+        {"json": ACCOUNT_LOCATIONS},
     )
 
-    with (
-        patch("homeassistant.components.lyric.api.ConfigEntryLyricClient"),
-        patch(
-            "homeassistant.components.lyric.async_setup_entry", return_value=None
-        ) as mock_setup,
-    ):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Lyric"
+    assert result["result"].unique_id == str(ACCOUNT_ID)
     assert result["data"]["auth_implementation"] == "cred"
 
     result["data"]["token"].pop("expires_at")
@@ -107,60 +204,345 @@ async def test_full_flow(
     assert entry.state is ConfigEntryState.LOADED
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-    assert len(mock_setup.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
+@pytest.mark.parametrize(
+    ("locations", "unique_id"),
+    [
+        pytest.param(
+            [
+                location_json(1, [], [user_json(OTHER_ACCOUNT_ID, False)]),
+                location_json(2, [], [user_json(ACCOUNT_ID, True)]),
+            ],
+            str(ACCOUNT_ID),
+            id="current_user_in_second_location",
+        ),
+        pytest.param(NO_CURRENT_USER_LOCATIONS, DOMAIN, id="no_current_user"),
+        pytest.param(
+            [location_json(1, [], [{"userID": ACCOUNT_ID}])],
+            DOMAIN,
+            id="current_user_flag_missing",
+        ),
+        pytest.param(
+            [location_json(1, [], [{"isCurrentUser": True}])],
+            DOMAIN,
+            id="current_user_without_id",
+        ),
+        pytest.param([location_json(1, [])], DOMAIN, id="no_users"),
+    ],
+)
+async def test_account_id(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    locations: list[dict[str, Any]],
+    unique_id: str,
+) -> None:
+    """Test which ID an account gets, and that it can only be added once."""
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": locations}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == unique_id
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": locations}, "second-token"
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data["token"]["access_token"] == "mock-access-token"
 
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_impl")
+async def test_two_accounts(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test a second account is added beside the first one."""
+    result = await async_add_account(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        {"json": ACCOUNT_LOCATIONS},
+        "first-token",
+    )
+    first_entry = result["result"]
+    first_data = dict(first_entry.data)
+
+    result = await async_add_account(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        {"json": OTHER_ACCOUNT_LOCATIONS},
+        "second-token",
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    second_entry = result["result"]
+    assert second_entry.unique_id == str(OTHER_ACCOUNT_ID)
+    assert second_entry.data["token"]["access_token"] == "second-token"
+    # The locations are asked for with the token of the account being added
+    assert aioclient_mock.mock_calls[-1][3]["Authorization"] == "Bearer second-token"
+
+    assert first_entry.unique_id == str(ACCOUNT_ID)
+    assert first_entry.data == first_data
+    assert first_entry.data["token"]["access_token"] == "first-token"
+    # Once for each entry, so the first one was not reloaded
+    assert len(mock_setup_entry.mock_calls) == 2
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl")
+@pytest.mark.parametrize(
+    ("setup_error", "state"),
+    [
+        pytest.param(ConfigEntryNotReady, ConfigEntryState.SETUP_RETRY, id="retrying"),
+        pytest.param(
+            ConfigEntryAuthFailed, ConfigEntryState.SETUP_ERROR, id="needs_sign_in"
+        ),
+    ],
+)
+async def test_add_account_while_old_entry_is_not_loaded(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_setup_entry: AsyncMock,
+    setup_error: type[Exception],
+    state: ConfigEntryState,
+) -> None:
+    """Test adding an account waits until signing in again fixes the old entry."""
+    old_entry = create_entry(DOMAIN, "old-token")
+    old_entry.add_to_hass(hass)
+    mock_setup_entry.side_effect = setup_error
+    await hass.config_entries.async_setup(old_entry.entry_id)
+    await hass.async_block_till_done()
+    assert old_entry.state is state
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": ACCOUNT_LOCATIONS}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "existing_entry_not_loaded"
+    assert hass.config_entries.async_entries(DOMAIN) == [old_entry]
+    # Only the token was asked for, not the locations
+    assert aioclient_mock.call_count == 1
+
+    mock_setup_entry.side_effect = None
+    result = await old_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_sign_in(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        result["flow_id"],
+        {"json": ACCOUNT_LOCATIONS},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert old_entry.state is ConfigEntryState.LOADED
+    assert old_entry.unique_id == str(ACCOUNT_ID)
+
+    # An entry with its account's ID can be told apart without being loaded
+    assert await hass.config_entries.async_unload(old_entry.entry_id)
+    assert old_entry.state is ConfigEntryState.NOT_LOADED
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": OTHER_ACCOUNT_LOCATIONS}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == str(OTHER_ACCOUNT_ID)
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
+@pytest.mark.parametrize(
+    "entry_options",
+    [
+        pytest.param({}, id="loaded"),
+        pytest.param({"disabled_by": ConfigEntryDisabler.USER}, id="disabled"),
+        pytest.param({"source": config_entries.SOURCE_IGNORE}, id="ignored"),
+    ],
+)
+async def test_add_account_beside_old_entry(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry_options: dict[str, Any],
+) -> None:
+    """Test an account is added beside a loaded or unused entry with the old ID."""
+    old_entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, **entry_options)
+    old_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(old_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": ACCOUNT_LOCATIONS}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == str(ACCOUNT_ID)
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
+@pytest.mark.parametrize(
+    ("locations_response", "reason"),
+    [
+        pytest.param({"exc": TimeoutError}, "cannot_connect", id="timeout"),
+        pytest.param(
+            {"exc": ClientConnectionError}, "cannot_connect", id="connection_error"
+        ),
+        pytest.param(
+            {"status": HTTPStatus.INTERNAL_SERVER_ERROR, "json": {}},
+            "cannot_connect",
+            id="error_answer",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.UNAUTHORIZED, "json": {}},
+            "cannot_connect",
+            id="unauthorized",
+        ),
+        pytest.param(
+            {"status": HTTPStatus.BAD_GATEWAY, "text": "<html></html>"},
+            "cannot_connect",
+            id="answer_is_not_json",
+        ),
+        pytest.param({"json": []}, "no_locations", id="no_locations"),
+    ],
+)
+async def test_locations_error_and_recover(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    locations_response: dict[str, Any],
+    reason: str,
+) -> None:
+    """Test a failed request for the locations, without secrets in the log."""
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, locations_response
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert "mock-access-token" not in caplog.text
+    assert CLIENT_ID not in caplog.text
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"json": ACCOUNT_LOCATIONS}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == str(ACCOUNT_ID)
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl")
+@pytest.mark.parametrize(
+    (
+        "unique_id",
+        "locations",
+        "reason",
+        "expected_unique_id",
+        "expected_token",
+        "reloads",
+    ),
+    [
+        pytest.param(
+            str(ACCOUNT_ID),
+            ACCOUNT_LOCATIONS,
+            "reauth_successful",
+            str(ACCOUNT_ID),
+            "new-token",
+            1,
+            id="same_account",
+        ),
+        pytest.param(
+            str(ACCOUNT_ID),
+            OTHER_ACCOUNT_LOCATIONS,
+            "wrong_account",
+            str(ACCOUNT_ID),
+            "old-token",
+            0,
+            id="another_account",
+        ),
+        pytest.param(
+            str(ACCOUNT_ID),
+            NO_CURRENT_USER_LOCATIONS,
+            "reauth_successful",
+            str(ACCOUNT_ID),
+            "new-token",
+            1,
+            id="no_current_user",
+        ),
+        pytest.param(
+            DOMAIN,
+            ACCOUNT_LOCATIONS,
+            "reauth_successful",
+            str(ACCOUNT_ID),
+            "new-token",
+            1,
+            id="old_id",
+        ),
+        pytest.param(
+            DOMAIN,
+            OTHER_ACCOUNT_LOCATIONS,
+            "already_configured",
+            DOMAIN,
+            "old-token",
+            0,
+            id="old_id_and_account_already_added",
+        ),
+        pytest.param(
+            DOMAIN,
+            NO_CURRENT_USER_LOCATIONS,
+            "reauth_successful",
+            DOMAIN,
+            "new-token",
+            1,
+            id="old_id_and_no_current_user",
+        ),
+    ],
+)
 async def test_reauthentication_flow(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
+    mock_setup_entry: AsyncMock,
+    unique_id: str,
+    locations: list[dict[str, Any]],
+    reason: str,
+    expected_unique_id: str,
+    expected_token: str,
+    reloads: int,
 ) -> None:
-    """Test reauthentication flow."""
-    old_entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=DOMAIN,
-        version=1,
-        data={"id": "timmo", "auth_implementation": DOMAIN},
-    )
-    old_entry.add_to_hass(hass)
+    """Test signing in again only changes the entry that asked for it."""
+    entry = create_entry(unique_id, "old-token")
+    entry.add_to_hass(hass)
+    other_entry = create_entry(str(OTHER_ACCOUNT_ID), "other-token")
+    other_entry.add_to_hass(hass)
+    # Setting up the first entry also sets up the other one
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert other_entry.state is ConfigEntryState.LOADED
+    mock_setup_entry.reset_mock()
 
-    result = await old_entry.start_reauth_flow(hass)
-
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-
-    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {})
-
-    state = config_entry_oauth2_flow._encode_jwt(
+    result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_sign_in(
         hass,
-        {
-            "flow_id": result["flow_id"],
-            "redirect_uri": "https://example.com/auth/external/callback",
-        },
+        hass_client_no_auth,
+        aioclient_mock,
+        result["flow_id"],
+        {"json": locations},
+        "new-token",
     )
-    client = await hass_client_no_auth()
-    await client.get(f"/auth/external/callback?code=abcd&state={state}")
-
-    aioclient_mock.post(
-        OAUTH2_TOKEN,
-        json={
-            "refresh_token": "mock-refresh-token",
-            "access_token": "mock-access-token",
-            "type": "Bearer",
-            "expires_in": 60,
-        },
-    )
-
-    with (
-        patch("homeassistant.components.lyric.api.ConfigEntryLyricClient"),
-        patch(
-            "homeassistant.components.lyric.async_setup_entry", return_value=None
-        ) as mock_setup,
-    ):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-
-    assert len(mock_setup.mock_calls) == 1
+    assert result["reason"] == reason
+    assert entry.unique_id == expected_unique_id
+    assert entry.data["token"]["access_token"] == expected_token
+    assert other_entry.unique_id == str(OTHER_ACCOUNT_ID)
+    assert other_entry.data["token"]["access_token"] == "other-token"
+    assert len(mock_setup_entry.mock_calls) == reloads
