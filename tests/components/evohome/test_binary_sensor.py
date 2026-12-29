@@ -18,6 +18,8 @@ from homeassistant.helpers import entity_registry as er
 
 from .conftest import location_status_fixture
 
+pytestmark = pytest.mark.usefixtures("binary_sensor_only", "evohome")
+
 
 @pytest.fixture
 def binary_sensor_only() -> Generator[None]:
@@ -27,7 +29,6 @@ def binary_sensor_only() -> Generator[None]:
 
 
 @pytest.mark.parametrize("install", ["sys_006"])
-@pytest.mark.usefixtures("binary_sensor_only", "evohome")
 async def test_setup_platform(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -69,7 +70,6 @@ async def test_setup_platform(
         ),
     ],
 )
-@pytest.mark.usefixtures("evohome")
 async def test_binary_sensors_follow_faults(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
