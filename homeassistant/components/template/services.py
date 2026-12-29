@@ -92,16 +92,17 @@ def async_setup_services(hass: HomeAssistant) -> None:
     reload_lock = asyncio.Lock()
 
     async def async_run_reload(call: ServiceCall) -> None:
-        """Serialize reloads so they share the same teardown barrier."""
-        async with reload_lock:
-            try:
-                await _async_reload_config(call)
-            finally:
-                if setup := hass.data.get(DATA_RELOADING_LINKS):
-                    setup.pending.clear()
+        """Release the lock only after the active reload finishes."""
+        try:
+            await _async_reload_config(call)
+        finally:
+            if setup := hass.data.get(DATA_RELOADING_LINKS):
+                setup.pending.clear()
+            reload_lock.release()
 
     async def async_reload(call: ServiceCall) -> None:
-        """Keep the reload lock through teardown if the calling script stops."""
+        """Allow cancellation in the queue, then protect active teardown."""
+        await reload_lock.acquire()
         await asyncio.shield(
             hass.async_create_task(async_run_reload(call), eager_start=True)
         )

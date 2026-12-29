@@ -148,8 +148,10 @@ async def test_yaml_device_enable_during_cache_save(
     assert "Entity id already exists" not in caplog.text
 
 
+@pytest.mark.parametrize("cancel_queued", [False, True])
 async def test_yaml_image_reload_during_cache_save(
     hass: HomeAssistant,
+    cancel_queued: bool,
     entity_registry: er.EntityRegistry,
     pending_image_removal: tuple[str, asyncio.Event, dict],
     caplog: pytest.LogCaptureFixture,
@@ -179,10 +181,16 @@ async def test_yaml_image_reload_during_cache_save(
         )
         await asyncio.sleep(0)
         reload_platforms.assert_not_called()
+        if cancel_queued:
+            second_reload.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second_reload
         finish.set()
-        await asyncio.gather(reload_task, second_reload)
-        assert reload_platforms.await_count == 2
+        await reload_task
+        if not cancel_queued:
+            await second_reload
         await hass.async_block_till_done()
+        assert reload_platforms.await_count == (1 if cancel_queued else 2)
     state = hass.states.get(entity_id)
     assert state is not None
     assert not state.attributes.get(EntityStateAttribute.RESTORED)
@@ -250,6 +258,55 @@ async def test_yaml_image_disable_during_restore(
         assert restore.await_count == 2
     assert hass.states.get(entity_id) is not None
     assert "Entity id already exists" not in caplog.text
+
+
+async def test_reload_waits_for_sibling_of_invalid_link(hass: HomeAssistant) -> None:
+    """An invalid linked definition leaves no factory to track the sibling add."""
+    config = {
+        "template": {
+            "image": [
+                {
+                    "name": "Invalid",
+                    "unique_id": "invalid",
+                    "device_id": "missing",
+                    "url": "https://example.com/invalid.png",
+                },
+                {"name": "Temporary", "url": "https://example.com/temporary.png"},
+            ]
+        }
+    }
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def restore() -> None:
+        started.set()
+        await finish.wait()
+
+    with (
+        patch(
+            "homeassistant.components.template.helpers.validate_actions_and_conditions_config",
+            side_effect=[False, True],
+        ),
+        patch.object(
+            template_image.AbstractTemplateImage,
+            "async_restore_last_state",
+            side_effect=restore,
+        ),
+        patch("homeassistant.config.async_hass_config_yaml", return_value={}),
+    ):
+        assert await setup.async_setup_component(hass, DOMAIN, config)
+        async with asyncio.timeout(5):
+            await started.wait()
+        assert DATA_LINKED_ENTITIES not in hass.data
+        task = hass.async_create_task(
+            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+        )
+        await asyncio.wait({task}, timeout=0.1)
+        finish.set()
+        assert not task.done()
+        await task
+        await hass.async_block_till_done()
+    assert hass.states.get("image.temporary") is None
 
 
 @pytest.mark.parametrize("cancel_reload", [False, True])
