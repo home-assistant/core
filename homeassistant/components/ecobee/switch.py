@@ -2,7 +2,7 @@
 
 from datetime import tzinfo
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.components.switch import SwitchEntity
@@ -27,6 +27,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the ecobee thermostat switch entity."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
 
     entities: list[SwitchEntity] = [
         EcobeeVentilator20MinSwitch(
@@ -116,9 +118,9 @@ class EcobeeSwitchAuxHeatOnly(EcobeeBaseEntity, SwitchEntity):
         super().__init__(data, thermostat_index)
         self._attr_unique_id = f"{self.base_unique_id}_aux_heat_only"
 
-        self._last_hvac_mode_before_aux_heat = HASS_TO_ECOBEE_HVAC.get(
+        self._last_hvac_mode_before_aux_heat: str = HASS_TO_ECOBEE_HVAC[
             HVACMode.HEAT_COOL
-        )
+        ]
 
     @override
     def turn_on(self, **kwargs: Any) -> None:

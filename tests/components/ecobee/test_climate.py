@@ -704,6 +704,41 @@ async def test_set_sensors_used_in_climate(
     assert execinfo.value.translation_key == "sensor_lookup_failed"
 
 
+async def test_set_sensors_used_in_climate_no_current_preset(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    thermostat_data: dict,
+) -> None:
+    """Test error when preset_mode is omitted and current preset cannot be resolved."""
+    thermostat_data["thermostatList"][0]["events"] = []
+    thermostat_data["thermostatList"][0]["program"]["currentClimateRef"] = "unknown"
+
+    await setup_platform(hass, [const.Platform.CLIMATE, const.Platform.SENSOR])
+    remote_sensor_1_id = next(
+        device.id
+        for device in device_registry.devices
+        if device.name == "Remote Sensor 1"
+    )
+
+    with (
+        mock.patch("pyecobee.Ecobee.update_climate_sensors") as mock_sensors,
+        pytest.raises(ServiceValidationError) as execinfo,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_sensors_used_in_climate",
+            {
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
+            },
+            blocking=True,
+        )
+
+    assert execinfo.value.translation_domain == DOMAIN
+    assert execinfo.value.translation_key == "invalid_preset"
+    mock_sensors.assert_not_called()
+
+
 async def test_thermostats_removed_from_services_on_unload(
     hass: HomeAssistant,
 ) -> None:

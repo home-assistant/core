@@ -65,6 +65,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -109,6 +110,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -242,6 +244,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -286,6 +289,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -477,6 +481,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -521,6 +526,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -654,6 +660,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -698,6 +705,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -889,6 +897,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -933,6 +942,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1066,6 +1076,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1110,6 +1121,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1301,6 +1313,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1345,6 +1358,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1478,6 +1492,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1522,6 +1537,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1771,6 +1787,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1815,6 +1832,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1948,6 +1966,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -1992,6 +2011,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2241,6 +2261,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2285,6 +2306,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2418,6 +2440,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2462,6 +2485,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2711,6 +2735,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2755,6 +2780,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2888,6 +2914,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -2932,6 +2959,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3181,6 +3209,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3225,6 +3254,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3358,6 +3388,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3402,6 +3433,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3651,6 +3683,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3695,6 +3728,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 1 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3828,6 +3862,7 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',
@@ -3872,6 +3907,7 @@
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Probe 2 Cook phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'collecting',
         'steady',
         'cooling',
         'warming_up',

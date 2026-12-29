@@ -21,6 +21,12 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "download": { "name": "Download" },
+      "upload": { "name": "Upload" }
+    }
+  },
   "issues": {
     "deprecated_yaml": {
       "description": "Configuring {integration_title} using YAML is being removed.\n\nYour existing YAML configuration has been imported into the UI automatically.\n\nRemove the `{domain}` configuration from your configuration.yaml file and restart Home Assistant to fix this issue.\n\nThe `scan_interval` and `manual` parameters are no longer supported and were therefore not imported.\n\nThe integration now updates every 60 minutes by default. To use a custom update interval, go to the integration's system options and disable polling. You can then trigger updates manually by calling the `{action}` action from an automation.\n\nThe `monitored_conditions` parameter is also no longer supported. All entities are now created by default and can be individually disabled in their entity settings.",

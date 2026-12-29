@@ -17,9 +17,11 @@ from systembridgeconnector.exceptions import (
     ConnectionErrorException,
     DataMissingException,
 )
+from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.keys import KeyClient, NewKey
 from systembridgeconnector.models.modules import GetData, Module, ModulesData
+from systembridgeconnector.models.modules.networks import NetworkConnection
 from systembridgeconnector.models.modules.system import DeviceInfo
 from systembridgeconnector.models.system_control import PowerState, PowerStateEvent
 
@@ -898,6 +900,28 @@ async def test_power_state_resumed_ignored(
     assert state
     assert state.state != STATE_UNAVAILABLE
     mock_websocket_client.close.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_network_connections_not_stored(
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test fetched and pushed network data is stored without connections."""
+    coordinator = mock_config_entry.runtime_data
+    connections = [NetworkConnection(fd=1)]
+    fetched = replace(FIXTURE_NETWORKS, networks=[], connections=connections)
+    mock_websocket_client.get_data.return_value = ModulesData(networks=fetched)
+
+    await coordinator.async_get_data([Module.NETWORKS])
+
+    assert coordinator.data.networks == replace(fetched, connections=None)
+
+    pushed = replace(FIXTURE_NETWORKS, connections=connections)
+    handle_module = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await handle_module(Module.NETWORKS, pushed)
+
+    assert coordinator.data.networks == replace(pushed, connections=None)
 
 
 @pytest.mark.usefixtures("init_integration")

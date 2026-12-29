@@ -789,19 +789,22 @@ class Config:
         if not (data := await self._store.async_load()):
             return
 
-        # In 2021.9 we fixed validation to disallow a path (because that's never
-        # correct) but this data still lives in storage, so we print a warning.
-        if data.get("external_url") and urlparse(data["external_url"]).path not in (
-            "",
-            "/",
-        ):
-            _LOGGER.warning("Invalid external_url set. It's not allowed to have a path")
-
-        if data.get("internal_url") and urlparse(data["internal_url"]).path not in (
-            "",
-            "/",
-        ):
-            _LOGGER.warning("Invalid internal_url set. It's not allowed to have a path")
+        for key in ("external_url", "internal_url"):
+            if not data.get(key):
+                continue
+            # URLs stored before validation was tightened can be unparsable.
+            try:
+                url = yarl.URL(data[key])
+            except ValueError as err:
+                _LOGGER.warning("Invalid %s set, it will be ignored: %s", key, err)
+            else:
+                # In 2021.9 we fixed validation to disallow a path (because that's
+                # never correct) but this data still lives in storage, so we print
+                # a warning.
+                if url.path not in ("", "/"):
+                    _LOGGER.warning(
+                        "Invalid %s set. It's not allowed to have a path", key
+                    )
 
         await self._async_update(
             source=ConfigSource.STORAGE,

@@ -15,11 +15,12 @@ from pizone import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.izone.const import DOMAIN
+from homeassistant.components.izone.const import DISCOVERY_IDLE_SECONDS, DOMAIN
 from homeassistant.components.izone.coordinator import UPDATE_INTERVAL
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
     ConfigEntryDisabler,
     ConfigEntryState,
 )
@@ -1010,6 +1011,28 @@ async def test_last_unload_stops_shared_discovery(
     mock_discovery_service.close.assert_not_awaited()
 
     assert await hass.config_entries.async_unload(second.entry_id)
+    await hass.async_block_till_done()
+    mock_discovery_service.close.assert_awaited_once()
+
+
+async def test_last_unload_keeps_discovery_for_open_flow(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_discovery_service: Mock,
+) -> None:
+    """Unloading the last entry during a Search leaves discovery to the flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
+    mock_discovery_service.close.assert_not_awaited()
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(DISCOVERY_IDLE_SECONDS + 1)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     mock_discovery_service.close.assert_awaited_once()
 

@@ -1,13 +1,18 @@
 """Fixtures for Asuswrt component."""
 
 from datetime import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from aioasuswrt.asuswrt import AsusWrt as AsusWrtLegacy
 from aioasuswrt.connection import TelnetConnection
 from asusrouter import AsusRouter, AsusRouterError
-from asusrouter.modules.data import AsusData
-from asusrouter.modules.identity import AsusDevice
+from asusrouter.modules.clients import ARClientsSource
+from asusrouter.modules.clock import ARClockField, ARClockSource
+from asusrouter.modules.common.metrics import ARMetricType
+from asusrouter.modules.sysinfo import ARSysInfoSource, ARSysInfoType
+from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
+from asusrouter.modules.temperature import ARTemperatureSource, ARTemperatureType
+from asusrouter.modules.traffic import ARTrafficSource, ARTrafficType
 import pytest
 
 from .common import (
@@ -17,6 +22,7 @@ from .common import (
     PROTOCOL_HTTP,
     PROTOCOL_SSH,
     ROUTER_MAC_ADDR,
+    make_client,
     new_device,
 )
 
@@ -38,7 +44,7 @@ MOCK_CPU_USAGE = {
 }
 MOCK_CURRENT_TRANSFER_RATES = 20000000, 10000000
 MOCK_CURRENT_TRANSFER_RATES_HTTP = dict(enumerate(MOCK_CURRENT_TRANSFER_RATES))
-# Mock for AsusData.NETWORK return of both rates and total bytes
+# Mock of both rates and total bytes
 MOCK_CURRENT_NETWORK = {
     "sensor_rx_rates": MOCK_CURRENT_TRANSFER_RATES[0] * 8,  # AR works with bits
     "sensor_tx_rates": MOCK_CURRENT_TRANSFER_RATES[1] * 8,  # AR works with bits
@@ -64,6 +70,48 @@ MOCK_UPTIME = {"last_boot": "2024-08-02T00:47:00+00:00", "uptime": 1625927}
 MOCK_BOOTTIME = {
     "sensor_last_boot": datetime.fromisoformat(MOCK_UPTIME["last_boot"]),
     "sensor_uptime": MOCK_UPTIME["uptime"],
+}
+
+# Library data, in the format of the library
+MOCK_DATA_TRAFFIC = {
+    ARTrafficType.WAN: {
+        ARMetricType.DOWNLOAD: MOCK_BYTES_TOTAL[0],
+        ARMetricType.UPLOAD: MOCK_BYTES_TOTAL[1],
+        # The library reports bits/s
+        ARMetricType.DOWNLOAD_SPEED: MOCK_CURRENT_TRANSFER_RATES[0] * 8,
+        ARMetricType.UPLOAD_SPEED: MOCK_CURRENT_TRANSFER_RATES[1] * 8,
+    }
+}
+MOCK_DATA_SYSINFO = {
+    ARSysInfoType.LOAD_AVERAGE: dict(zip((1, 5, 15), MOCK_LOAD_AVG, strict=True))
+}
+MOCK_DATA_SYSTEM_STATUS = {
+    ROUTER_MAC_ADDR: {
+        ARSystemType.CPU: {ARMetricType.USAGE: MOCK_CPU_USAGE["cpu_total_usage"]},
+        **{
+            ARSystemType(f"core_{core}"): {
+                ARMetricType.USAGE: MOCK_CPU_USAGE[f"cpu{core}_usage"]
+            }
+            for core in range(1, 9)
+        },
+        ARSystemType.RAM: {
+            ARMetricType.USAGE: MOCK_MEMORY_USAGE["mem_usage_perc"],
+            # The library reports bytes
+            ARMetricType.FREE: MOCK_MEMORY_USAGE["mem_free"] * 1024,
+            ARMetricType.USED: MOCK_MEMORY_USAGE["mem_used"] * 1024,
+            ARMetricType.TOTAL: MOCK_MEMORY_USAGE["mem_total"] * 1024,
+        },
+    }
+}
+MOCK_DATA_TEMPERATURE = {
+    ARTemperatureType.RADIO_2G1: MOCK_TEMPERATURES_HTTP["2.4GHz"],
+    ARTemperatureType.CPU: MOCK_TEMPERATURES_HTTP["CPU"],
+    ARTemperatureType.RADIO_5G2: MOCK_TEMPERATURES_HTTP["5.0GHz_2"],
+    ARTemperatureType.RADIO_6G1: MOCK_TEMPERATURES_HTTP["6.0GHz"],
+}
+MOCK_DATA_CLOCK = {
+    ARClockField.BOOTTIME: MOCK_BOOTTIME["sensor_last_boot"],
+    ARClockField.UPTIME: MOCK_BOOTTIME["sensor_uptime"],
 }
 
 
@@ -94,6 +142,10 @@ def mock_devices_http_fixture():
         ),
         MOCK_MACS[1]: new_device(
             PROTOCOL_HTTP, MOCK_MACS[1], "192.168.1.3", "TestTwo", "node2"
+        ),
+        # Offline clients are not connected devices
+        MOCK_MACS[4]: make_client(
+            MOCK_MACS[4], "192.168.1.6", "TestOffline", "node1", online=False
         ),
     }
 
@@ -160,62 +212,51 @@ def mock_controller_connect_http(mock_devices_http):
         instance.webpanel = f"http://{HOST}:80"
 
         # Identity
-        instance.async_get_identity.return_value = AsusDevice(
+        instance.async_connect.return_value = True
+        instance.description = MagicMock(
             mac=ROUTER_MAC_ADDR,
             model="FAKE_MODEL",
+            model_original=None,
             firmware="FAKE_FIRMWARE",
+            serial=None,
         )
+        instance.description.aimesh.get.return_value = None
 
-        # Data fetches via async_get_data
-        instance.async_get_data.side_effect = lambda datatype, *args, **kwargs: {
-            AsusData.CLIENTS: mock_devices_http,
-            AsusData.NETWORK: MOCK_CURRENT_NETWORK,
-            AsusData.SYSINFO: MOCK_SYSINFO,
-            AsusData.TEMPERATURE: {
-                k: v for k, v in MOCK_TEMPERATURES_HTTP.items() if k != "5.0GHz"
-            },
-            AsusData.CPU: MOCK_CPU_USAGE,
-            AsusData.RAM: MOCK_MEMORY_USAGE,
-            AsusData.BOOTTIME: MOCK_BOOTTIME,
-        }[datatype]
+        # Data fetches via async_fetch_data
+        data = {
+            ARClientsSource: mock_devices_http,
+            ARTrafficSource: MOCK_DATA_TRAFFIC,
+            ARSysInfoSource: MOCK_DATA_SYSINFO,
+            ARTemperatureSource: MOCK_DATA_TEMPERATURE,
+            ARSystemStatusSource: MOCK_DATA_SYSTEM_STATUS,
+            ARClockSource: MOCK_DATA_CLOCK,
+        }
+        instance.async_fetch_data.side_effect = lambda source, *args, **kwargs: {
+            source: data[type(source)]
+        }
 
         yield service_mock
 
 
-def make_async_get_data_side_effect(fail_types=None):
-    """Return a side effect for async_get_data that fails for types."""
+def make_async_fetch_data_side_effect(fail_types=None):
+    """Return a side effect for async_fetch_data that fails for source types."""
     fail_types = set(fail_types or [])
 
-    def side_effect(datatype, *args, **kwargs):
-        if datatype in fail_types:
-            raise AsusRouterError(f"{datatype} unavailable")
-        # Return valid mock data for other types
-        if datatype == AsusData.CLIENTS:
-            return {}
-        if datatype == AsusData.NETWORK:
-            return {}
-        if datatype == AsusData.SYSINFO:
-            return {}
-        if datatype == AsusData.TEMPERATURE:
-            return {}
-        if datatype == AsusData.CPU:
-            return {}
-        if datatype == AsusData.RAM:
-            return {}
-        if datatype == AsusData.BOOTTIME:
-            return {}
-        return {}
+    # Other sources return no data
+    def side_effect(source, *args, **kwargs):
+        if type(source) in fail_types:
+            raise AsusRouterError(f"{source} unavailable")
 
     return side_effect
 
 
 @pytest.fixture(name="connect_http_sens_fail")
 def mock_controller_connect_http_sens_fail(connect_http):
-    """Universal fixture to fail specified AsusData types."""
+    """Universal fixture to fail specified source types."""
 
     def _set_fail_types(fail_types):
-        connect_http.return_value.async_get_data.side_effect = (
-            make_async_get_data_side_effect(fail_types)
+        connect_http.return_value.async_fetch_data.side_effect = (
+            make_async_fetch_data_side_effect(fail_types)
         )
         return connect_http
 
@@ -226,14 +267,12 @@ def mock_controller_connect_http_sens_fail(connect_http):
 def mock_controller_connect_http_sens_detect():
     """Mock a successful sensor detection using http library."""
 
-    async def _get_sensors_side_effect(datatype):
-        if datatype == AsusData.TEMPERATURE:
-            return list(MOCK_TEMPERATURES_HTTP)
-        if datatype == AsusData.CPU:
-            return list(MOCK_CPU_USAGE)
-        if datatype == AsusData.SYSINFO:
-            return list(MOCK_SYSINFO)
-        return []
+    async def _get_sensors_side_effect(method):
+        return {
+            "_get_temperatures": list(MOCK_TEMPERATURES_HTTP),
+            "_get_cpu_usage_fresh": list(MOCK_CPU_USAGE),
+            "_get_load_avg": list(MOCK_SYSINFO),
+        }.get(method.__name__, [])
 
     with patch(
         f"{ASUSWRT_BASE}.bridge.AsusWrtHttpBridge._get_sensors",

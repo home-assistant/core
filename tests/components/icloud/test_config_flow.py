@@ -557,21 +557,33 @@ async def test_device_fetch_challenged_asks_for_a_code(hass: HomeAssistant) -> N
     assert result["step_id"] == "verification_code"
 
 
-async def test_device_fetch_rejected_returns_to_the_form(hass: HomeAssistant) -> None:
-    """Test that a rejection while reading the devices is reported.
-
-    The flow used to end on the unhandled exception, which left the user with
-    an error they could not act on and no way back to the password.
-    """
-    with _service_rejecting_the_device_fetch(
-        PyiCloudAPIResponseException(
-            "Authentication required for Account.",
-            AppleAuthError.LOGIN_TOKEN_EXPIRED,
-        )
-    ) as service_mock:
+@pytest.mark.parametrize(
+    ("error", "errors"),
+    [
+        pytest.param(
+            PyiCloudAPIResponseException(
+                "Authentication required for Account.",
+                AppleAuthError.LOGIN_TOKEN_EXPIRED,
+            ),
+            {"base": "unknown"},
+            id="expired",
+        ),
+        pytest.param(
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            {CONF_PASSWORD: "account_locked"},
+            id="explicit_lock",
+        ),
+    ],
+)
+async def test_device_fetch_rejected_returns_to_the_form(
+    hass: HomeAssistant, error: Exception, errors: dict[str, str]
+) -> None:
+    """Report a rejection reading devices and allow a manual retry."""
+    with _service_rejecting_the_device_fetch(error) as service_mock:
         result = await _submit_user_form(hass)
+        service_mock.assert_called_once()
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "unknown"}
+        assert result["errors"] == errors
 
         _recover_device_fetch(service_mock)
         result = await hass.config_entries.flow.async_configure(

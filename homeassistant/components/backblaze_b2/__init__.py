@@ -77,7 +77,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: BackblazeConfigEntry) ->
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="bad_request",
-            translation_placeholders={"error_message": str(err)},
         ) from err
     except (
         exception.B2ConnectionError,

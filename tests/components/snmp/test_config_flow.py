@@ -60,7 +60,7 @@ def mock_walk_empty() -> Iterator[None]:
 
     async def _walk(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         return
-        yield  # pylint: disable=unreachable
+        yield
 
     with patch_walk(_walk):
         yield
@@ -512,7 +512,7 @@ async def test_subentry_flow_single_tracker_added_during_the_walk(
             ),
         )
         return
-        yield  # pylint: disable=unreachable
+        yield
 
     with patch_walk(_walk):
         result = await hass.config_entries.subentries.async_configure(
