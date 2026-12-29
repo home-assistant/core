@@ -252,8 +252,10 @@ async def test_yaml_image_disable_during_restore(
     assert "Entity id already exists" not in caplog.text
 
 
+@pytest.mark.parametrize("cancel_reload", [False, True])
 async def test_reload_during_unregistered_image_add(
     hass: HomeAssistant,
+    cancel_reload: bool,
 ) -> None:
     """A timed-out image restore cannot republish state after platform reset."""
     linked = {
@@ -305,6 +307,14 @@ async def test_reload_during_unregistered_image_add(
             eager_start=True,
         )
         await asyncio.wait({task}, timeout=0.1)
+        if cancel_reload:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            task = hass.async_create_task(
+                hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+            )
+            await asyncio.wait({task}, timeout=0.1)
         finish.set()
         assert not task.done()
         await task

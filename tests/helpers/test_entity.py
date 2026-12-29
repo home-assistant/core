@@ -4192,6 +4192,38 @@ async def test_platform_state_fail_to_add(
     assert hass.states.get("test.test") is None
 
 
+async def test_cancel_remove_while_adding_linked_entity(hass: HomeAssistant) -> None:
+    """The first removal caller can stop without cancelling shared cleanup."""
+    adding = asyncio.Event()
+    finish = asyncio.Event()
+    removed = MagicMock()
+
+    class LinkedEntity(entity.Entity):
+        supports_existing_device_link = True
+        _attr_unique_id = "linked"
+
+        async def async_added_to_hass(self) -> None:
+            adding.set()
+            await finish.wait()
+
+    platform = MockEntityPlatform(hass, domain="test")
+    ent = LinkedEntity()
+    ent.async_on_remove(removed)
+    add = hass.async_create_task(platform.async_add_entities([ent]))
+    async with asyncio.timeout(5):
+        await adding.wait()
+    removal = hass.async_create_task(ent.async_remove(), eager_start=True)
+    removal.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await removal
+    finish.set()
+    await add
+    await ent.async_remove()
+    removed.assert_called_once_with()
+    assert ent._platform_state is entity.EntityPlatformState.REMOVED
+    assert ent.entity_id not in platform.entities
+
+
 async def test_platform_state_cancelled_during_add(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:

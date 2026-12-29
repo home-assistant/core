@@ -1542,19 +1542,30 @@ class Entity(
             await wait_shared_future(self.__remove_future)
             return
 
+        if self.__linked_add_done is not None:
+            # The caller may be cancelled while the platform is still adding us.
+            self.__remove_future = self.hass.async_create_task(
+                self.__async_remove_after_add(self.__linked_add_done, force_remove)
+            )
+            await wait_shared_future(self.__remove_future)
+            return
+
         self.__remove_future = self.hass.loop.create_future()
         try:
-            if self.__linked_add_done is not None:
-                await self.__linked_add_done.wait()
-                if self._platform_state is EntityPlatformState.REMOVED:
-                    self.__remove_future.set_result(None)
-                    return
             await self.__async_remove_impl(force_remove)
         except BaseException as ex:
             self.__remove_future.set_exception(ex)
             raise
         else:
             self.__remove_future.set_result(None)
+
+    async def __async_remove_after_add(
+        self, added: asyncio.Event, force_remove: bool
+    ) -> None:
+        """Complete removal independently of callers waiting on the add."""
+        await added.wait()
+        if self._platform_state is not EntityPlatformState.REMOVED:
+            await self.__async_remove_impl(force_remove)
 
     @final
     async def __async_remove_impl(self, force_remove: bool) -> None:

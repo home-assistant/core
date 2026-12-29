@@ -50,7 +50,8 @@ async def _async_reload_config(call: ServiceCall) -> None:
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
     previous_setup = hass.data.get(DATA_RELOADING_LINKS)
     setup = hass.data[DATA_RELOADING_LINKS] = TemplateSetup()
-    if (linked := hass.data.get(DATA_LINKED_ENTITIES)) is not None:
+    linked = hass.data.get(DATA_LINKED_ENTITIES, {})
+    if linked or (previous_setup and previous_setup.validating):
         pending: set[tuple[str, str]] = set()
         for section in conf.get(DOMAIN, ()):
             prefix = section.get(CONF_UNIQUE_ID)
@@ -63,11 +64,12 @@ async def _async_reload_config(call: ServiceCall) -> None:
         setup.pending = pending.intersection(linked)
         if previous_setup:
             setup.pending.update(pending.intersection(previous_setup.validating))
-        previous = linked.copy()
-        linked.clear()
-        # A shielded platform setup may still be adding an unregistered sibling.
-        if previous_setup and previous_setup.adding:
-            await asyncio.gather(*(event.wait() for event in previous_setup.adding))
+    previous = linked.copy()
+    linked.clear()
+    # A shielded setup can add unregistered siblings even if the link was invalid.
+    if previous_setup and previous_setup.adding:
+        await asyncio.gather(*(event.wait() for event in previous_setup.adding))
+    if previous:
         # Include entities already removed from the platform's entity map.
         for (entity_domain, unique_id), tracked in previous.items():
             try:
@@ -89,7 +91,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register the template services."""
     reload_lock = asyncio.Lock()
 
-    async def async_reload(call: ServiceCall) -> None:
+    async def async_run_reload(call: ServiceCall) -> None:
         """Serialize reloads so they share the same teardown barrier."""
         async with reload_lock:
             try:
@@ -97,5 +99,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
             finally:
                 if setup := hass.data.get(DATA_RELOADING_LINKS):
                     setup.pending.clear()
+
+    async def async_reload(call: ServiceCall) -> None:
+        """Keep the reload lock through teardown if the calling script stops."""
+        await asyncio.shield(
+            hass.async_create_task(async_run_reload(call), eager_start=True)
+        )
 
     async_register_admin_service(hass, DOMAIN, TemplateService.RELOAD, async_reload)
