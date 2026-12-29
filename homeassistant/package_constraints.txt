@@ -4,7 +4,7 @@ aiodhcpwatcher==1.2.7
 aiodiscover==3.3.2
 aiodns==4.0.4
 aiogithubapi==26.0.0
-aiohasupervisor==0.11.0
+aiohasupervisor==0.12.0
 aiohttp-asyncmdnsresolver==0.2.0
 aiohttp-fast-zlib==0.3.0
 aiohttp==3.14.5
