@@ -464,6 +464,7 @@ class IntentTool(Tool):
         title: str | None = None,
         integration: str | None = None,
         annotations: ToolAnnotations = ToolAnnotations(),
+        allow_unknown_arguments: bool = False,
     ) -> None:
         """Init the class."""
         self.name = name
@@ -476,6 +477,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
+        self.refuse_unknown_arguments = False
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -488,6 +490,7 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
+        self.refuse_unknown_arguments = not allow_unknown_arguments
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -501,6 +504,25 @@ class IntentTool(Tool):
             for key, val in tool_input.tool_args.items()
             if not intent.is_blank_slot_value(val)
         }
+
+        # The intent handler ignores a slot it does not know. The caller would
+        # then get a result for a call it did not mean.
+        if self.refuse_unknown_arguments:
+            # Read the names now: a platform can replace the parameters of
+            # the tool after it made the tool.
+            argument_names: set[str] = set()
+            for key in self.parameters.schema:
+                if isinstance(key, probatio.Marker):
+                    key = key.schema
+                if isinstance(key, probatio.Any):
+                    argument_names.update(key.validators)
+                else:
+                    argument_names.add(str(key))
+            if unknown := slots.keys() - argument_names:
+                raise probatio.Invalid(
+                    f"Unknown arguments: {', '.join(sorted(unknown))}."
+                    f" Valid arguments: {', '.join(sorted(argument_names))}"
+                )
 
         if self.extra_slots:
             preferences = async_get_match_preferences(hass, llm_context)
