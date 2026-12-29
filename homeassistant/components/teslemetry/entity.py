@@ -331,7 +331,6 @@ class TeslemetryEnergyLocalUnitEntity(
         if TYPE_CHECKING:
             assert coordinator
 
-        self.unit = unit
         self._attr_translation_key = key
         self._attr_unique_id = f"{data.id}-{unit_id}-{key}"
         self._attr_device_info = DeviceInfo(

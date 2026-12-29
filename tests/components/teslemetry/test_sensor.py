@@ -1996,8 +1996,9 @@ async def test_local_unit_sensor_missing_signal(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a battery unit sensor is not created when the gateway lacks its signal."""
+    """Test a battery unit sensor is only created once the gateway reports its signal."""
     components = deepcopy(POWERWALL_COMPONENTS)
     bms = components["components"]["bms"][0]
     bms["signals"] = [
@@ -2016,6 +2017,48 @@ async def test_local_unit_sensor_missing_signal(
     assert entity_registry.async_get_entity_id(
         Platform.SENSOR, DOMAIN, f"{SITE_ID}-{LEADER_DIN}-full_pack_energy"
     )
+
+    mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+    assert hass.states.get(entity_ids[0]).state == "10.54"
+
+
+async def test_local_unit_added_while_running(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an expansion pack connected after setup gets its device and sensors."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    for kind in ("bms", "hvp"):
+        del components["components"][kind][2:]
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    identifier = (DOMAIN, f"{SITE_ID}-{LOCAL_UNIT_IDS[2]}")
+    assert not device_registry.async_get_device_by_identifier(
+        identifier, entry.entry_id
+    )
+    assert len(_local_unit_entity_ids(entity_registry)) == 4
+
+    mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_identifier(identifier, entry.entry_id)
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+    assert hass.states.get(entity_ids[0]).state == "10.54"
+    assert hass.states.get(entity_ids[5]).state == "14.38"
 
 
 async def test_local_unit_without_serial_skipped(

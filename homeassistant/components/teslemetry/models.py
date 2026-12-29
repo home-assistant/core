@@ -10,8 +10,9 @@ from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall import (
     BatteryUnit,
-    battery_unit_readings,
     battery_units,
+    component_float,
+    component_serial,
 )
 from tesla_fleet_api.tesla.powerwall.dispatch import (
     DispatchRoute,
@@ -149,32 +150,41 @@ class TeslemetryEnergyData:
     local_config_coordinator: TeslemetryLocalConfigCoordinator | None = None
     # Battery units by DIN, or by serial number for an expansion; None until matched.
     local_battery_units: dict[str, BatteryUnit] | None = None
+    _battery_rows: list[tuple[str | None, bool]] | None = None
 
     def match_battery_units(self) -> dict[str, BatteryUnit] | None:
         """Return the battery units of a paired site, or None until they are known.
 
         The gateway can answer before it lists its Powerwalls or their battery
-        readings, so the units are matched once both documents hold them.
+        readings, and the last known units are kept through such an answer.
         """
         status = self.local_status_coordinator
         components = self.local_components_coordinator
         if TYPE_CHECKING:
             assert status
             assert components
-        if (
-            self.local_battery_units is None
-            and status.last_update_success
-            and components.last_update_success
+        if not status.data or not components.last_update_success:
+            return self.local_battery_units
+        data = components.data
+        rows = [
+            (
+                component_serial(data, slot),
+                component_float(data, "bms", "BMS_nominalFullPackEnergy", slot)
+                is not None,
+            )
+            for slot in range(len(data.get("components", {}).get("bms") or []))
+        ]
+        # The library logs a warning on every match that drops a phantom battery.
+        if self.local_battery_units is not None and rows == self._battery_rows:
+            return self.local_battery_units
+        units = battery_units({}, status.data, data)
+        if any(unit.din for unit in units) and any(
+            has_energy for _, has_energy in rows
         ):
-            units = battery_units({}, status.data, components.data)
-            if any(unit.din for unit in units) and any(
-                battery_unit_readings(components.data, unit).full_pack_energy
-                is not None
-                for unit in units
-            ):
-                self.local_battery_units = {
-                    unit_id: unit for unit in units if (unit_id := unit.unit_id)
-                }
+            self._battery_rows = rows
+            self.local_battery_units = {
+                unit_id: unit for unit in units if (unit_id := unit.unit_id)
+            }
         return self.local_battery_units
 
     @property
