@@ -243,11 +243,10 @@ class CreateBackupTool(Tool):
         """Start a backup with the automatic backup settings."""
         manager = hass.data[DATA_MANAGER]
         create_backup = manager.config.data.create_backup
-        # Without this, the manager only reports that no location is selected
-        if not manager.config.data.automatic_backups_configured:
+        if not create_backup.agent_ids:
             raise HomeAssistantError(
-                "Automatic backups are not set up. The user must set them up in "
-                "the backup settings first."
+                "No location is selected for automatic backups. The user must "
+                "select one in the backup settings first."
             )
         new_backup = await manager.async_initiate_backup(
             agent_ids=create_backup.agent_ids,

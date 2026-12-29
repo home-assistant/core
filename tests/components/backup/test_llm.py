@@ -249,16 +249,19 @@ async def test_get_backups_agent_error(
     assert result["location_errors"] == {REMOTE_AGENT_ID: "Boom!"}
 
 
-def _storage(automatic_backups_configured: bool) -> dict[str, Any]:
-    """Return stored backup settings with automatic backups to the remote agent."""
+def _storage(agent_ids: list[str]) -> dict[str, Any]:
+    """Return stored backup settings for automatic backups to the given agents.
+
+    The frontend setup of automatic backups is not done.
+    """
     return {
         "data": {
             "backups": [],
             "config": {
                 "agents": {},
-                "automatic_backups_configured": automatic_backups_configured,
+                "automatic_backups_configured": False,
                 "create_backup": {
-                    "agent_ids": [REMOTE_AGENT_ID],
+                    "agent_ids": agent_ids,
                     "include_addons": None,
                     "include_all_addons": False,
                     "include_database": True,
@@ -289,7 +292,7 @@ async def test_create_backup(
     """Test a backup is started with the automatic backup settings."""
     # The settings have a password, so the new backup is encrypted
     create_backup.return_value[1].result().backup.protected = True
-    hass_storage[DOMAIN] = _storage(automatic_backups_configured=True)
+    hass_storage[DOMAIN] = _storage([REMOTE_AGENT_ID])
     await setup_backup_integration(hass, remote_agents=[REMOTE_AGENT_ID])
     llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
 
@@ -318,12 +321,14 @@ async def test_create_backup_not_configured(
     hass_storage: dict[str, Any],
     create_backup: AsyncMock,
 ) -> None:
-    """Test no backup is started before automatic backups are set up."""
-    hass_storage[DOMAIN] = _storage(automatic_backups_configured=False)
+    """Test no backup is started without a location for automatic backups."""
+    hass_storage[DOMAIN] = _storage([])
     await setup_backup_integration(hass, remote_agents=[REMOTE_AGENT_ID])
     llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
 
-    with pytest.raises(HomeAssistantError, match="Automatic backups are not set up"):
+    with pytest.raises(
+        HomeAssistantError, match="No location is selected for automatic backups"
+    ):
         await _call(llm_api, CREATE_BACKUP_TOOL)
 
     create_backup.assert_not_called()
