@@ -594,8 +594,6 @@ class _VoiceTimer:
     item: TimerItem
     device_id: str | None
     area_id: str | None
-    area_name: str | None
-    """Normalized name of the area."""
     floor_id: str | None
     language: str
     owner: TimerManager | TimerListEntity
@@ -690,7 +688,6 @@ async def _async_get_voice_timers(
             owner=timer_manager,
             device_id=timer.device_id,
             area_id=timer.area_id,
-            area_name=timer.area_name,
             floor_id=timer.floor_id,
             language=timer.language,
         )
@@ -721,10 +718,8 @@ def _async_get_timer_list_voice_timers(
     """Return the active and paused timers of a timer list."""
     area_id = er.async_get_effective_area_id(hass, entity_entry)
 
-    area_name: str | None = None
     floor_id: str | None = None
     if area_id and (area := ar.async_get(hass).async_get_area(area_id)):
-        area_name = _normalize_name(area.name)
         floor_id = area.floor_id
 
     if (entity := async_get_timer_list_entity(hass, entity_entry.entity_id)) is None:
@@ -736,7 +731,6 @@ def _async_get_timer_list_voice_timers(
             owner=entity,
             device_id=entity_entry.device_id,
             area_id=area_id,
-            area_name=area_name,
             floor_id=floor_id,
             language=language,
         )
@@ -754,7 +748,7 @@ async def _async_find_timer(
     hass = intent_obj.hass
     device_id = intent_obj.device_id
     matching_timers = _filter_timers_by_slots(
-        await _async_get_voice_timers(intent_obj, POLICY_CONTROL), slots
+        hass, await _async_get_voice_timers(intent_obj, POLICY_CONTROL), slots
     )
 
     if status is not None:
@@ -819,7 +813,7 @@ async def _async_find_timers(
     hass = intent_obj.hass
     device_id = intent_obj.device_id
     matching_timers = _filter_timers_by_slots(
-        await _async_get_voice_timers(intent_obj, permission), slots
+        hass, await _async_get_voice_timers(intent_obj, permission), slots
     )
 
     if not matching_timers or not device_id:
@@ -855,7 +849,7 @@ async def _async_find_timers(
 
 
 def _filter_timers_by_slots(
-    timers: list[_VoiceTimer], slots: dict[str, Any]
+    hass: HomeAssistant, timers: list[_VoiceTimer], slots: dict[str, Any]
 ) -> list[_VoiceTimer]:
     """Return the timers that match every name, area and starting duration slot."""
     if "name" in slots:
@@ -863,8 +857,15 @@ def _filter_timers_by_slots(
         timers = [t for t in timers if t.name_normalized == name_norm]
 
     if "area" in slots:
-        area_name_norm = _normalize_name(slots["area"]["value"])
-        timers = [t for t in timers if t.area_name == area_name_norm]
+        area_name = slots["area"]["value"].strip()
+        area_registry = ar.async_get(hass)
+        if (area := area_registry.async_get_area_by_name(area_name)) is None:
+            # A shared alias must not cancel timers across multiple areas.
+            matches = area_registry.async_get_areas_by_alias(area_name)
+            if len(matches) != 1:
+                return []
+            area = matches[0]
+        timers = [t for t in timers if t.area_id == area.id]
 
     if _has_start_time(slots):
         start_total_seconds = _get_total_seconds(slots, "start_")

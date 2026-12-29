@@ -1265,13 +1265,21 @@ async def test_timer_status_with_names(hass: HomeAssistant, init_components) -> 
     assert len(timers) == 0
 
 
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    "living_room",
+    [
+        pytest.param("living room", id="name"),
+        pytest.param("lounge", id="alias"),
+    ],
+)
 async def test_area_filter(
     hass: HomeAssistant,
-    init_components,
+    living_room: str,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test targeting timers by area name."""
+    """Test targeting timers by area name or alias."""
     entry = MockConfigEntry()
     entry.add_to_hass(hass)
 
@@ -1283,7 +1291,7 @@ async def test_area_filter(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create("living room")
+    area_living_room = area_registry.async_create("living room", aliases={"Lounge"})
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1368,7 +1376,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}},
+        {"area": {"value": living_room}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1381,7 +1389,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}, "name": {"value": "tv"}},
+        {"area": {"value": living_room}, "name": {"value": "tv"}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1394,7 +1402,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}, "start_minutes": {"value": 15}},
+        {"area": {"value": living_room}, "start_minutes": {"value": 15}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1419,7 +1427,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_CANCEL_TIMER,
-        {"area": {"value": "living room"}, "start_minutes": {"value": 15}},
+        {"area": {"value": living_room}, "start_minutes": {"value": 15}},
         device_id=device_living_room.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1429,7 +1437,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_CANCEL_TIMER,
-        {"area": {"value": "living room"}},
+        {"area": {"value": living_room}},
         device_id=device_living_room.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1903,9 +1911,9 @@ async def test_cancel_all_timers(hass: HomeAssistant, init_components) -> None:
     assert len(timers) == 0
 
 
+@pytest.mark.usefixtures("init_components")
 async def test_cancel_all_timers_area(
     hass: HomeAssistant,
-    init_components,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -1913,7 +1921,7 @@ async def test_cancel_all_timers_area(
     entry = MockConfigEntry()
     entry.add_to_hass(hass)
 
-    area_kitchen = area_registry.async_create("kitchen")
+    area_kitchen = area_registry.async_create("kitchen", aliases={"downstairs"})
     device_kitchen = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1921,7 +1929,9 @@ async def test_cancel_all_timers_area(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create("living room")
+    area_living_room = area_registry.async_create(
+        "living room", aliases={"downstairs", "kitchen"}
+    )
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1979,7 +1989,17 @@ async def test_cancel_all_timers_area(
     async with asyncio.timeout(1):
         await started_event.wait()
 
-    # Cancel all timers in kitchen
+    # A shared alias must not cancel timers in either room.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "downstairs"}},
+        device_id=device_kitchen.id,
+    )
+    assert result.speech_slots["canceled"] == 0
+
+    # The kitchen name takes precedence over the living room alias.
     result = await intent.async_handle(
         hass,
         "test",
