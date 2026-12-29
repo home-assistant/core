@@ -71,9 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     async def _async_close_account() -> None:
         await hass.async_add_executor_job(account.close)
 
-    # Registered before setup so a setup that fails after it scheduled a fetch
-    # or after pyicloud started its keep-alive thread cleans both up too: only
-    # unload callbacks run for that, not async_unload_entry.
+    # Failed setups run unload callbacks, not async_unload_entry.
     entry.async_on_unload(_async_close_account)
 
     await hass.async_add_executor_job(account.setup)
@@ -120,4 +118,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> N
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
-    await hass.async_add_executor_job(account.cancel_fetch)
