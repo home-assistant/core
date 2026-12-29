@@ -619,6 +619,24 @@ async def test_vendor_name(
 
 
 @pytest.mark.usefixtures("integration")
+async def test_vendor_name_unspecified(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    matter_client: MagicMock,
+) -> None:
+    """Test the vendor_name command returns no name for the unspecified vendor ID."""
+    matter_client.send_command = AsyncMock(return_value={"0": "[Matter Standard]"})
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 0})
+    msg = await ws_client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"vendor_name": None}
+    matter_client.send_command.assert_not_called()
+
+
+@pytest.mark.usefixtures("integration")
 async def test_vendor_name_failed(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

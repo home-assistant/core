@@ -36,6 +36,9 @@ ERROR_NODE_NOT_FOUND = "node_not_found"
 # minimum server schema version that provides network topology
 TOPOLOGY_SCHEMA_VERSION = 13
 
+# vendor ID used in onboarding payloads that do not specify a vendor
+VENDOR_ID_UNSPECIFIED = 0
+
 # seconds to wait for the device entry of a newly commissioned node
 COMMISSIONED_DEVICE_TIMEOUT = 5
 
@@ -465,6 +468,10 @@ async def websocket_vendor_name(
 ) -> None:
     """Return the name of a Matter vendor, or None if it is unknown."""
     vendor_id = msg["vendor_id"]
+    if vendor_id == VENDOR_ID_UNSPECIFIED:
+        # The Matter server has a placeholder name for this ID
+        connection.send_result(msg[ID], {"vendor_name": None})
+        return
     vendor_names = await matter.matter_client.send_command(
         APICommand.GET_VENDOR_NAMES,
         filter_vendors=[vendor_id],
