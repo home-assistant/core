@@ -1425,7 +1425,7 @@ ibeacon-ble==1.2.0
 ical==14.4.0
 
 # homeassistant.components.caldav
-icalendar==6.3.1
+icalendar==7.3.3
 
 # homeassistant.components.ping
 icmplib==3.0.4
