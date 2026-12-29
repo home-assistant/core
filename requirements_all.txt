@@ -1693,7 +1693,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.12.0
+meteoalarmapi==0.13.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
