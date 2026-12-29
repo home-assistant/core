@@ -2,7 +2,7 @@
 
 from http import HTTPStatus
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from pytest_homeassistant.common import CLIENT_ID, CLIENT_REDIRECT_URI
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -200,6 +200,62 @@ async def test_link_user_already_linked_other_user(
     # The credential was not added because it saw that it was already linked
     assert len(info["user"].credentials) == 0
     assert len(another_user.credentials) == 0
+
+
+async def test_link_user_with_credentials_of_the_same_provider(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a user can't link a second credential of a provider that allows one."""
+    info = await async_get_code(hass, aiohttp_client)
+    client = info["client"]
+    user = info["user"]
+    provider = hass.auth.get_auth_provider("insecure_example", "2nd auth")
+    assert provider is not None
+    await hass.auth.async_link_user(
+        user, provider.async_create_credentials({"username": "first-user"})
+    )
+
+    with patch.object(
+        type(provider),
+        "support_multiple_credentials",
+        new_callable=PropertyMock,
+        return_value=False,
+    ):
+        resp = await client.post(
+            "/auth/link_user",
+            json={"client_id": CLIENT_ID, "code": info["code"]},
+            headers={"authorization": f"Bearer {info['access_token']}"},
+        )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "message": "User already has credentials for this provider"
+    }
+    assert [credential.data["username"] for credential in user.credentials] == [
+        "first-user"
+    ]
+
+
+async def test_link_user_to_a_system_generated_user(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a system generated user can't link credentials to log in with."""
+    info = await async_get_code(hass, aiohttp_client)
+    system_user = await hass.auth.async_create_system_user("Supervisor")
+    refresh_token = await hass.auth.async_create_refresh_token(system_user)
+    access_token = hass.auth.async_create_access_token(refresh_token)
+
+    resp = await info["client"].post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers={"authorization": f"Bearer {access_token}"},
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "message": "Unable to link credentials to a system generated user"
+    }
+    assert system_user.credentials == []
 
 
 async def test_link_user_rejects_pkce_code(

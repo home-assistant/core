@@ -80,6 +80,11 @@ class AuthProvider:
         """Return the name of the auth provider."""
         return self.config.get(CONF_NAME, self.DEFAULT_TITLE)  # type: ignore[no-any-return]
 
+    @property
+    def support_multiple_credentials(self) -> bool:
+        """Return whether a user can have several credentials of this provider."""
+        return True
+
     async def async_credentials(self) -> list[Credentials]:
         """Return all credentials of this provider."""
         users = await self.store.async_get_users()
