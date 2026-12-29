@@ -4,19 +4,6 @@
     'updates': list([
       dict({
         'auto_update': False,
-        'entity_id': 'update.command_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Command update',
-        'skipped': False,
-        'update_available': True,
-      }),
-      dict({
-        'auto_update': False,
         'entity_id': 'update.no_update',
         'features': list([
           'install',
@@ -27,32 +14,6 @@
         'name': 'No Update',
         'skipped': False,
         'update_available': False,
-      }),
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.refresh_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Refresh update',
-        'skipped': False,
-        'update_available': True,
-      }),
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.slow_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Slow update',
-        'skipped': False,
-        'update_available': True,
       }),
       dict({
         'auto_update': False,
@@ -185,45 +146,6 @@
 # name: test_get_updates[pending]
   dict({
     'updates': list([
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.command_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Command update',
-        'skipped': False,
-        'update_available': True,
-      }),
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.refresh_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Refresh update',
-        'skipped': False,
-        'update_available': True,
-      }),
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.slow_update',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': '1.0.1',
-        'name': 'Slow update',
-        'skipped': False,
-        'update_available': True,
-      }),
       dict({
         'auto_update': False,
         'entity_id': 'update.update_already_in_progress',
@@ -370,7 +292,7 @@
         'open_world': False,
         'read_only': True,
       }),
-      'description': "Get the updates of Home Assistant, apps, integrations and devices. By default it only returns the updates that are available, skipped or being installed. 'skipped' means that the user chose to skip the latest version. 'auto_update' means that the device installs updates on its own. 'features' lists what an update supports: 'install' for update__install, 'specific_version' and 'backup' for its options, and 'release_notes' for update__get_release_notes.",
+      'description': "Get the updates of Home Assistant, apps, integrations and devices. By default it only returns the updates that are available, skipped or being installed. 'skipped' means that the user chose to skip the latest version. 'auto_update' means that the device installs updates on its own. 'features' lists what an update supports: 'install' for the update.install action, 'specific_version' and 'backup' for the 'version' and 'backup' fields of that action, and 'release_notes' for update__get_release_notes. Use homeassistant__call_action with update.install to install an update, with update.skip to skip its latest version, and with update.clear_skipped to stop skipping it. Only do this when the user asks for it. Before an install, read the 'messages' of update__get_release_notes when the update has release notes. When 'backup' is in the features, also ask the user if a backup must be made first: the action only makes a backup when 'backup' is true.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -383,67 +305,6 @@
         'type': 'object',
       }),
       'title': 'Get updates',
-    }),
-    'update__install': dict({
-      'annotations': dict({
-        'destructive': True,
-        'idempotent': False,
-        'open_world': True,
-        'read_only': False,
-      }),
-      'description': "Install an update that has 'install' in its features. An install can restart Home Assistant or the device, and it cannot be undone, so only install an update when the user asks for it. Read the 'messages' of update__get_release_notes first, when the update has release notes. Status 'finished' comes with the version that is now installed. With status 'in_progress', the install takes longer and continues, or the device installs the update later: use update__get_updates to follow it.",
-      'parameters': dict({
-        'additionalProperties': False,
-        'properties': dict({
-          'backup': dict({
-            'default': False,
-            'description': "Create a backup before the install. Only for an update with 'backup' in its features.",
-            'type': 'boolean',
-          }),
-          'entity_id': dict({
-            'description': 'The entity ID of the update, from update__get_updates.',
-            'type': 'string',
-          }),
-          'version': dict({
-            'description': "The version to install (default: the latest version). Only for an update with 'specific_version' in its features.",
-            'format': 'strip',
-            'type': 'string',
-          }),
-        }),
-        'required': list([
-          'entity_id',
-        ]),
-        'type': 'object',
-      }),
-      'title': 'Install update',
-    }),
-    'update__skip': dict({
-      'annotations': dict({
-        'destructive': True,
-        'idempotent': True,
-        'open_world': False,
-        'read_only': False,
-      }),
-      'description': 'Skip the latest version of an update, or stop skipping it. Home Assistant no longer shows a skipped version as an available update. A newer version shows again. Only skip an update when the user asks for it. An update with auto_update cannot be skipped.',
-      'parameters': dict({
-        'additionalProperties': False,
-        'properties': dict({
-          'entity_id': dict({
-            'description': 'The entity ID of the update, from update__get_updates.',
-            'type': 'string',
-          }),
-          'skip': dict({
-            'description': 'True to skip the latest version, false to stop skipping it.',
-            'type': 'boolean',
-          }),
-        }),
-        'required': list([
-          'entity_id',
-          'skip',
-        ]),
-        'type': 'object',
-      }),
-      'title': 'Skip update',
     }),
   })
 # ---
