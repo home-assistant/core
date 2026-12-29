@@ -202,27 +202,33 @@ class Remote:
         self.source_list: list[str] | None = None
         self.source: str | None = None
 
-    async def async_create_remote_control(self, during_setup: bool = False) -> None:
-        """Create remote control."""
+    async def async_create_remote_control(
+        self, during_setup: bool = False, *, preserve_state: bool = False
+    ) -> None:
+        """Create a client, keeping the current one if command recovery fails."""
+        previous = self._control
         try:
             params = {}
             if self._app_id and self._encryption_key:
                 params["app_id"] = self._app_id
                 params["encryption_key"] = self._encryption_key
 
-            self._control = await self._hass.async_add_executor_job(
+            control = await self._hass.async_add_executor_job(
                 partial(RemoteControl, self._host, self._port, **params)
             )
-
+            if preserve_state and self._control is not previous:
+                return
+            self._control = control
             if during_setup:
                 await self.async_update()
         except (URLError, SOAPError, OSError) as err:
             _LOGGER.debug("Could not establish remote connection: %s", err)
-            self._control = None
-            self.state = MediaPlayerState.OFF
-            self.available = self._on_action is not None
         except Exception:
             _LOGGER.exception("An unknown error occurred")
+        else:
+            return
+
+        if not preserve_state:
             self._control = None
             self.state = MediaPlayerState.OFF
             self.available = self._on_action is not None
@@ -346,6 +352,7 @@ class Remote:
         self, func: Callable[[*_Ts], _R], *args: *_Ts
     ) -> _R:
         """Run a command without inferring power state from its response."""
+        control = self._control
         try:
             return await self._hass.async_add_executor_job(func, *args)
         except EncryptionRequired as err:
@@ -353,6 +360,10 @@ class Remote:
                 translation_domain=DOMAIN, translation_key="encryption_required"
             ) from err
         except (HTTPException, OSError, SOAPError) as err:
+            # Paired TVs can reject an expired session even while polling works.
+            # Reconnect for the next command, but never replay this one.
+            if self._control is control:
+                await self.async_create_remote_control(preserve_state=True)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="command_failed"
             ) from err

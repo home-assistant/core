@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from http.client import RemoteDisconnected
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 from panasonic_viera import EncryptionRequired, Keys, SOAPError
@@ -19,6 +19,8 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.panasonic_viera.const import ATTR_UDN, DOMAIN
 from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -29,7 +31,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util.dt import utcnow
 
-from .conftest import MOCK_CONFIG_DATA, MOCK_DEVICE_INFO, MOCK_INPUTS
+from .conftest import (
+    MOCK_CONFIG_DATA,
+    MOCK_DEVICE_INFO,
+    MOCK_ENCRYPTION_DATA,
+    MOCK_INPUTS,
+    get_mock_remote,
+)
 
 ENTITY_ID = "media_player.panasonic_viera_tv"
 
@@ -311,3 +319,74 @@ async def test_turn_off_after_failed_source(
     )
     mock_remote.send_key.assert_called_once_with(Keys.POWER.value)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_refresh_command_session(hass: HomeAssistant, mock_remote: Mock) -> None:
+    """A rejected key refreshes the paired session for the next key only."""
+    mock_remote.send_key.side_effect = SOAPError()
+    replacement = get_mock_remote(encrypted=True)
+    target = {TargetKey.ENTITY_ID: ENTITY_ID}
+
+    with (
+        patch(
+            "homeassistant.components.panasonic_viera.RemoteControl",
+            return_value=replacement,
+        ) as connect,
+        pytest.raises(HomeAssistantError, match="command"),
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN, MediaPlayerService.VOLUME_UP, target, blocking=True
+        )
+
+    connect.assert_called_once_with(
+        MOCK_CONFIG_DATA[CONF_HOST], MOCK_CONFIG_DATA[CONF_PORT], **MOCK_ENCRYPTION_DATA
+    )
+    mock_remote.send_key.assert_called_once_with(Keys.VOLUME_UP.value)
+    replacement.send_key.assert_not_called()
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN, MediaPlayerService.VOLUME_UP, target, blocking=True
+    )
+    replacement.send_key.assert_called_once_with(Keys.VOLUME_UP.value)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_session_refresh(hass: HomeAssistant, mock_remote: Mock) -> None:
+    """A failed reconnect preserves the command error, cached state and client."""
+    error = SOAPError()
+    mock_remote.set_input.side_effect = error
+    with (
+        patch(
+            "homeassistant.components.panasonic_viera.RemoteControl",
+            side_effect=URLError("timeout"),
+        ) as connect,
+        pytest.raises(HomeAssistantError, match="command") as exc,
+    ):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "HDMI2",
+            },
+            blocking=True,
+        )
+
+    connect.assert_called_once()
+    assert exc.value.__cause__ is error
+    mock_remote.set_input.assert_called_once_with("HDMI2")
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == MOCK_INPUTS[0]
+    )
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    mock_remote.send_key.assert_called_once_with(Keys.VOLUME_UP.value)
