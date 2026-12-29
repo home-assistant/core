@@ -596,6 +596,74 @@ async def test_intent_tool_omits_blank_arguments(
     }
 
 
+@pytest.mark.parametrize(
+    ("tool_args", "unknown"),
+    [
+        ({"entity_id": "light.kitchen", "brightness": 20}, "entity_id"),
+        (
+            {"name": "Kitchen", "entityId": "light.kitchen", "other": 1},
+            "entityId, other",
+        ),
+        # The tool fills this slot from the context of the call.
+        ({"name": "Kitchen", "preferred_area_id": "kitchen"}, "preferred_area_id"),
+    ],
+)
+async def test_intent_tool_rejects_unknown_arguments(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    tool_args: dict[str, object],
+    unknown: str,
+) -> None:
+    """Test an intent tool refuses an argument that the intent does not have."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Any("name", "area"): intent.non_empty_string,
+            probatio.Optional("brightness"): probatio.Coerce(int),
+            probatio.Optional("preferred_area_id"): cv.string,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with (
+        patch("homeassistant.helpers.intent.async_handle") as mock_intent_handle,
+        pytest.raises(
+            probatio.Invalid,
+            match=(
+                f"^Unknown arguments: {unknown}\\."
+                " Valid arguments: area, brightness, name$"
+            ),
+        ),
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, tool_args), llm_context)
+
+    mock_intent_handle.assert_not_called()
+
+
+async def test_intent_tool_without_slot_schema_passes_arguments(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool passes all arguments to an intent without a slot schema."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"anything": "value"}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {
+        "anything": {"value": "value"}
+    }
+
+
 async def test_assist_api(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

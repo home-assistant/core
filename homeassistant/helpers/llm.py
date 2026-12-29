@@ -476,6 +476,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
+        self.argument_names: set[str] | None = None
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -488,6 +489,12 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
+        self.argument_names = set()
+        for key in slot_schema:
+            if isinstance(key, probatio.Any):
+                self.argument_names.update(key.validators)
+            else:
+                self.argument_names.add(str(key))
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -501,6 +508,16 @@ class IntentTool(Tool):
             for key, val in tool_input.tool_args.items()
             if not intent.is_blank_slot_value(val)
         }
+
+        # The intent handler ignores a slot it does not know. The caller would
+        # then get a result for a call it did not mean.
+        if self.argument_names is not None and (
+            unknown := slots.keys() - self.argument_names
+        ):
+            raise probatio.Invalid(
+                f"Unknown arguments: {', '.join(sorted(unknown))}."
+                f" Valid arguments: {', '.join(sorted(self.argument_names))}"
+            )
 
         if self.extra_slots:
             preferences = async_get_match_preferences(hass, llm_context)
