@@ -515,7 +515,7 @@ class DriverEvents:
             controller.on("node removed", self.controller_events.async_on_node_removed)
         )
 
-        # Copy the node list right after the listeners so each node is set up once
+        # The node list must be copied before the next await so each node is set up once
         nodes = [
             node for node in controller.nodes.values() if node != controller.own_node
         ]
@@ -819,7 +819,7 @@ class ControllerEvents:
         device = self.dev_reg.async_get_device_by_identifier(
             dev_id, self.config_entry.entry_id
         )
-        # A node removed during setup can have no device yet
+        # A node can be removed before its device is created
         if device is None:
             return
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):

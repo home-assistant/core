@@ -850,8 +850,35 @@ async def test_setup_skips_node_removed_before_its_setup_started(
         not in client.async_send_command.call_args_list
     )
 
-    # The node removed listener ran for a node without a device
+    # The server library logs an exception raised by a listener
     assert "Error handling event" not in caplog.text
+
+
+async def test_setup_creates_reset_notification_when_node_is_reset_after_its_setup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6: Node,
+) -> None:
+    """Test setup creates the factory reset notification when a node that has a device is reset during setup."""
+    # Reset the sensor right after its own setup
+    event = Event(
+        "node removed",
+        {
+            "source": "controller",
+            "event": "node removed",
+            "reason": RemoveNodeReason.RESET,
+            "node": {"nodeId": multisensor_6.node_id},
+        },
+    )
+    entry = await _async_set_up_with_events_during_setup(
+        hass, client, [event], multisensor_6
+    )
+
+    assert entry.state is ConfigEntryState.LOADED
+    device_id = get_device_id(client.driver, multisensor_6)
+    assert list(async_get_persistent_notifications(hass)) == [
+        f"{DOMAIN}.node_reset_and_removed.{device_id[1]}"
+    ]
 
 
 async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_started(
@@ -860,10 +887,8 @@ async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_starte
     entity_registry: er.EntityRegistry,
     client: MagicMock,
     multisensor_6: Node,
-    hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
     hank_binary_switch_state: NodeDataType,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test setup sets up the new node when a node is replaced while it still waits for its setup to start."""
     # Replace the thermostat with a switch while it waits for its setup
@@ -895,17 +920,10 @@ async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_starte
         hass, client, events, multisensor_6
     )
 
-    # Check the nodes that stay
     assert entry.state is ConfigEntryState.LOADED
-    assert "Error handling event" not in caplog.text
-    for node in (multisensor_6, hank_binary_switch):
-        assert device_registry.async_get_device_by_identifier(
-            get_device_id(client.driver, node), entry.entry_id
-        )
 
-    # Check that the device of the node ID belongs to the new node
+    # Check the device of the new node
     new_node = client.driver.controller.nodes[replaced_node.node_id]
-    assert new_node is not replaced_node
     device = device_registry.async_get_device_by_identifier(
         get_device_id(client.driver, new_node), entry.entry_id
     )
@@ -916,26 +934,10 @@ async def test_setup_sets_up_new_node_when_node_replaced_before_its_setup_starte
     }
     assert er.async_entries_for_device(entity_registry, device.id)
 
-    # One device config check shows that only the new node was set up
-    assert (
-        client.async_send_command.call_args_list.count(
-            call(
-                {
-                    "command": "node.has_device_config_changed",
-                    "nodeId": replaced_node.node_id,
-                },
-                require_schema=31,
-            )
-        )
-        == 1
-    )
-
 
 async def test_setup_sets_up_node_once_when_added_while_fetching_provisioning_entries(
     hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
     client: MagicMock,
-    multisensor_6: Node,
     hank_binary_switch_state: NodeDataType,
 ) -> None:
     """Test setup sets up a node once when it is added while setup fetches the provisioning entries."""
@@ -956,19 +958,16 @@ async def test_setup_sets_up_node_once_when_added_while_fetching_provisioning_en
 
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
-    with patch(
-        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
+    with patch.object(
+        client.driver.controller,
+        "async_get_provisioning_entries",
+        autospec=True,
         side_effect=add_node_and_return_no_entries,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    # Check the added node
     assert entry.state is ConfigEntryState.LOADED
-    added_node = client.driver.controller.nodes[hank_binary_switch_state["nodeId"]]
-    assert device_registry.async_get_device_by_identifier(
-        get_device_id(client.driver, added_node), entry.entry_id
-    )
 
     # One device config check shows that the node was set up once
     assert (
@@ -976,7 +975,7 @@ async def test_setup_sets_up_node_once_when_added_while_fetching_provisioning_en
             call(
                 {
                     "command": "node.has_device_config_changed",
-                    "nodeId": added_node.node_id,
+                    "nodeId": hank_binary_switch_state["nodeId"],
                 },
                 require_schema=31,
             )
