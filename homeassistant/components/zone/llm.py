@@ -77,20 +77,25 @@ def _get_zone_id(hass: HomeAssistant, entity_id: str) -> str:
     )
 
 
-def _format_zone(state: State, editable: bool) -> JsonObjectType:
-    """Format a zone for LLM consumption."""
+def _format_zone(state: State, item: dict[str, Any] | None) -> JsonObjectType:
+    """Format a zone for LLM consumption.
+
+    A zone made in the UI has an item with its stored settings. The update tool
+    changes the stored name and icon, which a name or an icon set on the entity
+    hides in the state.
+    """
     attributes = state.attributes
     zone: JsonObjectType = {
         "entity_id": state.entity_id,
-        "name": state.name,
+        "name": item[CONF_NAME] if item else state.name,
         "latitude": attributes[EntityStateAttribute.LATITUDE],
         "longitude": attributes[EntityStateAttribute.LONGITUDE],
         "radius": attributes[ZoneEntityStateAttribute.RADIUS],
         "passive": attributes[ZoneEntityStateAttribute.PASSIVE],
         "persons": list[JsonValueType](attributes[ZoneEntityStateAttribute.PERSONS]),
-        "editable": editable,
+        "editable": item is not None,
     }
-    if icon := attributes.get(ATTR_ICON):
+    if icon := item.get(CONF_ICON) if item else attributes.get(ATTR_ICON):
         zone["icon"] = icon
     return zone
 
@@ -130,7 +135,12 @@ class ListZonesTool(Tool):
         ent_reg = er.async_get(hass)
         # Skip the placeholder state of a zone that is not loaded.
         zones = [
-            _format_zone(state, state.entity_id in stored)
+            _format_zone(
+                state,
+                zone_data.storage_collection.data[stored[state.entity_id]]
+                if state.entity_id in stored
+                else None,
+            )
             for state in hass.states.async_all(DOMAIN)
             if zone_data.component.get_entity(state.entity_id)
         ]
