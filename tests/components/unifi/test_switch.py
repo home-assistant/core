@@ -1487,6 +1487,38 @@ async def test_network_internet_access_switch_disabled_by_default(
 
 
 @pytest.mark.parametrize(
+    ("network_payload", "unlisted_pruned"),
+    [
+        pytest.param([NETWORK_CHILDREN], True, id="loaded"),
+        # After a failed fetch every network would look unlisted
+        pytest.param([], False, id="nothing_loaded"),
+    ],
+)
+async def test_network_internet_access_switch_of_deleted_network_pruned(
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    unlisted_pruned: bool,
+) -> None:
+    """Remove the saved switch of a network deleted while not loaded."""
+    listed, unlisted = (
+        entity_registry.async_get_or_create(
+            SWITCH_DOMAIN,
+            DOMAIN,
+            f"network_internet_access-{network_id}",
+            config_entry=config_entry,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+        )
+        for network_id in (NETWORK_CHILDREN["_id"], "65dc3620486f464c9f07a095")
+    )
+
+    await config_entry_factory()
+
+    assert entity_registry.async_get(listed.entity_id) is not None
+    assert (entity_registry.async_get(unlisted.entity_id) is None) is unlisted_pruned
+
+
+@pytest.mark.parametrize(
     "network_payload", [[NETWORK_CHILDREN, NETWORK_WAN, NETWORK_VPN]]
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
