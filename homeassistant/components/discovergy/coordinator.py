@@ -183,7 +183,10 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Import the hourly statistics of all counters of the meter."""
         statistic_ids = [self._statistic_id(d) for d in self._descriptions]
-        last_stats = await get_instance(self.hass).async_add_executor_job(
+        recorder = get_instance(self.hass)
+        # Read only after the recorder has committed the previous import
+        await recorder.async_block_till_done()
+        last_stats = await recorder.async_add_executor_job(
             _get_last_statistics, self.hass, statistic_ids
         )
 
