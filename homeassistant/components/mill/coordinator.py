@@ -133,7 +133,9 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Update historic data via API."""
         now = dt_util.utcnow()
         next_update = now.replace(minute=0, second=0, microsecond=0) + self._offset
-        if next_update <= now:
+        # A scheduled refresh can run up to a second early, so a time that is
+        # less than a minute away counts as reached.
+        if next_update - now < timedelta(minutes=1):
             next_update += timedelta(hours=1)
         self.update_interval = next_update - now
 

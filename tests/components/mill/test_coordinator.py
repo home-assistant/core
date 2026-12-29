@@ -242,6 +242,8 @@ async def test_mill_historic_data_invalid_data(
         ("2024-12-03T12:05:00+00:00", timedelta(minutes=5)),
         ("2024-12-03T12:10:00+00:00", timedelta(hours=1)),
         ("2024-12-03T12:20:30+00:00", timedelta(minutes=49, seconds=30)),
+        # A refresh that runs just before its scheduled time
+        ("2024-12-03T12:09:59.500000+00:00", timedelta(hours=1, milliseconds=500)),
     ],
 )
 async def test_mill_historic_data_update_time(
