@@ -82,6 +82,7 @@ class AddonState(Enum):
     INSTALLING = "installing"
     UPDATING = "updating"
     NOT_RUNNING = "not_running"
+    STARTING = "starting"
     RUNNING = "running"
 
 
@@ -183,6 +184,8 @@ class AddonManager:
         """Return the current state of the managed add-on."""
         addon_state = AddonState.NOT_RUNNING
 
+        if addon_info.state == SupervisorAddonState.STARTUP:
+            addon_state = AddonState.STARTING
         if addon_info.state == SupervisorAddonState.STARTED:
             addon_state = AddonState.RUNNING
         if self._install_task and not self._install_task.done():

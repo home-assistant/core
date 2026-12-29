@@ -712,6 +712,34 @@ async def test_blind_cover(
     assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
 
+async def test_graber_blind_cover(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    iblinds_v2_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Graber/Bali/Spring Fashion cover is discovered as a blind cover."""
+    node_state = copy.deepcopy(iblinds_v2_state)
+    node_state["manufacturerId"] = 0x026E
+    node_state["productId"] = 0x5A31
+    node_state["productType"] = 0x4353
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.{node.node_id}"
+        f"-{CommandClass.SWITCH_MULTILEVEL}-0-{CURRENT_VALUE_PROPERTY}",
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
+
+
 async def test_shutter_cover(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1267,6 +1295,107 @@ async def test_window_covering_device_class(
     states = hass.states.async_all(COVER_DOMAIN)
     assert len(states) == 1
     assert states[0].attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
+
+
+@pytest.mark.parametrize(
+    ("slat_property_key", "slat_property_key_name", "keep_cover", "features"),
+    [
+        pytest.param(
+            WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION,
+            "Horizontal Slats Angle (no position)",
+            True,
+            CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.SET_POSITION
+            | CoverEntityFeature.STOP
+            | CoverEntityFeature.OPEN_TILT
+            | CoverEntityFeature.CLOSE_TILT
+            | CoverEntityFeature.STOP_TILT,
+            id="cover_with_slats",
+        ),
+        pytest.param(
+            WindowCoveringPropertyKey.VERTICAL_SLATS_ANGLE_NO_POSITION,
+            "Vertical Slats Angle (no position)",
+            False,
+            CoverEntityFeature.OPEN_TILT
+            | CoverEntityFeature.CLOSE_TILT
+            | CoverEntityFeature.STOP_TILT,
+            id="slats_only",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("service", "level_change_property", "level_change_value"),
+    [
+        (CoverService.OPEN_TILT, "levelChangeUp", True),
+        (CoverService.CLOSE_TILT, "levelChangeDown", True),
+        (CoverService.STOP_TILT, "levelChangeUp", False),
+    ],
+)
+async def test_window_covering_no_position_tilt(
+    hass: HomeAssistant,
+    client: MagicMock,
+    window_covering_outbound_bottom_state: dict[str, Any],
+    integration: MockConfigEntry,
+    slat_property_key: WindowCoveringPropertyKey,
+    slat_property_key_name: str,
+    keep_cover: bool,
+    features: CoverEntityFeature,
+    service: CoverService,
+    level_change_property: str,
+    level_change_value: bool,
+) -> None:
+    """Test slats without position support are moved with level changes.
+
+    Their target value is read-only, so writing it would fail. The slats are
+    either the tilt of a cover or, when they are the node's only parameter, the
+    primary value of a tilt-only cover.
+    """
+    node_state = copy.deepcopy(window_covering_outbound_bottom_state)
+    cover_values = [
+        value
+        for value in node_state["values"]
+        if value.get("commandClass") == CommandClass.WINDOW_COVERING
+    ]
+    slat_values = [
+        _rekey_window_covering_value(value, slat_property_key) for value in cover_values
+    ]
+    for value in slat_values:
+        value["propertyKeyName"] = slat_property_key_name
+        if value["property"] == "targetValue":
+            value["metadata"]["writeable"] = False
+    if not keep_cover:
+        node_state["values"] = [
+            value for value in node_state["values"] if value not in cover_values
+        ]
+    node_state["values"].extend(slat_values)
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    states = hass.states.async_all(COVER_DOMAIN)
+    assert len(states) == 1
+    entity_id = states[0].entity_id
+    # The tilt has no position to set, but can still be opened and closed
+    assert states[0].attributes[EntityStateAttribute.SUPPORTED_FEATURES] == features
+    client.async_send_command.reset_mock()
+
+    await hass.services.async_call(
+        COVER_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+    )
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args == {
+        "command": "node.set_value",
+        "nodeId": node.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WINDOW_COVERING,
+            "endpoint": 0,
+            "property": level_change_property,
+            "propertyKey": slat_property_key,
+        },
+        "value": level_change_value,
+    }
 
 
 async def test_iblinds_v3_cover(

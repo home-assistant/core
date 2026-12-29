@@ -18,6 +18,7 @@ from homeassistant.components.dynalite.const import (
     ATTR_PACKET,
     ATTR_PRESET,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -32,6 +33,7 @@ async def test_update_device(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         # Not waiting so it add the devices before registration
         update_device_func = mock_dyn_dev.mock_calls[1][2]["update_device_func"]
@@ -62,6 +64,7 @@ async def test_add_devices_then_register(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         # Not waiting so it add the devices before registration
         new_device_func = mock_dyn_dev.mock_calls[1][2]["new_device_func"]
@@ -97,6 +100,7 @@ async def test_register_then_add_devices(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         new_device_func = mock_dyn_dev.mock_calls[1][2]["new_device_func"]
@@ -126,6 +130,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         notification_func = mock_dyn_dev.mock_calls[1][2]["notification_func"]
@@ -153,3 +158,25 @@ async def test_notifications(hass: HomeAssistant) -> None:
     assert my_event.data[ATTR_HOST] == host
     assert my_event.data[ATTR_AREA] == 7
     assert my_event.data[ATTR_PRESET] == 2
+
+
+async def test_setup_with_empty_area_and_preset(hass: HomeAssistant) -> None:
+    """Test areas and presets saved without any settings use the defaults."""
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN,
+        data={
+            CONF_HOST: "1.2.3.4",
+            "area": {"5": None, "6": {"name": "Kitchen", "preset": {"2": None}}},
+            "preset": {"3": None},
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("switch.area_5_preset_3")
+    assert hass.states.get("switch.kitchen_preset_2")

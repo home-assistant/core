@@ -14,6 +14,7 @@ from homeassistant.helpers.deprecation import (
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
+from .config import async_get_config_editor
 from .const import (
     ATTR_SOURCE,
     DATA_COMPONENT,
@@ -66,6 +67,7 @@ __all__ = [
     "BaseAutomationEntity",
     "UnavailableAutomationEntity",
     "areas_in_automation",
+    "async_get_config_editor",
     "automations_with_area",
     "automations_with_blueprint",
     "automations_with_device",

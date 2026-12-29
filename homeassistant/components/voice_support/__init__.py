@@ -129,7 +129,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         app_manager = get_app_manager(hass)
         try:
             app_info = await app_manager.async_get_addon_info()
-            if app_info.state is AddonState.NOT_RUNNING:
+            if app_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
                 await app_manager.async_schedule_start_addon()
         except AddonError as err:
             raise ConfigEntryNotReady(err) from err
