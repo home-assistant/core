@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import timedelta
 import inspect
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
@@ -2100,6 +2101,131 @@ async def test_config_schedule_logic_dst_change(
     await hass.async_block_till_done()
     assert create_backup.call_count == 1
     assert create_backup.call_args == BACKUP_CALL
+
+
+@pytest.mark.parametrize(
+    (
+        "recurrence",
+        "days",
+        "last_attempted",
+        "last_completed",
+        "now",
+        "next_backup",
+    ),
+    [
+        pytest.param(
+            "daily",
+            [],
+            "2024-11-12T05:10:00+01:00",
+            "2024-11-12T05:10:00+01:00",
+            "2024-11-13T05:00:00+01:00",
+            "2024-11-13T05:05:00+01:00",
+            id="within_the_hour",
+        ),
+        pytest.param(
+            "custom_days",
+            ["wed"],
+            "2024-11-06T05:10:00+01:00",
+            "2024-11-06T05:10:00+01:00",
+            "2024-11-13T05:44:00+01:00",
+            "2024-11-13T05:49:00+01:00",
+            id="end_of_the_hour",
+        ),
+        pytest.param(
+            "daily",
+            [],
+            "2024-11-13T05:00:00+01:00",
+            "2024-11-12T05:10:00+01:00",
+            "2024-11-13T05:30:00+01:00",
+            "2024-11-14T04:45:00+01:00",
+            id="already_attempted_today",
+        ),
+        pytest.param(
+            "daily",
+            [],
+            "2024-11-12T05:10:00+01:00",
+            "2024-11-12T05:10:00+01:00",
+            "2024-11-13T06:00:00+01:00",
+            "2024-11-14T04:45:00+01:00",
+            id="after_the_hour",
+        ),
+    ],
+)
+@patch(
+    "homeassistant.components.backup.config.random.randint",
+    Mock(side_effect=lambda low, high: low),
+)
+async def test_config_schedule_restart_without_time(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+    create_backup: AsyncMock,
+    recurrence: str,
+    days: list[str],
+    last_attempted: str,
+    last_completed: str,
+    now: str,
+    next_backup: str,
+) -> None:
+    """Test a start in the hour after the default time does not skip the backup."""
+    created_backup: MagicMock = create_backup.return_value[1].result().backup
+    created_backup.protected = True
+
+    client = await hass_ws_client(hass)
+    storage_data = {
+        "backups": [],
+        "config": {
+            "agents": {},
+            "automatic_backups_configured": True,
+            "create_backup": {
+                "agent_ids": ["test.test-agent"],
+                "include_addons": [],
+                "include_all_addons": False,
+                "include_database": True,
+                "include_folders": [],
+                "name": "test-name",
+                "password": "test-password",
+            },
+            "retention": {"copies": None, "days": None},
+            "last_attempted_automatic_backup": last_attempted,
+            "last_completed_automatic_backup": last_completed,
+            "last_completed_automatic_backup_size": None,
+            "schedule": {"days": days, "recurrence": recurrence, "time": None},
+        },
+    }
+    hass_storage[DOMAIN] = {
+        "data": storage_data,
+        "key": DOMAIN,
+        "version": store.STORAGE_VERSION,
+        "minor_version": store.STORAGE_VERSION_MINOR,
+    }
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    freezer.move_to(now)
+
+    await setup_backup_integration(hass, remote_agents=["test.test-agent"])
+    await hass.async_block_till_done()
+
+    await client.send_json_auto_id({"type": "backup/info"})
+    result = await client.receive_json()
+    assert result["result"]["next_automatic_backup"] == next_backup
+    assert result["result"]["next_automatic_backup_additional"] is False
+
+    freezer.move_to(next_backup)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert create_backup.call_count == 1
+
+    # Never a second backup on the same day, also not after one that starts late
+    schedule = hass.data[DATA_MANAGER].config.data.schedule
+    assert schedule.next_automatic_backup.date().isoformat() > next_backup[:10]
+
+    late = schedule.next_automatic_backup.replace(hour=5, minute=10) + timedelta(days=2)
+    freezer.move_to(late)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert create_backup.call_count == 2
+    assert schedule.next_automatic_backup.date() > late.date()
 
 
 @pytest.mark.parametrize(
