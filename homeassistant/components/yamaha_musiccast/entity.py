@@ -63,6 +63,7 @@ class MusicCastDeviceEntity(MusicCastEntity):
             manufacturer=BRAND,
             model=self.coordinator.data.model_name,
             sw_version=str(self.coordinator.data.system_version),
+            configuration_url=self.coordinator.musiccast.web_page_url,
         )
 
         if self._zone_id == DEFAULT_ZONE:

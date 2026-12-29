@@ -26,6 +26,7 @@ from aiohomeconnect.model.error import (
     HomeConnectApiError,
     HomeConnectError,
     HomeConnectRequestError,
+    HomeConnectResponseError,
     TooManyRequestsError,
     UnauthorizedError,
 )
@@ -244,6 +245,7 @@ class HomeConnectRuntimeData:
             except (
                 EventStreamInterruptedError,
                 HomeConnectRequestError,
+                HomeConnectResponseError,
                 OAuth2TokenRequestBaseError,
                 # The token request leaves a bare TimeoutError unmapped
                 TimeoutError,

@@ -11,6 +11,8 @@ from zwave_js_server.model.value import (
     AllowedRangeValue,
     AllowedSingleValue,
     AllowedValue,
+    ConfigurationValue,
+    ConfigurationValueType,
     Value,
 )
 
@@ -27,7 +29,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_RESERVED_VALUES, DOMAIN, SIREN_TONE_SCHEMA
+from .const import (
+    ATTR_RESERVED_VALUES,
+    CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
+    DOMAIN,
+    SIREN_TONE_SCHEMA,
+)
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
@@ -56,10 +63,6 @@ async def async_setup_entry(
         entities: list[ZWaveBaseEntity] = []
         if isinstance(info, NewZwaveDiscoveryInfo):
             entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint == "config_parameter":
-            entities.append(
-                ZWaveConfigParameterNumberEntity(config_entry, driver, info)
-            )
         else:
             entities.append(ZwaveNumberEntity(config_entry, driver, info))
         async_add_entities(entities)
@@ -139,10 +142,11 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
 class ZWaveConfigParameterNumberEntity(ZwaveNumberEntity):
     """Representation of a Z-Wave config parameter number."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterNumber entity."""
         super().__init__(config_entry, driver, info)
@@ -284,6 +288,14 @@ class ZWaveWakeUpIntervalNumberEntity(ZWaveBaseEntity, NumberEntity):
         await self._async_set_value(self.info.primary_value, interval)
 
 
+def _is_numeric_config_parameter(value: Value) -> bool:
+    """Return if the Configuration CC value is a numeric parameter."""
+    return cast(ConfigurationValue, value).configuration_value_type in (
+        ConfigurationValueType.RANGE,
+        ConfigurationValueType.MANUAL_ENTRY,
+    )
+
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Indicator CC (exclude property keys 3-5)
     NewZWaveDiscoverySchema(
@@ -332,5 +344,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfTime.SECONDS,
         ),
         entity_class=ZWaveWakeUpIntervalNumberEntity,
+    ),
+    # Configuration CC parameters
+    NewZWaveDiscoverySchema(
+        platform=Platform.NUMBER,
+        primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
+        primary_value_filter=_is_numeric_config_parameter,
+        entity_description=NumberEntityDescription(
+            key="config_parameter",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveConfigParameterNumberEntity,
     ),
 ]
