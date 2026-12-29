@@ -119,6 +119,14 @@ Store(hass, 1, "test", owner=None) #@
         ),
         pytest.param(
             """
+from homeassistant.helpers.storage import Store
+
+Store(hass, 1, "test", **kwargs, owner=None) #@
+""",
+            id="owner_none_after_kwargs",
+        ),
+        pytest.param(
+            """
 from homeassistant.helpers import storage
 
 storage.Store[dict[str, str]](hass, 1, "test") #@

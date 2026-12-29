@@ -24,9 +24,9 @@ def _has_owner(node: nodes.Call) -> bool:
         match keyword:
             case nodes.Keyword(arg="owner", value=nodes.Const(value=None)):
                 return False
-            case nodes.Keyword(arg="owner" | None):
+            case nodes.Keyword(arg="owner"):
                 return True
-    return False
+    return any(keyword.arg is None for keyword in node.keywords)
 
 
 def _uses_store_init(classes: Iterable[nodes.ClassDef]) -> bool:
