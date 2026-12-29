@@ -4,7 +4,7 @@ from typing import Any
 
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -55,7 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     if entry.unique_id is None:
         hass.config_entries.async_update_entry(entry, unique_id=username)
 
-    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY)
+    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
     account = IcloudAccount(
         hass,
@@ -70,6 +70,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
 
     entry.runtime_data = account
     entry.async_on_unload(account.async_close)
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
+    )
 
     await hass.async_add_executor_job(account.setup)
 
