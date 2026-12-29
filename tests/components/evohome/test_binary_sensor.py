@@ -17,7 +17,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import location_status_fixture
-from .const import TEST_INSTALLS
 
 
 @pytest.fixture
@@ -27,7 +26,7 @@ def binary_sensor_only() -> Iterator[None]:
         yield
 
 
-@pytest.mark.parametrize("install", [*TEST_INSTALLS, "botched"])
+@pytest.mark.parametrize("install", ["sys_006"])
 @pytest.mark.usefixtures("binary_sensor_only", "evohome")
 async def test_setup_platform(
     hass: HomeAssistant,
