@@ -3208,8 +3208,7 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
         state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
     )
 
-    # Sensors without data integrity checks can report a wrong scale once,
-    # because of a corrupted radio frame.
+    # Temporarily report the wrong unit
     node.receive_event(
         _air_temperature_metadata_updated_event(
             node, 1, "BTU/h", MultilevelSensorType.POWER
@@ -3225,6 +3224,7 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
         == UnitOfPower.BTU_PER_HOUR
     )
 
+    # Report the correct unit again
     node.receive_event(
         _air_temperature_metadata_updated_event(
             node, 0, "W", MultilevelSensorType.POWER
@@ -3268,8 +3268,10 @@ async def test_power_sensor_restores_unit_after_reload(
     node = await _add_multisensor_6_with_air_temperature_metadata(
         hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
     )
+    # Temporarily report the wrong unit
     await _report_power(hass, node, 1, "BTU/h", 0.5)
 
+    # Reload while the wrong unit is active
     await hass.config_entries.async_reload(integration.entry_id)
     await hass.async_block_till_done()
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
@@ -3279,6 +3281,7 @@ async def test_power_sensor_restores_unit_after_reload(
         == UnitOfPower.BTU_PER_HOUR
     )
 
+    # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
@@ -3299,8 +3302,12 @@ async def test_power_sensor_restores_unit_after_multiple_scale_changes(
     node = await _add_multisensor_6_with_air_temperature_metadata(
         hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
     )
+
+    # Temporarily report an invalid scale, then the wrong unit
     await _report_power(hass, node, 255, None, 0.5)
     await _report_power(hass, node, 1, "BTU/h", 0.5)
+
+    # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
@@ -3322,6 +3329,8 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
     node = await _add_multisensor_6_with_air_temperature_metadata(
         hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
     )
+
+    # Let the user pick another unit
     entity_registry.async_update_entity_options(
         AIR_TEMPERATURE_SENSOR,
         Platform.SENSOR,
@@ -3329,7 +3338,10 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
     )
     await hass.async_block_till_done()
 
+    # Temporarily report the wrong unit
     await _report_power(hass, node, 1, "BTU/h", 500)
+
+    # Report the correct unit again
     await _report_power(hass, node, 0, "W", 500)
 
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
