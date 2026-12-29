@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 
@@ -318,31 +319,31 @@ async def test_failed_setup_stops_find_my_keep_alive(
     config_entry: MockConfigEntry,
     mock_icloud_service: MagicMock,
 ) -> None:
-    """Test that a setup that fails after the keep-alive started stops it.
+    """Test that a setup that fails after the keep-alive started stops both it and its timer.
 
     Home Assistant runs the unload callbacks for a failed setup, not
-    async_unload_entry, so every retry would otherwise leave a thread behind.
+    async_unload_entry, so every retry would otherwise leave a thread and a
+    fetch timer behind.
     """
-    devices = MagicMock()
-    devices.stop_event = threading.Event()
-    type(devices).user_info = PropertyMock(
-        side_effect=PyiCloudAPIResponseException("Service unavailable", 503)
-    )
-    mock_icloud_service.return_value.devices = devices
-    mock_icloud_service.return_value._devices = devices
-
+    unsub_fetch = MagicMock()
     config_entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.components.icloud.account.IcloudAccount.cancel_fetch",
-        autospec=True,
-    ) as cancel_fetch:
+    with (
+        patch(
+            "homeassistant.components.icloud.account.track_point_in_utc_time",
+            return_value=unsub_fetch,
+        ),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ConfigEntryNotReady("Failed to set up platforms"),
+        ),
+    ):
         await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert devices.stop_event.is_set()
-    # A fetch scheduled before the failure would otherwise outlive the entry.
-    cancel_fetch.assert_called_once()
+    assert mock_icloud_service.return_value._devices.stop_event.is_set()
+    unsub_fetch.assert_called_once()
 
 
 @pytest.mark.usefixtures("mock_icloud_service")
