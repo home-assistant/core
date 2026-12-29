@@ -614,42 +614,27 @@ async def test_vendor_name(
     assert msg["success"]
     assert msg["result"] == {"vendor_name": vendor_name}
     matter_client.send_command.assert_called_once_with(
-        APICommand.GET_VENDOR_NAMES, require_schema=3, filter_vendors=[4476]
+        APICommand.GET_VENDOR_NAMES, filter_vendors=[4476]
     )
 
 
-@pytest.mark.parametrize(
-    ("error", "error_code"),
-    [
-        pytest.param(
-            ServerVersionTooOld("Command not available due to too old server version"),
-            "not_supported",
-            id="server_too_old",
-        ),
-        pytest.param(
-            InvalidCommand("test_id", "9", "Failed to get vendor names"),
-            "9",
-            id="command_failed",
-        ),
-    ],
-)
 @pytest.mark.usefixtures("integration")
 async def test_vendor_name_failed(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     matter_client: MagicMock,
-    error: Exception,
-    error_code: str,
 ) -> None:
     """Test the vendor_name command when the Matter server returns an error."""
-    matter_client.send_command = AsyncMock(side_effect=error)
+    matter_client.send_command = AsyncMock(
+        side_effect=InvalidCommand("test_id", "9", "Failed to get vendor names")
+    )
 
     ws_client = await hass_ws_client(hass)
     await ws_client.send_json({ID: 1, TYPE: "matter/vendor_name", "vendor_id": 4476})
     msg = await ws_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == error_code
+    assert msg["error"]["code"] == "9"
 
 
 @pytest.mark.usefixtures("integration")

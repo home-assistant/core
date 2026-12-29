@@ -36,9 +36,6 @@ ERROR_NODE_NOT_FOUND = "node_not_found"
 # minimum server schema version that provides network topology
 TOPOLOGY_SCHEMA_VERSION = 13
 
-# minimum server schema version that provides vendor names
-VENDOR_NAMES_SCHEMA_VERSION = 3
-
 # seconds to wait for the device entry of a newly commissioned node
 COMMISSIONED_DEVICE_TIMEOUT = 5
 
@@ -470,7 +467,6 @@ async def websocket_vendor_name(
     vendor_id = msg["vendor_id"]
     vendor_names = await matter.matter_client.send_command(
         APICommand.GET_VENDOR_NAMES,
-        require_schema=VENDOR_NAMES_SCHEMA_VERSION,
         filter_vendors=[vendor_id],
     )
     connection.send_result(msg[ID], {"vendor_name": vendor_names.get(str(vendor_id))})
