@@ -60,7 +60,11 @@ from zwave_js_server.model.controller.statistics import ControllerStatistics
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.node.statistics import NodeStatistics
-from zwave_js_server.model.value import Value as ZwaveValue
+from zwave_js_server.model.value import (
+    ConfigurationValue,
+    ConfigurationValueType,
+    Value as ZwaveValue,
+)
 from zwave_js_server.util.command_class.energy_production import (
     get_energy_production_scale_type,
 )
@@ -107,6 +111,7 @@ from .const import (
     ATTR_METER_TYPE_NAME,
     ATTR_VALUE,
     BASIC_TARGET_VALUE_SCHEMA,
+    CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
     DOMAIN,
     LOGGER,
 )
@@ -114,7 +119,6 @@ from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -322,21 +326,9 @@ async def async_setup_entry(
     assert driver is not None  # Driver is ready before platforms are loaded.
 
     @callback
-    def async_add_sensor(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_sensor(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            # prevent duplicate entities for values that are
-            # already represented as binary sensors
-            if issubclass(info.entity_class, NewZWaveNotificationSensor) and (
-                is_valid_notification_binary_sensor(info)
-            ):
-                return
-            async_add_entities([info.entity_class(config_entry, driver, info)])
-            return
-
-        # Configuration parameter values are the only ones on the old path.
-        assert info.platform_hint == "config_parameter"
-        async_add_entities([ZWaveConfigParameterSensor(config_entry, driver, info)])
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     @callback
     def async_add_controller_status_sensor() -> None:
@@ -398,29 +390,6 @@ async def async_setup_entry(
             async_add_statistics_sensors,
         )
     )
-
-
-class ZwaveSensor(ZWaveBaseEntity, SensorEntity):
-    """Base representation of a Z-Wave configuration parameter sensor."""
-
-    _attr_force_update = True
-
-    @property
-    @override
-    def native_value(self) -> StateType:
-        """Return state of the sensor."""
-        key = str(self.info.primary_value.value)
-        if key not in self.info.primary_value.metadata.states:
-            return self.info.primary_value.value
-        return str(self.info.primary_value.metadata.states[key])
-
-    @property
-    @override
-    def native_unit_of_measurement(self) -> str | None:
-        """Return unit of measurement the value is expressed in."""
-        if (unit := self.info.primary_value.metadata.unit) is None:
-            return None
-        return str(unit)
 
 
 class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
@@ -570,57 +539,6 @@ class NewZWaveMeterSensor(NewZWaveNumericSensor):
         )
 
 
-class ZWaveListSensor(ZwaveSensor):
-    """Representation of a Z-Wave configuration parameter sensor with states."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveListSensor entity."""
-        super().__init__(config_entry, driver, info)
-
-        # Entity class attributes
-        if self.info.primary_value.metadata.states:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(info.primary_value.metadata.states.values())
-
-    @callback
-    @override
-    def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed.
-
-        Whether the sensor is an enum sensor is decided when it is created.
-        A config update can add or remove states at runtime, so the entity is
-        then removed and added again as an enum or a plain sensor.
-        """
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
-        )
-
-    @property
-    @override
-    def native_value(self) -> StateType:
-        """Return state of the sensor."""
-        value = super().native_value
-        if (options := self.options) is not None and value not in options:
-            # An enum sensor can't show a value the metadata has no state for.
-            # The raw value is still in the 'value' attribute.
-            return None
-        return value
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, str] | None:
-        """Return the device specific state attributes."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        # add the value's int value as property for multi-value (list) items
-        return {ATTR_VALUE: value}
-
-
 class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
     """Representation of a Z-Wave enum sensor with options from metadata states."""
 
@@ -740,16 +658,20 @@ class NewZWaveNotificationSensor(NewZWaveSensor):
         return {ATTR_VALUE: value}
 
 
-class ZWaveConfigParameterSensor(ZWaveListSensor):
-    """Representation of a Z-Wave config parameter sensor."""
+class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
+    """Representation of a Z-Wave config parameter sensor.
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    Whether the sensor is an enum sensor is decided when it is created,
+    from the metadata states of the value.
+    """
+
+    _attr_force_update = True
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterSensor entity."""
         super().__init__(config_entry, driver, info)
@@ -760,6 +682,50 @@ class ZWaveConfigParameterSensor(ZWaveListSensor):
             alternate_value_name=self.info.primary_value.property_name,
             additional_info=[property_key_name] if property_key_name else None,
         )
+        if states := info.primary_value.metadata.states:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = list(states.values())
+
+    @callback
+    @override
+    def should_rediscover_on_metadata_update(self) -> bool:
+        """Check if metadata states have changed.
+
+        A config update can add or remove states at runtime, so the entity is
+        then removed and added again as an enum or a plain sensor.
+        """
+        return list(self.info.primary_value.metadata.states.values()) != (
+            self.options or []
+        )
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = self.info.primary_value.value
+        state = self.info.primary_value.metadata.states.get(str(value), value)
+        if (options := self.options) is not None and state not in options:
+            # An enum sensor can't show a value the metadata has no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return state
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return unit of measurement the value is expressed in."""
+        if (unit := self.info.primary_value.metadata.unit) is None:
+            return None
+        return str(unit)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the device specific state attributes."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        # add the value's int value as property for multi-value (list) items
+        return {ATTR_VALUE: value}
 
 
 class ZWaveNodeStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
@@ -883,6 +849,20 @@ class ZWaveStatisticsSensor(ZWaveNodeBaseEntity, SensorEntity):
 
         # Set initial state
         self._set_statistics(self.statistics_src.statistics)
+
+
+def _is_read_only_non_boolean_config_parameter(value: ZwaveValue) -> bool:
+    """Return if the Configuration CC value is a read-only non-boolean parameter."""
+    return (
+        not value.metadata.writeable
+        and cast(ConfigurationValue, value).configuration_value_type
+        != ConfigurationValueType.BOOLEAN
+    )
+
+
+def _is_not_notification_binary_sensor(value: ZwaveValue) -> bool:
+    """Return if the notification CC value isn't exposed as binary sensors."""
+    return not is_valid_notification_binary_sensor(value)
 
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
@@ -1701,12 +1681,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # fallback sensors within Notification CC
     # allow_multi so the Notification CC idle button also gets the value
+    # values that are exposed as binary sensors are not discovered as sensors
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
             type={ValueType.NUMBER},
         ),
+        primary_value_filter=_is_not_notification_binary_sensor,
         allow_multi=True,
         entity_class=NewZWaveNotificationSensor,
         entity_description=SensorEntityDescription(key="notification"),
@@ -1847,5 +1829,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=NewZWaveFallbackNumericSensor,
         entity_description=SensorEntityDescription(key="multilevel_sensor"),
+    ),
+    # Configuration CC parameters
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
+        primary_value_filter=_is_read_only_non_boolean_config_parameter,
+        entity_description=SensorEntityDescription(
+            key="config_parameter",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveConfigParameterSensor,
     ),
 ]
