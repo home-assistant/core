@@ -1,6 +1,7 @@
 """Test the Tessie cover platform."""
 
-from unittest.mock import patch
+from copy import deepcopy
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -10,8 +11,6 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.components.tessie.const import TessieCoverStates
-from homeassistant.components.tessie.cover import TessieRearTrunkEntity
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -21,6 +20,7 @@ from .common import (
     ERROR_UNKNOWN,
     TEST_RESPONSE,
     TEST_RESPONSE_ERROR,
+    TEST_STATE_OF_ALL_VEHICLES,
     assert_entities,
     setup_platform,
 )
@@ -89,40 +89,43 @@ async def test_covers(
             assert hass.states.get(entity_id).state == CoverState.CLOSED
 
 
+@pytest.mark.parametrize(
+    ("service", "cached_state", "command"),
+    [
+        (
+            CoverService.OPEN,
+            1,
+            "tesla_fleet_api.tessie.Vehicle.open_rear_trunk",
+        ),
+        (
+            CoverService.CLOSE,
+            0,
+            "tesla_fleet_api.tessie.Vehicle.close_rear_trunk",
+        ),
+    ],
+)
 async def test_trunk_commands_do_not_skip_on_cached_state(
     hass: HomeAssistant,
+    mock_get_state_of_all_vehicles: AsyncMock,
+    service: CoverService,
+    cached_state: int,
+    command: str,
 ) -> None:
     """Test trunk commands are sent even when cached state already matches."""
+    vehicles = deepcopy(TEST_STATE_OF_ALL_VEHICLES)
+    vehicles["results"][0]["last_state"]["vehicle_state"]["rt"] = cached_state
+    mock_get_state_of_all_vehicles.return_value = vehicles
+
     await setup_platform(hass, [Platform.COVER])
 
-    trunk = hass.data[COVER_DOMAIN].get_entity("cover.test_trunk")
-    assert isinstance(trunk, TessieRearTrunkEntity)
-
-    trunk.coordinator.data["vehicle_state_rt"] = TessieCoverStates.OPEN
-    with patch(
-        "tesla_fleet_api.tessie.Vehicle.open_rear_trunk",
-        return_value=TEST_RESPONSE,
-    ) as mock_open:
+    with patch(command, return_value=TEST_RESPONSE) as mock_command:
         await hass.services.async_call(
             COVER_DOMAIN,
-            CoverService.OPEN,
+            service,
             {TargetKey.ENTITY_ID: "cover.test_trunk"},
             blocking=True,
         )
-        mock_open.assert_awaited_once()
-
-    trunk.coordinator.data["vehicle_state_rt"] = TessieCoverStates.CLOSED
-    with patch(
-        "tesla_fleet_api.tessie.Vehicle.close_rear_trunk",
-        return_value=TEST_RESPONSE,
-    ) as mock_close:
-        await hass.services.async_call(
-            COVER_DOMAIN,
-            CoverService.CLOSE,
-            {TargetKey.ENTITY_ID: "cover.test_trunk"},
-            blocking=True,
-        )
-        mock_close.assert_awaited_once()
+        mock_command.assert_awaited_once()
 
 
 async def test_errors(hass: HomeAssistant) -> None:
