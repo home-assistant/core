@@ -84,7 +84,7 @@ from homeassistant.components.zha.websocket_api import (
     async_load_api,
 )
 from homeassistant.const import ATTR_NAME, Platform
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -1558,7 +1558,12 @@ async def test_websocket_update_topology_disconnect(
 ) -> None:
     """Test the scan continues after the client disconnects."""
     disconnected = asyncio.Event()
-    async_dispatcher_connect(hass, SIGNAL_WEBSOCKET_DISCONNECTED, disconnected.set)
+
+    @callback
+    def set_disconnected() -> None:
+        disconnected.set()
+
+    async_dispatcher_connect(hass, SIGNAL_WEBSOCKET_DISCONNECTED, set_disconnected)
 
     await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
     await held_scan.started.wait()
@@ -1568,6 +1573,23 @@ async def test_websocket_update_topology_disconnect(
 
     held_scan.release.set()
     await held_scan.finished.wait()
+
+
+async def test_websocket_update_topology_request_cancelled(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test cancelling the request itself is not mistaken for a newer refresh."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    request_task = next(
+        task
+        for task in asyncio.all_tasks()
+        if task.get_name() == "websocket_api.async:websocket_update_topology"
+    )
+    request_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request_task
 
 
 @pytest.mark.parametrize(
