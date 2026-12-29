@@ -118,6 +118,11 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
 
             next_attempt = forbidden.next_attempt + forbidden.retry_delay
 
+            # Skip retries that were missed, e.g. while the entry was not loaded
+            while next_attempt <= now:
+                forbidden.retry_delay *= 2
+                next_attempt += forbidden.retry_delay
+
             if (
                 next_attempt - forbidden.first_forbidden
                 > TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds()
@@ -125,9 +130,9 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
                 raise
 
             forbidden.next_attempt = next_attempt
-            retry_after = max(next_attempt - now, 0)
+            retry_after = next_attempt - now
             _LOGGER.debug(
-                "Token refresh forbidden, retrying in %s seconds", retry_after
+                "Token refresh forbidden, retrying in %.0f seconds", retry_after
             )
             raise self._transient_error(forbidden, retry_after) from err
 

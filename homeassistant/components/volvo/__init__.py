@@ -109,7 +109,7 @@ async def _async_auth_and_create_api(
         entry.data[CONF_VIN],
     )
 
-    # Use VolvoOAuth2RefreshWrapper's logic to get token
+    # Call the session directly, so a setup retry keeps the retry_after of the backoff
     await oauth_session.async_ensure_token_valid()
 
     return api

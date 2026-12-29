@@ -171,6 +171,74 @@ async def test_token_refresh_forbidden_retries_setup(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+async def test_token_refresh_forbidden_skips_missed_retries(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test retries missed while the entry was not loaded are skipped."""
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    # Like an entry that was disabled and enabled again after the retries
+    # at 2, 6 and 14 minutes
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    freezer.tick(timedelta(minutes=20))
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    freezer.tick(timedelta(minutes=9))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 1
+
+    # Next retry is at 30 minutes
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 2
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_token_refresh_forbidden_after_grace_starts_reauth(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test a 403 after the grace period starts reauth without catching up."""
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    # Like an entry that was disabled and enabled again much later
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    freezer.tick(TOKEN_REFRESH_FORBIDDEN_GRACE + timedelta(minutes=1))
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
 @pytest.mark.usefixtures("mock_api")
 async def test_token_refresh_forbidden_new_token_skips_backoff(
     hass: HomeAssistant,
