@@ -3202,6 +3202,7 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
     node = await _add_multisensor_6_with_air_temperature_metadata(
         hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
     )
+    # The sensor starts in W, so this is the unit to restore
     state = hass.states.get(entity_id)
     assert state
     assert (
@@ -3216,6 +3217,7 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
     )
     node.receive_event(_air_temperature_value_updated_event(node, 0.5, 9))
     await hass.async_block_till_done()
+    # The sensor has no way to tell that the report is wrong, so it shows BTU/h
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "0.5"
@@ -3233,12 +3235,14 @@ async def test_power_sensor_restores_unit_after_temporary_scale_change(
     node.receive_event(_air_temperature_value_updated_event(node, 0.5, 0.5))
     await hass.async_block_till_done()
 
+    # The value must be shown as reported, without a conversion to BTU/h
     state = hass.states.get(entity_id)
     assert state
     assert (
         state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
     )
     assert state.state == "0.5"
+    # A leftover option would affect the unit after later scale changes
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
     assert "sensor.private" not in entity_entry.options
@@ -3274,6 +3278,7 @@ async def test_power_sensor_restores_unit_after_reload(
     # Reload while the wrong unit is active
     await hass.config_entries.async_reload(integration.entry_id)
     await hass.async_block_till_done()
+    # The wrong unit must survive the reload, or there is nothing to restore
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert (
@@ -3284,6 +3289,7 @@ async def test_power_sensor_restores_unit_after_reload(
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
+    # The original unit must be known after the reload
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert state.state == "0.5"
@@ -3310,6 +3316,7 @@ async def test_power_sensor_restores_unit_after_multiple_scale_changes(
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
 
+    # The second wrong report must not replace the original unit
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert state.state == "0.5"
@@ -3344,6 +3351,7 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 500)
 
+    # The unit set by the user takes precedence over the original unit
     state = hass.states.get(AIR_TEMPERATURE_SENSOR)
     assert state
     assert state.state == "0.5"
@@ -3351,6 +3359,7 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
         state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfPower.KILO_WATT
     )
+    # The user's setting itself must not be changed
     entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
     assert entity_entry
     assert (
