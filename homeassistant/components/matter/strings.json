@@ -464,6 +464,9 @@
       "pump_setpoint": {
         "name": "Setpoint"
       },
+      "segment_count": {
+        "name": "Segment count"
+      },
       "sensitivity_level": {
         "name": "Sensitivity"
       },

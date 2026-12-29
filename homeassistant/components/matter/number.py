@@ -1,12 +1,13 @@
 """Matter Number Inputs."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor, ClusterCommand
 from matter_server.client.models import device_types
+from matter_server.client.models.node import MatterEndpoint
 from matter_server.common import custom_clusters
 
 from homeassistant.components.light import DEFAULT_MAX_KELVIN
@@ -365,6 +366,85 @@ class MatterLevelControlNumber(MatterEntity, NumberEntity):
         if value_convert := self.entity_description.device_to_ha:
             value = value_convert(value)
         self._attr_native_value = value
+
+
+def _aqara_base_segment_count(endpoint: MatterEndpoint) -> int:
+    """Return the untrimmed segment count reported by an Aqara lighting endpoint."""
+    attrs = custom_clusters.AqaraLightingCluster.Attributes
+    layout = endpoint.get_attribute_value(None, attrs.LEDLayoutPositions)
+    if isinstance(layout, list) and layout:
+        return len(layout)
+    for mask_attr in (attrs.LEDGridEnableMask, attrs.SupportedLEDGridMask):
+        mask = endpoint.get_attribute_value(None, mask_attr)
+        # Aqara encodes the 16-byte LED grid mask big-endian with 1-based segment indices.
+        if isinstance(mask, bytes) and (
+            count := int.from_bytes(mask, "big").bit_length()
+        ):
+            return count
+    return 0
+
+
+def _aqara_trim_segment_count(config: Any) -> int | None:
+    """Extract non-negative lightStripTrimSegmentCount from InstallationConfiguration."""
+    if isinstance(
+        config,
+        custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct,
+    ) and isinstance(config.lightStripTrimSegmentCount, int):
+        return max(0, int(config.lightStripTrimSegmentCount))
+    return None
+
+
+def _supports_aqara_light_strip_segment_count(endpoint: MatterEndpoint) -> bool:
+    """Return whether the endpoint supports light strip segment count configuration."""
+    if _aqara_base_segment_count(endpoint) <= 0:
+        return False
+    attrs = custom_clusters.AqaraLightingCluster.Attributes
+    if (
+        _aqara_trim_segment_count(
+            endpoint.get_attribute_value(None, attrs.InstallationConfiguration)
+        )
+        is not None
+    ):
+        return True
+    return bool(
+        endpoint.get_attribute_value(None, attrs.LightType)
+        == custom_clusters.AqaraLightingCluster.Enums.LightTypeEnum.kLightStrip
+    )
+
+
+class AqaraLightStripSegmentCountNumber(MatterEntity, NumberEntity):
+    """Matter number entity for Aqara light strip active segment count."""
+
+    entity_description: MatterNumberEntityDescription
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the active segment count via lightStripTrimSegmentCount."""
+        base_count = _aqara_base_segment_count(self._endpoint)
+        active = max(1, min(base_count, round(value)))
+        trim_count = base_count - active
+        current = self.get_matter_attribute_value(self._entity_info.primary_attribute)
+        struct_cls = custom_clusters.AqaraLightingCluster.Structs.AqaraInstallationConfigurationStruct
+        new_config = (
+            replace(current, lightStripTrimSegmentCount=trim_count)
+            if isinstance(current, struct_cls)
+            else struct_cls(lightStripTrimSegmentCount=trim_count)
+        )
+        await self.write_attribute(value=new_config)
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        base_count = _aqara_base_segment_count(self._endpoint)
+        self._attr_available = self._attr_available and base_count > 0
+        self._attr_native_max_value = max(1, base_count)
+        if base_count <= 0:
+            self._attr_native_value = None
+            return
+        config = self.get_matter_attribute_value(self._entity_info.primary_attribute)
+        trim = _aqara_trim_segment_count(config) or 0
+        self._attr_native_value = max(1, base_count - trim)
 
 
 # Discovery schema(s) to map Matter Attributes to HA entities
@@ -1118,6 +1198,29 @@ DISCOVERY_SCHEMAS = [
             custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
         ),
         vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightStripSegmentCount",
+            translation_key="segment_count",
+            native_min_value=1,
+            native_step=1,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=AqaraLightStripSegmentCountNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.InstallationConfiguration,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.LEDLayoutPositions,
+            custom_clusters.AqaraLightingCluster.Attributes.LEDGridEnableMask,
+            custom_clusters.AqaraLightingCluster.Attributes.SupportedLEDGridMask,
+        ),
+        vendor_id=(4447,),
+        allow_none_value=True,
+        endpoint_filter=_supports_aqara_light_strip_segment_count,
     ),
     MatterDiscoverySchema(
         platform=Platform.NUMBER,
