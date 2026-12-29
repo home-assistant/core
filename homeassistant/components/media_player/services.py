@@ -5,10 +5,9 @@ from typing import Any
 
 import probatio
 
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import ServiceNotSupported
+from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.target import TargetSelection
+from homeassistant.helpers.entity import Entity
 
 from .const import (
     DATA_COMPONENT,
@@ -20,7 +19,6 @@ from .const import (
     MediaPlayerState,
     RepeatMode,
 )
-from .entity import MediaPlayerEntity
 
 
 def _promote_media_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -69,17 +67,11 @@ def _rename_keys(**keys: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return rename
 
 
-async def _async_media_play_pause(player: MediaPlayerEntity, call: ServiceCall) -> None:
-    """Check only the next action for players with state-dependent controls."""
-    can_toggle = (
-        player.support_pause
-        if player.state == MediaPlayerState.PLAYING
-        else player.support_play
-    )
-    if can_toggle:
-        await player.async_media_play_pause()
-    elif player.entity_id in TargetSelection(call.data).entity_ids:
-        raise ServiceNotSupported(call.domain, call.service, player.entity_id)
+def _play_pause_features(player: Entity) -> tuple[MediaPlayerEntityFeature]:
+    """Require only the next action for players with state-dependent controls."""
+    if player.state == MediaPlayerState.PLAYING:
+        return (MediaPlayerEntityFeature.PAUSE,)
+    return (MediaPlayerEntityFeature.PLAY,)
 
 
 @callback
@@ -120,8 +112,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY_PAUSE,
         None,
-        _async_media_play_pause,
-        [MediaPlayerEntityFeature.PLAY, MediaPlayerEntityFeature.PAUSE],
+        "async_media_play_pause",
+        _play_pause_features,
     )
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY,

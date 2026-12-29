@@ -241,13 +241,16 @@ class EntityComponent[_EntityT: entity.Entity = entity.Entity]:
         name: str,
         schema: VolDictType | VolSchemaType | None,
         func: str | Callable[..., Any],
-        required_features: list[int] | None = None,
+        required_features: service.RequiredFeatures | None = None,
         supports_response: SupportsResponse = SupportsResponse.NONE,
         *,
         admin_only: bool = False,
         description_placeholders: Mapping[str, str] | None = None,
     ) -> None:
-        """Register an entity service."""
+        """Register an entity service.
+
+        Required features may be static or determined per entity before dispatch.
+        """
         service.async_register_entity_service(
             self.hass,
             self.domain,

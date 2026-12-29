@@ -38,12 +38,14 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.setup import async_setup_component
 
 
@@ -103,8 +105,11 @@ def test_support_properties(hass: HomeAssistant, property_suffix: str) -> None:
     assert getattr(entity4, f"support_{property_suffix}") is False
 
 
-async def test_play_pause_all(hass: HomeAssistant) -> None:
-    """Skip indirect targets that cannot toggle and preserve native toggles."""
+@pytest.fixture
+async def toggle_players(
+    hass: HomeAssistant,
+) -> tuple[MediaPlayerEntity, MediaPlayerEntity]:
+    """Set up two players, only one of which can currently toggle."""
     await async_setup_component(hass, DOMAIN, {})
     playing = MediaPlayerEntity()
     playing.entity_id = "media_player.playing"
@@ -118,6 +123,46 @@ async def test_play_pause_all(hass: HomeAssistant) -> None:
         | media_player.MediaPlayerEntityFeature.PAUSE
     )
     await hass.data[DATA_COMPONENT].async_add_entities([playing, paused])
+    return playing, paused
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(["media_player.paused", "media_player.playing"], id="multiple"),
+        pytest.param("group.players", id="group"),
+    ],
+)
+async def test_play_pause_explicit_targets(
+    hass: HomeAssistant,
+    toggle_players: tuple[MediaPlayerEntity, MediaPlayerEntity],
+    target: str | list[str],
+) -> None:
+    """Validate every explicit target before toggling any player."""
+    playing, paused = toggle_players
+    hass.states.async_set(
+        "group.players",
+        STATE_OFF,
+        {ATTR_ENTITY_ID: [paused.entity_id, playing.entity_id]},
+    )
+    with (
+        patch.object(paused, "async_media_play_pause") as toggle,
+        pytest.raises(ServiceNotSupported),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            {TargetKey.ENTITY_ID: target},
+            blocking=True,
+        )
+    toggle.assert_not_awaited()
+
+
+async def test_play_pause_all(
+    hass: HomeAssistant, toggle_players: tuple[MediaPlayerEntity, MediaPlayerEntity]
+) -> None:
+    """Skip indirect targets that cannot toggle and preserve native toggles."""
+    playing, paused = toggle_players
 
     with (
         patch.object(playing, "async_media_play_pause") as skipped,
