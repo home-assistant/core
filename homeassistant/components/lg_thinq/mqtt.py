@@ -164,6 +164,15 @@ class ThinQMQTT:
 
     async def async_handle_device_event(self, message: dict) -> None:
         """Handle received mqtt message."""
+        push_type = message.get("pushType")
+
+        if (
+            message["deviceType"] == DeviceType.WASHTOWER
+            and push_type == DEVICE_PUSH_MESSAGE
+        ):
+            self._handle_washtower_notification(message)
+            return
+
         unique_id = (
             f"{message['deviceId']}_{list(message['report'].keys())[0]}"
             if message["deviceType"] == DeviceType.WASHTOWER
@@ -180,9 +189,27 @@ class ThinQMQTT:
             coordinator.api.device.model_name,
             message,
         )
-        push_type = message.get("pushType")
 
         if push_type == DEVICE_STATUS_MESSAGE:
             coordinator.handle_update_status(message.get("report", {}))
         elif push_type == DEVICE_PUSH_MESSAGE:
             coordinator.handle_notification_message(message.get("pushCode"))
+
+    def _handle_washtower_notification(self, message: dict) -> None:
+        """Handle a push message of a washtower.
+
+        The message does not tell whether it is from the washer or the dryer,
+        so let each of them handle the push codes it supports.
+        """
+        _LOGGER.debug("Handle washtower notification: message=%s", message)
+        coordinators = [
+            coordinator
+            for coordinator in self.coordinators.values()
+            if coordinator.device_id == message["deviceId"]
+        ]
+        if not coordinators:
+            _LOGGER.error("Failed to handle device event: No device")
+            return
+
+        for coordinator in coordinators:
+            coordinator.handle_sub_device_notification_message(message.get("pushCode"))

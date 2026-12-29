@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 from thinqconnect import ThinQAPIException
-from thinqconnect.integration import HABridge, NotConnectedDeviceError
+from thinqconnect.integration import HABridge, NotConnectedDeviceError, ThinQPropertyEx
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
@@ -126,6 +126,21 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data = self.api.update_notification(message)
         if data is not None:
             self.async_set_updated_data(data)
+
+    def handle_sub_device_notification_message(self, message: str | None) -> None:
+        """Handle the notification if it is supported by this sub device."""
+        # The notification property of a sub device is prefixed with its sub_id,
+        # e.g. 'dryer_notification', which update_notification() does not handle.
+        state = self.data.get(f"{self.sub_id}_{ThinQPropertyEx.NOTIFICATION}")
+        if (
+            message is None
+            or state is None
+            or (value := message.lower()) not in (state.options or ())
+        ):
+            return
+
+        state.value = value
+        self.async_set_updated_data(self.data)
 
 
 async def async_setup_device_coordinator(
