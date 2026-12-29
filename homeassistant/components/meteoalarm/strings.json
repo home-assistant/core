@@ -24,8 +24,15 @@
       "outside_country": {
         "description": "This location seems to be outside the country you picked. Only that country's MeteoAlarm feed is read, so you may get no warnings for it.",
         "menu_options": {
-          "add_anyway": "Add it anyway",
+          "add_anyway": "Use it anyway",
           "location": "Change the country or location"
+        }
+      },
+      "reconfigure": {
+        "description": "Change the location or region to get weather warnings for. The sensor stays the same.",
+        "menu_options": {
+          "location": "[%key:component::meteoalarm::config::step::user::menu_options::location%]",
+          "region": "[%key:component::meteoalarm::config::step::user::menu_options::region%]"
         }
       },
       "region": {
