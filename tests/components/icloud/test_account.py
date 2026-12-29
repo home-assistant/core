@@ -1615,10 +1615,17 @@ async def test_find_my_session_locked(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         await _poll(hass, freezer)
+        [flow] = _reauth_flows(hass)
+        # Closing the form after the deadline must leave a way to sign in.
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+        await _poll(hass, freezer)
+        [retry] = _reauth_flows(hass)
+        assert retry["flow_id"] != flow["flow_id"]
+        assert retry["step_id"] == "reauth_confirm"
         refresh.assert_called_once_with(locate=False)
+        service.authenticate.assert_not_called()
         login.assert_not_called()
         assert entry.runtime_data.api is None
-        assert len(_reauth_flows(hass)) == 1
 
 
 @pytest.mark.parametrize(
@@ -2315,6 +2322,91 @@ async def test_lock_reading_devices_in_reauth(
     assert flow["step_id"] == "reauth_confirm"
     assert flow["errors"] == {CONF_PASSWORD: "account_locked"}
     assert entry.runtime_data.api is None
+
+
+async def _reload_during_cancelled_reauth(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    flow_id: str,
+    user_input: dict[str, str],
+    request: Mock,
+) -> None:
+    """Cancel the caller while the worker still has access to session files."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def hold(*args: Any, **kwargs: Any) -> bool:
+        started.set()
+        assert release.wait(10)
+        return True
+
+    request.side_effect = hold
+    task = hass.async_create_task(
+        hass.config_entries.flow.async_configure(flow_id, user_input)
+    )
+    try:
+        assert await hass.async_add_executor_job(started.wait, 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        previous = entry.runtime_data
+        listeners_removed = asyncio.Event()
+        previous.listeners.append(listeners_removed.set)
+        reload_task = hass.async_create_task(
+            hass.config_entries.async_reload(entry.entry_id)
+        )
+        async with asyncio.timeout(3):
+            await listeners_removed.wait()
+        assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        assert entry.runtime_data is previous
+    finally:
+        release.set()
+    assert await reload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data is not previous
+    assert entry.state is ConfigEntryState.LOADED
+    request.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_reload_waits_for_password_login(hass: HomeAssistant) -> None:
+    """The constructor can still write the account's session after cancellation."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+    ):
+        entry = await _set_up_entry(hass)
+    [flow] = _reauth_flows(hass)
+    with patch("homeassistant.components.icloud.config_flow.PyiCloudService") as login:
+        await _reload_during_cancelled_reauth(
+            hass, entry, flow["flow_id"], {CONF_PASSWORD: PASSWORD}, login
+        )
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_reload_waits_for_fresh_verification(hass: HomeAssistant) -> None:
+    """A session created in reauth shares storage with the next setup."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+    ):
+        entry = await _set_up_entry(hass)
+    [flow] = _reauth_flows(hass)
+    with patch("homeassistant.components.icloud.config_flow.PyiCloudService") as login:
+        api = login.return_value
+        api.requires_2fa = True
+        api.two_factor_delivery_method = "trusted_device"
+        challenge = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_PASSWORD: PASSWORD}
+        )
+        assert challenge["step_id"] == CONF_VERIFICATION_CODE
+        await _reload_during_cancelled_reauth(
+            hass,
+            entry,
+            flow["flow_id"],
+            {CONF_VERIFICATION_CODE: "123456"},
+            api.validate_2fa_code,
+        )
 
 
 async def test_lock_on_password_retry(

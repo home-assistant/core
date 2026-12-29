@@ -968,6 +968,14 @@ class IcloudAccount:
             and self._config_entry.state is not ConfigEntryState.SETUP_ERROR
         )
 
+    @property
+    def can_reauthenticate(self) -> bool:
+        """A password login still belongs to the account that started the flow."""
+        return (
+            not self._session_closed
+            and getattr(self._config_entry, "runtime_data", None) is self
+        )
+
     def is_current_session(self, api: PyiCloudService | None) -> bool:
         """Check that a borrowed session still belongs to this account."""
         return not self._session_closed and api is not None and self.api is api
@@ -1367,10 +1375,10 @@ class IcloudAccount:
         if timer is None and self._stop_manual_updates:
             return
         if self._account_locked:
+            # Keep the no-session timer below, without trying stored credentials.
             if not self._reauth_pending():
                 self._require_reauth()
-            return
-        if self.api is None and not self._reauth_pending():
+        elif self.api is None and not self._reauth_pending():
             # Not while the user is already being asked: retrying underneath
             # them adds failed attempts against the account, or succeeds and
             # strands the repair they were shown. Completing that flow reloads
