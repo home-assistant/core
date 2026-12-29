@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.dwd_weather_warnings.const import (
@@ -42,8 +43,13 @@ from homeassistant.util import dt as dt_util
 from . import init_integration
 
 
-def _warning(level: int, end_time: datetime) -> dict[str, object]:
+def _warning(level: int, end_time: datetime | None) -> dict[str, object]:
     """Return a warning payload for tests."""
+    warning_start = (
+        end_time - timedelta(hours=1)
+        if end_time is not None
+        else dt_util.utcnow() - timedelta(hours=1)
+    )
     return {
         API_ATTR_WARNING_NAME: f"Warning {level}",
         API_ATTR_WARNING_TYPE: level,
@@ -51,11 +57,191 @@ def _warning(level: int, end_time: datetime) -> dict[str, object]:
         API_ATTR_WARNING_HEADLINE: f"Headline {level}",
         API_ATTR_WARNING_DESCRIPTION: "Description",
         API_ATTR_WARNING_INSTRUCTION: "Instruction",
-        API_ATTR_WARNING_START: end_time - timedelta(hours=1),
+        API_ATTR_WARNING_START: warning_start,
         API_ATTR_WARNING_END: end_time,
         API_ATTR_WARNING_PARAMETERS: {},
         API_ATTR_WARNING_COLOR: "#ffffff",
     }
+
+
+@pytest.mark.parametrize(
+    ("old_unique_id", "entry_title", "expected_title"),
+    [
+        pytest.param(
+            "Stadt Koblenz",
+            "807111000",
+            "Test region",
+            id="region_name",
+        ),
+        pytest.param(
+            "807111000",
+            "807111000",
+            "Test region",
+            id="numeric_id",
+        ),
+        pytest.param(
+            "Stadt Koblenz",
+            "Custom region",
+            "Custom region",
+            id="custom_title",
+        ),
+    ],
+)
+async def test_migrate_region_identifier_entry(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    old_unique_id: str,
+    entry_title: str,
+    expected_title: str,
+) -> None:
+    """Test migrating a region identifier entry to the warncell ID."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id=old_unique_id,
+        title=entry_title,
+        version=1,
+    )
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_identifier_entry.entry_id,
+        identifiers={(DOMAIN, old_unique_id)},
+        entry_type=DeviceEntryType.SERVICE,
+        name=old_unique_id,
+    )
+    entities = [
+        entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{old_unique_id}-{sensor}",
+            config_entry=mock_identifier_entry,
+            device_id=device.id,
+        )
+        for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR)
+    ]
+
+    api = MagicMock(warncell_id=807111000, warncell_name="Test region")
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.version == 2
+    assert mock_identifier_entry.unique_id == "807111000"
+    assert mock_identifier_entry.title == expected_title
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.identifiers == {(DOMAIN, "807111000")}
+    migrated_entities = [
+        entity_registry.async_get(entity.entity_id) for entity in entities
+    ]
+    assert all(entity is not None for entity in migrated_entities)
+    assert {entity.unique_id for entity in migrated_entities if entity is not None} == {
+        "807111000-current_warning_level",
+        "807111000-advance_warning_level",
+    }
+
+
+async def test_migrate_region_identifier_entry_api_unavailable(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+) -> None:
+    """Test region identifier migration waits for the API."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="Stadt Koblenz",
+        title="Stadt Koblenz",
+        version=1,
+    )
+
+    api = MagicMock(warncell_id=None, warncell_name=None)
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_identifier_entry.version == 1
+    assert mock_identifier_entry.unique_id == "Stadt Koblenz"
+    assert mock_identifier_entry.title == "Stadt Koblenz"
+
+
+async def test_migrate_region_identifier_entry_existing_unique_id(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+) -> None:
+    """Test migration does not create a duplicate unique ID."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="Stadt Koblenz",
+        title="Stadt Koblenz",
+        version=1,
+    )
+    existing_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="807111000",
+        title="Existing region",
+        version=2,
+    )
+    existing_entry.add_to_hass(hass)
+
+    api = MagicMock(warncell_id=807111000, warncell_name="Test region")
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert mock_identifier_entry.version == 1
+    assert mock_identifier_entry.unique_id == "Stadt Koblenz"
+    assert mock_identifier_entry.title == "Stadt Koblenz"
+
+
+async def test_migrate_tracker_entry(
+    hass: HomeAssistant,
+    mock_tracker_entry: MockConfigEntry,
+) -> None:
+    """Test migration leaves device tracker unique IDs unchanged."""
+    mock_tracker_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_tracker_entry, version=1)
+
+    with patch(
+        "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+        return_value=None,
+    ):
+        assert await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_tracker_entry.version == 2
+    assert mock_tracker_entry.unique_id == "mock_unique_id"
 
 
 async def test_load_unload_entry(
@@ -460,6 +646,7 @@ async def test_filter_expired_warnings(
     mock_dwdwfsapi.current_warnings = [
         _warning(4, now - timedelta(minutes=30)),
         _warning(2, now + timedelta(minutes=30)),
+        _warning(3, None),
     ]
     mock_dwdwfsapi.expected_warnings = []
 
@@ -474,9 +661,10 @@ async def test_filter_expired_warnings(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == "2"
-    assert state.attributes[ATTR_WARNING_COUNT] == 1
-    assert "warning_2" not in state.attributes
+    assert state.state == "3"
+    assert state.attributes[ATTR_WARNING_COUNT] == 2
+    assert state.attributes["warning_1_name"] == "Warning 2"
+    assert state.attributes["warning_2_name"] == "Warning 3"
 
 
 async def test_no_warnings(

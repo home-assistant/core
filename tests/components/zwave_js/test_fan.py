@@ -1,9 +1,11 @@
 """Test the Z-Wave JS fan platform."""
 
 import copy
+from unittest.mock import MagicMock
 
 from probatio.error import MultipleInvalid
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
@@ -17,6 +19,7 @@ from homeassistant.components.fan import (
     FanServiceArgument,
     NotValidPresetModeError,
 )
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.fan import ATTR_FAN_STATE
 from homeassistant.const import (
     STATE_OFF,
@@ -1180,6 +1183,35 @@ async def test_thermostat_fan(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("command_class", "value_property", "entity_id"),
+    [
+        pytest.param(
+            CommandClass.THERMOSTAT_FAN_MODE, "mode", "fan.adc_t3000", id="fan_mode"
+        ),
+        pytest.param(CommandClass.THERMOSTAT_FAN_MODE, "off", None, id="fan_off"),
+        pytest.param(CommandClass.THERMOSTAT_FAN_STATE, "state", None, id="fan_state"),
+    ],
+)
+async def test_thermostat_fan_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_adc_t3000: Node,
+    integration: MockConfigEntry,
+    command_class: CommandClass,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test a thermostat fan is created only for the fan mode value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{climate_adc_t3000.node_id}"
+        f"-{command_class}-0-{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(FAN_DOMAIN, DOMAIN, unique_id) == entity_id
+    )
 
 
 async def test_thermostat_fan_without_off(

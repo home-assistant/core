@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from fronius_solarapi import PowerFlow
 
@@ -12,9 +12,11 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import FroniusPowerFlowUpdateCoordinator
+from .const import discovery_signal
+from .coordinator import FroniusCoordinatorBase, FroniusPowerFlowUpdateCoordinator
 from .entity import (
     FroniusEntity,
     FroniusEntityDescription,
@@ -55,7 +57,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Fronius binary sensor entities based on a config entry."""
-    for coordinator in config_entry.runtime_data.coordinators:
+
+    @callback
+    def async_add_coordinator_entities(
+        coordinator: FroniusCoordinatorBase[Any],
+    ) -> None:
+        """Add the entities of a coordinator, also one found after setup."""
         if isinstance(coordinator, FroniusPowerFlowUpdateCoordinator):
             async_add_entities_for_seen_keys(
                 coordinator,
@@ -63,6 +70,16 @@ async def async_setup_entry(
                 PowerFlowBinarySensor,
                 async_add_entities,
             )
+
+    for coordinator in config_entry.runtime_data.coordinators:
+        async_add_coordinator_entities(coordinator)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass,
+            discovery_signal(config_entry.entry_id),
+            async_add_coordinator_entities,
+        )
+    )
 
 
 class PowerFlowBinarySensor(FroniusEntity, BinarySensorEntity):

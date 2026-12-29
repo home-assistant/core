@@ -348,6 +348,38 @@ class API(ABC):
         raise NotImplementedError
 
 
+@dataclass(slots=True, kw_only=True)
+class StaticAPI(API):
+    """An API with a prompt and tools that do not depend on the LLM context.
+
+    Tool names have to start with the domain of the integration providing the
+    tool, as in "<domain>__<tool_name>".
+    """
+
+    api_prompt: str
+    tools: list[Tool]
+
+    def __post_init__(self) -> None:
+        """Reject tools that are not named after their integration."""
+        for tool in self.tools:
+            domain = tool.integration or _tool_integration_domain(tool)
+            if domain is not None and not tool.name.startswith(f"{domain}__"):
+                raise ValueError(
+                    f"The name of the LLM tool {tool.name} has to start with "
+                    f"'{domain}__'"
+                )
+
+    @override
+    async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
+        """Return the instance of the API."""
+        return APIInstance(
+            api=self,
+            api_prompt=self.api_prompt,
+            llm_context=llm_context,
+            tools=self.tools,
+        )
+
+
 @callback
 def async_get_match_preferences(
     hass: HomeAssistant, llm_context: LLMContext
@@ -634,6 +666,39 @@ class MergedAPI(API):
             return x
 
         return merged
+
+
+# Best effort, as text can hold credentials that an LLM does not need. The
+# patterns only start at a word boundary, so they take linear time.
+_TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
+# A key is a whole word before : or =, possessive so it is never rescanned
+_TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
+_TEXT_SEPARATOR_VALUE = re.compile(
+    r"[\"']?\s*+[:=]\s*+"
+    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
+)
+_TEXT_SECRET_KEY = re.compile(
+    r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
+)
+
+
+def mask_secrets_in_text(text: str) -> str:
+    """Mask the values of authorization schemes and keys that name a secret."""
+    text = _TEXT_AUTHORIZATION.sub(r"\1***", text)
+    parts: list[str] = []
+    position = 0
+    for key in _TEXT_KEY.finditer(text):
+        # Keys inside a masked value were masked with it
+        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+            continue
+        if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
+            continue
+        quote = value[1][0] if value[1][0] in "\"'" else ""
+        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
+        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
+        position = value.end()
+    parts.append(text[position:])
+    return "".join(parts)
 
 
 def selector_serializer(schema: Any) -> Any:  # noqa: C901

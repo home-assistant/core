@@ -2,7 +2,7 @@
   "domain": "surepetcare",
   "name": "Sure Petcare",
   "categories": ["pets"],
-  "codeowners": ["@benleb", "@danielhiversen"],
+  "codeowners": ["@benleb", "@Danielhiversen"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/surepetcare",

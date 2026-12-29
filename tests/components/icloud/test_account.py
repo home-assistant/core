@@ -12,6 +12,7 @@ from pyicloud.const import AppleAuthError
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAcceptTermsException,
+    PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
@@ -779,6 +780,104 @@ async def test_polling_survives_authentication_error(
     assert hass.states.get("sensor.iphone_battery").state == "50"
 
 
+async def test_explicit_lock_at_login(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """An account lock cannot be recovered with a second login."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        entry = await _set_up_entry(hass)
+        await _poll(hass, freezer)
+
+    login.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert len(_reauth_flows(hass)) == 1
+
+
+@pytest.fixture
+def locked_on_read() -> MagicMock:
+    """Simulate a lock that leaves the service's 2FA flag set."""
+    api = MagicMock(requires_2fa=False)
+
+    def reject() -> None:
+        api.requires_2fa = True
+        raise PyiCloudAccountLockedException(-20209, Mock(spec=Response))
+
+    type(api).devices = PropertyMock(side_effect=reject)
+    return api
+
+
+async def test_explicit_lock_reading_devices(
+    hass: HomeAssistant, locked_on_read: MagicMock
+) -> None:
+    """Do not replace a session when the first devices read reports a lock."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        return_value=locked_on_read,
+    ) as login:
+        entry = await _set_up_entry(hass)
+
+    login.assert_called_once()
+    locked_on_read.authenticate.assert_not_called()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
+
+
+async def test_explicit_lock_on_replacement(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    locked_on_read: MagicMock,
+) -> None:
+    """Discard a replacement session if its first refresh reports a lock."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.authenticate.side_effect = PyiCloudFailedLoginException("expired")
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        return_value=locked_on_read,
+    ) as login:
+        await _poll(hass, freezer)
+        await _poll(hass, freezer)
+
+    login.assert_called_once()
+    locked_on_read.authenticate.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
+
+
+@pytest.mark.parametrize("requires_2fa", [False, True])
+async def test_explicit_lock_during_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    requires_2fa: bool,
+) -> None:
+    """Stop silent recovery when Apple locks an active account."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2fa = requires_2fa
+    service.authenticate.side_effect = PyiCloudAccountLockedException(
+        -20209, Mock(spec=Response)
+    )
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as login:
+        await _poll(hass, freezer)
+        await _poll(hass, freezer)
+
+    login.assert_not_called()
+    service.authenticate.assert_called_once()
+    assert entry.runtime_data.api is None
+    assert not entry.runtime_data.requires_verification_code
+    assert [flow["step_id"] for flow in _reauth_flows(hass)] == ["reauth_confirm"]
+
+
 async def test_failed_login_is_not_retried_under_the_user(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
@@ -1515,6 +1614,42 @@ async def test_auth_status_on_device_refresh_while_polling_asks_the_user(
         if flow["context"]["source"] == "reauth"
     ]
     assert config_entry.runtime_data.api is None
+
+
+async def test_missing_webauth_cookie_asks_the_user(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a cached Apple ID token without the iCloud web session reauths.
+
+    pyicloud reuses the cached session while its token validates, but the
+    setup endpoint needs the X-APPLE-WEBAUTH-TOKEN cookie. Without it every
+    webservice request is rejected with 421, so a poll would otherwise look
+    healthy and never raise an authentication failure the user could act on.
+    """
+    service, _ = polling_service
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    service.session.cookies.get.return_value = None
+    with patch.object(IcloudAccount, "_poll_devices") as poll:
+        freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    poll.assert_not_called()
+    assert config_entry.runtime_data.api is None
+    assert [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["context"]["source"] == "reauth"
+    ]
 
 
 async def test_a_failed_setup_retry_keeps_the_account_polling(

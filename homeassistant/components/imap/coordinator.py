@@ -46,6 +46,7 @@ from .const import (
     CONF_SSL_CIPHER_LIST,
     DEFAULT_MAX_MESSAGE_SIZE,
     DOMAIN,
+    MAX_ERRORS,
     MESSAGE_DATA_OPTIONS,
 )
 from .errors import InvalidAuth, InvalidFolder
@@ -58,7 +59,6 @@ _LOGGER = logging.getLogger(__name__)
 BACKOFF_TIME = 10
 
 EVENT_IMAP = "imap_content"
-MAX_ERRORS = 3
 MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
@@ -78,25 +78,30 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
         data[CONF_PORT],
         data.get(CONF_VERIFY_SSL, True),
     )
-    await client.wait_hello_from_server()
-    if client.protocol.state == NONAUTH:
-        _LOGGER.debug(
-            "Authenticating with %s on server %s",
-            data[CONF_USERNAME],
-            data[CONF_SERVER],
-        )
-        await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
-    if client.protocol.state not in {AUTH, SELECTED}:
-        raise InvalidAuth("Invalid username or password")
-    if client.protocol.state == AUTH:
-        _LOGGER.debug(
-            "Selecting mail folder %s on server %s",
-            data[CONF_FOLDER],
-            data[CONF_SERVER],
-        )
-        await client.select(data[CONF_FOLDER])
-    if client.protocol.state != SELECTED:
-        raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    try:
+        await client.wait_hello_from_server()
+        if client.protocol.state == NONAUTH:
+            _LOGGER.debug(
+                "Authenticating with %s on server %s",
+                data[CONF_USERNAME],
+                data[CONF_SERVER],
+            )
+            await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
+        if client.protocol.state not in {AUTH, SELECTED}:
+            raise InvalidAuth("Invalid username or password")
+        if client.protocol.state == AUTH:
+            _LOGGER.debug(
+                "Selecting mail folder %s on server %s",
+                data[CONF_FOLDER],
+                data[CONF_SERVER],
+            )
+            await client.select(data[CONF_FOLDER])
+        if client.protocol.state != SELECTED:
+            raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    finally:
+        # There is no transport if the connection was never established
+        if client.protocol.state != SELECTED and client.protocol.transport is not None:
+            client.protocol.transport.close()
     return client
 
 
@@ -273,6 +278,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         """Connect to imap server."""
         if self.imap_client is None:
             self.imap_client = await connect_to_server(self.config_entry.data)
+            self.auth_errors = 0
 
     async def _async_process_event(self, last_message_uid: str) -> None:
         """Send a event for the last message if the last message was changed."""
@@ -390,17 +396,19 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
 
     async def _cleanup(self, log_error: bool = False) -> None:
         """Close resources."""
-        if self.imap_client:
+        if client := self.imap_client:
             try:
-                if self.imap_client.has_pending_idle():
-                    self.imap_client.idle_done()
-                await self.imap_client.stop_wait_server_push()
-                await self.imap_client.close()
-                await self.imap_client.logout()
+                if client.has_pending_idle():
+                    client.idle_done()
+                await client.stop_wait_server_push()
+                await client.close()
+                await client.logout()
             except AioImapException, TimeoutError:
                 if log_error:
                     _LOGGER.debug("Error while cleaning up imap connection")
             finally:
+                # A failed close or logout leaves the connection open
+                client.protocol.transport.close()
                 self.imap_client = None
 
     async def shutdown(self, *_: Any) -> None:
@@ -440,6 +448,8 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
         try:
             messages = await self._async_fetch_number_of_messages()
         except (
@@ -457,19 +467,18 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
             self.async_set_update_error(ex)
             raise ConfigEntryError("Selected mailbox folder is invalid.") from ex
         except InvalidAuth as ex:
-            await self._cleanup()
             self.auth_errors += 1
-            if self.auth_errors <= MAX_ERRORS:
-                _LOGGER.warning("Authentication failed, retrying")
-            else:
-                _LOGGER.warning(
-                    "Username or password incorrect, starting reauthentication"
-                )
-                self.config_entry.async_start_reauth(self.hass)
+            await self._cleanup()
             self.async_set_update_error(ex)
+            # Without scheduled polling there are no retries to wait for
+            if (
+                self.auth_errors < MAX_ERRORS
+                and not self.config_entry.pref_disable_polling
+            ):
+                raise UpdateFailed from ex
+            self.auth_errors = MAX_ERRORS
             raise ConfigEntryAuthFailed from ex
 
-        self.auth_errors = 0
         return messages
 
 
@@ -488,12 +497,20 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
+        # Read before starting the loop, the first refresh must not fail the setup
+        recovering = not self.last_update_success
         await self.async_start()
+        if recovering:
+            raise UpdateFailed
         return self.number_of_messages
 
     @override
     async def async_start(self) -> None:
         """Start coordinator."""
+        if self._push_wait_task and not self._push_wait_task.done():
+            return
         self._push_wait_task = self.hass.async_create_background_task(
             self._async_wait_push_loop(), "Wait for IMAP data push"
         )
@@ -501,21 +518,23 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     async def _async_wait_push_loop(self) -> None:
         """Wait for data push from server."""
         idle: asyncio.Future | None = None
-        while True:
+        while self.auth_errors < MAX_ERRORS:
             try:
                 self.number_of_messages = await self._async_fetch_number_of_messages()
             except InvalidAuth as ex:
                 self.auth_errors += 1
                 await self._cleanup()
-                if self.auth_errors <= MAX_ERRORS:
+                self.async_set_update_error(ex)
+                if self.auth_errors < MAX_ERRORS:
                     _LOGGER.warning("Authentication failed, retrying")
+                    await asyncio.sleep(BACKOFF_TIME)
                 else:
                     _LOGGER.warning(
-                        "Username or password incorrect, starting reauthentication"
+                        "Login rejected %s times, starting reauthentication",
+                        MAX_ERRORS,
                     )
                     self.config_entry.async_start_reauth(self.hass)
-                self.async_set_update_error(ex)
-                await asyncio.sleep(BACKOFF_TIME)
+                continue
             except InvalidFolder as ex:
                 _LOGGER.warning("Selected mailbox folder is invalid")
                 await self._cleanup()
@@ -532,7 +551,6 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
                 await asyncio.sleep(BACKOFF_TIME)
                 continue
             else:
-                self.auth_errors = 0
                 self.async_set_updated_data(self.number_of_messages)
 
             try:

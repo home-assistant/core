@@ -120,7 +120,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     storage_collection = TimerStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     collection.sync_entity_lifecycle(
@@ -135,6 +135,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     collection.DictStorageCollectionWebsocket(
         storage_collection, DOMAIN, DOMAIN, STORAGE_FIELDS, STORAGE_FIELDS
     ).async_setup(hass)
+    collection.async_register_helper_collection(
+        hass, DOMAIN, storage_collection, STORAGE_FIELDS
+    )
 
     hass.data[DATA_TIMER] = TimerData(component, yaml_collection)
 
@@ -153,7 +156,7 @@ class TimerStorageCollection(collection.DictStorageCollection):
         data = self.CREATE_UPDATE_SCHEMA(data)
         # make duration JSON serializeable
         data[CONF_DURATION] = _format_timedelta(data[CONF_DURATION])
-        return data
+        return data  # type: ignore[no-any-return]
 
     @callback
     @override

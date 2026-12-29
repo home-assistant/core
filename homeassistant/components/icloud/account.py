@@ -12,6 +12,7 @@ from pyicloud.const import AppleAuthError
 from pyicloud.exceptions import (
     PyiCloud2FARequiredException,
     PyiCloudAcceptTermsException,
+    PyiCloudAccountLockedException,
     PyiCloudAPIResponseException,
     PyiCloudAuthRequiredException,
     PyiCloudConnectionException,
@@ -87,7 +88,11 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .coordinator import IcloudCalendarCoordinator, IcloudRemindersCoordinator
+    from .coordinator import (
+        IcloudCalendarCoordinator,
+        IcloudRemindersCoordinator,
+        IcloudStorageCoordinator,
+    )
     from .media_source import PhotoCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -158,6 +163,17 @@ def _is_setup_mfa_challenge(err: BaseException) -> bool:
     )
 
 
+def _has_verification_challenge(
+    err: BaseException, service: PyiCloudService | None
+) -> bool:
+    """An explicit account lock overrides a stale verification flag."""
+    if isinstance(err, PyiCloudAccountLockedException):
+        return False
+    return _is_setup_mfa_challenge(err) or (
+        service is not None and service.requires_2fa
+    )
+
+
 def _is_auth_failure(err: BaseException) -> bool:
     """Return True if iCloud rejected the session rather than the request."""
     if isinstance(
@@ -170,6 +186,11 @@ def _is_auth_failure(err: BaseException) -> bool:
     ):
         return True
     return isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err)
+
+
+def _can_recover_session(err: BaseException) -> bool:
+    """A locked Apple Account cannot be recovered by signing in again."""
+    return _is_auth_failure(err) and not isinstance(err, PyiCloudAccountLockedException)
 
 
 def is_2fa_status(err: PyiCloudAPIResponseException) -> bool:
@@ -265,6 +286,8 @@ class IcloudAccount:
         # Built in async_setup_entry, before the platforms are forwarded.
         self.calendar_coordinator: IcloudCalendarCoordinator | None = None
         self.reminders_coordinator: IcloudRemindersCoordinator | None = None
+
+        self.storage_coordinator: IcloudStorageCoordinator | None = None
 
         self.photo_cache: PhotoCache | None = None
 
@@ -372,7 +395,7 @@ class IcloudAccount:
         caller then leaves setup without handling the error again.
         """
         if (
-            not _is_auth_failure(err)
+            not _can_recover_session(err)
             or _is_setup_mfa_challenge(err)
             or self._reauth_pending()
         ):
@@ -447,7 +470,7 @@ class IcloudAccount:
             # setup as an authentication failure rather than something to
             # retry: Home Assistant starts the reauth flow and stops
             # re-attempting a login that cannot succeed until they are done.
-            challenged = service.requires_2fa
+            challenged = _has_verification_challenge(err, service)
             self._handle_auth_required(
                 two_factor=challenged, keep_session=challenged, start_reauth=False
             )
@@ -759,9 +782,7 @@ class IcloudAccount:
         through pyicloud's existing-code route. Only a genuine rejection
         drops the session and asks for the password.
         """
-        challenge = _is_setup_mfa_challenge(err) or (
-            self.api is not None and self.api.requires_2fa
-        )
+        challenge = _has_verification_challenge(err, self.api)
         self._handle_auth_required(
             two_factor=challenge, keep_session=challenge, start_reauth=True
         )
@@ -890,7 +911,7 @@ class IcloudAccount:
                 # A poll running alongside this one already replaced the
                 # session; acting on this stale failure would discard it.
                 return
-            if not _is_auth_failure(err):
+            if not _can_recover_session(err):
                 raise
             if self._reauth_pending():
                 if self.requires_verification_code and _is_setup_mfa_challenge(err):
@@ -949,7 +970,7 @@ class IcloudAccount:
             try:
                 self.update_devices()
             except Exception as update_err:
-                if _is_setup_mfa_challenge(update_err) or replacement.requires_2fa:
+                if _has_verification_challenge(update_err, replacement):
                     self._handle_auth_required(two_factor=True, keep_session=True)
                     return
                 raise
@@ -980,6 +1001,15 @@ class IcloudAccount:
             # Still no session. Try again at the longest interval rather than
             # giving up, so the account recovers on its own once iCloud is
             # reachable again or the user has finished logging in.
+            self._fetch_interval = self._max_interval
+            self._schedule_next_fetch()
+            return
+
+        if not self.api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN"):
+            # The cached Apple ID token can outlive the iCloud web session.
+            # authenticate() still reuses it, but every webservice request is
+            # then rejected with 421 (missing X-APPLE-WEBAUTH-TOKEN).
+            self._handle_auth_required(two_factor=False, keep_session=False)
             self._fetch_interval = self._max_interval
             self._schedule_next_fetch()
             return

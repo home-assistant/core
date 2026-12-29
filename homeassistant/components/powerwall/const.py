@@ -11,11 +11,6 @@ POWERWALL_API_CHANGED: Final = "api_changed"
 
 UPDATE_INTERVAL = 30
 
-ATTR_FREQUENCY = "frequency"
-ATTR_INSTANT_AVERAGE_VOLTAGE = "instant_average_voltage"
-ATTR_INSTANT_TOTAL_CURRENT = "instant_total_current"
-ATTR_IS_ACTIVE = "is_active"
-
 MODEL = "PowerWall 2"
 MANUFACTURER = "Tesla"
 

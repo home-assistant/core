@@ -892,6 +892,108 @@
     }),
   })
 # ---
+# name: test_validate_config_invalid[trigger_base_keys_in_options]
+  dict({
+    'actions': dict({
+      'error': "not a valid option at '[0].wait_for_trigger[0].options.enabled'",
+      'errors': list([
+        dict({
+          'code': 'extra_keys_not_allowed',
+          'message': 'not a valid option',
+          'path': list([
+            0,
+            'wait_for_trigger',
+            0,
+            'options',
+            'enabled',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'not_a_valid_option',
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+    'triggers': dict({
+      'error': "not a valid option at '[0].options.alias'",
+      'errors': list([
+        dict({
+          'code': 'extra_keys_not_allowed',
+          'message': 'not a valid option',
+          'path': list([
+            0,
+            'options',
+            'alias',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'not_a_valid_option',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': 'extra_keys_not_allowed',
+          'message': 'not a valid option',
+          'path': list([
+            0,
+            'options',
+            'id',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'not_a_valid_option',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': 'extra_keys_not_allowed',
+          'message': 'not a valid option',
+          'path': list([
+            1,
+            'triggers',
+            0,
+            'options',
+            'at',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'not_a_valid_option',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': 'required',
+          'message': 'required key not provided',
+          'path': list([
+            1,
+            'triggers',
+            0,
+            'options',
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'required',
+          'translation_placeholders': dict({
+          }),
+        }),
+        dict({
+          'code': 'extra_keys_not_allowed',
+          'message': 'not a valid option',
+          'path': list([
+            1,
+            'triggers',
+            0,
+            'options',
+            'platform',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'not_a_valid_option',
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[trigger_list]
   dict({
     'triggers': dict({
