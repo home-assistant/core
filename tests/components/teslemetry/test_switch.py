@@ -216,6 +216,7 @@ async def test_switch_auto_seat_climate_off_seat_position(
             blocking=True,
         )
         call.assert_called_once_with(Seat.FRONT_LEFT, False)
+        assert call.call_args.args[0] is Seat.FRONT_LEFT
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

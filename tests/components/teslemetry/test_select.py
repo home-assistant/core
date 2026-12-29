@@ -273,6 +273,7 @@ async def test_seat_cooler_services(
         )
         assert hass.states.get(entity_id).state == LOW
         call.assert_called_once_with(seat_position, LEVEL[LOW])
+        assert call.call_args.args[0] is seat_position
 
 
 async def test_seat_cooler_polling(
