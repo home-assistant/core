@@ -1202,9 +1202,7 @@ async def test_migrate_removes_overlapping_legacy_entry_when_target_exists(
     await hass.async_block_till_done()
 
     assert entity_registry.async_get(legacy_main_entity.entity_id) is None
-    assert (
-        existing_entry := entity_registry.async_get(existing_main_entity.entity_id)
-    )
+    assert (existing_entry := entity_registry.async_get(existing_main_entity.entity_id))
     assert existing_entry.unique_id == new_main_unique_id
     assert (state := hass.states.get(existing_main_entity.entity_id))
     assert state.state == STATE_ON

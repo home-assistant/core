@@ -124,6 +124,17 @@ async def _migrate_to_new_unique_id(
                 )
             ) is not None:
                 if old_unique_id in target_unique_ids:
+                    retired_unique_id = f"{old_unique_id}-legacy-conflict"
+                    suffix = 1
+                    while (
+                        retired_unique_id in target_unique_ids
+                        or entity_registry.async_get_entity_id(
+                            Platform.SWITCH, DOMAIN, retired_unique_id
+                        )
+                        is not None
+                    ):
+                        retired_unique_id = f"{old_unique_id}-legacy-conflict-{suffix}"
+                        suffix += 1
                     LOGGER.warning(
                         "Removing legacy Wi-Fi switch [%s] with unique_id [%s] "
                         "because migration target [%s] is already used by [%s] "
@@ -133,6 +144,12 @@ async def _migrate_to_new_unique_id(
                         new_unique_id,
                         existing_entity_id,
                         old_unique_id,
+                    )
+                    # Re-key first so async_remove() does not leave a restorable
+                    # deleted_entities record under the other network's unique_id.
+                    entity_registry.async_update_entity(
+                        entity_id,
+                        new_unique_id=retired_unique_id,
                     )
                     entity_registry.async_remove(entity_id)
                 else:
