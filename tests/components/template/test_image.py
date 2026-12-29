@@ -150,6 +150,7 @@ async def test_yaml_device_enable_during_cache_save(
 
 async def test_yaml_image_reload_during_cache_save(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     pending_image_removal: tuple[str, asyncio.Event, dict],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -169,6 +170,9 @@ async def test_yaml_image_reload_during_cache_save(
         async with asyncio.timeout(5):
             while hass.data[DATA_LINKED_ENTITIES]:
                 await asyncio.sleep(0)
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert er.async_can_restore_entity(hass, entry)
         second_reload = hass.async_create_task(
             hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True),
             eager_start=True,
@@ -185,8 +189,13 @@ async def test_yaml_image_reload_during_cache_save(
     assert "Entity id already exists" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "device_id",
+    [pytest.param(None, id="linked"), pytest.param("missing", id="missing")],
+)
 async def test_yaml_image_disable_during_restore(
     hass: HomeAssistant,
+    device_id: str | None,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
@@ -202,7 +211,7 @@ async def test_yaml_image_disable_during_restore(
             "image": {
                 "name": "Camera",
                 "unique_id": "camera",
-                "device_id": device.id,
+                "device_id": device_id or device.id,
                 "url": "https://example.com/image.png",
             }
         }
@@ -211,8 +220,8 @@ async def test_yaml_image_disable_during_restore(
     await hass.async_block_till_done()
     entity_id = entity_registry.async_get_entity_id(image.DOMAIN, DOMAIN, "camera")
     assert entity_id is not None
-    device_registry.async_update_device(
-        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
     )
     await hass.async_block_till_done()
     started = asyncio.Event()
@@ -227,12 +236,12 @@ async def test_yaml_image_disable_during_restore(
         "async_restore_last_state",
         side_effect=slow_restore,
     ) as restore:
-        device_registry.async_update_device(device.id, disabled_by=None)
+        entity_registry.async_update_entity(entity_id, disabled_by=None)
         await started.wait()
-        device_registry.async_update_device(
-            device.id, disabled_by=dr.DeviceEntryDisabler.USER
+        entity_registry.async_update_entity(
+            entity_id, disabled_by=er.RegistryEntryDisabler.USER
         )
-        device_registry.async_update_device(device.id, disabled_by=None)
+        entity_registry.async_update_entity(entity_id, disabled_by=None)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         finish.set()

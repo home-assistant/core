@@ -1509,7 +1509,7 @@ class Entity(
         if (
             self.supports_existing_device_link
             and self.platform.config_entry is None
-            and self.device_entry is not None
+            and self.registry_entry is not None
         ):
             self.__linked_add_done = asyncio.Event()
         await self.async_internal_added_to_hass()

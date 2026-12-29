@@ -47,6 +47,7 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     CONF_DEFAULT_ENTITY_ID,
     DATA_LINKED_ENTITIES,
+    DATA_RELOADING_LINKS,
     DOMAIN,
     PLATFORMS,
     LinkedEntities,
@@ -126,9 +127,15 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
     """Keep factories for YAML entities that have no config entry to reload."""
     linked: LinkedEntities = {}
 
-    hass.data.setdefault(er.DATA_LIVE_RESTORE, {})[DOMAIN] = lambda entry: (
-        entry.config_entry_id is None and (entry.domain, entry.unique_id) in linked
-    )
+    @callback
+    def can_restore(entry: er.RegistryEntry) -> bool:
+        """Include links being replaced by an ongoing YAML reload."""
+        key = (entry.domain, entry.unique_id)
+        return entry.config_entry_id is None and (
+            key in linked or key in hass.data.get(DATA_RELOADING_LINKS, ())
+        )
+
+    hass.data.setdefault(er.DATA_LIVE_RESTORE, {})[DOMAIN] = can_restore
 
     async def async_restore_entity(
         event: Event[er.EventEntityRegistryUpdatedData],

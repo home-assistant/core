@@ -3,13 +3,20 @@
 import asyncio
 
 from homeassistant import config as conf_util
+from homeassistant.const import CONF_DEVICE_ID, CONF_UNIQUE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.reload import async_reload_integration_platforms
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.loader import async_get_integration
 
-from .const import DATA_LINKED_ENTITIES, DOMAIN, PLATFORMS, TemplateService
+from .const import (
+    DATA_LINKED_ENTITIES,
+    DATA_RELOADING_LINKS,
+    DOMAIN,
+    PLATFORMS,
+    TemplateService,
+)
 from .helpers import async_get_blueprints, process_config
 from .repairs import async_update_deprecated_template_options_issues
 
@@ -38,6 +45,17 @@ async def _async_reload_config(call: ServiceCall) -> None:
 
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
     if linked := hass.data.get(DATA_LINKED_ENTITIES):
+        pending: set[tuple[str, str]] = set()
+        for section in conf.get(DOMAIN, ()):
+            prefix = section.get(CONF_UNIQUE_ID)
+            for domain in PLATFORMS:
+                for definition in section.get(domain, ()):
+                    if CONF_DEVICE_ID in definition:
+                        unique_id = definition[CONF_UNIQUE_ID]
+                        pending.add(
+                            (domain, f"{prefix}-{unique_id}" if prefix else unique_id)
+                        )
+        hass.data[DATA_RELOADING_LINKS] = pending.intersection(linked)
         previous = list(linked.values())
         linked.clear()
         # Include entities already removed from the platform's entity map.
@@ -59,6 +77,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def async_reload(call: ServiceCall) -> None:
         """Serialize reloads so they share the same teardown barrier."""
         async with reload_lock:
-            await _async_reload_config(call)
+            try:
+                await _async_reload_config(call)
+            finally:
+                hass.data.pop(DATA_RELOADING_LINKS, None)
 
     async_register_admin_service(hass, DOMAIN, TemplateService.RELOAD, async_reload)
