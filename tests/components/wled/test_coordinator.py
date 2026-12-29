@@ -21,16 +21,20 @@ from wled import (
     WLEDUnsupportedVersionError,
 )
 
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.wled.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
+    SERVICE_TURN_OFF,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
 
@@ -163,6 +167,117 @@ async def test_websocket(
     state = hass.states.get("light.wled_websocket")
     assert state
     assert state.state == STATE_OFF
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
+async def test_websocket_command_connection_error_recovers(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_wled: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed command resumes polling and recovers while WS is connected."""
+    connection_connected = asyncio.Future()
+    connection_finished = asyncio.Future()
+
+    async def connect(callback: Callable[[WLEDDevice], None]):
+        connection_connected.set_result(callback)
+        await connection_finished
+
+    mock_wled.listen.side_effect = connect
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await connection_connected
+    mock_wled.connected = True
+    await hass.async_block_till_done()
+
+    mock_wled.master.side_effect = WLEDConnectionError
+    mock_wled.segment.side_effect = WLEDConnectionError
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: "light.wled_websocket"},
+            blocking=True,
+        )
+
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # Polling resumed and marks the device available again on the next poll
+    num_updates = mock_wled.update.call_count
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_wled.update.call_count == num_updates + 1
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_ON
+
+    # The WebSocket is still connected, so polling is suspended again
+    for _scans in range(4):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert mock_wled.update.call_count == num_updates + 1
+
+    connection_finished.set_exception(WLEDConnectionClosedError)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
+async def test_websocket_command_connection_error_recovers_on_ws_push(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_wled: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a WebSocket push cancels recovery polling and restores availability."""
+    connection_connected = asyncio.Future()
+    connection_finished = asyncio.Future()
+
+    async def connect(callback: Callable[[WLEDDevice], None]):
+        connection_connected.set_result(callback)
+        await connection_finished
+
+    mock_wled.listen.side_effect = connect
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    callback = await connection_connected
+    mock_wled.connected = True
+    await hass.async_block_till_done()
+
+    mock_wled.master.side_effect = WLEDConnectionError
+    mock_wled.segment.side_effect = WLEDConnectionError
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: "light.wled_websocket"},
+            blocking=True,
+        )
+
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # A WebSocket push restores availability and suspends polling again
+    num_updates = mock_wled.update.call_count
+    callback(deepcopy(mock_wled.update.return_value))
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("light.wled_websocket"))
+    assert state.state == STATE_ON
+
+    for _scans in range(4):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert mock_wled.update.call_count == num_updates
+
+    connection_finished.set_exception(WLEDConnectionClosedError)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize("device_fixture", ["rgb_websocket"])
