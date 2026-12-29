@@ -264,6 +264,7 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
             second=now.second,
             day=now.isoweekday(),
         )
+        await self.coordinator.async_request_refresh()
 
 
 class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):

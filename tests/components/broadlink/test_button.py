@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from . import get_device
 
 ENTITY_ID = "button.guest_room_sync_time"
+TIME_ENTITY_ID = "time.guest_room"
 
 
 async def test_sync_time_button(
@@ -30,6 +31,15 @@ async def test_sync_time_button(
     assert entity_entry is not None
     assert entity_entry.unique_id == f"{device.mac}-sync_time"
     mock_setup.api.set_time.assert_not_awaited()
+    assert hass.states.get("climate.guest_room") is not None
+    assert hass.states.get(TIME_ENTITY_ID).state == "02:03:04"
+    mock_setup.api.get_full_status.return_value = {
+        **mock_setup.api.get_full_status.return_value,
+        "dayofweek": 3,
+        "hour": 14,
+        "min": 34,
+        "sec": 56,
+    }
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
@@ -41,6 +51,8 @@ async def test_sync_time_button(
     mock_setup.api.set_time.assert_awaited_once_with(
         hour=14, minute=34, second=56, day=3
     )
+    # The other clock entities show the new time without waiting for a poll.
+    assert hass.states.get(TIME_ENTITY_ID).state == "14:34:56"
 
 
 async def test_sync_time_button_failure(hass: HomeAssistant) -> None:
