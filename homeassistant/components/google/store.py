@@ -50,13 +50,14 @@ class _GoogleCalendarStore(Store[dict[str, Any]]):
 class LocalCalendarStore(CalendarStore):
     """Storage for local persistence of calendar and event data."""
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: GoogleConfigEntry) -> None:
         """Initialize LocalCalendarStore."""
         self._store = _GoogleCalendarStore(
             hass,
             STORAGE_VERSION,
-            STORAGE_KEY_FORMAT.format(domain=DOMAIN, entry_id=entry_id),
+            STORAGE_KEY_FORMAT.format(domain=DOMAIN, entry_id=entry.entry_id),
             private=True,
+            owner=entry,
         )
         self._data: dict[str, Any] | None = None
 

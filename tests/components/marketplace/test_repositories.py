@@ -2706,6 +2706,43 @@ async def test_integration_update_asks_for_a_restart_to_update(
     assert issue.translation_key == "restart_required_update"
 
 
+async def test_updates_replace_restart_issue(
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test updates and uninstall leave one restart repair per repository."""
+    marketplace.status.created_www_directory = True
+    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
+    await plugin.async_install_repository()
+
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    with patch(
+        "homeassistant.components.marketplace.repositories.integration"
+        ".async_get_loaded_integration"
+    ):
+        await repository.async_install_repository(ref="1.0.0")
+        previous = f"restart_required_{repository.data.id}_{repository.ref}"
+        assert issue_registry.async_get_issue(DOMAIN, previous)
+
+        await repository.async_install_repository(ref="2.0.0")
+        current = f"restart_required_{repository.data.id}_{repository.ref}"
+        assert issue_registry.async_get_issue(DOMAIN, previous) is None
+        issue = issue_registry.async_get_issue(DOMAIN, current)
+        assert issue is not None
+        assert issue.translation_key == "restart_required_update"
+
+        await repository.uninstall()
+
+    assert issue_registry.async_get_issue(DOMAIN, current) is None
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"restart_required_{repository.data.id}_uninstall"
+    )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"restart_required_{plugin.data.id}_{plugin.ref}"
+    )
+
+
 async def test_first_integration_is_found_without_a_restart(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
@@ -3116,6 +3153,35 @@ async def test_dashboard_resource_restart_issue(
         "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
     )
     assert (issue is not None) is expect_issue
+
+
+async def test_dashboard_resource_uninstall_clears_restart_issue(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test uninstall clears only the dashboard resource's restart repair."""
+    marketplace.status.created_www_directory = True
+    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
+    await plugin.async_install_repository()
+    issue_id = f"restart_required_{plugin.data.id}_{plugin.ref}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    other_issue_id = f"restart_required_{plugin.data.id}0_tags/1.0.0"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        other_issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="restart_required",
+        translation_placeholders={"name": "Another repository"},
+    )
+
+    await plugin.uninstall()
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert issue_registry.async_get_issue(DOMAIN, other_issue_id)
 
 
 async def test_resource_handler(installed_plugin: PluginRepository) -> None:

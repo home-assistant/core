@@ -12,14 +12,12 @@ import zlib
 
 from homeassistant.components import lovelace
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 
 from ..const import (
     DASHBOARD_RESOURCE_BASE,
     DOMAIN,
     LEGACY_DASHBOARD_RESOURCE_BASE,
     MAX_DOWNLOAD_SIZE,
-    RESTART_ISSUE_PREFIX,
 )
 from ..enums import RepositoryCategory
 from ..exceptions import CatalogContentUnresolvedError, MarketplaceError
@@ -302,21 +300,15 @@ class PluginRepository(Repository):
         # The frontend only registers /local when www/ existed at startup, so a
         # resource installed into a www/ this session created is served after
         # a restart, not before.
-        if self.marketplace.status.created_www_directory:
-            async_create_issue(
-                hass=self.marketplace.hass,
-                domain=DOMAIN,
-                issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
-                is_fixable=True,
-                severity=IssueSeverity.WARNING,
-                translation_key=self.restart_issue_translation_key,
-                translation_placeholders={"name": self.display_name},
-            )
+        self._async_update_restart_issue(
+            required=self.marketplace.status.created_www_directory
+        )
 
     @override
     async def async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
         await self.remove_dashboard_resources()
+        self._async_update_restart_issue(required=False)
         # Installed again, the card goes to the folder of its current name
         self.data.directory = None
 

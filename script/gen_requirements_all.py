@@ -248,6 +248,11 @@ pypasser<1.0.0
 # https://github.com/home-assistant/core/issues/189315
 srptools<2
 
+# jsonpickle 5.0.0 removed the backend argument from encode()/decode(),
+# which jaraco.net (used by jaraco.abode==6.4.0) still passes
+# https://github.com/home-assistant/core/issues/200226
+jsonpickle<5.0.0
+
 # Pin dependencies with '.pth' files to exact versions, only update manually!
 # https://github.com/Azure/azure-kusto-python/ -> '.pth' files removed with >=5.0.5
 # https://github.com/xolox/python-coloredlogs -> unmaintained

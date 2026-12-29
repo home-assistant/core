@@ -882,7 +882,7 @@ async def test_install_needs_accepted_warning(
 
     with pytest.raises(
         ServiceValidationError,
-        match="Open the Marketplace and read the warning first",
+        match="Go to Settings > Marketplace to review and accept the warning",
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
@@ -926,7 +926,7 @@ async def test_install_needs_warning_accepted_by_caller(
 
     with pytest.raises(
         ServiceValidationError,
-        match="Open the Marketplace and read the warning first",
+        match="Go to Settings > Marketplace to review and accept the warning",
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
