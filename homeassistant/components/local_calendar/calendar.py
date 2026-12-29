@@ -7,6 +7,7 @@ from typing import Any, override
 
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
+from ical.compat import CompatOptions, with_compat_options
 from ical.event import Event, EventStatus
 from ical.exceptions import CalendarParseError
 from ical.store import EventStore, EventStoreError
@@ -43,6 +44,12 @@ MAX_LOOKAHEAD_EVENTS = 20
 MAX_LOOKAHEAD_TIME = timedelta(days=365)
 
 
+def _parse_calendar(ics: str) -> Calendar:
+    """Parse stored ICS content, tolerating legacy events with inverted DTEND."""
+    with with_compat_options(CompatOptions(inverted_dtend=True)):
+        return IcsCalendarStream.calendar_from_ics(ics)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: LocalCalendarConfigEntry,
@@ -51,9 +58,7 @@ async def async_setup_entry(
     """Set up the local calendar platform."""
     store = config_entry.runtime_data
     ics = await store.async_load()
-    calendar: Calendar = await hass.async_add_executor_job(
-        IcsCalendarStream.calendar_from_ics, ics
-    )
+    calendar: Calendar = await hass.async_add_executor_job(_parse_calendar, ics)
     calendar.prodid = PRODID
 
     name = config_entry.data[CONF_CALENDAR_NAME]
