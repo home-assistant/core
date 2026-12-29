@@ -54,8 +54,8 @@ class GetEventsTool(Tool):
         "statistics of these sensors, when they are recorded. Without "
         "entity_ids or device_ids, the time span can be at most 25 hours. "
         f"Returns at most {_MAX_ENTRIES} entries. When truncated is set, use the "
-        "'when' of the oldest entry as end_time, with the same start_time, to "
-        "get older entries."
+        "'when' of the oldest entry as end_time to get older entries. Also pass "
+        "start_time then, because its default moves with end_time."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
