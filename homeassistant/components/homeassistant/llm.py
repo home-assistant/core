@@ -717,12 +717,12 @@ class GetExposedEntitiesTool(Tool):
         "Get the entities that are exposed to the voice assistants. An assistant "
         "can only see and control the entities that are exposed to it. "
         "'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are "
-        "Alexa and Google Assistant through Home Assistant Cloud. Returns the "
+        "Alexa and Google Assistant through Home Assistant Link. Returns the "
         "exposed entity IDs of each assistant, and 'expose_new', which tells if "
         "Home Assistant exposes new entities of common types to that assistant. "
-        "The result shows the stored settings: an assistant cannot use a disabled "
-        "entity, and a YAML filter of Home Assistant Cloud replaces these settings "
-        "for Alexa and Google Assistant."
+        "The result holds the entities that the user exposed, and the entities "
+        "without their own setting that are exposed by default. An assistant "
+        "cannot use a disabled entity."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -791,9 +791,8 @@ class ExposeEntitiesTool(Tool):
         "this when the user asks for it. Do not expose locks, alarms, garage doors "
         "or other security devices unless the user names them. 'conversation' is "
         "Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google "
-        "Assistant through Home Assistant Cloud. A YAML filter of Home Assistant "
-        "Cloud replaces these settings for Alexa and Google Assistant. Returns the "
-        "entity IDs that changed."
+        "Assistant through Home Assistant Link. Returns the entity IDs that "
+        "changed."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=True
