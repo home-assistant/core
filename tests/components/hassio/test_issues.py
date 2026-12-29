@@ -1300,7 +1300,7 @@ async def test_supervisor_issues_watchdog_restart_failed(
         supervisor_client,
         issues=[
             Issue(
-                type="watchdog_restart_failed",
+                type=IssueType.WATCHDOG_RESTART_FAILED,
                 context=ContextType.ADDON,
                 reference="test",
                 uuid=(issue_uuid := uuid4()),

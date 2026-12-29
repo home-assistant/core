@@ -1939,7 +1939,7 @@ async def test_supervisor_issue_watchdog_restart_failed_repair_flow(
         supervisor_client,
         issues=[
             Issue(
-                type="watchdog_restart_failed",
+                type=IssueType.WATCHDOG_RESTART_FAILED,
                 context=ContextType.ADDON,
                 reference="test",
                 uuid=(issue_uuid := uuid4()),
