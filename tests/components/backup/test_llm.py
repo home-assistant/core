@@ -1,5 +1,6 @@
 """Test the backup LLM tools."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
@@ -322,3 +323,83 @@ async def test_create_backup_not_configured(
         await _call(llm_api, CREATE_BACKUP_TOOL)
 
     create_backup.assert_not_called()
+
+
+async def test_get_backups_newest_first(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test backups are sorted on their time, not on the text of their date."""
+    older = replace(FAILED_BACKUP, backup_id="older", date="2024-10-27T02:45:00+02:00")
+    newer = replace(FAILED_BACKUP, backup_id="newer", date="2024-10-27T02:15:00+01:00")
+    await setup_backup_integration(hass)
+    llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
+
+    with patch(
+        "homeassistant.components.backup.BackupManager.async_get_backups",
+        return_value=({"older": older, "newer": newer}, {}),
+    ):
+        result = await _call(llm_api, GET_BACKUPS_TOOL, limit=1)
+
+    assert [backup["backup_id"] for backup in result["backups"]] == ["newer"]
+
+
+@pytest.mark.parametrize(
+    ("password", "agent_config", "protected"),
+    [
+        pytest.param("hunter2", None, True, id="password"),
+        pytest.param(None, None, False, id="no_password"),
+        pytest.param(
+            "hunter2", {"protected": False, "retention": None}, False, id="unprotected"
+        ),
+        pytest.param(
+            None,
+            {"protected": True, "retention": None},
+            False,
+            id="protected_without_password",
+        ),
+    ],
+)
+async def test_get_config_protected(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    hass_storage: dict[str, Any],
+    password: str | None,
+    agent_config: dict[str, Any] | None,
+    protected: bool,
+) -> None:
+    """Test a location is only reported as encrypted when backups get a password."""
+    hass_storage[DOMAIN] = {
+        "data": {
+            "backups": [],
+            "config": {
+                "agents": {LOCAL_AGENT_ID: agent_config} if agent_config else {},
+                "automatic_backups_configured": True,
+                "create_backup": {
+                    "agent_ids": [LOCAL_AGENT_ID],
+                    "include_addons": None,
+                    "include_all_addons": False,
+                    "include_database": True,
+                    "include_folders": None,
+                    "name": None,
+                    "password": password,
+                },
+                "retention": {"copies": None, "days": None},
+                "last_attempted_automatic_backup": None,
+                "last_completed_automatic_backup": None,
+                "last_completed_automatic_backup_size": None,
+                "schedule": {"days": [], "recurrence": "never", "time": None},
+            },
+        },
+        "key": DOMAIN,
+        "version": store.STORAGE_VERSION,
+        "minor_version": store.STORAGE_VERSION_MINOR,
+    }
+    await setup_backup_integration(hass)
+    llm_api = await _async_get_api(hass, hass_admin_user, llm_context)
+
+    result = await _call(llm_api, GET_CONFIG_TOOL)
+
+    assert result["locations"][LOCAL_AGENT_ID]["protected"] is protected
