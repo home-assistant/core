@@ -15,6 +15,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .config import BaseRetentionConfig
@@ -51,10 +52,7 @@ def _format_backup(backup: ManagerBackup) -> JsonObjectType:
         "homeassistant_included": backup.homeassistant_included,
         "database_included": backup.database_included,
         "folders": list[JsonValueType](backup.folders),
-        "apps": list[JsonValueType](
-            {"slug": addon.slug, "name": addon.name, "version": addon.version}
-            for addon in backup.addons
-        ),
+        "apps": list[JsonValueType](addon.slug for addon in backup.addons),
         "locations": {
             agent_id: {"size": status.size, "protected": status.protected}
             for agent_id, status in backup.agents.items()
@@ -79,16 +77,19 @@ class GetBackupsTool(Tool):
     description = (
         "List the backups of Home Assistant, the newest first, with what each one "
         "holds and the locations it is stored in, with its size in bytes in each "
-        "location. 'automatic' is true for automatic backups, false for manual "
-        "backups and null for backups of another system or with unknown settings. "
-        "A backup can only hold the default SQLite database: a database on a "
-        "server, like MariaDB, is never in a backup. "
+        "location. 'apps' gives the slugs of the apps it holds. 'automatic' is "
+        "true for automatic backups, false for manual backups and null for backups "
+        "of another system or with unknown settings. 'database_included' is about "
+        "the default SQLite database. A database in an app, like the MariaDB app, "
+        "is in the backups that hold that app, and a database on another server "
+        "is never in a backup. "
         "'failed_locations', 'failed_apps' and 'failed_folders' list what the "
         "backup could not store or hold. 'location_errors' gives the locations that "
         "could not be read, so their backups can be missing."
     )
+    # Remote locations, like cloud storage, are read too
     annotations = ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
+        read_only=True, destructive=False, idempotent=True, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
@@ -108,8 +109,11 @@ class GetBackupsTool(Tool):
         """Return the backups."""
         args = self.parameters(tool_input.tool_args)
         backups, agent_errors = await hass.data[DATA_MANAGER].async_get_backups()
+        # The dates can have different UTC offsets, so text order is not time order
         newest_first = sorted(
-            backups.values(), key=lambda backup: backup.date, reverse=True
+            backups.values(),
+            key=lambda backup: dt_util.parse_datetime(backup.date, raise_on_error=True),
+            reverse=True,
         )
         result: JsonObjectType = {
             "count": len(newest_first),
@@ -133,9 +137,13 @@ class GetConfigTool(Tool):
         "Get the backup settings and the state of automatic backups: the schedule, "
         "what automatic backups hold, the locations they are stored in, how many "
         "are kept, and when the last automatic backup was attempted and completed. "
-        "When the last attempt is later than the last completion, the last "
-        "automatic backup failed. 'locations' lists every available location by "
-        "its ID, with its name and its own settings. A retention with null copies "
+        "When 'state' is idle and the last attempt is later than the last "
+        "completion, the last automatic backup failed. A completed backup can "
+        "still miss a location, an app or a folder: the 'failed_locations', "
+        "'failed_apps' and 'failed_folders' of the newest automatic backup in "
+        "backup__get_backups tell. 'locations' lists every available location by "
+        "its ID, with its name, if its backups are encrypted, and its own "
+        "retention. A retention with null copies "
         "and days keeps all backups, and the retention of a location replaces the "
         "global one. 'state' is what the backup manager does now."
     )
@@ -157,11 +165,10 @@ class GetConfigTool(Tool):
             agent_config = config.agents.get(agent_id)
             locations[agent_id] = {
                 "name": agent.name,
-                # Without its own setting, a location is protected when there is a
-                # password
-                "protected": agent_config.protected
-                if agent_config
-                else create_backup.password is not None,
+                # Backups are only encrypted with a password, and without its own
+                # setting a location encrypts when there is one
+                "protected": create_backup.password is not None
+                and (agent_config is None or agent_config.protected),
                 "retention": _retention(agent_config.retention)
                 if agent_config and agent_config.retention
                 else None,
