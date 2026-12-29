@@ -42,11 +42,21 @@ def _level_name(logger: str) -> str:
     return logging.getLevelName(get_logger(logger).getEffectiveLevel()).lower()
 
 
-def _format_setting(
-    setting: LoggerSetting | None, setting_type: LogSettingsType
-) -> JsonObjectType | None:
-    """Format a stored setting of a type for LLM consumption."""
-    if setting is None or setting.type != setting_type:
+def _integration_setting(
+    settings: dict[str, LoggerSetting], domain: str
+) -> LoggerSetting | None:
+    """Return the stored setting of an integration."""
+    # A module setting can have the same name as an integration
+    if (setting := settings.get(domain)) is None or (
+        setting.type != LogSettingsType.INTEGRATION
+    ):
+        return None
+    return setting
+
+
+def _format_setting(setting: LoggerSetting | None) -> JsonObjectType | None:
+    """Format a stored setting for LLM consumption."""
+    if setting is None:
         return None
     level = setting.level.lower()
     return {
@@ -61,11 +71,11 @@ class GetLogLevelsTool(Tool):
     name = "logger__get_log_levels"
     title = "Get log levels"
     description = (
-        "Get the default log level, and the effective log level of integrations "
-        "and Python modules. Without arguments, returns the integrations and "
-        "modules that have a log level set in the UI or with "
-        "logger__set_log_level. 'setting' is that stored level, and is null "
-        "when the level comes from configuration.yaml or the default."
+        "Get the default log level, and the effective log level of integrations. "
+        "Without arguments, returns the integrations that have a log level set "
+        "in the UI or with logger__set_log_level. 'setting' is that stored "
+        "level, and is null when the level comes from configuration.yaml or the "
+        "default."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -77,10 +87,6 @@ class GetLogLevelsTool(Tool):
                 "integrations",
                 description="Integration domains to get, e.g. 'zwave_js'.",
             ): [str],
-            probatio.Optional(
-                "modules",
-                description="Python module or logger names to get, e.g. 'aiohue'.",
-            ): [str],
         }
     )
 
@@ -91,20 +97,14 @@ class GetLogLevelsTool(Tool):
         """Get the log levels."""
         args = self.parameters(tool_input.tool_args)
         settings = hass.data[DATA_LOGGER].settings.async_get_settings()
-        if "integrations" in args or "modules" in args:
+        if "integrations" in args:
             # The loader waits forever on a repeated domain that is not loaded yet
-            integrations = list(dict.fromkeys(args.get("integrations", [])))
-            modules = args.get("modules", [])
+            integrations = list(dict.fromkeys(args["integrations"]))
         else:
             integrations = sorted(
                 name
                 for name, setting in settings.items()
                 if setting.type == LogSettingsType.INTEGRATION
-            )
-            modules = sorted(
-                name
-                for name, setting in settings.items()
-                if setting.type == LogSettingsType.MODULE
             )
         loaded = await async_get_integrations(hass, integrations)
         integration_loggers = {
@@ -124,38 +124,29 @@ class GetLogLevelsTool(Tool):
                         "domain": domain,
                         "level": _level_name(integration_loggers[domain]),
                         "setting": _format_setting(
-                            settings.get(domain), LogSettingsType.INTEGRATION
+                            _integration_setting(settings, domain)
                         ),
                     }
                     for domain in integrations
-                ],
-                "modules": [
-                    {
-                        "module": module,
-                        "level": _level_name(module),
-                        "setting": _format_setting(
-                            settings.get(module), LogSettingsType.MODULE
-                        ),
-                    }
-                    for module in modules
                 ],
             }
         )
 
 
 class SetLogLevelTool(Tool):
-    """LLM Tool to set the log level of an integration or a module."""
+    """LLM Tool to set the log level of an integration."""
 
     name = "logger__set_log_level"
     title = "Set log level"
     description = (
-        "Set the log level of an integration, including the libraries it uses, "
-        "or of a Python module. Use 'debug' to get detailed logs while you find "
+        "Set the log level of an integration, including the libraries it uses. "
+        "Use 'debug' to get detailed logs while you find "
         "the cause of a problem, then read them with hassio__get_logs or "
         "system_log__get_logs, whichever is available. Before you change a "
         "level, get the current level and persistence with "
         "logger__get_log_levels. When you are done, restore that setting, or "
-        "set 'notset' if there was no setting, which removes it. Debug logs "
+        "set 'notset' if there was no setting, which removes it and goes back to "
+        "the level from configuration.yaml or the default. Debug logs "
         "can be large and slow down the system."
     )
     annotations = ToolAnnotations(
@@ -164,19 +155,9 @@ class SetLogLevelTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            # Exclusive exports an allOf that some LLM clients cannot parse
-            probatio.Optional(
+            probatio.Required(
                 "integration",
-                description=(
-                    "Integration domain, e.g. 'zwave_js'. Give this or 'module'."
-                ),
-            ): probatio.All(str, probatio.Length(min=1)),
-            probatio.Optional(
-                "module",
-                description=(
-                    "Python module or logger name, e.g. 'aiohue'. Give this or "
-                    "'integration'."
-                ),
+                description="Integration domain, e.g. 'zwave_js'.",
             ): probatio.All(str, probatio.Length(min=1)),
             probatio.Required(
                 "level",
@@ -200,45 +181,30 @@ class SetLogLevelTool(Tool):
     ) -> ToolResult:
         """Set the log level."""
         args = self.parameters(tool_input.tool_args)
-        if "integration" in args and "module" in args:
+        name = args["integration"]
+        try:
+            integration = await async_get_integration(hass, name)
+        except IntegrationNotFound, ValueError:
             return ToolResult(
-                data={"error": "Give an integration or a module, not both"},
-                error=True,
+                data={"error": f"Integration {name} not found"}, error=True
             )
-        if "integration" in args:
-            name = args["integration"]
-            setting_type = LogSettingsType.INTEGRATION
-            try:
-                integration = await async_get_integration(hass, name)
-            except IntegrationNotFound, ValueError:
-                return ToolResult(
-                    data={"error": f"Integration {name} not found"}, error=True
-                )
-            logger = integration.pkg_path
-        elif "module" in args:
-            name = logger = args["module"]
-            setting_type = LogSettingsType.MODULE
-            # logging resolves this name to the root logger
-            if name == "root":
-                return ToolResult(
-                    data={"error": "The root logger can't be changed with this tool"},
-                    error=True,
-                )
-        else:
-            return ToolResult(
-                data={"error": "Give an integration or a module"}, error=True
-            )
+        settings = hass.data[DATA_LOGGER].settings
+        # A second notset would also turn off the level from configuration.yaml
+        if args["level"] == "notset" and (
+            _integration_setting(settings.async_get_settings(), name) is None
+        ):
+            return ToolResult(data={"level": _level_name(integration.pkg_path)})
 
-        await hass.data[DATA_LOGGER].settings.async_update(
+        await settings.async_update(
             hass,
             name,
             LoggerSetting(
                 level=args["level"].upper(),
                 persistence=args["persistence"],
-                type=setting_type,
+                type=LogSettingsType.INTEGRATION,
             ),
         )
-        return ToolResult(data={"level": _level_name(logger)})
+        return ToolResult(data={"level": _level_name(integration.pkg_path)})
 
 
 @callback

@@ -10,13 +10,6 @@
         }),
         'type': 'array',
       }),
-      'modules': dict({
-        'description': "Python module or logger names to get, e.g. 'aiohue'.",
-        'items': dict({
-          'type': 'string',
-        }),
-        'type': 'array',
-      }),
     }),
     'type': 'object',
   })
@@ -26,7 +19,7 @@
     'additionalProperties': False,
     'properties': dict({
       'integration': dict({
-        'description': "Integration domain, e.g. 'zwave_js'. Give this or 'module'.",
+        'description': "Integration domain, e.g. 'zwave_js'.",
         'minLength': 1,
         'type': 'string',
       }),
@@ -43,11 +36,6 @@
         'format': 'lower',
         'type': 'string',
       }),
-      'module': dict({
-        'description': "Python module or logger name, e.g. 'aiohue'. Give this or 'integration'.",
-        'minLength': 1,
-        'type': 'string',
-      }),
       'persistence': dict({
         'default': 'none',
         'description': "How long the level is kept: 'none' until Home Assistant restarts, 'once' also for the next start, 'permanent' always (default: none).",
@@ -60,6 +48,7 @@
       }),
     }),
     'required': list([
+      'integration',
       'level',
     ]),
     'type': 'object',

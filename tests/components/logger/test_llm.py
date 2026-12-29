@@ -112,25 +112,21 @@ async def test_get_log_levels_without_settings(
     """Test getting the log levels without stored settings."""
     result = await _call(hass, llm_context, GetLogLevelsTool(), {})
 
-    assert result.data == {"default": "warning", "integrations": [], "modules": []}
+    assert result.data == {"default": "warning", "integrations": []}
 
 
 @pytest.mark.usefixtures("setup_logger")
 async def test_get_requested_log_levels(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
-    """Test getting the log levels of requested integrations and modules."""
+    """Test getting the log levels of requested integrations."""
     result = await _call(
-        hass,
-        llm_context,
-        GetLogLevelsTool(),
-        {"integrations": ["sun"], "modules": ["aiohue"]},
+        hass, llm_context, GetLogLevelsTool(), {"integrations": ["sun"]}
     )
 
     assert result.data == {
         "default": "warning",
         "integrations": [{"domain": "sun", "level": "error", "setting": None}],
-        "modules": [{"module": "aiohue", "level": "warning", "setting": None}],
     }
 
 
@@ -138,27 +134,17 @@ async def test_get_requested_log_levels(
 async def test_set_and_get_log_levels(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
-    """Test setting log levels and getting them back."""
+    """Test setting a log level, getting it back and removing it."""
     result = await _call(
         hass,
         llm_context,
         SetLogLevelTool(),
-        {"integration": "sun", "level": "DEBUG"},
+        {"integration": "sun", "level": "DEBUG", "persistence": "permanent"},
     )
     assert result.data == {"level": "debug"}
     assert not result.error
-
-    result = await _call(
-        hass,
-        llm_context,
-        SetLogLevelTool(),
-        {"module": "aiohue", "level": "info", "persistence": "permanent"},
-    )
-    assert result.data == {"level": "info"}
-
     assert hass.data[DATA_LOGGER].overrides == {
-        "homeassistant.components.sun": logging.DEBUG,
-        "aiohue": logging.INFO,
+        "homeassistant.components.sun": logging.DEBUG
     }
 
     result = await _call(hass, llm_context, GetLogLevelsTool(), {})
@@ -168,36 +154,49 @@ async def test_set_and_get_log_levels(
             {
                 "domain": "sun",
                 "level": "debug",
-                "setting": {"level": "debug", "persistence": "none"},
-            }
-        ],
-        "modules": [
-            {
-                "module": "aiohue",
-                "level": "info",
-                "setting": {"level": "info", "persistence": "permanent"},
+                "setting": {"level": "debug", "persistence": "permanent"},
             }
         ],
     }
 
-    # The setting of a module is not the setting of an integration
-    result = await _call(
-        hass, llm_context, GetLogLevelsTool(), {"integrations": ["aiohue"]}
-    )
-    assert result.data["integrations"] == [
-        {"domain": "aiohue", "level": "warning", "setting": None}
-    ]
-
-    result = await _call(
-        hass,
-        llm_context,
-        SetLogLevelTool(),
-        {"integration": "sun", "level": "notset"},
-    )
-    assert result.data == {"level": "warning"}
+    # Removing the setting goes back to the level from configuration.yaml, and
+    # removing it again changes nothing
+    for _ in range(2):
+        result = await _call(
+            hass,
+            llm_context,
+            SetLogLevelTool(),
+            {"integration": "sun", "level": "notset"},
+        )
+        assert result.data == {"level": "error"}
 
     result = await _call(hass, llm_context, GetLogLevelsTool(), {})
     assert result.data["integrations"] == []
+
+
+@pytest.mark.usefixtures("setup_logger")
+async def test_notset_keeps_module_setting(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test notset leaves a module setting with the name of the integration."""
+    module_setting = LoggerSetting(level="INFO", persistence="none", type="module")
+    await hass.data[DATA_LOGGER].settings.async_update(hass, "sun", module_setting)
+
+    result = await _call(
+        hass, llm_context, GetLogLevelsTool(), {"integrations": ["sun"]}
+    )
+    assert result.data["integrations"] == [
+        {"domain": "sun", "level": "error", "setting": None}
+    ]
+
+    result = await _call(
+        hass, llm_context, SetLogLevelTool(), {"integration": "sun", "level": "notset"}
+    )
+
+    assert result.data == {"level": "error"}
+    assert hass.data[DATA_LOGGER].settings.async_get_settings() == {
+        "sun": module_setting
+    }
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -303,19 +302,6 @@ async def test_get_log_level_alias(
             "Integration homeassistant.components.sun not found",
             id="invalid_domain",
         ),
-        pytest.param(
-            {"level": "debug"}, "Give an integration or a module", id="no_target"
-        ),
-        pytest.param(
-            {"integration": "sun", "module": "aiohue", "level": "debug"},
-            "Give an integration or a module, not both",
-            id="integration_and_module",
-        ),
-        pytest.param(
-            {"module": "root", "level": "debug"},
-            "The root logger can't be changed with this tool",
-            id="root_module",
-        ),
     ],
 )
 @pytest.mark.usefixtures("setup_logger")
@@ -337,7 +323,7 @@ async def test_set_log_level_error(
     "tool_args",
     [
         pytest.param({"integration": "", "level": "debug"}, id="empty_integration"),
-        pytest.param({"module": "", "level": "debug"}, id="empty_module"),
+        pytest.param({"level": "debug"}, id="missing_integration"),
         pytest.param({"integration": "sun", "level": "verbose"}, id="invalid_level"),
         pytest.param({"integration": "sun"}, id="missing_level"),
         pytest.param(
