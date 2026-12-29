@@ -28,7 +28,6 @@ from homeassistant.helpers import (
     device_registry as dr,
     issue_registry as ir,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -48,7 +47,7 @@ from .coordinator import (
 )
 from .helpers import as_camel_case
 from .services import async_setup_services
-from .storage import TokenManager, async_save_flow_tokens, token_store
+from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,14 +140,8 @@ async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Set up evohome from a config entry."""
 
-    store = token_store(hass, entry)
-    await async_save_flow_tokens(hass, entry, store)
-
     token_manager = TokenManager(
-        entry.data[CONF_USERNAME],
-        entry.data[CONF_PASSWORD],
-        async_get_clientsession(hass),
-        store=store,
+        hass, entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD], entry
     )
     account_coord = EvoAccountCoordinator(
         hass,
@@ -199,8 +192,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Unload an evohome config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
-    """Remove the cached tokens of a deleted evohome config entry."""
-    await token_store(hass, entry).async_remove()
