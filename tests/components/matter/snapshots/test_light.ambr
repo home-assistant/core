@@ -874,7 +874,7 @@
     'state': 'on',
   })
 # ---
-# name: test_lights[inovelli_vtm30][light.inovelli_on_off_switch_light_rgb_indicator-entry]
+# name: test_lights[inovelli_vtm30][light.inovelli_on_off_switch_rgb_indicator-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -896,7 +896,7 @@
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.inovelli_on_off_switch_light_rgb_indicator',
+    'entity_id': 'light.inovelli_on_off_switch_rgb_indicator',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -919,13 +919,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_lights[inovelli_vtm30][light.inovelli_on_off_switch_light_rgb_indicator-state]
+# name: test_lights[inovelli_vtm30][light.inovelli_on_off_switch_rgb_indicator-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: None,
       <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Light (RGB Indicator)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator',
       <LightEntityStateAttribute.HS_COLOR: 'hs_color'>: None,
       <LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 'max_color_temp_kelvin'>: 1000000,
       <LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 'min_color_temp_kelvin'>: 15,
@@ -939,7 +939,7 @@
       <LightEntityStateAttribute.XY_COLOR: 'xy_color'>: None,
     }),
     'context': <ANY>,
-    'entity_id': 'light.inovelli_on_off_switch_light_rgb_indicator',
+    'entity_id': 'light.inovelli_on_off_switch_rgb_indicator',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1078,7 +1078,7 @@
     'state': 'off',
   })
 # ---
-# name: test_lights[inovelli_vtm35][light.vtm35_sn_light_rgb_indicator-entry]
+# name: test_lights[inovelli_vtm35][light.vtm35_sn_rgb_indicator-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1096,11 +1096,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.vtm35_sn_light_rgb_indicator',
+    'entity_id': 'light.vtm35_sn_rgb_indicator',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1108,12 +1108,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Light (RGB Indicator)',
+    'object_id_base': None,
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Light (RGB Indicator)',
+    'original_name': None,
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1123,13 +1123,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_lights[inovelli_vtm35][light.vtm35_sn_light_rgb_indicator-state]
+# name: test_lights[inovelli_vtm35][light.vtm35_sn_rgb_indicator-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: None,
       <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Light (RGB Indicator)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator',
       <LightEntityStateAttribute.HS_COLOR: 'hs_color'>: None,
       <LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 'max_color_temp_kelvin'>: 1000000,
       <LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 'min_color_temp_kelvin'>: 15,
@@ -1143,14 +1143,14 @@
       <LightEntityStateAttribute.XY_COLOR: 'xy_color'>: None,
     }),
     'context': <ANY>,
-    'entity_id': 'light.vtm35_sn_light_rgb_indicator',
+    'entity_id': 'light.vtm35_sn_rgb_indicator',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_lights[inovelli_vtm36][light.white_series_lightfan_module_light_1-entry]
+# name: test_lights[inovelli_vtm36][light.white_series_lightfan_module_light_control-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1164,11 +1164,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.white_series_lightfan_module_light_1',
+    'entity_id': 'light.white_series_lightfan_module_light_control',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1176,12 +1176,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Light (1)',
+    'object_id_base': None,
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Light (1)',
+    'original_name': None,
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1191,19 +1191,19 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_lights[inovelli_vtm36][light.white_series_lightfan_module_light_1-state]
+# name: test_lights[inovelli_vtm36][light.white_series_lightfan_module_light_control-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Light (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Light Control',
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
         <ColorMode.BRIGHTNESS: 'brightness'>,
       ]),
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <LightEntityFeature: 32>,
     }),
     'context': <ANY>,
-    'entity_id': 'light.white_series_lightfan_module_light_1',
+    'entity_id': 'light.white_series_lightfan_module_light_control',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

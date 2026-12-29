@@ -4431,7 +4431,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.inovelli_on_off_switch_identify_load_control-entry]
+# name: test_buttons[inovelli_vtm30][button.inovelli_on_off_switch_load_control_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4445,7 +4445,7 @@
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.inovelli_on_off_switch_identify_load_control',
+    'entity_id': 'button.inovelli_on_off_switch_load_control_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4468,14 +4468,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.inovelli_on_off_switch_identify_load_control-state]
+# name: test_buttons[inovelli_vtm30][button.inovelli_on_off_switch_load_control_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Identify (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.inovelli_on_off_switch_identify_load_control',
+    'entity_id': 'button.inovelli_on_off_switch_load_control_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -4788,7 +4788,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[inovelli_vtm35][button.vtm35_sn_identify_load_control-entry]
+# name: test_buttons[inovelli_vtm35][button.vtm35_sn_load_control_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4798,11 +4798,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.vtm35_sn_identify_load_control',
+    'entity_id': 'button.vtm35_sn_load_control_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4810,12 +4810,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (Load Control)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (Load Control)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -4825,21 +4825,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[inovelli_vtm35][button.vtm35_sn_identify_load_control-state]
+# name: test_buttons[inovelli_vtm35][button.vtm35_sn_load_control_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Identify (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.vtm35_sn_identify_load_control',
+    'entity_id': 'button.vtm35_sn_load_control_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_identify_1-entry]
+# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_fan_control_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4849,11 +4849,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.white_series_lightfan_module_identify_1',
+    'entity_id': 'button.white_series_lightfan_module_fan_control_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4861,63 +4861,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (1)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (1)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-IdentifyButton-3-1',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_identify_1-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Identify (1)',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.white_series_lightfan_module_identify_1',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_identify_2-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
-    'disabled_by': None,
-    'domain': 'button',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.white_series_lightfan_module_identify_2',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Identify (2)',
-    'options': dict({
-    }),
-    'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
-    'original_icon': None,
-    'original_name': 'Identify (2)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -4927,14 +4876,65 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_identify_2-state]
+# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_fan_control_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Identify (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Fan Control Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.white_series_lightfan_module_identify_2',
+    'entity_id': 'button.white_series_lightfan_module_fan_control_identify',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_light_control_identify-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'button.white_series_lightfan_module_light_control_identify',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Identify',
+    'options': dict({
+    }),
+    'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
+    'original_icon': None,
+    'original_name': 'Identify',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-IdentifyButton-3-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_buttons[inovelli_vtm36][button.white_series_lightfan_module_light_control_identify-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Light Control Identify',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.white_series_lightfan_module_light_control_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
