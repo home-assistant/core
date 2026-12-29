@@ -262,7 +262,7 @@ async def evohome(
 ) -> AsyncGenerator[MagicMock]:
     """Return the mocked evohome client for this install fixture."""
 
-    freezer.move_to(setup_time)
+    freezer.move_to(setup_time)  # so schedules are as expected
 
     async for mock_client in setup_evohome(hass, config, install=install):
         yield mock_client
