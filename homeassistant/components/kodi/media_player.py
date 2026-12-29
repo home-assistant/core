@@ -763,9 +763,14 @@ class KodiEntity(MediaPlayerEntity):
         elif media_type == MediaType.TRACK:
             await self._kodi.add_song_to_playlist(int(media_id))
 
+    @cmd
     async def async_add_media_to_playlist(
-        self, media_type, media_id=None, media_name="ALL", artist_name=""
-    ):
+        self,
+        media_type: str,
+        media_id: str | int | None = None,
+        media_name: str | None = None,
+        artist_name: str = "",
+    ) -> None:
         """Add a media to default playlist.
 
         First the media type must be selected, then
@@ -776,91 +781,99 @@ class KodiEntity(MediaPlayerEntity):
         """
         if media_type == "SONG":
             if media_id is None:
+                if not media_name:
+                    raise _validation_error("missing_media")
                 media_id = await self._async_find_song(media_name, artist_name)
-            if media_id:
-                await self._kodi.add_song_to_playlist(int(media_id))
+            await self._kodi.add_song_to_playlist(_media_id(media_id))
 
         elif media_type == "ALBUM":
             if media_id is None:
-                if media_name == "ALL":
+                if media_name is None or media_name == "ALL":
                     await self._async_add_all_albums(artist_name)
                     return
+                if not media_name:
+                    raise _validation_error("missing_media")
 
                 media_id = await self._async_find_album(media_name, artist_name)
-            if media_id:
-                await self._kodi.add_album_to_playlist(int(media_id))
+            await self._kodi.add_album_to_playlist(_media_id(media_id))
 
         else:
-            raise RuntimeError("Unrecognized media type.")
+            raise _validation_error("invalid_media_type", media_type=media_type)
 
-        if media_id is None:
-            _LOGGER.warning("No media detected for Playlist.Add")
-
-    async def _async_add_all_albums(self, artist_name):
+    async def _async_add_all_albums(self, artist_name: str) -> None:
         """Add all albums of an artist to default playlist (i.e. playlistid=0).
 
         The artist is specified in terms of name.
         """
+        if not artist_name:
+            raise _validation_error("missing_artist_name")
         artist_id = await self._async_find_artist(artist_name)
 
         albums = await self._kodi.get_albums(artist_id)
+        # Kodi leaves out the list when nothing matches
+        if not albums.get("albums"):
+            raise _validation_error("no_albums", artist_name=artist_name)
 
         for alb in albums["albums"]:
             await self._kodi.add_album_to_playlist(int(alb["albumid"]))
 
-    async def _async_find_artist(self, artist_name):
+    async def _async_find_artist(self, artist_name: str) -> int:
         """Find artist by name."""
-        artists = await self._kodi.get_artists()
-        try:
-            out = self._find(artist_name, [a["artist"] for a in artists["artists"]])
-            return artists["artists"][out[0][0]]["artistid"]
-        except KeyError:
-            _LOGGER.warning("No artists were found: %s", artist_name)
-            return None
+        artists = (await self._kodi.get_artists()).get("artists", [])
+        index = self._find(artist_name, [a["artist"] for a in artists])
+        if index is None:
+            raise _validation_error("artist_not_found", artist_name=artist_name)
+        artist_id: int = artists[index]["artistid"]
+        return artist_id
 
-    async def _async_find_song(self, song_name, artist_name=""):
+    async def _async_find_song(self, song_name: str, artist_name: str = "") -> int:
         """Find song by name and optionally artist name."""
         artist_id = None
-        if artist_name != "":
+        if artist_name:
             artist_id = await self._async_find_artist(artist_name)
 
-        songs = await self._kodi.get_songs(artist_id)
-        if songs["limits"]["total"] == 0:
-            return None
+        songs = (await self._kodi.get_songs(artist_id)).get("songs", [])
+        index = self._find(song_name, [a["label"] for a in songs])
+        if index is None:
+            raise _validation_error("song_not_found", media_name=song_name)
+        song_id: int = songs[index]["songid"]
+        return song_id
 
-        out = self._find(song_name, [a["label"] for a in songs["songs"]])
-        return songs["songs"][out[0][0]]["songid"]
-
-    async def _async_find_album(self, album_name, artist_name=""):
+    async def _async_find_album(self, album_name: str, artist_name: str = "") -> int:
         """Find album by name and optionally artist name."""
         artist_id = None
-        if artist_name != "":
+        if artist_name:
             artist_id = await self._async_find_artist(artist_name)
 
-        albums = await self._kodi.get_albums(artist_id)
-        try:
-            out = self._find(album_name, [a["label"] for a in albums["albums"]])
-            return albums["albums"][out[0][0]]["albumid"]
-        except KeyError:
-            _LOGGER.warning(
-                "No albums were found with artist: %s, album: %s",
-                artist_name,
-                album_name,
-            )
-            return None
+        albums = (await self._kodi.get_albums(artist_id)).get("albums", [])
+        index = self._find(album_name, [a["label"] for a in albums])
+        if index is None:
+            raise _validation_error("album_not_found", media_name=album_name)
+        album_id: int = albums[index]["albumid"]
+        return album_id
 
     @staticmethod
-    def _find(key_word, words):
-        key_word = key_word.split(" ")
-        patt = [re.compile(f"(^| ){k}( |$)", re.IGNORECASE) for k in key_word]
-
-        out = [[i, 0] for i in range(len(words))]
-        for i in range(len(words)):
-            mtc = [p.search(words[i]) for p in patt]
-            rate = [m is not None for m in mtc].count(True)
-            out[i][1] = rate
-
-        return sorted(out, key=lambda out: out[1], reverse=True)
+    def _find(key_word: str, words: list[str]) -> int | None:
+        """Return the index of the first exact match or the best word match."""
+        if not key_word.strip(" "):
+            return None
+        exact = re.compile(re.escape(key_word), re.IGNORECASE)
+        for index, word in enumerate(words):
+            if exact.fullmatch(word):
+                return index
+        patterns = [
+            re.compile(f"(^| ){re.escape(key)}( |$)", re.IGNORECASE)
+            for key in key_word.split(" ")
+            if key
+        ]
+        best_index = None
+        best_rate = 0
+        for index, word in enumerate(words):
+            rate = sum(pattern.search(word) is not None for pattern in patterns)
+            if rate > best_rate:
+                best_index = index
+                best_rate = rate
+        return best_index
 
     @override
     async def async_browse_media(

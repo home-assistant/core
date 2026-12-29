@@ -260,7 +260,7 @@ async def async_safe_fetch(bridge, fetch_method):
     """Safely fetch data."""
     try:
         async with asyncio.timeout(4):
-            return await bridge.async_request_call(fetch_method)
+            return await fetch_method()
     except aiohue.Unauthorized as err:
         await bridge.handle_unauthorized_error()
         raise UpdateFailed("Unauthorized") from err

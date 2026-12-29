@@ -1,7 +1,6 @@
 """Services for the media_player integration."""
 
 from collections.abc import Callable
-import logging
 from typing import Any
 
 import probatio
@@ -15,7 +14,6 @@ from .const import (
     DATA_COMPONENT,
     MEDIA_PLAYER_PLAY_MEDIA_SCHEMA,
     MediaClass,
-    MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -23,8 +21,6 @@ from .const import (
     RepeatMode,
 )
 from .entity import MediaPlayerEntity
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _promote_media_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -71,25 +67,6 @@ def _rename_keys(**keys: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
         return value
 
     return rename
-
-
-# Remove in Home Assistant 2022.9
-def _rewrite_enqueue(value: dict[str, Any]) -> dict[str, Any]:
-    """Rewrite the enqueue value."""
-    if MediaPlayerServiceArgument.ENQUEUE not in value:
-        pass
-    elif value[MediaPlayerServiceArgument.ENQUEUE] is True:
-        value[MediaPlayerServiceArgument.ENQUEUE] = MediaPlayerEnqueue.ADD
-        _LOGGER.warning(
-            "Playing media with enqueue set to True is deprecated. Use 'add' instead"
-        )
-    elif value[MediaPlayerServiceArgument.ENQUEUE] is False:
-        value[MediaPlayerServiceArgument.ENQUEUE] = MediaPlayerEnqueue.PLAY
-        _LOGGER.warning(
-            "Playing media with enqueue set to False is deprecated. Use 'play' instead"
-        )
-
-    return value
 
 
 async def _async_media_play_pause(player: MediaPlayerEntity, call: ServiceCall) -> None:
@@ -255,7 +232,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
         probatio.All(
             _promote_media_fields,
             cv.make_entity_service_schema(MEDIA_PLAYER_PLAY_MEDIA_SCHEMA),
-            _rewrite_enqueue,
             _rename_keys(
                 media_type=MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE,
                 media_id=MediaPlayerServiceArgument.MEDIA_CONTENT_ID,
