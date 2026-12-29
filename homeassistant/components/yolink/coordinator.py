@@ -1,15 +1,20 @@
 """YoLink DataUpdateCoordinator."""
 
 import asyncio
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
 from yolink.client_request import ClientRequest
+from yolink.cloud_client import YoLinkCloudClinet
 from yolink.device import YoLinkDevice
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHome
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 from yolink.model import BRDP
 
 from homeassistant.config_entries import ConfigEntry
@@ -27,7 +32,7 @@ _LOGGER = logging.getLogger(__name__)
 class YoLinkHomeStore:
     """YoLink home store."""
 
-    home_instance: YoLinkHome
+    home_instance: YoLinkCloudClinet
     device_coordinators: dict[str, YoLinkCoordinator]
 
 
@@ -92,11 +97,11 @@ class YoLinkCoordinator(DataUpdateCoordinator[dict]):
                         ]
         except YoLinkAuthFailError as yl_auth_err:
             raise ConfigEntryAuthFailed from yl_auth_err
-        except YoLinkClientError as yl_client_err:
+        except (YoLinkClientError, YoLinkConnectionError) as yl_client_err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="device_status_failed",
-                translation_placeholders={"device_id": self.device.device_id},
+                translation_placeholders={"device_id": self.device.id},
             ) from yl_client_err
         if device_state is not None:
             dev_lora_info = device_state.get(ATTR_LORA_INFO)
@@ -107,13 +112,16 @@ class YoLinkCoordinator(DataUpdateCoordinator[dict]):
 
     async def call_device(self, request: ClientRequest) -> dict[str, Any]:
         """Call device api."""
+        return await self.async_execute(self.device.call_device(request))
+
+    async def async_execute(self, command: Awaitable[BRDP]) -> dict[str, Any]:
+        """Execute a device command and handle API errors."""
         try:
-            # call_device will check result, fail by raise YoLinkClientError
-            resp: BRDP = await self.device.call_device(request)
+            resp = await command
         except YoLinkAuthFailError as yl_auth_err:
             self.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError(yl_auth_err) from yl_auth_err
-        except YoLinkClientError as yl_client_err:
+        except (YoLinkClientError, YoLinkConnectionError) as yl_client_err:
             raise HomeAssistantError(yl_client_err) from yl_client_err
         else:
             return resp.data

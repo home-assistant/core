@@ -1,7 +1,7 @@
 """Provide models for the Z-Wave integration."""
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
@@ -36,6 +36,8 @@ class ZwaveJSData:
     old_server_log_level: LogLevel | None = None
     # Serializes routing table reads, which require the radio to be off
     network_neighbors_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # IDs of the nodes whose update entity also offers beta firmware
+    beta_firmware_node_ids: set[int] = field(default_factory=set)
 
 
 type ZwaveJSConfigEntry = ConfigEntry[ZwaveJSData]
@@ -159,10 +161,14 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     any_available_states: set[tuple[int, str]] | None = None
     # [optional] the value's states map must include ANY of these keys
     any_available_states_keys: set[int] | None = None
+    # [optional] the value's states map must NOT include ANY of these keys
+    not_available_states_keys: set[int] | None = None
     # [optional] the value's cc specific map must include ALL of these key/value pairs
     all_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's cc specific map must include ANY of these key/value pairs
     any_available_cc_specific: set[tuple[Any, Any]] | None = None
+    # [optional] the value's cc specific map must NOT include ANY of these key/value pairs
+    not_any_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's value must match this value
     value: Any | None = None
     # [optional] the value's metadata_stateful must match this value
@@ -212,12 +218,18 @@ class NewZWaveDiscoverySchema:
     # [optional] additional values that MAY NOT be present
     # on the node for this scheme to pass
     absent_values: list[ZWaveValueDiscoverySchema] | None = None
+    # [optional] the primary value must pass this filter, for conditions
+    # that the value schema can't express
+    primary_value_filter: Callable[[ZwaveValue], bool] | None = None
     # [optional] bool to specify if this primary value may be discovered
     # by multiple platforms
     allow_multi: bool = False
     # [optional] bool to specify whether state is assumed
     # and events should be fired on value update
     assumed_state: bool = False
+    # [optional] if True, a value matching this schema is consumed but produces no
+    # entity (used to suppress redundant endpoint values while blocking fallthrough)
+    discovery_suppressed: bool = False
 
 
 @dataclass

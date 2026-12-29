@@ -3,13 +3,11 @@
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -157,7 +155,7 @@ class AmazonLightEntity(AmazonEntity, LightEntity):
         """Turn the light on."""
         if not self.is_on:
             await self._call("power", "turnOn")
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._call(
                 "brightness",
                 "setBrightness",
@@ -166,14 +164,15 @@ class AmazonLightEntity(AmazonEntity, LightEntity):
                         1,
                         round(
                             brightness_to_value(
-                                BRIGHTNESS_SCALE, kwargs[ATTR_BRIGHTNESS]
+                                BRIGHTNESS_SCALE,
+                                kwargs[LightServiceArgument.BRIGHTNESS],
                             )
                         ),
                     )
                 },
             )
-        if ATTR_HS_COLOR in kwargs:
-            hue, saturation = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            hue, saturation = kwargs[LightServiceArgument.HS_COLOR]
             await self._call(
                 "color",
                 "setColor",
@@ -185,11 +184,11 @@ class AmazonLightEntity(AmazonEntity, LightEntity):
                     }
                 },
             )
-        if ATTR_EFFECT in kwargs:
+        if LightServiceArgument.EFFECT in kwargs:
             await self._call(
                 "mode",
                 "setMode",
-                {"mode": self._effects[kwargs[ATTR_EFFECT]]},
+                {"mode": self._effects[kwargs[LightServiceArgument.EFFECT]]},
                 self._mode_instance,
             )
 

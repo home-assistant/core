@@ -54,12 +54,12 @@ def mock_config_store(data: dict[str, Any] | None = None) -> Generator[dict[str,
 
     with (
         patch(
-            "homeassistant.components.config.view._read",
+            "homeassistant.helpers.config_editor._read",
             side_effect=mock_read,
             autospec=True,
         ),
         patch(
-            "homeassistant.components.config.view._write",
+            "homeassistant.helpers.config_editor._write",
             side_effect=mock_write,
             autospec=True,
         ),

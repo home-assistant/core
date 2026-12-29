@@ -9,8 +9,8 @@ from bosch_shc_camera_client.cameras import (
     BoschCameraConnectionError,
     BoschCameraInvalidResponseError,
     account_id_from_token,
-    list_cameras,
 )
+from bosch_shc_camera_client.client import BoschCameraClient
 
 from homeassistant.components.application_credentials import (
     ClientCredential,
@@ -76,11 +76,22 @@ class BoschCameraFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
             self._abort_if_unique_id_mismatch(reason="wrong_account")
         else:
             self._abort_if_unique_id_configured()
+
+        async def _token() -> str:
+            return access_token
+
+        client = BoschCameraClient(async_get_clientsession(self.hass), _token)
         try:
-            await list_cameras(async_get_clientsession(self.hass), access_token)
+            await client.list_cameras()
         except BoschCameraAuthError:
             return self.async_abort(reason="invalid_auth")
-        except BoschCameraConnectionError, BoschCameraInvalidResponseError:
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            self.logger.debug(
+                "Could not fetch the camera list: %s (HTTP status: %s, body: %s)",
+                err,
+                err.status,
+                err.body,
+            )
             return self.async_abort(reason="cannot_connect")
         if self.source == SOURCE_REAUTH:
             return self.async_update_reload_and_abort(

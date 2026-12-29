@@ -7,10 +7,11 @@ from incomfortclient import Heater as InComfortHeater, Room as InComfortRoom
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -115,7 +116,7 @@ class InComfortClimate(IncomfortEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature for this zone."""
-        temperature: float = kwargs[ATTR_TEMPERATURE]
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self._room.set_override(temperature)
         await self.coordinator.async_refresh()
 

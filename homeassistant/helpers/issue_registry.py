@@ -12,13 +12,19 @@ from typing import Any, Literal, Self, TypedDict, cast, override
 from awesomeversion import AwesomeVersion, AwesomeVersionStrategy
 
 from homeassistant.const import __version__ as ha_version
-from homeassistant.core import HomeAssistant, callback, verify_event_loop_thread
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistant,
+    callback,
+    verify_event_loop_thread,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_ import run_callback_threadsafe
 from homeassistant.util.event_type import EventType
 from homeassistant.util.hass_dict import HassKey
 
+from .frame import ReportBehavior, report_usage
 from .registry import BaseRegistry
 from .singleton import singleton
 from .storage import Store
@@ -261,6 +267,7 @@ class IssueRegistry(BaseRegistry):
             STORAGE_KEY,
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=HOMEASSISTANT_DOMAIN,
         )
 
     @callback
@@ -338,6 +345,20 @@ class IssueRegistry(BaseRegistry):
                 ),
             )
         else:
+            if (
+                issue.config_entry_id is not None
+                and config_entry_id is not None
+                and config_entry_id != issue.config_entry_id
+            ):
+                # Entry ids are kept out of the message so report_usage dedupes
+                # per issue
+                report_usage(
+                    f"re-creates repair issue '{issue_id}' with a different config "
+                    "entry than the one it is linked to, which moves the issue to "
+                    "the new config entry; issue ids must be unique per config entry",
+                    core_behavior=ReportBehavior.LOG,
+                    integration_domain=domain,
+                )
             replacement = dataclasses.replace(
                 issue,
                 active=True,

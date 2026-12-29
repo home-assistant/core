@@ -60,7 +60,11 @@ def get_host(hass: HomeAssistant, config_entry_id: str) -> ReolinkHost:
     config_entry: ReolinkConfigEntry | None = hass.config_entries.async_get_entry(
         config_entry_id
     )
-    if config_entry is None:
+    if (
+        config_entry is None
+        or config_entry.domain != DOMAIN
+        or config_entry.state is not config_entries.ConfigEntryState.LOADED
+    ):
         raise Unresolvable(
             translation_domain=DOMAIN,
             translation_key="config_entry_not_found",
@@ -69,9 +73,14 @@ def get_host(hass: HomeAssistant, config_entry_id: str) -> ReolinkHost:
     return config_entry.runtime_data.host
 
 
-def get_store(hass: HomeAssistant, config_entry_id: str) -> Store[str]:
+def get_store(hass: HomeAssistant, config_entry: ReolinkConfigEntry) -> Store[str]:
     """Return the reolink store."""
-    return Store[str](hass, STORAGE_VERSION, f"{DOMAIN}.{config_entry_id}.json")
+    return Store[str](
+        hass,
+        STORAGE_VERSION,
+        f"{DOMAIN}.{config_entry.entry_id}.json",
+        owner=config_entry,
+    )
 
 
 def get_device_uid_and_ch(

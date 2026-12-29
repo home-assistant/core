@@ -14,19 +14,17 @@ from google_nest_sdm.thermostat_traits import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_OFF,
     FAN_ON,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -308,36 +306,60 @@ class ThermostatEntity(ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         hvac_mode = self.hvac_mode
-        if kwargs.get(ATTR_HVAC_MODE) is not None:
-            hvac_mode = kwargs[ATTR_HVAC_MODE]
+        low_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+
+        if temp:
+            temperature_description = f"temperature to {temp}"
+        else:
+            temperature_description = f"temperature range {low_temp} to {high_temp}"
+
+        # SDM API does not allow setting temperature while in ECO preset mode.
+        if self.preset_mode == PRESET_ECO:
+            raise HomeAssistantError(
+                f"Error setting {self.entity_id} {temperature_description}: "
+                "Cannot set temperature while in ECO preset mode."
+            )
+
+        if kwargs.get(ClimateServiceArgument.HVAC_MODE) is not None:
+            hvac_mode = kwargs[ClimateServiceArgument.HVAC_MODE]
             await self.async_set_hvac_mode(hvac_mode)
-        low_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+
         if ThermostatTemperatureSetpointTrait.NAME not in self._device.traits:
             raise HomeAssistantError(
-                f"Error setting {self.entity_id} temperature to {kwargs}: "
-                "Unable to find setpoint trait."
+                f"Error setting {self.entity_id} {temperature_description}: "
+                "Unable to find ThermostatTemperatureSetpoint trait."
             )
         trait = self._device.traits[ThermostatTemperatureSetpointTrait.NAME]
+
         try:
-            if self.preset_mode == PRESET_ECO or hvac_mode == HVACMode.HEAT_COOL:
-                if low_temp and high_temp:
-                    if high_temp - low_temp < MIN_TEMP_RANGE:
-                        # Ensure there is a minimum gap from the new temp. Pick
-                        # the temp that is not changing as the one to move.
-                        if abs(high_temp - self.native_target_temperature_high) < 0.01:
-                            high_temp = low_temp + MIN_TEMP_RANGE
-                        else:
-                            low_temp = high_temp - MIN_TEMP_RANGE
-                    await trait.set_range(low_temp, high_temp)
+            if hvac_mode == HVACMode.HEAT_COOL and low_temp and high_temp:
+                # Ensure there is a minimum gap between new high and low temps.
+                if high_temp - low_temp < MIN_TEMP_RANGE:
+                    # Keep the temp that moved further and push the other one, so
+                    # dragging low past high (or high past low) is not undone.
+                    low_moved = abs(
+                        low_temp - (self.native_target_temperature_low or low_temp)
+                    )
+                    high_moved = abs(
+                        high_temp - (self.native_target_temperature_high or high_temp)
+                    )
+                    # Stay within MIN_TEMP and MAX_TEMP at the ends of the range.
+                    if (
+                        low_moved > high_moved and low_temp + MIN_TEMP_RANGE <= MAX_TEMP
+                    ) or high_temp - MIN_TEMP_RANGE < MIN_TEMP:
+                        high_temp = low_temp + MIN_TEMP_RANGE
+                    else:
+                        low_temp = high_temp - MIN_TEMP_RANGE
+                await trait.set_range(low_temp, high_temp)
             elif hvac_mode == HVACMode.COOL and temp:
                 await trait.set_cool(temp)
             elif hvac_mode == HVACMode.HEAT and temp:
                 await trait.set_heat(temp)
         except ApiException as err:
             raise HomeAssistantError(
-                f"Error setting {self.entity_id} temperature to {kwargs}: {err}"
+                f"Error setting {self.entity_id} {temperature_description}: {err}"
             ) from err
 
     @override

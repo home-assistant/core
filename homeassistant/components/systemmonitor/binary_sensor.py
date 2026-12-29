@@ -15,6 +15,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -25,6 +26,8 @@ from .const import CONF_PROCESS, DOMAIN, PROCESS_ERRORS
 from .coordinator import SystemMonitorCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 CONF_ARG = "arg"
 
@@ -66,6 +69,7 @@ class SysMonitorBinarySensorEntityDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[SystemMonitorSensor], bool | None]
     add_to_update: Callable[[SystemMonitorSensor], tuple[str, str]]
+    available_fn: Callable[[SystemMonitorSensor], bool] = lambda entity: True
 
 
 PROCESS_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
@@ -92,6 +96,7 @@ BINARY_SENSOR_TYPES: tuple[SysMonitorBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         add_to_update=lambda entity: ("battery", ""),
         entity_registry_enabled_default=False,
+        available_fn=lambda entity: entity.coordinator.data.battery is not None,
     ),
 )
 
@@ -126,7 +131,19 @@ async def async_setup_entry(
             "",
         )
         for sensor_description in BINARY_SENSOR_TYPES
+        if not coordinator.battery_missing
     )
+
+    if coordinator.battery_missing:
+        entity_registry = er.async_get(hass)
+        for sensor_description in BINARY_SENSOR_TYPES:
+            if (
+                entity_id := entity_registry.async_get_entity_id(
+                    BINARY_SENSOR_DOMAIN, DOMAIN, slugify(f"{sensor_description.key}_")
+                )
+            ) and entity_registry.entities[entity_id].disabled:
+                entity_registry.async_remove(entity_id)
+
     async_add_entities(entities)
 
 
@@ -180,3 +197,9 @@ class SystemMonitorSensor(
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.value_fn(self)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the binary sensor is available."""
+        return super().available and self.entity_description.available_fn(self)

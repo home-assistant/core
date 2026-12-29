@@ -45,9 +45,7 @@
       },
       "entry_type": "AI task",
       "error": {
-        "code_interpreter_minimal_reasoning": "[%key:component::openai_conversation::config_subentries::conversation::error::code_interpreter_minimal_reasoning%]",
-        "model_not_supported": "[%key:component::openai_conversation::config_subentries::conversation::error::model_not_supported%]",
-        "web_search_minimal_reasoning": "[%key:component::openai_conversation::config_subentries::conversation::error::web_search_minimal_reasoning%]"
+        "model_not_supported": "[%key:component::openai_conversation::config_subentries::conversation::error::model_not_supported%]"
       },
       "initiate_flow": {
         "reconfigure": "Reconfigure AI task",
@@ -79,6 +77,7 @@
             "search_context_size": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data::search_context_size%]",
             "service_tier": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data::service_tier%]",
             "user_location": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data::user_location%]",
+            "verbosity": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data::verbosity%]",
             "web_search": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data::web_search%]"
           },
           "data_description": {
@@ -91,6 +90,7 @@
             "search_context_size": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data_description::search_context_size%]",
             "service_tier": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data_description::service_tier%]",
             "user_location": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data_description::user_location%]",
+            "verbosity": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data_description::verbosity%]",
             "web_search": "[%key:component::openai_conversation::config_subentries::conversation::step::model::data_description::web_search%]"
           },
           "title": "[%key:component::openai_conversation::config_subentries::conversation::step::model::title%]"
@@ -110,7 +110,7 @@
         "init": {
           "data": {
             "chat_model": "Model",
-            "name": "Name"
+            "name": "[%key:common::config_flow::data::name%]"
           },
           "title": "Configure evaluation"
         }
@@ -122,9 +122,7 @@
       },
       "entry_type": "Conversation agent",
       "error": {
-        "code_interpreter_minimal_reasoning": "Code interpreter is not supported with minimal reasoning effort",
-        "model_not_supported": "This model is not supported, please select a different model",
-        "web_search_minimal_reasoning": "Web search is currently not supported with minimal reasoning effort"
+        "model_not_supported": "This model is not supported, please select a different model"
       },
       "initiate_flow": {
         "reconfigure": "Reconfigure conversation agent",
@@ -160,6 +158,7 @@
             "search_context_size": "Search context size",
             "service_tier": "Service tier",
             "user_location": "Include home location",
+            "verbosity": "Verbosity",
             "web_search": "Enable web search"
           },
           "data_description": {
@@ -172,6 +171,7 @@
             "search_context_size": "High level guidance for the amount of context window space to use for the search",
             "service_tier": "Controls the cost and response time",
             "user_location": "Refine search results based on geography",
+            "verbosity": "How detailed the responses of the model should be",
             "web_search": "Allow the model to search the web for the latest information before generating a response"
           },
           "title": "Model-specific options"
@@ -238,7 +238,6 @@
         "low": "[%key:common::state::low%]",
         "max": "Max",
         "medium": "[%key:common::state::medium%]",
-        "minimal": "Minimal",
         "none": "None",
         "xhigh": "X-High"
       }
@@ -263,7 +262,8 @@
         "auto": "[%key:common::state::auto%]",
         "default": "Standard",
         "flex": "Flex",
-        "priority": "Priority"
+        "priority": "Priority",
+        "ultrafast": "Ultrafast"
       }
     },
     "verbosity": {

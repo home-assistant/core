@@ -48,13 +48,13 @@ SENSOR_DESCRIPTIONS: tuple[CookidooSensorEntityDescription, ...] = (
         translation_key=CookidooSensor.SUBSCRIPTION,
         value_fn=(
             lambda data: (
-                SUBSCRIPTION_MAP[data.subscription.type]
+                SUBSCRIPTION_MAP.get(data.subscription.type)
                 if data.subscription
                 else SUBSCRIPTION_MAP["NONE"]
             )
         ),
         entity_category=EntityCategory.DIAGNOSTIC,
-        options=list(SUBSCRIPTION_MAP.values()),
+        options=list(dict.fromkeys(SUBSCRIPTION_MAP.values())),
         device_class=SensorDeviceClass.ENUM,
     ),
     CookidooSensorEntityDescription(

@@ -14,16 +14,20 @@ from modbus_connection.model import UpdateReport
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    TimestampDataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .const import DOMAIN
+from .helpers import format_device_type
 
 _LOGGER = logging.getLogger(__name__)
 
 type AerosmartConfigEntry = ConfigEntry[AerosmartRuntimeData]
 
 
-class AerosmartCoordinator(DataUpdateCoordinator[UpdateReport]):
+class AerosmartCoordinator(TimestampDataUpdateCoordinator[UpdateReport]):
     """Refresh one category of aerosmart components on its own schedule."""
 
     config_entry: AerosmartConfigEntry
@@ -101,7 +105,9 @@ class AerosmartCoordinator(DataUpdateCoordinator[UpdateReport]):
 
         general = self.device.general
         if (device_type := general.device_type) is not None:
-            registry.async_update_device(device.id, model=str(device_type))
+            registry.async_update_device(
+                device.id, model=format_device_type(device_type)
+            )
         if (software_version := general.software_version) is not None:
             registry.async_update_device(device.id, sw_version=str(software_version))
 

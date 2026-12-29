@@ -59,7 +59,6 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
-                translation_placeholders={"error": str(err)},
             ) from err
 
         await self._async_load_library()
@@ -72,7 +71,6 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
-                translation_placeholders={"error": str(err)},
             ) from err
 
         self._subscribed_players = set(self.client.players)
@@ -99,7 +97,6 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
-                translation_placeholders={"error": str(err)},
             ) from err
 
         await self._async_sync_subscriptions()
@@ -154,7 +151,10 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
 
     def _mqtt_event(self, _player: YotoPlayer) -> None:
         """Handle a real-time update pushed by the Yoto MQTT broker."""
-        self.async_set_updated_data(self.client.players)
+        # async_set_updated_data would reset the poll timer, and the periodic
+        # status push keeps events flowing, so config would never be re-read.
+        self.last_update_success = True
+        self.async_update_listeners()
 
     @override
     async def async_shutdown(self) -> None:

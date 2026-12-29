@@ -4,7 +4,7 @@ from typing import Any
 
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -18,7 +18,11 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .coordinator import IcloudCalendarCoordinator, IcloudRemindersCoordinator
+from .coordinator import (
+    IcloudCalendarCoordinator,
+    IcloudRemindersCoordinator,
+    IcloudStorageCoordinator,
+)
 from .media_source import async_setup_mediasource, async_setup_photo_cache
 from .services import async_setup_services
 
@@ -46,7 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     if entry.unique_id is None:
         hass.config_entries.async_update_entry(entry, unique_id=username)
 
-    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY)
+    icloud_dir = Store[Any](hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
     account = IcloudAccount(
         hass,
@@ -60,11 +64,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     )
 
     entry.runtime_data = account
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, f"pcs_access_{entry.entry_id}")
+    )
 
     await hass.async_add_executor_job(account.setup)
 
     account.calendar_coordinator = IcloudCalendarCoordinator(hass, entry)
     account.reminders_coordinator = IcloudRemindersCoordinator(hass, entry)
+
+    account.storage_coordinator = IcloudStorageCoordinator(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_photo_cache(hass, account)
@@ -77,6 +86,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> No
     # deliberately does not use async_config_entry_first_refresh: an account
     # that fails to authenticate still loads and starts a reauth flow, and a
     # calendar or Reminders outage should not take device tracking down with it.
+    entry.async_create_background_task(
+        hass, account.storage_coordinator.async_refresh(), "icloud storage refresh"
+    )
     entry.async_create_background_task(
         hass, _async_first_refresh(account), "icloud calendars and reminders refresh"
     )
@@ -92,8 +104,11 @@ async def _async_first_refresh(account: IcloudAccount) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Unload a config entry."""
-    account = entry.runtime_data
+    account = getattr(entry, "runtime_data", None)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    if account is None:
+        # The entry never finished setup, so there is nothing to stop.
+        return
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
