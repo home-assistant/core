@@ -299,7 +299,7 @@ class SkipTool(Tool):
         "it. An update with auto_update cannot be skipped."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=True, idempotent=True, open_world=False
     )
     integration = DOMAIN
     parameters = probatio.Schema(
