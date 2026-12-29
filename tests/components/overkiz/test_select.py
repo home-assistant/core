@@ -12,8 +12,8 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -205,7 +205,7 @@ async def test_oven_mode_options_from_state(
     state = hass.states.get(OVEN_MODE.entity_id)
     assert state
     assert state.state == "defrost"
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "defrost",
         "bottom_heat",
         "bottom_fan",
@@ -253,7 +253,11 @@ async def test_oven_mode_options_update_on_event(
 
     state = hass.states.get(OVEN_MODE.entity_id)
     assert state.state == "fanned_grill"
-    assert state.attributes[ATTR_OPTIONS] == ["eco", "fanned_grill", "auto"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "eco",
+        "fanned_grill",
+        "auto",
+    ]
 
 
 async def test_oven_mode_unknown_value(
@@ -286,7 +290,7 @@ async def test_oven_mode_unknown_value(
 
     state = hass.states.get(OVEN_MODE.entity_id)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == ["eco"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == ["eco"]
 
 
 async def test_oven_select_local_control_transition(
