@@ -54,7 +54,7 @@ async def llm_api(
                     "device_trackers": [DEVICE_TRACKER],
                     "picture": "/local/anna.jpg",
                 },
-                {"id": "ben", "name": "ben", "device_trackers": []},
+                {"id": "ben", "name": "ben", "user_id": None, "device_trackers": []},
             ]
         },
     }
@@ -154,6 +154,54 @@ async def test_create_person(hass: HomeAssistant, llm_api: llm.APIInstance) -> N
         }
     }
     assert hass.states.get("person.dora").attributes["user_id"] == USER_ID
+
+
+async def test_create_person_without_user(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Test a person without a user does not break the cleanup of removed users."""
+    for name, user_id in (("Dora", ""), ("Eve", USER_ID)):
+        await _call(llm_api, "person__create_person", name=name, user_id=user_id)
+    persons = hass.data[DATA_PERSON].storage_collection.data
+    assert persons["dora"]["user_id"] is None
+    assert persons["eve"]["user_id"] == USER_ID
+
+    await hass.auth.async_remove_user(await hass.auth.async_get_user(USER_ID))
+    await hass.async_block_till_done()
+
+    assert persons["eve"]["user_id"] is None
+
+
+async def test_update_person_unlink_user(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Test an empty user ID removes the user from a person."""
+    result = await _call(
+        llm_api, "person__update_person", entity_id=ANNA_ENTITY_ID, user_id=""
+    )
+
+    assert result["result"]["user_id"] is None
+    assert "user_id" not in hass.states.get(ANNA_ENTITY_ID).attributes
+
+
+async def test_disabled_yaml_person_not_editable(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, llm_api: llm.APIInstance
+) -> None:
+    """Test a disabled YAML person is reported as a YAML person."""
+    entity_registry.async_update_entity(
+        "person.carl", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("person.carl") is None
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="^Person 'person.carl' comes from configuration.yaml and cannot be "
+        "changed.$",
+    ):
+        await llm_api.async_call_tool(
+            llm.ToolInput("person__delete_person", {"entity_id": "person.carl"})
+        )
 
 
 @pytest.mark.parametrize(

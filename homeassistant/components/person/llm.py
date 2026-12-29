@@ -28,9 +28,9 @@ _PERSON_SETTINGS = {
         CONF_USER_ID,
         description=(
             "The ID of the Home Assistant user that this person logs in with. A "
-            "user can only belong to one person."
+            "user can only belong to one person. An empty string means no user."
         ),
-    ): _NON_EMPTY_STRING,
+    ): probatio.All(str, probatio.Strip),
     probatio.Optional(
         CONF_DEVICE_TRACKERS,
         description=(
@@ -51,11 +51,13 @@ def _get_person_id(hass: HomeAssistant, entity_id: str) -> str:
     for person_id in data.storage_collection.data:
         if ent_reg.async_get_entity_id(DOMAIN, DOMAIN, person_id) == entity_id:
             return person_id
-    if data.entity_component.get_entity(entity_id) is None:
-        raise HomeAssistantError(f"Person '{entity_id}' not found.")
-    raise HomeAssistantError(
-        f"Person '{entity_id}' comes from configuration.yaml and cannot be changed."
-    )
+    for person in data.yaml_collection.async_items():
+        if ent_reg.async_get_entity_id(DOMAIN, DOMAIN, person[CONF_ID]) == entity_id:
+            raise HomeAssistantError(
+                f"Person '{entity_id}' comes from configuration.yaml and cannot be "
+                "changed."
+            )
+    raise HomeAssistantError(f"Person '{entity_id}' not found.")
 
 
 def _format_person(
@@ -133,6 +135,8 @@ class CreatePersonTool(Tool):
     ) -> ToolResult:
         """Create the person and return it."""
         settings = self.parameters(tool_input.tool_args)
+        # The person integration expects that each stored person has a user ID
+        settings[CONF_USER_ID] = settings.get(CONF_USER_ID) or None
         try:
             item = await hass.data[DATA_PERSON].storage_collection.async_create_item(
                 settings
@@ -172,6 +176,8 @@ class UpdatePersonTool(Tool):
         person_id = _get_person_id(hass, settings.pop("entity_id"))
         if not settings:
             raise HomeAssistantError("Give at least one setting to change.")
+        if CONF_USER_ID in settings:
+            settings[CONF_USER_ID] = settings[CONF_USER_ID] or None
         storage_collection = hass.data[DATA_PERSON].storage_collection
         # The storage collection clears the device trackers when they are not given
         settings.setdefault(
