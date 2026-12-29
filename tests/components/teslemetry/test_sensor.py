@@ -2061,6 +2061,51 @@ async def test_local_unit_added_while_running(
     assert hass.states.get(entity_ids[5]).state == "14.38"
 
 
+async def test_local_unit_kept_without_capacity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an expansion pack survives a reload while its capacity reads zero."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+
+    components = deepcopy(POWERWALL_COMPONENTS)
+    (capacity,) = (
+        signal
+        for signal in components["components"]["bms"][2]["signals"]
+        if signal["name"] == "BMS_nominalFullPackEnergy"
+    )
+    capacity["value"] = 0
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{SITE_ID}-{LOCAL_UNIT_IDS[2]}"), entry.entry_id
+        )
+        assert _local_unit_entity_ids(entity_registry) == entity_ids
+        assert hass.states.get(entity_ids[5]).state == STATE_UNAVAILABLE
+
+        mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+        freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_ids[5]).state == "14.38"
+
+
 async def test_local_unit_without_serial_skipped(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

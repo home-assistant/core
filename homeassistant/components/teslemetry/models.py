@@ -150,7 +150,8 @@ class TeslemetryEnergyData:
     local_config_coordinator: TeslemetryLocalConfigCoordinator | None = None
     # Battery units by DIN, or by serial number for an expansion; None until matched.
     local_battery_units: dict[str, BatteryUnit] | None = None
-    _battery_rows: list[tuple[str | None, bool]] | None = None
+    # Serial number of each battery row, and whether the row reports a capacity.
+    local_battery_rows: list[tuple[str | None, bool]] | None = None
 
     def match_battery_units(self) -> dict[str, BatteryUnit] | None:
         """Return the battery units of a paired site, or None until they are known.
@@ -169,19 +170,19 @@ class TeslemetryEnergyData:
         rows = [
             (
                 component_serial(data, slot),
-                component_float(data, "bms", "BMS_nominalFullPackEnergy", slot)
-                is not None,
+                (component_float(data, "bms", "BMS_nominalFullPackEnergy", slot) or 0)
+                > 0,
             )
             for slot in range(len(data.get("components", {}).get("bms") or []))
         ]
         # The library logs a warning on every match that drops a phantom battery.
-        if self.local_battery_units is not None and rows == self._battery_rows:
+        if self.local_battery_units is not None and rows == self.local_battery_rows:
             return self.local_battery_units
         units = battery_units({}, status.data, data)
         if any(unit.din for unit in units) and any(
             has_energy for _, has_energy in rows
         ):
-            self._battery_rows = rows
+            self.local_battery_rows = rows
             self.local_battery_units = {
                 unit_id: unit for unit in units if (unit_id := unit.unit_id)
             }

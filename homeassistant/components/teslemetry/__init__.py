@@ -1667,7 +1667,12 @@ def _async_local_battery_unit_devices(
         energysite.local_components_coordinator is not None
         and (units := energysite.match_battery_units()) is not None
     ):
-        return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in units}
+        # An expansion without a capacity reading is not matched, but its serial
+        # number shows that it is still installed.
+        serials = {
+            serial for serial, _ in energysite.local_battery_rows or () if serial
+        }
+        return {(DOMAIN, f"{prefix}{unit_id}") for unit_id in units.keys() | serials}
     # A paired site keeps its battery units while they cannot be read.
     return {
         identifier
