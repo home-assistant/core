@@ -14,6 +14,7 @@ from homeassistant.const import (
     CONF_ICON,
     CONF_NAME,
     CONF_OPTIMISTIC,
+    CONF_UNIQUE_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -138,6 +139,12 @@ class AbstractTemplateEntity(Entity):
             )
         ) is not None:
             self.device_entry = device_entry
+        elif device_id is not None:
+            _LOGGER.warning(
+                "Template entity %s cannot link to device %s: device not found or composite",
+                config.get(CONF_UNIQUE_ID),
+                device_id,
+            )
 
     @property
     @abstractmethod

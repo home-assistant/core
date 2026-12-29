@@ -306,7 +306,11 @@ def websocket_update_entity(
         return
 
     result: dict[str, Any] = {"entity_entry": entity_entry.extended_dict}
-    if was_disabled and entity_entry.disabled_by is None:
+    if (
+        was_disabled
+        and entity_entry.disabled_by is None
+        and not er.async_can_restore_entity(hass, entity_entry)
+    ):
         # Enabling an entity requires a config entry reload, or HA restart
         if not (config_entry_id := entity_entry.config_entry_id) or (
             (config_entry := hass.config_entries.async_get_entry(config_entry_id))

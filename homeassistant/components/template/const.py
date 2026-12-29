@@ -1,13 +1,33 @@
 """Constants for the Template Platform Components."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+    from .entity import AbstractTemplateEntity
+
+
+@dataclass
+class LinkedTemplateEntity:
+    """Factory and lifecycle of a YAML entity linked to a device."""
+
+    add_entities: AddEntitiesCallback
+    create_entity: Callable[[], AbstractTemplateEntity]
+    entity: AbstractTemplateEntity
+    removed: bool = False
+
+
+type LinkedEntities = dict[tuple[str, str], LinkedTemplateEntity]
+DATA_LINKED_ENTITIES: HassKey[LinkedEntities] = HassKey("template_linked_entities")
 
 CONF_ADDITIONAL_OPTIONS = "additional_options"
 CONF_ATTRIBUTE_TEMPLATES = "attribute_templates"

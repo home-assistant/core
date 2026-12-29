@@ -43,7 +43,15 @@ from homeassistant.helpers.validation_errors import unexpected_validation_error
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_DEFAULT_ENTITY_ID, DOMAIN, PLATFORMS, TemplateService
+from .const import (
+    CONF_DEFAULT_ENTITY_ID,
+    DATA_LINKED_ENTITIES,
+    DOMAIN,
+    PLATFORMS,
+    LinkedEntities,
+    LinkedTemplateEntity,
+    TemplateService,
+)
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .template_entity import TemplateEntity
@@ -52,11 +60,6 @@ from .trigger_entity import TriggerEntity
 DATA_BLUEPRINTS = "template_blueprints"
 
 DATA_COORDINATORS: HassKey[list[TriggerUpdateCoordinator]] = HassKey(DOMAIN)
-
-type LinkedEntities = dict[
-    tuple[str, str], tuple[AddEntitiesCallback, Callable[[], AbstractTemplateEntity]]
-]
-DATA_LINKED_ENTITIES: HassKey[LinkedEntities] = HassKey("template_linked_entities")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,8 +125,13 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
     """Keep factories for YAML entities that have no config entry to reload."""
     linked: LinkedEntities = {}
 
-    @callback
-    def async_restore_entity(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+    hass.data.setdefault(er.DATA_LIVE_RESTORE, {})[DOMAIN] = lambda entry: (
+        entry.config_entry_id is None and (entry.domain, entry.unique_id) in linked
+    )
+
+    async def async_restore_entity(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
         """Recreate a linked entity when the registry enables it again."""
         data = event.data
         if data["action"] != "update" or "disabled_by" not in data["changes"]:
@@ -136,12 +144,42 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
             or entry.config_entry_id is not None
         ):
             return
-        if callbacks := linked.get((entry.domain, entry.unique_id)):
-            async_add_entities, create_entity = callbacks
-            async_add_entities([create_entity()])
+        key = (entry.domain, entry.unique_id)
+        if (tracked := linked.get(key)) is None or not tracked.removed:
+            return
+        if tracked.entity.platform is not None:
+            await tracked.entity.async_remove()
+        entry = er.async_get(hass).async_get(data["entity_id"])
+        if linked.get(key) is not tracked or entry is None or entry.disabled:
+            return
+        entity = tracked.create_entity()
+        _async_track_linked_entity(
+            linked, key, tracked.add_entities, tracked.create_entity, entity
+        )
+        tracked.add_entities([entity])
 
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, async_restore_entity)
     return linked
+
+
+@callback
+def _async_track_linked_entity(
+    linked: LinkedEntities,
+    key: tuple[str, str],
+    add_entities: AddEntitiesCallback,
+    create_entity: Callable[[], AbstractTemplateEntity],
+    entity: AbstractTemplateEntity,
+) -> None:
+    """Track teardown before accepting a new restoration attempt."""
+    if (previous := linked.get(key)) is not None and not previous.removed:
+        return
+    tracked = linked[key] = LinkedTemplateEntity(add_entities, create_entity, entity)
+
+    @callback
+    def mark_removed() -> None:
+        tracked.removed = True
+
+    entity.async_on_remove(mark_removed)
 
 
 def _get_config_breadcrumbs(config: ConfigType) -> str:
@@ -298,9 +336,12 @@ async def async_setup_template_platform(
 
         entity = create_entity()
         if CONF_DEVICE_ID in entity_config and entity.unique_id is not None:
-            _async_linked_entities(hass)[domain, entity.unique_id] = (
+            _async_track_linked_entity(
+                _async_linked_entities(hass),
+                (domain, entity.unique_id),
                 async_add_entities,
                 create_entity,
+                entity,
             )
         entities.append(entity)
 

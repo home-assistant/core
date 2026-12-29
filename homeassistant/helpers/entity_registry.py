@@ -83,6 +83,9 @@ else:
     from propcache.api import under_cached_property
 
 DATA_REGISTRY: HassKey[EntityRegistry] = HassKey("entity_registry")
+DATA_LIVE_RESTORE: HassKey[dict[str, Callable[[RegistryEntry], bool]]] = HassKey(
+    "entity_registry_live_restore"
+)
 EVENT_ENTITY_REGISTRY_UPDATED: EventType[EventEntityRegistryUpdatedData] = EventType(
     "entity_registry_updated"
 )
@@ -2812,6 +2815,14 @@ class EntityRegistry(BaseRegistry):
                 continue
             self.deleted_entities[key] = attr.evolve(deleted_entity, area_id=None)
             self.async_schedule_save()
+
+
+@callback
+def async_can_restore_entity(hass: HomeAssistant, entry: RegistryEntry) -> bool:
+    """Return whether an integration can restore this entity without a restart."""
+    if restore_supported := hass.data.get(DATA_LIVE_RESTORE, {}).get(entry.platform):
+        return restore_supported(entry)
+    return False
 
 
 @callback

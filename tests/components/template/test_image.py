@@ -65,6 +65,69 @@ from .conftest import (
 )
 
 _DEFAULT = sentinel("_DEFAULT")
+
+
+async def test_yaml_device_enable_during_cache_save(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Restore a linked image only after its previous cache save finishes."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "camera")}
+    )
+    assert await setup.async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            "template": {
+                "image": {
+                    "name": "Linked",
+                    "unique_id": "linked_image",
+                    "device_id": device.id,
+                    "url": "https://example.com/image.png",
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_dump() -> None:
+        started.set()
+        await finish.wait()
+
+    with patch.object(
+        template_image.AbstractTemplateImage,
+        "_async_dump_cache_locked",
+        side_effect=slow_dump,
+    ):
+        device_registry.async_update_device(
+            device.id, disabled_by=dr.DeviceEntryDisabler.USER
+        )
+        await started.wait()
+        device_registry.async_update_device(device.id, disabled_by=None)
+        await asyncio.sleep(0)
+        finish.set()
+        await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        image.DOMAIN, DOMAIN, "linked_image"
+    )
+    assert entity_id is not None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert not entry.disabled
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
+    assert "Entity id already exists" not in caplog.text
+
+
 _TEST_IMAGE = "image.template_image"
 _URL_INPUT_TEXT = "input_text.url"
 _URL_TEMPLATE = (

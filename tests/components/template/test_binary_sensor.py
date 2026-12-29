@@ -1,6 +1,7 @@
 """The tests for the Template Binary sensor platform."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
@@ -20,7 +21,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries, setup
 from homeassistant.components import binary_sensor, template
+from homeassistant.components.config import entity_registry as entity_registry_config
 from homeassistant.components.template.const import BINARY_SENSOR_DEPRECATED_ATTRIBUTES
+from homeassistant.components.template.entity import AbstractTemplateEntity
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
@@ -1734,12 +1737,29 @@ async def test_device_id(
     assert template_entity.device_id == device_entry.id
 
 
-@pytest.mark.parametrize("remove_device", [False, True], ids=["enable", "remove"])
+@pytest.mark.parametrize(
+    ("operation", "expected_devices"),
+    [
+        pytest.param(
+            lambda registry, device_id: registry.async_update_device(
+                device_id, disabled_by=None
+            ),
+            1,
+            id="enable",
+        ),
+        pytest.param(
+            lambda registry, device_id: registry.async_remove_device(device_id),
+            0,
+            id="remove",
+        ),
+    ],
+)
 async def test_yaml_device_id(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    remove_device: bool,
+    operation: Callable[[dr.DeviceRegistry, str], object],
+    expected_devices: int,
 ) -> None:
     """Restore a YAML binary sensor after enabling or removing its device."""
     hass.states.async_set("sensor.printer", "idle")
@@ -1788,10 +1808,7 @@ async def test_yaml_device_id(
     assert hass.states.get(entity_id) is None
 
     hass.states.async_set("sensor.printer", "printing")
-    if remove_device:
-        device_registry.async_remove_device(device.id)
-    else:
-        device_registry.async_update_device(device.id, disabled_by=None)
+    operation(device_registry, device.id)
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
@@ -1801,9 +1818,154 @@ async def test_yaml_device_id(
     assert restored is not None
     assert restored.id == entry.id
     assert not restored.disabled
-    assert restored.device_id == (None if remove_device else device.id)
-    if remove_device:
-        assert device_registry.async_get(device.id) is None
+    assert len(device_registry.devices) == expected_devices
+    assert restored.device_id == next(
+        (device.id for device in device_registry.devices), None
+    )
+
+
+async def test_yaml_device_id_enable_during_teardown(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Enabling waits for asynchronous cleanup and does not require a restart."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "printer")}
+    )
+    assert await setup.async_setup_component(
+        hass,
+        "template",
+        {
+            "template": {
+                "binary_sensor": {
+                    "name": "Ready",
+                    "unique_id": "printer_ready",
+                    "device_id": device.id,
+                    "state": "{{ true }}",
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    entity_registry_config.async_setup(hass)
+    entity_id = entity_registry.async_get_entity_id(
+        binary_sensor.DOMAIN, template.DOMAIN, "printer_ready"
+    )
+    assert entity_id is not None
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_remove(self: AbstractTemplateEntity) -> None:
+        started.set()
+        await finish.wait()
+
+    with patch.object(
+        AbstractTemplateEntity, "async_will_remove_from_hass", slow_remove
+    ):
+        entity_registry.async_update_entity(
+            entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        await started.wait()
+        await client.send_json(
+            {
+                "id": 1,
+                "type": "config/entity_registry/update",
+                "entity_id": entity_id,
+                "disabled_by": None,
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        assert "require_restart" not in response["result"]
+        assert "reload_delay" not in response["result"]
+        finish.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert "already exists" not in caplog.text
+
+
+async def test_yaml_device_id_reload_enabled_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Changing from a disabled device during reload adds the entity once."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    disabled = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id,
+        identifiers={("test", "disabled")},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    enabled = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "enabled")}
+    )
+    definition = {
+        "name": "Ready",
+        "unique_id": "printer_ready",
+        "device_id": disabled.id,
+        "state": "{{ true }}",
+    }
+    config = {"template": {"binary_sensor": definition}}
+    assert await setup.async_setup_component(hass, "template", config)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        binary_sensor.DOMAIN, template.DOMAIN, "printer_ready"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id) is None
+    definition["device_id"] = enabled.id
+    with patch("homeassistant.config.async_hass_config_yaml", return_value=config):
+        await hass.services.async_call("template", "reload", blocking=True)
+    await hass.async_block_till_done()
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.device_id == enabled.id
+    assert not entry.disabled
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert "Entity id already exists" not in caplog.text
+
+
+async def test_yaml_device_id_missing(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A missing device logs a warning without preventing the entity loading."""
+    assert await setup.async_setup_component(
+        hass,
+        "template",
+        {
+            "template": {
+                "binary_sensor": {
+                    "name": "Ready",
+                    "unique_id": "printer_ready",
+                    "device_id": "missing",
+                    "state": "{{ true }}",
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    entry = entity_registry.async_get("binary_sensor.ready")
+    assert entry is not None
+    assert entry.device_id is None
+    state = hass.states.get("binary_sensor.ready")
+    assert state is not None
+    assert state.state == STATE_ON
+    assert "cannot link to device missing" in caplog.text
 
 
 async def test_yaml_device_id_requires_unique_id(

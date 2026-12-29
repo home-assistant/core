@@ -7,8 +7,8 @@ from homeassistant.helpers.reload import async_reload_integration_platforms
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN, PLATFORMS, TemplateService
-from .helpers import DATA_LINKED_ENTITIES, async_get_blueprints, process_config
+from .const import DATA_LINKED_ENTITIES, DOMAIN, PLATFORMS, TemplateService
+from .helpers import async_get_blueprints, process_config
 from .repairs import async_update_deprecated_template_options_issues
 
 
