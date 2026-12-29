@@ -36,6 +36,17 @@
         "name": "Battery calibration"
       }
     },
+    "number": {
+      "charge_limit": {
+        "name": "Charge limit"
+      },
+      "input_limit": {
+        "name": "Input limit"
+      },
+      "output_limit": {
+        "name": "Output limit"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "name": "Battery charge power"
@@ -93,8 +104,17 @@
     "communication_error": {
       "message": "An error occurred while communicating with the Zendure device"
     },
+    "invalid_value": {
+      "message": "The value is not accepted by the Zendure device"
+    },
     "unknown_error": {
       "message": "An unknown error occurred with the Zendure device"
+    },
+    "write_not_confirmed": {
+      "message": "The Zendure device did not confirm the new value"
+    },
+    "write_rejected": {
+      "message": "The Zendure device rejected the new value"
     }
   }
 }

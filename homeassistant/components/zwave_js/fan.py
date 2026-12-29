@@ -49,7 +49,6 @@ from .helpers import get_value_of_zwave_value
 from .models import (
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -71,17 +70,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_fan(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_fan(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave fan."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        else:
-            entities.append(ZwaveFan(config_entry, driver, info))
-
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -105,7 +98,7 @@ class ZwaveFan(ZWaveBaseEntity, FanEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the fan."""
         super().__init__(config_entry, driver, info)
@@ -605,5 +598,19 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="thermostat_fan",
             entity_registry_enabled_default=False,
         ),
+    ),
+]
+
+# Tried after the DISCOVERY_SCHEMAS of all platforms.
+GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Multilevel Switch CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ZwaveFan,
+        entity_description=FanEntityDescription(key="fan"),
+        device_class_generic={"Multilevel Switch"},
+        device_class_specific={"Fan Switch"},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
     ),
 ]

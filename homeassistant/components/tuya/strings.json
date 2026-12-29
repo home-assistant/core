@@ -481,6 +481,14 @@
       "brightness": {
         "name": "Brightness"
       },
+      "charge_discharge": {
+        "name": "Charge/discharge request",
+        "state": {
+          "charge": "Charge",
+          "disabled": "[%key:common::state::disabled%]",
+          "discharge": "Discharge"
+        }
+      },
       "charger_work_mode": {
         "name": "Charging mode",
         "state": {

@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 import shutil
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from roborock.devices.cache import Cache, CacheData
 
@@ -11,6 +11,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from .coordinator import RoborockConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +49,14 @@ async def async_cleanup_map_storage(hass: HomeAssistant, entry_id: str) -> None:
 class StoreImpl(Store[dict[str, Any]]):
     """Store implementation for Roborock cache."""
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: RoborockConfigEntry) -> None:
         """Initialize StoreImpl."""
         super().__init__(
             hass,
             version=CACHE_VERSION,
-            key=f"{DOMAIN}/{entry_id}",
+            key=f"{DOMAIN}/{entry.entry_id}",
             private=True,
+            owner=entry,
         )
 
     @override
@@ -78,9 +82,9 @@ class CacheStore(Cache):
     since maps can be large.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: RoborockConfigEntry) -> None:
         """Initialize CacheStore."""
-        self._cache_store = StoreImpl(hass, entry_id)
+        self._cache_store = StoreImpl(hass, entry)
         self._cache_data: CacheData | None = None
 
     @override

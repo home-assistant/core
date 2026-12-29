@@ -1,6 +1,6 @@
 """The Honeywell Lyric integration."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from aiolyric.objects.device import LyricDevice
 from aiolyric.objects.location import LyricLocation
@@ -30,6 +30,8 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         self._key = key
         self._location = location
         self._device = device
+        if TYPE_CHECKING:
+            assert device.mac_id is not None
         self._mac_id = device.mac_id
         self._update_thermostat = coordinator.data.update_thermostat
         self._update_fan = coordinator.data.update_fan
@@ -66,6 +68,8 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
 
 def create_thermostat_device_info(device: LyricDevice) -> DeviceInfo:
     """Return the device info for a Lyric thermostat."""
+    if TYPE_CHECKING:
+        assert device.mac_id is not None
     return DeviceInfo(
         identifiers={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, device.mac_id)},

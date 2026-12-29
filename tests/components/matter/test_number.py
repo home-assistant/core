@@ -1001,6 +1001,53 @@ async def test_thermostat_unoccupied_setpoint_feature_removed(
     assert bool(hass.states.get(UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID)) is cooling
 
 
+@pytest.mark.parametrize(
+    ("status", "translation_key"),
+    [
+        pytest.param(
+            clusters.Globals.Enums.status.kConstraintError,
+            "setpoint_out_of_range",
+            id="constraint_error",
+        ),
+        pytest.param(
+            clusters.Globals.Enums.status.kBusy,
+            "setpoint_write_failed",
+            id="busy",
+        ),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_unoccupied_setpoint_write_rejected(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    status: int,
+    translation_key: str,
+) -> None:
+    """Test a setpoint write the device rejects raises instead of passing silently."""
+    entity_id = UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID
+    # The Matter Server answers a rejected write with a status, not an error
+    matter_client.write_attribute.return_value = [
+        {
+            "Path": {"EndpointId": 1, "ClusterId": 513, "AttributeId": 19},
+            "Status": status,
+        }
+    ]
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": 20},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == translation_key
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "26.0"
+
+
 @pytest.mark.parametrize("node_fixture", ["aqara_thermostat_w500"])
 async def test_thermostat_temperature_offset(
     hass: HomeAssistant,

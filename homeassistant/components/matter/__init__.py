@@ -96,6 +96,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> 
     if entry.version == 1 and entry.minor_version < 2:
         _async_migrate_eve_temperature_offset(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.version == 1 and entry.minor_version < 3:
+        _async_migrate_eve_trv_child_lock(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> None:
@@ -286,6 +289,23 @@ def _async_migrate_eve_temperature_offset(
         entity_registry.async_update_entity(
             reg_entry.entity_id, new_unique_id=new_unique_id
         )
+
+
+@callback
+def _async_migrate_eve_trv_child_lock(
+    hass: HomeAssistant, entry: MatterConfigEntry
+) -> None:
+    """Rename the EveTrvChildLock key in unique IDs to ThermostatKeypadLockout."""
+    attr = clusters.ThermostatUserInterfaceConfiguration.Attributes.KeypadLockout
+    old_suffix = f"-EveTrvChildLock-{attr.cluster_id}-{attr.attribute_id}"
+    new_suffix = f"-ThermostatKeypadLockout-{attr.cluster_id}-{attr.attribute_id}"
+    entity_registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if reg_entry.unique_id.endswith(old_suffix):
+            entity_registry.async_update_entity(
+                reg_entry.entity_id,
+                new_unique_id=reg_entry.unique_id.removesuffix(old_suffix) + new_suffix,
+            )
 
 
 def _derive_ble_proxy_url(matter_ws_url: str) -> str | None:

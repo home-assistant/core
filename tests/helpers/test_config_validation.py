@@ -864,6 +864,7 @@ def test_time_period() -> None:
         pytest.param("inf", id="str_inf"),
         pytest.param("-inf", id="str_neg_inf"),
         pytest.param(10**20, id="huge_seconds"),
+        pytest.param(10**400, id="int_too_large_for_float"),
         pytest.param("99999999999:00", id="huge_hours"),
         pytest.param("0:0:inf", id="inf_seconds_field"),
         pytest.param({"days": math.inf}, id="dict_inf_days"),
@@ -1240,6 +1241,19 @@ def test_slug() -> None:
         schema(value)
 
 
+def test_underscore_slug() -> None:
+    """Test underscore slug validation."""
+    schema = probatio.Schema(cv.underscore_slug)
+
+    for value in (None, "hello world", "_hello world"):
+        with pytest.raises(probatio.MultipleInvalid):
+            schema(value)
+
+    assert schema(12345) == "12345"
+    assert schema("hello") == "hello"
+    assert schema("_hello") == "_hello"
+
+
 def test_string(hass: HomeAssistant) -> None:
     """Test string validation."""
     schema = probatio.Schema(cv.string)
@@ -1322,6 +1336,8 @@ def test_x10_address() -> None:
         schema("garbage_addr")
     with pytest.raises(probatio.Invalid):
         schema("a1\n")
+    with pytest.raises(probatio.Invalid):
+        schema(None)
 
     schema("a1")
     schema("C11")
@@ -1606,6 +1622,9 @@ def test_time_zone() -> None:
 
     with pytest.raises(probatio.MultipleInvalid):
         schema("America/Do_Not_Exist")
+
+    with pytest.raises(probatio.MultipleInvalid):
+        schema(None)
 
     schema("America/Los_Angeles")
     schema("UTC")
