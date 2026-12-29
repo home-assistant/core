@@ -1,5 +1,6 @@
 """Speech to text support for Google Generative AI."""
 
+import asyncio
 from collections.abc import AsyncIterable
 import io
 from typing import cast, override
@@ -19,7 +20,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GoogleGenerativeAIConfigEntry
-from .const import CONF_CHAT_MODEL, DEFAULT_STT_PROMPT, LOGGER, RECOMMENDED_STT_MODEL
+from .const import (
+    CONF_CHAT_MODEL,
+    DEFAULT_STT_PROMPT,
+    LOGGER,
+    RECOMMENDED_STT_MODEL,
+    TIMEOUT_MILLIS,
+)
 from .entity import GoogleGenerativeAILLMBaseEntity
 from .helpers import convert_to_wav
 
@@ -338,13 +345,25 @@ class GoogleGenerativeAISttEntity(
             transcription_config["language_codes"] = [metadata.language]
 
         try:
-            interaction = await self._genai_client.aio.interactions.create(
-                model=model,
-                store=False,
-                stream=False,
-                input=[audio_content],
-                generation_config={"transcription_config": transcription_config},
+            # The SDK's own timeout is per request. When rate limited, the SDK
+            # waits for as long as Retry-After says (hours, for a daily quota)
+            # before it retries, so limit the whole call.
+            async with asyncio.timeout(TIMEOUT_MILLIS / 1000):
+                interaction = await self._genai_client.aio.interactions.create(
+                    model=model,
+                    store=False,
+                    stream=False,
+                    input=[audio_content],
+                    generation_config={"transcription_config": transcription_config},
+                )
+        except TimeoutError:
+            LOGGER.error(
+                "Timeout during STT: no response from %s within %s seconds. "
+                "The API may be unavailable or its rate limit reached",
+                model,
+                TIMEOUT_MILLIS / 1000,
             )
+            return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
         except Exception as err:  # noqa: BLE001
             # This API has no public exception type to catch narrowly.
             LOGGER.error("Error during STT: %s", err)
