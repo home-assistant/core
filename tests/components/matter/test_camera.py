@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
+from chip.clusters.Objects import Globals
 from matter_server.client.exceptions import NotConnected
 from matter_server.client.models.node import MatterNode
 from matter_server.common.errors import CameraPrivacyMode, MatterError
@@ -519,6 +520,13 @@ async def test_camera_webrtc_reoffer(
     )
 
 
+def _matter_error(status: int | None) -> MatterError:
+    """Return an error with the status the camera answered with, if any."""
+    error = MatterError("failed")
+    error.status = status
+    return error
+
+
 @pytest.mark.parametrize("node_fixture", ["mock_camera"])
 async def test_camera_webrtc_reoffer_refused(
     hass: HomeAssistant,
@@ -532,19 +540,58 @@ async def test_camera_webrtc_reoffer_refused(
     await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
     await client.receive_json()
 
-    matter_client.send_webrtc_provider_command.side_effect = MatterError("refused")
-    await _send_reoffer(client, session_id)
-    response = await client.receive_json()
-    assert response["error"]["message"] == "refused"
+    matter_client.send_webrtc_provider_command.side_effect = _matter_error(
+        Globals.Enums.status.kConstraintError
+    )
+    # A refused re-offer does not block the next one.
+    for _ in range(2):
+        await _send_reoffer(client, session_id)
+        response = await client.receive_json()
+        assert response["error"]["code"] == "webrtc_reoffer_refused"
 
     # Neither the frontend's session nor the camera's is ended.
     assert await _send_candidate(client, session_id) is True
     matter_client.camera_stop_stream.assert_not_called()
 
-    # A refused re-offer does not block the next one.
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(_matter_error(None), id="no_status"),
+        pytest.param(
+            _matter_error(Globals.Enums.status.kNotFound), id="unknown_session"
+        ),
+        pytest.param(NotConnected("failed"), id="client_error"),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_camera"])
+async def test_camera_webrtc_reoffer_failed(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_ws_client: WebSocketGenerator,
+    error: Exception,
+) -> None:
+    """Test a re-offer closes the session if it may be applied or has no session."""
+    client = await hass_ws_client(hass)
+    subscription_id, session_id = await _start_session(client, matter_client)
+    await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
+    await client.receive_json()
+
+    matter_client.send_webrtc_provider_command.side_effect = error
     await _send_reoffer(client, session_id)
+
     response = await client.receive_json()
-    assert response["error"]["message"] == "refused"
+    assert response["id"] == subscription_id
+    assert response["event"] == {
+        "type": "error",
+        "code": "webrtc_reoffer_failed",
+        "message": "failed",
+    }
+    response = await client.receive_json()
+    assert response["error"]["code"] == "webrtc_session_closed"
+    await hass.async_block_till_done()
+    matter_client.camera_stop_stream.assert_called_once()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_camera"])
@@ -575,7 +622,7 @@ async def test_camera_webrtc_reoffer_session_ended(
     assert response["id"] == subscription_id
     assert response["event"] == ENDED_MESSAGE
     response = await client.receive_json()
-    assert response["error"]["translation_key"] == "webrtc_session_closed"
+    assert response["error"]["code"] == "webrtc_session_closed"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_camera"])
@@ -595,7 +642,7 @@ async def test_camera_webrtc_reoffer_too_early(
     await _send_reoffer(client, session_id)
 
     response = await client.receive_json()
-    assert response["error"]["message"] == f"WebRTC session not started: {session_id}"
+    assert response["error"]["code"] == "webrtc_reoffer_refused"
     matter_client.send_webrtc_provider_command.assert_not_called()
 
 

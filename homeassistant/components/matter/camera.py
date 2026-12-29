@@ -29,8 +29,9 @@ from homeassistant.components.camera import (
     CameraEntityFeature,
     WebRTCAnswer,
     WebRTCCandidate,
+    WebRTCError,
+    WebRTCReofferRefused,
     WebRTCSendMessage,
-    WebRTCSessionEnded,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -154,8 +155,7 @@ class MatterCamera(MatterEntity, Camera):
         self._attr_camera_entity_capabilities = CameraEntityCapabilities(
             two_way_audio=bool(feature_map & CameraFeature.kSpeaker)
             and two_way_talk
-            in (TwoWayTalkSupportType.kHalfDuplex, TwoWayTalkSupportType.kFullDuplex),
-            webrtc_reoffer=True,
+            in (TwoWayTalkSupportType.kHalfDuplex, TwoWayTalkSupportType.kFullDuplex)
         )
 
     def _get_ice_servers(self) -> list[CameraIceServer]:
@@ -206,13 +206,15 @@ class MatterCamera(MatterEntity, Camera):
 
     @override
     async def async_handle_webrtc_reoffer(
-        self, session_id: str, offer_sdp: str
+        self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
         """Handle a WebRTC re-offer for an existing session."""
-        if (session := self._sessions.get(session_id)) is None or (
-            stream := session.stream
-        ) is None:
-            raise HomeAssistantError(f"WebRTC session not started: {session_id}")
+        if (session := self._sessions.get(session_id)) is None:
+            raise HomeAssistantError(f"Unknown WebRTC session: {session_id}")
+        # The camera can answer before the Matter server names the streams
+        if (stream := session.stream) is None:
+            send_message(WebRTCReofferRefused("The session is still starting"))
+            return
         # The camera refuses a re-offer that names no stream.
         payload: dict[str, Any] = {
             "webRtcSessionId": stream.webrtc_session_id,
@@ -233,7 +235,17 @@ class MatterCamera(MatterEntity, Camera):
                 payload=payload,
             )
         except (MatterError, MatterClientException) as err:
-            raise HomeAssistantError(str(err) or type(err).__name__) from err
+            message = str(err) or type(err).__name__
+            # Only a status is a reply of the camera, and NOT_FOUND means that
+            # the camera has no such session anymore.
+            if (
+                isinstance(err, MatterError)
+                and err.status is not None
+                and err.status != Globals.Enums.status.kNotFound
+            ):
+                send_message(WebRTCReofferRefused(message))
+                return
+            raise HomeAssistantError(message) from err
 
     @override
     async def async_on_webrtc_candidate(
@@ -293,9 +305,7 @@ class MatterCamera(MatterEntity, Camera):
             return
         LOGGER.debug("WebRTC session %s ended: %s", data.webrtc_session_id, data.cause)
         session.send_message(
-            WebRTCSessionEnded(
-                "webrtc_session_ended", "The camera ended the WebRTC session"
-            )
+            WebRTCError("webrtc_session_ended", "The camera ended the WebRTC session")
         )
 
     @callback

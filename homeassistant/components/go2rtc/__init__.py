@@ -31,6 +31,7 @@ from homeassistant.components.camera import (
     WebRTCCandidate as HAWebRTCCandidate,
     WebRTCError,
     WebRTCMessage,
+    WebRTCProviderConfig,
     WebRTCSendMessage,
     async_register_webrtc_provider,
     get_dynamic_camera_stream_settings,
@@ -418,13 +419,19 @@ class WebRTCProvider(CameraWebRTCProvider):
 
     @property
     @override
-    def supports_webrtc_reoffer(self) -> bool:
-        """Return if the go2rtc server can renegotiate an existing session."""
-        return self._version >= _MIN_REOFFER_VERSION
+    def config(self) -> WebRTCProviderConfig:
+        """Return the configuration of the provider."""
+        return WebRTCProviderConfig(
+            supports_reoffer=self._version >= _MIN_REOFFER_VERSION
+        )
 
     @override
     async def async_handle_webrtc_reoffer(
-        self, session_id: str, offer_sdp: str
+        self,
+        camera: Camera,
+        offer_sdp: str,
+        session_id: str,
+        send_message: WebRTCSendMessage,
     ) -> None:
         """Handle a WebRTC re-offer for an existing session."""
         if not (session_info := self._sessions.get(session_id)):
@@ -438,7 +445,7 @@ class WebRTCProvider(CameraWebRTCProvider):
                 translation_domain=DOMAIN,
                 translation_key="reoffer_not_connected",
             )
-        config = session_info.camera.async_get_webrtc_client_configuration()
+        config = camera.async_get_webrtc_client_configuration()
         try:
             await session_info.ws_client.send(
                 WebRTCOffer(offer_sdp, config.configuration.ice_servers)

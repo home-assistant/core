@@ -214,27 +214,18 @@ async def mock_test_webrtc_cameras(hass: HomeAssistant) -> None:
         """Mock Camera with native async WebRTC and re-offer support."""
 
         _attr_name = "Async Reoffer"
-        _attr_camera_entity_capabilities = camera.CameraEntityCapabilities(
-            webrtc_reoffer=True
-        )
-
-        def __init__(self) -> None:
-            """Initialize the camera."""
-            super().__init__()
-            self._send_message: WebRTCSendMessage
 
         async def async_handle_async_webrtc_offer(
             self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
         ) -> None:
             """Handle a WebRTC offer."""
-            self._send_message = send_message
             send_message(WebRTCAnswer(WEBRTC_ANSWER))
 
         async def async_handle_webrtc_reoffer(
-            self, session_id: str, offer_sdp: str
+            self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
         ) -> None:
             """Handle a WebRTC re-offer."""
-            self._send_message(WebRTCAnswer("native_answer"))
+            send_message(WebRTCAnswer("native_answer"))
 
     domain = "test"
 

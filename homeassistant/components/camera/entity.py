@@ -54,8 +54,6 @@ class CameraEntityCapabilities:
     """Capabilities declared by a camera entity."""
 
     two_way_audio: bool = False
-    webrtc_reoffer: bool = False
-    """Only used for native WebRTC; otherwise the WebRTC provider decides."""
 
 
 @dataclass(frozen=True)
@@ -173,6 +171,11 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self._supports_native_async_webrtc = (
             type(self).async_handle_async_webrtc_offer
             != Camera.async_handle_async_webrtc_offer
+        )
+        self._supports_native_webrtc_reoffer = (
+            self._supports_native_async_webrtc
+            and type(self).async_handle_webrtc_reoffer
+            != Camera.async_handle_webrtc_reoffer
         )
 
     @cached_property
@@ -506,20 +509,22 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             raise HomeAssistantError("Cannot handle WebRTC candidate")
 
     async def async_handle_webrtc_reoffer(
-        self, session_id: str, offer_sdp: str
+        self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
         """Handle a WebRTC re-offer for an existing session.
 
-        Return the answer via the send_message callback of the session's offer.
-        Raise HomeAssistantError or send WebRTCError if the re-offer is
-        refused; the session continues unchanged. It is only called after the
-        earlier offers were answered or refused.
-        Integrations with a native WebRTC implementation override this and
-        declare webrtc_reoffer in their camera entity capabilities.
+        Reply with one message via send_message, which is the callback of the
+        session's first offer: WebRTCAnswer, or WebRTCReofferRefused if the
+        camera certainly did not apply the re-offer. WebRTCError, an exception
+        or no reply in time closes the session. It is only called when no other
+        offer of the session is unanswered.
+
+        Integrations can override this to support re-offers of a native WebRTC
+        implementation.
         """
         if self._webrtc_provider:
             await self._webrtc_provider.async_handle_webrtc_reoffer(
-                session_id, offer_sdp
+                self, offer_sdp, session_id, send_message
             )
             return
         raise HomeAssistantError("Camera does not support WebRTC re-offer")
@@ -545,13 +550,10 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 if self._webrtc_provider:
                     frontend_stream_types.add(StreamType.WEB_RTC)
 
-        if self._supports_native_async_webrtc:
-            webrtc_reoffer = self.camera_entity_capabilities.webrtc_reoffer
-        else:
-            webrtc_reoffer = (
-                self._webrtc_provider is not None
-                and self._webrtc_provider.supports_webrtc_reoffer
-            )
+        webrtc_reoffer = self._supports_native_webrtc_reoffer or (
+            self._webrtc_provider is not None
+            and self._webrtc_provider.config.supports_reoffer
+        )
 
         return CameraCapabilities(
             frontend_stream_types,

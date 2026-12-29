@@ -89,27 +89,31 @@ class WebRTCCandidate(WebRTCMessage):
 
 @dataclass(frozen=True)
 class WebRTCError(WebRTCMessage):
-    """WebRTC error.
-
-    While a re-offer is unanswered, only the re-offer failed and the session
-    continues unchanged. Otherwise the session failed.
-    """
+    """WebRTC error, which always ends the session."""
 
     code: str
     message: str
 
 
 @dataclass(frozen=True)
-class WebRTCSessionEnded(WebRTCError):
-    """The camera ended the session, also if a re-offer is unanswered."""
+class WebRTCReofferRefused(WebRTCMessage):
+    """The camera did not apply the re-offer and the session continues unchanged.
 
-    @override
-    def as_dict(self) -> dict[str, Any]:
-        """Return a dict representation of the message."""
-        return WebRTCError(self.code, self.message).as_dict()
+    Only valid as the reply to a re-offer. Send WebRTCError if the camera may
+    have applied the re-offer or if the session no longer exists.
+    """
+
+    message: str
 
 
 type WebRTCSendMessage = Callable[[WebRTCMessage], None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class WebRTCProviderConfig:
+    """Configuration of a WebRTC provider."""
+
+    supports_reoffer: bool = False
 
 
 @dataclass(kw_only=True)
@@ -132,114 +136,122 @@ class WebRTCClientConfiguration:
         return data
 
 
+class _WebRTCReofferError(HomeAssistantError):
+    """A re-offer without an answer; the translation key is also the error code."""
+
+    def __init__(self, translation_key: str) -> None:
+        """Initialize the error."""
+        super().__init__(translation_domain=DOMAIN, translation_key=translation_key)
+        self.code = translation_key
+
+
 class _WebRTCClientSession:
     """A session opened by a frontend client.
 
     Matches the answers to the offers, as cameras do not say which offer an
-    answer belongs to. Only one offer may be unanswered at a time, including one
-    that timed out (RFC 3264 section 4).
+    answer belongs to. Only one offer may be unanswered at a time (RFC 3264
+    section 4).
     """
 
     def __init__(
-        self, camera: Camera, session_id: str, send_message: WebRTCSendMessage
+        self,
+        camera: Camera,
+        connection: websocket_api.ActiveConnection,
+        session_id: str,
+        send_message: WebRTCSendMessage,
     ) -> None:
         """Initialize for a session whose first offer is still unanswered."""
         self.camera = camera
+        self.connection = connection
         self._session_id = session_id
         self._send_message = send_message
-        self._closed = False
-        self._unanswered = True
+        self._answered = False
+        self._ended = False
+        self._camera_closed = False
         self._reoffer: asyncio.Future[str] | None = None
+        self._reoffer_task: asyncio.Task[None] | None = None
 
     @callback
     def async_send_message(self, message: WebRTCMessage) -> None:
         """Relay a message to the client, except for the reply to a re-offer."""
-        if isinstance(message, WebRTCAnswer):
-            if self._async_finish_reoffer(message.answer):
+        match message:
+            case WebRTCAnswer():
+                self._answered = True
+                if reoffer := self._async_pop_reoffer():
+                    reoffer.set_result(message.answer)
+                    return
+            case WebRTCReofferRefused():
+                if reoffer := self._async_pop_reoffer():
+                    _LOGGER.debug("WebRTC re-offer refused: %s", message.message)
+                    reoffer.set_exception(_WebRTCReofferError("webrtc_reoffer_refused"))
                 return
-        elif isinstance(message, WebRTCError):
-            if not isinstance(
-                message, WebRTCSessionEnded
-            ) and self._async_finish_reoffer(
-                HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="webrtc_reoffer_refused"
-                )
-            ):
-                _LOGGER.debug("WebRTC re-offer refused: %s", message.message)
+            case WebRTCError():
+                self._ended = True
+                self._send_message(message)
+                if self._reoffer:
+                    self.async_close()
                 return
-            self.async_close()
         self._send_message(message)
 
     async def async_reoffer(self, offer_sdp: str) -> str:
         """Forward a re-offer to the camera and return its answer."""
-        if self._closed:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="webrtc_session_closed"
-            )
-        if self._unanswered:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="webrtc_offer_pending"
-            )
-        self._unanswered = True
+        if self._ended:
+            raise _WebRTCReofferError("webrtc_session_closed")
+        if not self._answered or self._reoffer:
+            raise _WebRTCReofferError("webrtc_reoffer_pending")
         reoffer: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._reoffer = reoffer
-        # Not cancelled on a timeout, as its late outcome allows the next re-offer
-        self.camera.hass.async_create_background_task(
+        self._reoffer_task = self.camera.hass.async_create_background_task(
             self._async_forward_reoffer(offer_sdp, reoffer),
             f"camera webrtc re-offer {self.camera.entity_id}",
         )
-        try:
-            async with asyncio.timeout(_REOFFER_TIMEOUT):
-                return await reoffer
-        except TimeoutError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="webrtc_reoffer_timeout"
-            ) from err
+        await asyncio.wait({reoffer}, timeout=_REOFFER_TIMEOUT)
+        if not reoffer.done():
+            self._async_fail_reoffer("The camera did not answer the re-offer in time")
+        return reoffer.result()
 
     @callback
     def async_close(self) -> None:
-        """Mark the session as closed and fail a waiting re-offer."""
-        self._closed = True
-        if self._reoffer and not self._reoffer.done():
-            self._reoffer.set_exception(
-                HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="webrtc_session_closed"
-                )
-            )
+        """Close the session on the camera and fail an open re-offer."""
+        self._ended = True
+        if reoffer := self._async_pop_reoffer():
+            reoffer.set_exception(_WebRTCReofferError("webrtc_session_closed"))
+        # The camera can end the session while it handles the re-offer
+        if self._reoffer_task and self._reoffer_task is not asyncio.current_task():
+            self._reoffer_task.cancel()
+        if not self._camera_closed:
+            self._camera_closed = True
+            self.camera.close_webrtc_session(self._session_id)
 
     async def _async_forward_reoffer(
         self, offer_sdp: str, reoffer: asyncio.Future[str]
     ) -> None:
         try:
-            await self.camera.async_handle_webrtc_reoffer(self._session_id, offer_sdp)
+            await self.camera.async_handle_webrtc_reoffer(
+                offer_sdp, self._session_id, self.async_send_message
+            )
         except HomeAssistantError as err:
-            error = err
+            _LOGGER.error("Error handling WebRTC re-offer: %s", err)
+            error = str(err)
         except Exception:
             _LOGGER.exception("Unexpected error handling WebRTC re-offer")
-            error = HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="webrtc_reoffer_refused"
-            )
+            error = "Unexpected error"
         else:
             return
-        # The camera can fail after its answer, when a newer re-offer may be waiting
+        # The camera can fail after its answer, which still counts
         if self._reoffer is reoffer:
-            self._async_finish_reoffer(error)
+            self._async_fail_reoffer(error)
 
     @callback
-    def _async_finish_reoffer(self, reply: str | HomeAssistantError) -> bool:
-        """Finish the re-offer; return False if the reply is not for a re-offer."""
-        self._unanswered = False
-        if (reoffer := self._reoffer) is None:
-            return False
-        self._reoffer = None
-        # Drop the late reply to a re-offer that timed out
-        if reoffer.done():
-            return True
-        if isinstance(reply, HomeAssistantError):
-            reoffer.set_exception(reply)
-        else:
-            reoffer.set_result(reply)
-        return True
+    def _async_fail_reoffer(self, error: str) -> None:
+        """End the session, as the camera may have applied the re-offer."""
+        self.async_send_message(WebRTCError("webrtc_reoffer_failed", error))
+
+    @callback
+    def _async_pop_reoffer(self) -> asyncio.Future[str] | None:
+        """Return the open re-offer, which is not open anymore."""
+        reoffer, self._reoffer = self._reoffer, None
+        return reoffer
 
 
 class CameraWebRTCProvider(ABC):
@@ -272,19 +284,21 @@ class CameraWebRTCProvider(ABC):
         """Handle the WebRTC candidate."""
 
     @property
-    def supports_webrtc_reoffer(self) -> bool:
-        """Return if the provider can renegotiate an existing session."""
-        return False
+    def config(self) -> WebRTCProviderConfig:
+        """Return the configuration of the provider."""
+        return WebRTCProviderConfig()
 
     async def async_handle_webrtc_reoffer(
-        self, session_id: str, offer_sdp: str
+        self,
+        camera: Camera,
+        offer_sdp: str,
+        session_id: str,
+        send_message: WebRTCSendMessage,
     ) -> None:
         """Handle a WebRTC re-offer for an existing session.
 
-        Return the answer via the send_message callback of the session's offer.
-        Raise HomeAssistantError or send WebRTCError if the re-offer is
-        refused; the session continues unchanged. It is only called after the
-        earlier offers were answered or refused.
+        Only called if the config of the provider supports it. See
+        Camera.async_handle_webrtc_reoffer for how to reply.
         """
         raise HomeAssistantError("WebRTC re-offer is not supported")
 
@@ -432,7 +446,7 @@ async def ws_webrtc_offer(
         )
 
     sessions[session_id] = session = _WebRTCClientSession(
-        camera, session_id, send_message
+        camera, connection, session_id, send_message
     )
 
     @callback
@@ -440,7 +454,6 @@ async def ws_webrtc_offer(
         """Close the session when the client unsubscribes."""
         sessions.pop(session_id, None)
         session.async_close()
-        camera.close_webrtc_session(session_id)
 
     connection.subscriptions[msg["id"]] = close_session
     connection.send_message(websocket_api.result_message(msg["id"]))
@@ -505,6 +518,23 @@ async def ws_candidate(
     connection.send_message(websocket_api.result_message(msg["id"]))
 
 
+@callback
+def _async_get_reoffer_session(
+    connection: websocket_api.ActiveConnection, session_id: str, camera: Camera
+) -> _WebRTCClientSession:
+    """Return the session if the connection can send a re-offer for it."""
+    if not camera.camera_capabilities.webrtc_reoffer:
+        raise _WebRTCReofferError("webrtc_reoffer_not_supported")
+    session = camera.hass.data.get(_DATA_WEBRTC_SESSIONS, {}).get(session_id)
+    if (
+        session is None
+        or session.camera is not camera
+        or session.connection is not connection
+    ):
+        raise _WebRTCReofferError("webrtc_session_closed")
+    return session
+
+
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "camera/webrtc/reoffer",
@@ -514,25 +544,23 @@ async def ws_candidate(
     }
 )
 @websocket_api.async_response
-@require_webrtc_support("webrtc_reoffer_failed")
+@require_webrtc_support("webrtc_reoffer_not_supported")
 async def ws_reoffer(
     connection: websocket_api.ActiveConnection, msg: dict[str, Any], camera: Camera
 ) -> None:
     """Handle WebRTC re-offer websocket command."""
-    if not camera.camera_capabilities.webrtc_reoffer:
+    try:
+        session = _async_get_reoffer_session(connection, msg["session_id"], camera)
+        answer = await session.async_reoffer(msg["offer"])
+    except _WebRTCReofferError as err:
         connection.send_error(
             msg["id"],
-            "webrtc_reoffer_not_supported",
-            "Camera does not support WebRTC re-offer",
+            err.code,
+            str(err),
+            translation_key=err.translation_key,
+            translation_domain=err.translation_domain,
         )
         return
-
-    session = camera.hass.data.get(_DATA_WEBRTC_SESSIONS, {}).get(msg["session_id"])
-    if session is None or session.camera is not camera:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="webrtc_session_closed"
-        )
-    answer = await session.async_reoffer(msg["offer"])
     connection.send_result(msg["id"], {"answer": answer})
 
 
