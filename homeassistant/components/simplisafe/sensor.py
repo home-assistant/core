@@ -1,6 +1,6 @@
 """Support for SimpliSafe sensors."""
 
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from simplipy.device import DeviceTypes
 from simplipy.device.camera import Camera
@@ -81,10 +81,18 @@ def _get_battery_readings(camera: Camera) -> list[tuple[int, int]]:
     if not isinstance(readings, list):
         return []
     return [
-        (reading[0], reading[1])
+        (timestamp, level)
         for reading in readings
-        if isinstance(reading, list) and len(reading) == 2
+        if isinstance(reading, list)
+        and len(reading) == 2
+        and _is_number(timestamp := reading[0])
+        and _is_number(level := reading[1])
     ]
+
+
+def _is_number(value: Any) -> bool:
+    """Return whether a value is an int or float (but not a bool)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 class SimpliSafeCameraBatterySensor(SimpliSafeEntity, SensorEntity):

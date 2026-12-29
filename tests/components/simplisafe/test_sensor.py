@@ -91,9 +91,11 @@ async def test_camera_battery_uses_newest_reading(
     [
         _subscription_with_camera_battery([]),
         _subscription_with_camera_battery([["not", "valid", "reading"]]),
+        _subscription_with_camera_battery([["not", "valid"], [None, 74]]),
+        _subscription_with_camera_battery([[1791363667, True]]),
         _subscription_with_camera_battery(None),
     ],
-    ids=["empty", "malformed", "missing"],
+    ids=["empty", "wrong_length", "non_numeric", "bool_level", "missing"],
 )
 @pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_no_camera_battery_without_readings(
@@ -103,6 +105,44 @@ async def test_no_camera_battery_without_readings(
     await _async_setup_sensors(hass, config_entry)
 
     assert hass.states.get(CAMERA_BATTERY_ENTITY_ID) is None
+
+
+@pytest.mark.parametrize(
+    "data_subscription",
+    [
+        _subscription_with_camera_battery(
+            [["not", "valid"], [None, 50], [1791363667, 76], [1791450067, "74"]]
+        )
+    ],
+)
+@pytest.mark.usefixtures("patch_simplisafe_api")
+async def test_camera_battery_ignores_malformed_readings(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that malformed readings are skipped alongside valid ones."""
+    await _async_setup_sensors(hass, config_entry)
+
+    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == "76"
+
+
+@pytest.mark.usefixtures("patch_simplisafe_api")
+async def test_camera_battery_updates(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    system_v3: SystemV3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that the sensor follows new readings from later updates."""
+    await _async_setup_sensors(hass, config_entry)
+    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == "74"
+
+    admin = system_v3.camera_data[CAMERA_SERIAL]["cameraSettings"]["admin"]
+    admin["battery"] = [*admin["battery"], [1791536467, 71]]
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == "71"
 
 
 @pytest.mark.usefixtures("patch_simplisafe_api")
