@@ -2,12 +2,13 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.powerwall import BatteryUnit, battery_units
 from tesla_fleet_api.tesla.powerwall.dispatch import (
     DispatchRoute,
     select_dispatch_route,
@@ -137,6 +138,31 @@ class TeslemetryEnergyData:
     # Only set when the site is paired with its local gateway.
     local_status_coordinator: TeslemetryLocalStatusCoordinator | None = None
     local_components_coordinator: TeslemetryLocalComponentsCoordinator | None = None
+    # Battery units by DIN, or by serial number for an expansion; None until matched.
+    local_battery_units: dict[str, BatteryUnit] | None = None
+
+    def match_battery_units(self) -> dict[str, BatteryUnit] | None:
+        """Return the battery units of a paired site, matched once the gateway answered.
+
+        The status and components documents refresh on different intervals, so
+        the units are matched once, when both have answered.
+        """
+        status = self.local_status_coordinator
+        components = self.local_components_coordinator
+        if TYPE_CHECKING:
+            assert status
+            assert components
+        if (
+            self.local_battery_units is None
+            and status.last_update_success
+            and components.last_update_success
+        ):
+            self.local_battery_units = {
+                unit_id: unit
+                for unit in battery_units({}, status.data, components.data)
+                if (unit_id := unit.unit_id)
+            }
+        return self.local_battery_units
 
     @property
     def battery_command_route(self) -> DispatchRoute:

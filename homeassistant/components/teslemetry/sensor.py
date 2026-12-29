@@ -4,13 +4,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall import (
     PV_STRING_STATES,
+    BatteryUnit,
+    BatteryUnitReadings,
+    battery_unit_readings,
     component_float,
     current_power,
     pv_power,
@@ -42,7 +45,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -57,6 +60,7 @@ from .entity import (
     TeslemetryEnergyLiveEntity,
     TeslemetryEnergyLocalComponentsEntity,
     TeslemetryEnergyLocalStatusEntity,
+    TeslemetryEnergyLocalUnitEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
     TeslemetryWallConnectorEntity,
@@ -1808,6 +1812,35 @@ ENERGY_LOCAL_STATUS_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, 
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class TeslemetryLocalUnitSensorEntityDescription(SensorEntityDescription):
+    """Describes a Teslemetry sensor of one battery unit read from the local gateway."""
+
+    value_fn: Callable[[BatteryUnitReadings], StateType]
+
+
+ENERGY_LOCAL_UNIT_DESCRIPTIONS: tuple[
+    TeslemetryLocalUnitSensorEntityDescription, ...
+] = (
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="energy_remaining",
+        value_fn=lambda readings: readings.energy_remaining,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="full_pack_energy",
+        value_fn=lambda readings: readings.full_pack_energy,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
@@ -1926,6 +1959,22 @@ async def async_setup_entry(
         if coordinator.data is None
         or description.value_fn(coordinator.data) is not None
     )
+
+    for energysite in entry.runtime_data.energysites:
+        if (coordinator := energysite.local_components_coordinator) is None:
+            continue
+        if energysite.match_battery_units() is not None:
+            async_add_entities(
+                _local_unit_sensors(energysite),
+                config_subentry_id=energysite.subentry_id,
+            )
+            continue
+        # The gateway was unreachable at startup, so add the units once it answers.
+        entry.async_on_unload(
+            coordinator.async_add_listener(
+                partial(_async_add_local_unit_sensors, energysite, async_add_entities)
+            )
+        )
 
     if entry.runtime_data.stream is not None:
         entities.extend(
@@ -2251,6 +2300,62 @@ class TeslemetryEnergyLocalSensorEntity(
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+
+def _local_unit_sensors(
+    energysite: TeslemetryEnergyData,
+) -> list[TeslemetryEnergyLocalUnitSensorEntity]:
+    """Return the sensors of the matched battery units of a paired site."""
+    coordinator = energysite.local_components_coordinator
+    if TYPE_CHECKING:
+        assert coordinator
+        assert energysite.local_battery_units is not None
+    return [
+        TeslemetryEnergyLocalUnitSensorEntity(energysite, unit_id, unit, description)
+        for unit_id, unit in energysite.local_battery_units.items()
+        for description in ENERGY_LOCAL_UNIT_DESCRIPTIONS
+        if description.value_fn(battery_unit_readings(coordinator.data, unit))
+        is not None
+    ]
+
+
+@callback
+def _async_add_local_unit_sensors(
+    energysite: TeslemetryEnergyData,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add the battery unit sensors on the first answer from the local gateway."""
+    if energysite.local_battery_units is None and energysite.match_battery_units():
+        async_add_entities(
+            _local_unit_sensors(energysite), config_subentry_id=energysite.subentry_id
+        )
+
+
+class TeslemetryEnergyLocalUnitSensorEntity(
+    TeslemetryEnergyLocalUnitEntity, SensorEntity
+):
+    """Teslemetry sensor of one battery unit read from the local gateway."""
+
+    entity_description: TeslemetryLocalUnitSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        unit_id: str,
+        unit: BatteryUnit,
+        description: TeslemetryLocalUnitSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, unit_id, unit, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(
+            battery_unit_readings(self.coordinator.data, self.unit)
+        )
 
 
 class TeslemetryCreditBalanceSensor(RestoreSensor):
