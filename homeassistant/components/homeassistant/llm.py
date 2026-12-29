@@ -720,9 +720,8 @@ class GetExposedEntitiesTool(Tool):
         "Alexa and Google Assistant through Home Assistant Link. Returns the "
         "exposed entity IDs of each assistant, and 'expose_new', which tells if "
         "Home Assistant exposes new entities of common types to that assistant. "
-        "The result holds the entities that the user exposed, and the entities "
-        "without their own setting that are exposed by default. An assistant "
-        "cannot use a disabled entity."
+        "The result uses each entity's stored exposure setting, or the default "
+        "if no setting is stored. An assistant cannot use a disabled entity."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

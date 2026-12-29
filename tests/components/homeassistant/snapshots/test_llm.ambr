@@ -78,7 +78,7 @@
       'open_world': False,
       'read_only': True,
     }),
-    'description': "Get the entities that are exposed to the voice assistants. An assistant can only see and control the entities that are exposed to it. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the exposed entity IDs of each assistant, and 'expose_new', which tells if Home Assistant exposes new entities of common types to that assistant. The result holds the entities that the user exposed, and the entities without their own setting that are exposed by default. An assistant cannot use a disabled entity.",
+    'description': "Get the entities that are exposed to the voice assistants. An assistant can only see and control the entities that are exposed to it. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the exposed entity IDs of each assistant, and 'expose_new', which tells if Home Assistant exposes new entities of common types to that assistant. The result uses each entity's stored exposure setting, or the default if no setting is stored. An assistant cannot use a disabled entity.",
     'parameters': dict({
       'additionalProperties': False,
       'properties': dict({
