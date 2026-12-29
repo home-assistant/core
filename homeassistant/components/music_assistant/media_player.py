@@ -10,6 +10,7 @@ from ipaddress import ip_address
 import os
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp.hdrs import X_FORWARDED_FOR, X_FORWARDED_PROTO
 from lru import LRU
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
@@ -961,13 +962,22 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         if not is_local(remote):
             return False
 
-        # Loopback points at the browser, and HTTPS pages cannot rely on HTTP images.
+        # TLS may terminate at a trusted proxy without a forwarded scheme.
+        if artwork.scheme == "http" and (
+            current.scheme == "https"
+            or (
+                X_FORWARDED_FOR in request.headers
+                and X_FORWARDED_PROTO not in request.headers
+            )
+        ):
+            return False
+
+        # Loopback points at the browser, not the Music Assistant server.
         if (
             not host
             or host == "localhost"
             or host.endswith(".localhost")
             or (is_ip_address(host) and is_loopback(ip_address(host)))
-            or (current.scheme == "https" and artwork.scheme != "https")
         ):
             return False
 
