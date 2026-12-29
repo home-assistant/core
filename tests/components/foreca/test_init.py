@@ -482,25 +482,67 @@ async def test_home_shifting_in_place_costs_no_requests(
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
-async def test_home_moving_slowly_waits_until_it_settles(
+async def test_home_shifting_in_place_reaches_the_regular_update(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_foreca_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a small shift of a home on the move delays its refresh."""
+    """Test the regular update uses the latest position after a small shift."""
     await hass.config.async_update(latitude=61.5, longitude=23.76)
     await init_integration(hass, mock_config_entry)
     _reset_requests(mock_foreca_client)
-    half = HOME_SETTLE_TIME.total_seconds() / 2
 
-    for latitude in (61.51, 61.512, 61.514):
+    await hass.config.async_update(latitude=61.502)
+    await _wait(hass, freezer, UPDATE_INTERVAL.total_seconds())
+
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.502"}
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_shifting_after_a_move_still_settles(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the GPS shifts of a parked home do not hold back its weather."""
+    await init_integration(hass, mock_config_entry)
+    _reset_requests(mock_foreca_client)
+    quarter = HOME_SETTLE_TIME.total_seconds() / 4
+
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    for latitude in (61.5001, 61.4999, 61.5002):
+        await _wait(hass, freezer, quarter)
+        assert _requested_locations(mock_foreca_client) == set()
         await hass.config.async_update(latitude=latitude)
-        await _wait(hass, freezer, half)
+
+    await _wait(hass, freezer, quarter)
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.5002"}
+    assert mock_foreca_client.current.await_count == 1
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_moving_in_small_steps_waits_until_it_settles(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test small steps that add up to a move cost no requests on the way."""
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await init_integration(hass, mock_config_entry)
+    _reset_requests(mock_foreca_client)
+    third = HOME_SETTLE_TIME.total_seconds() / 3
+
+    # 0.003 degrees of latitude is about 330 meters
+    for step in range(1, 9):
+        await hass.config.async_update(latitude=round(61.5 + step * 0.003, 3))
+        await _wait(hass, freezer, third)
         assert _requested_locations(mock_foreca_client) == set()
 
-    await _wait(hass, freezer, half)
-    assert _requested_locations(mock_foreca_client) == {"23.76,61.514"}
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.524"}
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])

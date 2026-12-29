@@ -248,8 +248,8 @@ class ForecaLocationCoordinators:
 
         A home on the move reports many positions. The weather is fetched for
         the one it settles on, so the positions on the way cost no requests;
-        the regular updates use the latest position meanwhile. A settled home
-        that shifts by less than HOME_MOVE_DISTANCE has not moved.
+        the regular updates use the latest position meanwhile. Shifts that stay
+        within HOME_MOVE_DISTANCE neither start nor delay a refresh.
         """
         coordinators: tuple[ForecaCoordinator[Any], ...] = (
             self.weather,
@@ -275,17 +275,18 @@ class ForecaLocationCoordinators:
         def home_changed(_event: Event | None = None) -> None:
             nonlocal cancel_refresh, followed, moves
             home = (hass.config.latitude, hass.config.longitude)
-            if followed is not None and cancel_refresh is None:
+            location = home_location(hass)
+            if all(coordinator.location == location for coordinator in coordinators):
+                followed = followed or home
+                return
+            for coordinator in coordinators:
+                coordinator.location = location
+            if followed is not None:
                 moved = distance(*followed, *home)
                 if moved is not None and moved < HOME_MOVE_DISTANCE:
                     return
             followed = home
-            location = home_location(hass)
-            if all(coordinator.location == location for coordinator in coordinators):
-                return
             moves += 1
-            for coordinator in coordinators:
-                coordinator.location = location
             if cancel_refresh is not None:
                 cancel_refresh()
             cancel_refresh = async_call_later(hass, HOME_SETTLE_TIME, refresh)
