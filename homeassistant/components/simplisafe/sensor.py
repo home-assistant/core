@@ -1,6 +1,6 @@
 """Support for SimpliSafe sensors."""
 
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from simplipy.device import DeviceTypes
 from simplipy.device.camera import Camera
@@ -75,24 +75,9 @@ class SimplisafeFreezeSensor(SimpliSafeEntity, SensorEntity):
         self._attr_native_value = self._device.temperature
 
 
-def _get_battery_readings(camera: Camera) -> list[tuple[int, int]]:
-    """Return a camera's valid [timestamp, percent] battery readings."""
-    readings = camera.camera_settings.get("admin", {}).get("battery")
-    if not isinstance(readings, list):
-        return []
-    return [
-        (timestamp, level)
-        for reading in readings
-        if isinstance(reading, list)
-        and len(reading) == 2
-        and _is_number(timestamp := reading[0])
-        and _is_number(level := reading[1])
-    ]
-
-
-def _is_number(value: Any) -> bool:
-    """Return whether a value is an int or float (but not a bool)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _get_battery_readings(camera: Camera) -> list[list[int]]:
+    """Return a camera's [timestamp, percent] battery readings."""
+    return camera.camera_settings.get("admin", {}).get("battery") or []
 
 
 class SimpliSafeCameraBatterySensor(SimpliSafeEntity, SensorEntity):

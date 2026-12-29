@@ -90,12 +90,9 @@ async def test_camera_battery_uses_newest_reading(
     "data_subscription",
     [
         _subscription_with_camera_battery([]),
-        _subscription_with_camera_battery([["not", "valid", "reading"]]),
-        _subscription_with_camera_battery([["not", "valid"], [None, 74]]),
-        _subscription_with_camera_battery([[1791363667, True]]),
         _subscription_with_camera_battery(None),
     ],
-    ids=["empty", "wrong_length", "non_numeric", "bool_level", "missing"],
+    ids=["empty", "missing"],
 )
 @pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_no_camera_battery_without_readings(
@@ -105,24 +102,6 @@ async def test_no_camera_battery_without_readings(
     await _async_setup_sensors(hass, config_entry)
 
     assert hass.states.get(CAMERA_BATTERY_ENTITY_ID) is None
-
-
-@pytest.mark.parametrize(
-    "data_subscription",
-    [
-        _subscription_with_camera_battery(
-            [["not", "valid"], [None, 50], [1791363667, 76], [1791450067, "74"]]
-        )
-    ],
-)
-@pytest.mark.usefixtures("patch_simplisafe_api")
-async def test_camera_battery_ignores_malformed_readings(
-    hass: HomeAssistant, config_entry: MockConfigEntry
-) -> None:
-    """Test that malformed readings are skipped alongside valid ones."""
-    await _async_setup_sensors(hass, config_entry)
-
-    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == "76"
 
 
 @pytest.mark.usefixtures("patch_simplisafe_api")
