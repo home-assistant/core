@@ -14,6 +14,7 @@ from freezegun.api import FrozenDateTimeFactory
 import py
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     async_fire_time_changed,
     async_fire_time_changed_exact,
     async_test_home_assistant,
@@ -220,6 +221,49 @@ async def test_saving_with_delay(
         "key": MOCK_KEY,
         "data": MOCK_DATA,
     }
+
+
+@pytest.mark.parametrize(
+    ("owner", "expected_owner"),
+    [
+        pytest.param(
+            MockConfigEntry(domain="reolink", entry_id="entry_1"),
+            {"domain": "reolink", "entry_id": "entry_1"},
+            id="config_entry",
+        ),
+        pytest.param("knx", {"domain": "knx"}, id="domain"),
+    ],
+)
+async def test_saving_with_owner(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    owner: str | MockConfigEntry,
+    expected_owner: dict[str, str],
+) -> None:
+    """Test immediate and delayed saves record the owner, and loading ignores it."""
+    store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=owner)
+
+    await store.async_save(MOCK_DATA)
+    assert hass_storage[MOCK_KEY] == {
+        "version": MOCK_VERSION,
+        "minor_version": 1,
+        "key": MOCK_KEY,
+        "owner": expected_owner,
+        "data": MOCK_DATA,
+    }
+
+    store.async_delay_save(lambda: MOCK_DATA2, 1)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+    await hass.async_block_till_done()
+    assert hass_storage[MOCK_KEY] == {
+        "version": MOCK_VERSION,
+        "minor_version": 1,
+        "key": MOCK_KEY,
+        "owner": expected_owner,
+        "data": MOCK_DATA2,
+    }
+
+    assert await storage.Store(hass, MOCK_VERSION, MOCK_KEY).async_load() == MOCK_DATA2
 
 
 async def test_saving_unserializable_data_raises(

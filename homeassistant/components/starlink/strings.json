@@ -10,6 +10,9 @@
       "user": {
         "data": {
           "ip_address": "[%key:common::config_flow::data::ip%]"
+        },
+        "data_description": {
+          "ip_address": "The IP address and port of your Starlink dish, usually 192.168.100.1:9200."
         }
       }
     }

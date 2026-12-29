@@ -42,11 +42,14 @@ from .const import (
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
+    CONF_TTS_PREFERRED_FORMAT,
     CONF_TTS_VOICE,
     CONF_WEB_SEARCH,
+    DEFAULT_TTS_FORMAT,
     DOMAIN,
     PLACEHOLDER_API_KEY,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    SUPPORTED_TTS_FORMATS,
 )
 from .coordinator import LiteLLMConfigEntry
 
@@ -497,7 +500,10 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """User flow to create a TTS entity."""
-        self.options = {CONF_TTS_VOICE: DEFAULT_VOICE}
+        self.options = {
+            CONF_TTS_VOICE: DEFAULT_VOICE,
+            CONF_TTS_PREFERRED_FORMAT: DEFAULT_TTS_FORMAT,
+        }
         return await self.async_step_init(user_input)
 
     async def async_step_reconfigure(
@@ -558,6 +564,17 @@ class TTSFlowHandler(LiteLLMSubentryFlowHandler):
                         SelectSelectorConfig(
                             options=OPENAI_VOICES,
                             custom_value=True,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    probatio.Required(
+                        CONF_TTS_PREFERRED_FORMAT,
+                        default=self.options.get(
+                            CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=SUPPORTED_TTS_FORMATS,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
