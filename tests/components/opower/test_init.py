@@ -111,8 +111,8 @@ async def test_get_accounts_error(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_setup_does_not_wait_for_statistics(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
@@ -201,16 +201,26 @@ async def test_mid_refresh_auth_errors(
     assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
 
 
+@pytest.mark.usefixtures("recorder_mock")
 @pytest.mark.parametrize(
     ("error", "triggers_reauth", "expected_exception", "expected_translation_key"),
     [
-        (InvalidAuth(), True, ConfigEntryAuthFailed, None),
-        (MfaChallenge("mfa", AsyncMock()), True, ConfigEntryAuthFailed, None),
-        (CannotConnect(), False, UpdateFailed, "api_error"),
+        pytest.param(
+            InvalidAuth(), True, ConfigEntryAuthFailed, None, id="invalid_auth"
+        ),
+        pytest.param(
+            MfaChallenge("mfa", AsyncMock()),
+            True,
+            ConfigEntryAuthFailed,
+            None,
+            id="mfa_challenge",
+        ),
+        pytest.param(
+            CannotConnect(), False, UpdateFailed, "api_error", id="cannot_connect"
+        ),
     ],
 )
 async def test_periodic_refresh_reuses_shared_api_and_maps_errors(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
@@ -243,49 +253,30 @@ async def test_periodic_refresh_reuses_shared_api_and_maps_errors(
     )
 
 
+@pytest.mark.usefixtures("recorder_mock")
 @pytest.mark.parametrize(
-    (
-        "method",
-        "error",
-        "triggers_reauth",
-        "expected_exception",
-        "expected_translation_key",
-    ),
+    "method",
+    ["async_get_cost_reads", "async_get_realtime_usage_reads"],
+)
+@pytest.mark.parametrize(
+    ("error", "triggers_reauth", "expected_exception", "expected_translation_key"),
     [
-        ("async_get_cost_reads", InvalidAuth(), True, ConfigEntryAuthFailed, None),
-        (
-            "async_get_cost_reads",
+        pytest.param(
+            InvalidAuth(), True, ConfigEntryAuthFailed, None, id="invalid_auth"
+        ),
+        pytest.param(
             MfaChallenge("mfa", AsyncMock()),
             True,
             ConfigEntryAuthFailed,
             None,
+            id="mfa_challenge",
         ),
-        ("async_get_cost_reads", CannotConnect(), False, UpdateFailed, "api_error"),
-        (
-            "async_get_realtime_usage_reads",
-            InvalidAuth(),
-            True,
-            ConfigEntryAuthFailed,
-            None,
-        ),
-        (
-            "async_get_realtime_usage_reads",
-            MfaChallenge("mfa", AsyncMock()),
-            True,
-            ConfigEntryAuthFailed,
-            None,
-        ),
-        (
-            "async_get_realtime_usage_reads",
-            CannotConnect(),
-            False,
-            UpdateFailed,
-            "api_error",
+        pytest.param(
+            CannotConnect(), False, UpdateFailed, "api_error", id="cannot_connect"
         ),
     ],
 )
 async def test_statistics_background_refresh_maps_errors(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,

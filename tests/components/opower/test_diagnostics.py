@@ -32,8 +32,8 @@ async def test_diagnostics(
     ) == snapshot(exclude=props("entry_id"))
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_diagnostics_before_statistics_refresh(
-    recorder_mock: Recorder,
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
