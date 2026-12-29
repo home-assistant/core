@@ -56,6 +56,7 @@ from .const import (
     DOMAIN,
     FAVORITE_PROGRAMS,
     PROGRAM_PROGRESS_EVENT_KEYS,
+    UNKNOWN_APPLIANCE_RETRY_AFTER,
 )
 from .utils import get_dict_from_home_connect_error
 
@@ -133,6 +134,8 @@ class HomeConnectRuntimeData:
         ] = {}
         self.device_registry = dr.async_get(self.hass)
         self.appliance_coordinators = {}
+        # Loop time when an unknown appliance may be fetched again after a failed fetch
+        self._unknown_appliance_retry_times: dict[str, float] = {}
 
     async def async_start_event_listener(self) -> None:
         """Start the event listener and wait until the event stream is connected."""
@@ -222,6 +225,19 @@ class HomeConnectRuntimeData:
                     elif event_message.type != EventType.DEPAIRED:
                         # The paired event can be missed,
                         # e.g. while the event stream is disconnected
+                        if (
+                            self.hass.loop.time()
+                            < self._unknown_appliance_retry_times.get(
+                                event_message_ha_id, 0
+                            )
+                        ):
+                            _LOGGER.debug(
+                                "Ignoring %s event from unknown appliance %s,"
+                                " waiting to fetch the appliance again",
+                                event_message.type,
+                                event_message_ha_id,
+                            )
+                            continue
                         try:
                             appliance = await self.client.get_specific_appliance(
                                 event_message_ha_id
@@ -229,15 +245,26 @@ class HomeConnectRuntimeData:
                         except UnauthorizedError:
                             raise
                         except HomeConnectError as error:
-                            # The next event from the appliance tries again
+                            # The first event after the delay tries again
+                            delay: float = UNKNOWN_APPLIANCE_RETRY_AFTER
+                            if isinstance(error, TooManyRequestsError):
+                                delay = error.retry_after or delay
+                            self._unknown_appliance_retry_times[event_message_ha_id] = (
+                                self.hass.loop.time() + delay
+                            )
                             _LOGGER.debug(
                                 "Ignoring %s event from unknown appliance %s,"
-                                " fetching the appliance failed: %s",
+                                " fetching the appliance failed,"
+                                " not trying again for %s seconds: %s",
                                 event_message.type,
                                 event_message_ha_id,
+                                delay,
                                 error,
                             )
                             continue
+                        self._unknown_appliance_retry_times.pop(
+                            event_message_ha_id, None
+                        )
                         appliance_coordinator = HomeConnectApplianceCoordinator(
                             self.hass,
                             self.config_entry,
@@ -255,6 +282,12 @@ class HomeConnectRuntimeData:
                         ):
                             # The other event types don't refresh the data
                             await appliance_coordinator.attempt_refresh_and_call_listeners()
+                            if (
+                                event_message.type != EventType.DISCONNECTED
+                                and not appliance_coordinator.data.info.connected
+                            ):
+                                appliance_coordinator.data.info.connected = True
+                                appliance_coordinator.call_all_event_listeners()
 
                     else:
                         _LOGGER.debug(

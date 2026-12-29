@@ -1142,17 +1142,23 @@ async def test_depaired_event_from_unknown_appliance_ignored(
 
 @pytest.mark.parametrize("event_type", [EventType.PAIRED, EventType.STATUS])
 @pytest.mark.parametrize(
-    "exception",
+    ("exception", "delay"),
     [
         pytest.param(
-            HomeConnectApiError("error.key", "error description"), id="api_error"
+            HomeConnectApiError("error.key", "error description"), 600, id="api_error"
         ),
         pytest.param(
             TooManyRequestsError("error.key", "error description", retry_after=60),
+            60,
             id="rate_limit",
         ),
-        pytest.param(HomeConnectRequestError(), id="request_error"),
-        pytest.param(HomeConnectResponseError(), id="response_error"),
+        pytest.param(
+            TooManyRequestsError("error.key", "error description"),
+            600,
+            id="rate_limit_without_retry_after",
+        ),
+        pytest.param(HomeConnectRequestError(), 600, id="request_error"),
+        pytest.param(HomeConnectResponseError(), 600, id="response_error"),
     ],
 )
 async def test_unknown_appliance_fetch_error(
@@ -1163,10 +1169,12 @@ async def test_unknown_appliance_fetch_error(
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
     caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
     exception: HomeConnectError,
+    delay: int,
     event_type: EventType,
 ) -> None:
-    """Test that the next event adds an unknown appliance after a failed fetch."""
+    """Test that an unknown appliance is fetched again after a failed fetch."""
     _, unknown_appliance = known_and_unknown_appliance
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
@@ -1188,6 +1196,15 @@ async def test_unknown_appliance_fetch_error(
     )
 
     client.get_specific_appliance = get_specific_appliance
+    get_specific_appliance.reset_mock()
+    freezer.tick(delay - 1)
+    await client.add_events([event_message])
+    await hass.async_block_till_done()
+
+    get_specific_appliance.assert_not_awaited()
+    assert "waiting to fetch the appliance again" in caplog.text
+
+    freezer.tick(1)
     await client.add_events([event_message])
     await hass.async_block_till_done()
 
@@ -1196,6 +1213,34 @@ async def test_unknown_appliance_fetch_error(
     )
     # The config entry is not reloaded
     client.get_home_appliances.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "event_type", [EventType.STATUS, EventType.NOTIFY, EventType.EVENT]
+)
+async def test_unknown_appliance_connected_after_event(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    known_and_unknown_appliance: tuple[HomeAppliance, HomeAppliance],
+    event_type: EventType,
+) -> None:
+    """Test that an event marks a new appliance as connected if the API doesn't."""
+    _, unknown_appliance = known_and_unknown_appliance
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    unknown_appliance.connected = False
+    await client.add_events(
+        [EventMessage(unknown_appliance.ha_id, event_type, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.dishwasher_salt_nearly_empty")
+    assert state
+    assert state.state == STATE_OFF
 
 
 async def test_unknown_appliance_fetch_auth_error(
