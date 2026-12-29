@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.const import Seat
 from tesla_fleet_api.exceptions import InvalidCommand, InvalidRequest, TeslaFleetError
 from teslemetry_stream import Signal
 
@@ -194,6 +195,27 @@ async def test_switch_services(
         state = hass.states.get(entity_id)
         assert state.state == STATE_OFF
         call.assert_called_once()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_switch_auto_seat_climate_off_seat_position(
+    hass: HomeAssistant,
+) -> None:
+    """Tests that turning off auto seat climate sends the Seat position."""
+
+    await setup_platform(hass, [Platform.SWITCH])
+
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.remote_auto_seat_climate_request",
+        return_value=COMMAND_OK,
+    ) as call:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.test_auto_seat_climate_left"},
+            blocking=True,
+        )
+        call.assert_called_once_with(Seat.FRONT_LEFT, False)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

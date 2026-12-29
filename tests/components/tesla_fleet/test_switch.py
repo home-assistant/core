@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.const import AutoSeat
+from tesla_fleet_api.const import Seat
 from tesla_fleet_api.exceptions import VehicleOffline
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
@@ -144,7 +144,7 @@ async def test_switch_auto_seat_climate_off_seat_position(
     hass: HomeAssistant,
     normal_config_entry: MockConfigEntry,
 ) -> None:
-    """Tests that turning off auto seat climate sends the 1-indexed AutoSeat position."""
+    """Tests that turning off auto seat climate sends the Seat position."""
 
     await setup_platform(hass, normal_config_entry, [Platform.SWITCH])
 
@@ -158,7 +158,7 @@ async def test_switch_auto_seat_climate_off_seat_position(
             {TargetKey.ENTITY_ID: "switch.test_auto_seat_climate_left"},
             blocking=True,
         )
-        call.assert_called_once_with(AutoSeat.FRONT_LEFT, False)
+        call.assert_called_once_with(Seat.FRONT_LEFT, False)
 
 
 async def test_switch_no_scope(
