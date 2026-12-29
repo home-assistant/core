@@ -464,6 +464,10 @@ class IntegrationSensor(RestoreSensor):
             self._attr_icon = "mdi:chart-histogram"
 
     def _update_integral(self, area: Decimal) -> None:
+        if self.hass.is_stopping:
+            # Restore data was dumped at EVENT_HOMEASSISTANT_STOP; later increments
+            # cannot be restored and would make the total step backwards.
+            return
         area_scaled = area / (self._unit_prefix * self._unit_time)
         if isinstance(self._state, Decimal):
             self._state += area_scaled

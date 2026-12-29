@@ -15,11 +15,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.scorpiontrack.const import DEFAULT_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -41,8 +40,8 @@ async def test_ignition_binary_sensor_state(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert ATTR_LATITUDE not in state.attributes
-    assert ATTR_LONGITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
+    assert EntityStateAttribute.LONGITUDE not in state.attributes
     mock_scorpiontrack_client.async_get_share.assert_awaited_once_with()
 
 

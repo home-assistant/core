@@ -7,7 +7,7 @@ from typing import Any, override
 from google.genai import types
 from google.genai.errors import APIError, ClientError
 from propcache.api import cached_property
-from sentence_stream import SentenceBoundaryDetector
+from sentence_stream import async_stream_to_sentences
 
 from homeassistant.components.tts import (
     TextToSpeechCommonOption,
@@ -29,6 +29,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TTS_MODEL,
+    VOICES,
 )
 from .entity import (
     GoogleGenerativeAILLMBaseEntity,
@@ -268,41 +269,8 @@ class GoogleGenerativeAITextToSpeechEntity(
     # Unused, but required by base class.
     # The Gemini TTS models detect the input language automatically.
     _attr_default_language = "en-US"
-    # See https://ai.google.dev/gemini-api/docs/speech-generation#voices
     _supported_voices = [
-        Voice(voice.split(" ", 1)[0].lower(), voice)
-        for voice in (
-            "Zephyr (Bright)",
-            "Puck (Upbeat)",
-            "Charon (Informative)",
-            "Kore (Firm)",
-            "Fenrir (Excitable)",
-            "Leda (Youthful)",
-            "Orus (Firm)",
-            "Aoede (Breezy)",
-            "Callirrhoe (Easy-going)",
-            "Autonoe (Bright)",
-            "Enceladus (Breathy)",
-            "Iapetus (Clear)",
-            "Umbriel (Easy-going)",
-            "Algieba (Smooth)",
-            "Despina (Smooth)",
-            "Erinome (Clear)",
-            "Algenib (Gravelly)",
-            "Rasalgethi (Informative)",
-            "Laomedeia (Upbeat)",
-            "Achernar (Soft)",
-            "Alnilam (Firm)",
-            "Schedar (Even)",
-            "Gacrux (Mature)",
-            "Pulcherrima (Forward)",
-            "Achird (Friendly)",
-            "Zubenelgenubi (Casual)",
-            "Vindemiatrix (Gentle)",
-            "Sadachbia (Lively)",
-            "Sadaltager (Knowledgeable)",
-            "Sulafat (Warm)",
-        )
+        Voice(voice.split(" ", 1)[0].lower(), voice) for voice in VOICES
     ]
 
     def __init__(
@@ -434,8 +402,6 @@ class GoogleGenerativeAITextToSpeechEntity(
 
             audio_parts = _extract_audio_parts(response)
         except (APIError, ClientError, ValueError, TypeError) as exc:
-            # pylint: disable-next=home-assistant-log-and-raise
-            LOGGER.error("Error during TTS: %s", exc, exc_info=True)
             raise HomeAssistantError(exc) from exc
 
         if audio_parts is None:
@@ -457,49 +423,33 @@ class GoogleGenerativeAITextToSpeechEntity(
         self, request: TTSAudioRequest
     ) -> AsyncGenerator[bytes]:
         """Synthesize the message sentence by sentence as it arrives."""
-        boundary_detector = SentenceBoundaryDetector()
         first_mime_type: str | None = None
-        unspoken = False
 
-        async def sentences() -> AsyncGenerator[str]:
-            """Yield the sentences of the incoming message."""
-            async for chunk in request.message_gen:
-                for sentence in boundary_detector.add_chunk(chunk):
-                    yield sentence
-            if last_sentence := boundary_detector.finish():
-                yield last_sentence
-
-        try:
-            async for sentence in sentences():
-                model, contents, config = self._build_request(sentence, request.options)
+        async for sentence in async_stream_to_sentences(request.message_gen):
+            model, contents, config = self._build_request(sentence, request.options)
+            spoken = False
+            try:
                 stream = await self._genai_client.aio.models.generate_content_stream(
                     model=model,
                     contents=contents,
                     config=config,
                 )
-
-                spoken = False
                 async for response in stream:
-                    if (
-                        audio_parts := _extract_audio_parts(response, first_mime_type)
-                    ) is None:
+                    audio_parts = _extract_audio_parts(response, first_mime_type)
+                    if audio_parts is None:
                         continue
                     data, mime_type = audio_parts
-
                     if first_mime_type is None:
                         first_mime_type = mime_type
                         yield streaming_wav_header(mime_type)
 
                     spoken = True
                     yield data
+            except (APIError, ClientError, ValueError, TypeError) as exc:
+                raise HomeAssistantError(exc) from exc
 
-                if not spoken:
-                    unspoken = True
-                    break
-        except (APIError, ClientError, ValueError, TypeError) as exc:
-            raise HomeAssistantError(exc) from exc
+            if not spoken:
+                raise HomeAssistantError("No audio was returned for one sentence")
 
-        if unspoken:
-            raise HomeAssistantError("No audio was returned for one sentence")
         if first_mime_type is None:
             raise HomeAssistantError("No content returned from TTS generation")

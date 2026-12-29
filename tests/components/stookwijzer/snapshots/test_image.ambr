@@ -10,7 +10,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('stookwijzer', '12345')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'image',
     'entity_category': None,
     'entity_id': 'image.stookwijzer_map',

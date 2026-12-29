@@ -101,8 +101,8 @@
           "name": "Datapoint ID"
         },
         "device_id": {
-          "description": "The target device for this action.",
-          "name": "Device"
+          "description": "[%key:component::myuplink::services::get_datapoints::fields::device_id::description%]",
+          "name": "[%key:component::myuplink::services::get_datapoints::fields::device_id::name%]"
         },
         "value": {
           "description": "The value to set for the datapoint.",

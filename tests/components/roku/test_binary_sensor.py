@@ -1,19 +1,15 @@
 """Tests for the sensors provided by the Roku integration."""
 
-from unittest.mock import MagicMock
+from collections.abc import Generator
+from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from rokuecp import Device as RokuDevice
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.roku.const import DOMAIN
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    STATE_OFF,
-    STATE_ON,
-    EntityCategory,
-)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -24,53 +20,25 @@ from homeassistant.helpers import (
 from . import UPNP_SERIAL
 
 
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Only set up the binary sensor platform."""
+    with patch("homeassistant.components.roku.PLATFORMS", [Platform.BINARY_SENSOR]):
+        yield
+
+
 async def test_roku_binary_sensors(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Roku binary sensors."""
-    state = hass.states.get("binary_sensor.my_roku_3_headphones_connected")
-    entry = entity_registry.async_get("binary_sensor.my_roku_3_headphones_connected")
-    assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_headphones_connected"
-    assert entry.entity_category is None
-    assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Headphones connected"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    state = hass.states.get("binary_sensor.my_roku_3_supports_airplay")
-    entry = entity_registry.async_get("binary_sensor.my_roku_3_supports_airplay")
-    assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_supports_airplay"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Supports AirPlay"
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
-    state = hass.states.get("binary_sensor.my_roku_3_supports_ethernet")
-    entry = entity_registry.async_get("binary_sensor.my_roku_3_supports_ethernet")
-    assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_supports_ethernet"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Supports Ethernet"
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
-    state = hass.states.get("binary_sensor.my_roku_3_supports_find_remote")
     entry = entity_registry.async_get("binary_sensor.my_roku_3_supports_find_remote")
     assert entry
-    assert state
-    assert entry.unique_id == f"{UPNP_SERIAL}_supports_find_remote"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "My Roku 3 Supports find remote"
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry
@@ -97,72 +65,15 @@ async def test_rokutv_binary_sensors(
     init_integration: MockConfigEntry,
     mock_device: RokuDevice,
     mock_roku: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Roku binary sensors."""
-    state = hass.states.get(
-        "binary_sensor.living_room_58_onn_roku_tv_headphones_connected"
-    )
-    entry = entity_registry.async_get(
-        "binary_sensor.living_room_58_onn_roku_tv_headphones_connected"
-    )
-    assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_headphones_connected"
-    assert entry.entity_category is None
-    assert state.state == STATE_OFF
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
-        == '58" Onn Roku TV Headphones connected'
-    )
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    state = hass.states.get("binary_sensor.living_room_58_onn_roku_tv_supports_airplay")
-    entry = entity_registry.async_get(
-        "binary_sensor.living_room_58_onn_roku_tv_supports_airplay"
-    )
-    assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_supports_airplay"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_ON
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME) == '58" Onn Roku TV Supports AirPlay'
-    )
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
-    state = hass.states.get(
-        "binary_sensor.living_room_58_onn_roku_tv_supports_ethernet"
-    )
-    entry = entity_registry.async_get(
-        "binary_sensor.living_room_58_onn_roku_tv_supports_ethernet"
-    )
-    assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_supports_ethernet"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_ON
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME) == '58" Onn Roku TV Supports Ethernet'
-    )
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
-    state = hass.states.get(
-        "binary_sensor.living_room_58_onn_roku_tv_supports_find_remote"
-    )
     entry = entity_registry.async_get(
         "binary_sensor.living_room_58_onn_roku_tv_supports_find_remote"
     )
     assert entry
-    assert state
-    assert entry.unique_id == "YN00H5555555_supports_find_remote"
-    assert entry.entity_category == EntityCategory.DIAGNOSTIC
-    assert state.state == STATE_ON
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
-        == '58" Onn Roku TV Supports find remote'
-    )
-    assert ATTR_DEVICE_CLASS not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry

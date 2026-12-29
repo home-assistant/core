@@ -114,6 +114,8 @@ def async_get_exposed_entities(
         "device_class",
         "current_position",
         "percentage",
+        "fan_mode",
+        "fan_modes",
         "volume_level",
         "media_title",
         "media_artist",
@@ -187,6 +189,8 @@ def async_get_exposed_entities(
                 str(attr_name): (
                     str(attr_value)
                     if isinstance(attr_value, (Enum, Decimal, int))
+                    else [str(item) for item in attr_value]
+                    if isinstance(attr_value, (list, tuple))
                     else attr_value
                 )
                 for attr_name, attr_value in state.attributes.items()

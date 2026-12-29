@@ -150,6 +150,13 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         if self._register_task is not None:
             self._register_task.cancel()
 
+    def _set_module_data(self, module_name: str, module: Any) -> None:
+        """Store a module's data."""
+        # Nothing reads the connections, and a host can have thousands
+        if module_name == Module.NETWORKS and module is not None:
+            module.connections = None
+        setattr(self.data, module_name, module)
+
     async def async_get_data(
         self,
         modules: list[Module],
@@ -165,7 +172,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
         # Merge new data with existing data
         for module in modules:
             self.logger.debug("[async_get_data] Set new data for: %s", module)
-            setattr(self.data, module, getattr(modules_data, module))
+            self._set_module_data(module, getattr(modules_data, module))
 
         return modules_data
 
@@ -176,7 +183,7 @@ class SystemBridgeDataUpdateCoordinator(DataUpdateCoordinator[SystemBridgeData])
     ) -> None:
         """Handle data from the WebSocket client."""
         self.logger.debug("[async_handle_module] Set new data for: %s", module_name)
-        setattr(self.data, module_name, module)
+        self._set_module_data(module_name, module)
         if module_name == Module.DISPLAYS and self._awaiting_displays:
             self._awaiting_displays = False
             self.display_connections += 1

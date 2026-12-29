@@ -50,7 +50,7 @@
   },
   "exceptions": {
     "cannot_connect": {
-      "message": "The ScorpionTrack share could not be reached right now."
+      "message": "[%key:component::scorpiontrack::config::error::cannot_connect%]"
     },
     "invalid_token": {
       "message": "ScorpionTrack rejected the configured share token."

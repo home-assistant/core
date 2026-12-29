@@ -171,11 +171,25 @@ async def test_oauth_implementation_not_available(
 
 
 @pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("hardware_version", "firmware", "expected_hw_version", "expected_sw_version"),
+    [
+        pytest.param("1", {"installed": "2.0.0"}, "1", "2.0.0", id="strings"),
+        pytest.param(1, {"installed": 2}, "1", "2", id="integers"),
+        pytest.param(0, {"installed": 0}, "0", "0", id="zero-versions"),
+        pytest.param(None, {"installed": None}, None, None, id="null-versions"),
+        pytest.param(None, None, None, None, id="missing-firmware"),
+    ],
+)
 async def test_device_via_device_link(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    hardware_version: str | int | None,
+    firmware: dict[str, str | int | None] | None,
+    expected_hw_version: str | None,
+    expected_sw_version: str | None,
 ) -> None:
-    """Test that a Point device is linked to its home via_device."""
+    """Test that a Point device is registered with its home and valid versions."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="abcd",
@@ -193,6 +207,9 @@ async def test_device_via_device_link(
     config_entry.add_to_hass(hass)
 
     with (
+        patch.dict(
+            DEVICE_RAW, {"hardware_version": hardware_version, "firmware": firmware}
+        ),
         patch(
             "homeassistant.components.point.PointSession",
             FakePointSession,
@@ -217,3 +234,5 @@ async def test_device_via_device_link(
     )
     assert point_device is not None
     assert point_device.via_device_id == home_device.id
+    assert point_device.hw_version == expected_hw_version
+    assert point_device.sw_version == expected_sw_version

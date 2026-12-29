@@ -7,7 +7,7 @@ import math
 from typing import Any, cast
 
 import probatio
-from xknx.dpt import DPTBase, DPTNumeric, DPTString
+from xknx.dpt import DPTBase, DPTEnum, DPTNumeric, DPTString
 from xknx.exceptions import CouldNotParseAddress
 from xknx.telegram.address import IndividualAddress, parse_device_group_address
 
@@ -19,6 +19,7 @@ from homeassistant.components.sensor import (
     DEVICE_CLASS_STATE_CLASSES,
     DEVICE_CLASS_UNITS,
     STATE_CLASS_UNITS,
+    SensorDeviceClass,
 )
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -63,6 +64,25 @@ dpt_base_type_validator = dpt_subclass_validator(DPTBase)  # type: ignore[type-a
 numeric_type_validator = dpt_subclass_validator(DPTNumeric)  # type: ignore[type-abstract]
 string_type_validator = dpt_subclass_validator(DPTString)
 sensor_type_validator = probatio.Any(numeric_type_validator, string_type_validator)
+
+
+def _sensor_enum_type_validator(value: Any) -> str | int:
+    """Validate that value is an enum DPT supported by sensor entities."""
+    if isinstance(value, (str, int)):
+        transcoder: type[DPTBase] | None = DPTEnum.parse_transcoder(value)
+        if (
+            transcoder is not None
+            and get_supported_dpts()[transcoder.dpt_number_str()]["sensor_device_class"]
+            is SensorDeviceClass.ENUM
+        ):
+            return value
+    raise probatio.Invalid(f"type '{value}' is not a valid enum DPT for sensors.")
+
+
+# sensor entities additionally support enum values
+sensor_entity_type_validator = probatio.Any(
+    sensor_type_validator, _sensor_enum_type_validator
+)
 
 
 def parse_entity_category(value: Any) -> EntityCategory | None:
@@ -358,6 +378,26 @@ def validate_sensor_attributes(
 
     Works for both, UI and YAML configuration schema. `None` means not configured.
     """
+    if (dpt_device_class := dpt_info["sensor_device_class"]) is SensorDeviceClass.ENUM:
+        # state and options of enum sensors are bound to their device class
+        for key, value in (
+            (CONF_SENSOR_STATE_CLASS, state_class),
+            (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement),
+            (CONF_DEVICE_CLASS, device_class),
+        ):
+            if value is None or (
+                key == CONF_DEVICE_CLASS and value == dpt_device_class
+            ):
+                continue
+            raise probatio.Invalid(
+                f"'{key}' can not be set for DPT {dpt_info['main']}.{dpt_info['sub']:03}",
+                path=[key],
+                translation_key="sensor_attribute_fixed_for_dpt",
+                placeholders={
+                    "dpt": f"{dpt_info['main']}.{dpt_info['sub']:03}",
+                },
+            )
+        return
     effective_state_class = (
         state_class if state_class is not None else dpt_info["sensor_state_class"]
     )

@@ -65,7 +65,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'camera',
     'entity_category': None,
     'entity_id': 'camera.test_name_stream_1',

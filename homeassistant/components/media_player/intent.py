@@ -448,7 +448,14 @@ class MediaSetVolumeRelativeHandler(intent.IntentHandler):
             floor_name=floor_id,
             domains={DOMAIN},
             assistant=intent_obj.assistant,
-            features=MediaPlayerEntityFeature.VOLUME_SET,
+            features=(
+                (
+                    MediaPlayerEntityFeature.VOLUME_STEP,
+                    MediaPlayerEntityFeature.VOLUME_SET,
+                )
+                if volume_step in ("up", "down")
+                else MediaPlayerEntityFeature.VOLUME_SET
+            ),
         )
         match_preferences = intent.MatchTargetsPreferences(
             area_id=slots.get("preferred_area_id", {}).get("value"),

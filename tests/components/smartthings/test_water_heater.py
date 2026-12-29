@@ -10,29 +10,22 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings import MAIN
 from homeassistant.components.water_heater import (
-    ATTR_AWAY_MODE,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_OPERATION_LIST,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as WATER_HEATER_DOMAIN,
     STATE_ECO,
     STATE_HEAT_PUMP,
     STATE_HIGH_DEMAND,
     STATE_PERFORMANCE,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterEntityFeature,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -193,8 +186,8 @@ async def test_set_operation_to_off(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (WaterHeaterService.TURN_ON, Command.ON),
+        (WaterHeaterService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -211,7 +204,7 @@ async def test_turn_on_off(
         WATER_HEATER_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "water_heater.warmepumpe",
+            TargetKey.ENTITY_ID: "water_heater.warmepumpe",
         },
         blocking=True,
     )
@@ -296,7 +289,7 @@ async def test_operation_list_update(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("water_heater.warmepumpe").attributes[
-        ATTR_OPERATION_LIST
+        WaterHeaterCapabilityAttribute.OPERATION_LIST
     ] == [
         STATE_OFF,
         STATE_ECO,
@@ -315,7 +308,7 @@ async def test_operation_list_update(
     )
 
     assert hass.states.get("water_heater.warmepumpe").attributes[
-        ATTR_OPERATION_LIST
+        WaterHeaterCapabilityAttribute.OPERATION_LIST
     ] == [
         STATE_OFF,
         STATE_ECO,
@@ -359,7 +352,7 @@ async def test_switch_update(
     state = hass.states.get("water_heater.warmepumpe")
     assert state.state == STATE_HEAT_PUMP
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == WaterHeaterEntityFeature.ON_OFF
         | WaterHeaterEntityFeature.TARGET_TEMPERATURE
         | WaterHeaterEntityFeature.OPERATION_MODE
@@ -378,7 +371,7 @@ async def test_switch_update(
     state = hass.states.get("water_heater.warmepumpe")
     assert state.state == STATE_OFF
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == WaterHeaterEntityFeature.ON_OFF
         | WaterHeaterEntityFeature.OPERATION_MODE
         | WaterHeaterEntityFeature.AWAY_MODE
@@ -395,7 +388,9 @@ async def test_current_temperature_update(
     await setup_integration(hass, mock_config_entry)
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_CURRENT_TEMPERATURE]
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE
+        ]
         == 49.6
     )
 
@@ -409,7 +404,9 @@ async def test_current_temperature_update(
     )
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_CURRENT_TEMPERATURE]
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE
+        ]
         == 50.0
     )
 
@@ -424,7 +421,10 @@ async def test_target_temperature_update(
     await setup_integration(hass, mock_config_entry)
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_TEMPERATURE] == 52.0
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 52.0
     )
 
     await trigger_update(
@@ -437,7 +437,10 @@ async def test_target_temperature_update(
     )
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_TEMPERATURE] == 50.0
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 50.0
     )
 
 
@@ -445,8 +448,8 @@ async def test_target_temperature_update(
 @pytest.mark.parametrize(
     ("attribute", "old_value", "state_attribute"),
     [
-        (Attribute.MINIMUM_SETPOINT, 40, ATTR_TARGET_TEMP_LOW),
-        (Attribute.MAXIMUM_SETPOINT, 57, ATTR_TARGET_TEMP_HIGH),
+        (Attribute.MINIMUM_SETPOINT, 40, WaterHeaterStateAttribute.TARGET_TEMP_LOW),
+        (Attribute.MAXIMUM_SETPOINT, 57, WaterHeaterStateAttribute.TARGET_TEMP_HIGH),
     ],
 )
 async def test_target_temperature_bound_update(
@@ -489,7 +492,9 @@ async def test_away_mode_update(
     await setup_integration(hass, mock_config_entry)
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_AWAY_MODE]
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.AWAY_MODE
+        ]
         == STATE_OFF
     )
 
@@ -503,7 +508,9 @@ async def test_away_mode_update(
     )
 
     assert (
-        hass.states.get("water_heater.warmepumpe").attributes[ATTR_AWAY_MODE]
+        hass.states.get("water_heater.warmepumpe").attributes[
+            WaterHeaterStateAttribute.AWAY_MODE
+        ]
         == STATE_ON
     )
 

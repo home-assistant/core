@@ -6,7 +6,7 @@ import logging
 from typing import Any, override
 
 import probatio
-from tellduslive import Session, supports_local_api
+from tellduslive import Session
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST
@@ -37,8 +37,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Init config flow."""
-        self._hosts = [CLOUD_NAME]
-        self._host = None
+        self._host: str | None = None
 
     def _get_auth_url(self) -> str | None:
         self._session = Session(
@@ -53,20 +52,17 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let user select host or cloud."""
+        """Let user enter a local host or use the cloud."""
         if self._async_current_entries():
             return self.async_abort(reason="already_setup")
 
-        if user_input is not None or len(self._hosts) == 1:
-            if user_input is not None and user_input[CONF_HOST] != CLOUD_NAME:
-                self._host = user_input[CONF_HOST]
+        if user_input is not None:
+            self._host = user_input.get(CONF_HOST)
             return await self.async_step_auth()
 
         return self.async_show_form(
             step_id="user",
-            data_schema=probatio.Schema(
-                {probatio.Required(CONF_HOST): probatio.In(list(self._hosts))}
-            ),
+            data_schema=probatio.Schema({probatio.Optional(CONF_HOST): str}),
         )
 
     async def async_step_auth(
@@ -133,18 +129,3 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(step_id="reauth_confirm")
         return await self.async_step_auth()
-
-    @override
-    async def async_step_discovery(
-        self,
-        discovery_info: list[str],  # type: ignore[override]
-    ) -> ConfigFlowResult:
-        """Run when a Tellstick is discovered."""
-        await self._async_handle_discovery_without_unique_id()
-
-        _LOGGER.debug("Discovered tellstick device: %s", discovery_info)
-        if supports_local_api(discovery_info[1]):
-            _LOGGER.debug("%s support local API", discovery_info[1])
-            self._hosts.append(discovery_info[0])
-
-        return await self.async_step_user()

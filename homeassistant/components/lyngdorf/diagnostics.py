@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from typing import Any
 
-from lyngdorf import Trim
+from lyngdorf import Reading, Trim
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.components.ssdp import async_get_discovery_info_by_st
@@ -41,6 +41,14 @@ TO_REDACT = {
 }
 
 
+def _value(reading: Reading | None) -> str | None:
+    return reading.value if reading is not None else None
+
+
+def _options(reading: Reading | None) -> list[str]:
+    return reading.options if reading is not None else []
+
+
 async def _async_ssdp_description(
     hass: HomeAssistant, serial: str
 ) -> dict[str, Any] | None:
@@ -71,32 +79,36 @@ async def async_get_config_entry_diagnostics(
     state: dict[str, Any] = {
         "connected": receiver.connected,
         "model": receiver.model.name,
-        "power_on": receiver.power_on,
+        "power_on": receiver.power.value,
         "volume": volume.value if volume is not None else None,
-        "mute_enabled": receiver.muted,
-        "source": receiver.source,
-        "available_sources": receiver.sources,
-        "sound_mode": receiver.sound_mode,
-        "available_sound_modes": receiver.sound_modes,
-        "audio_input": receiver.audio_input,
-        "available_audio_inputs": receiver.audio_inputs,
-        "video_input": receiver.video_input,
-        "available_video_inputs": receiver.video_inputs,
-        "audio_information": receiver.audio_information,
-        "video_information": receiver.video_information,
-        "streaming_source": receiver.streaming_source,
-        "available_stream_types": receiver.stream_types,
-        "room_perfect_position": receiver.room_perfect_position,
-        "available_room_perfect_positions": receiver.room_perfect_positions,
-        "voicing": receiver.voicing,
-        "available_voicings": receiver.voicings,
+        "mute_enabled": receiver.mute.value,
+        "source": receiver.source_selector.value,
+        "available_sources": receiver.source_selector.options,
+        "sound_mode": _value(receiver.sound_mode_selector),
+        "available_sound_modes": _options(receiver.sound_mode_selector),
+        "audio_input": _value(receiver.audio_input_reading),
+        "available_audio_inputs": _options(receiver.audio_input_reading),
+        "video_input": _value(receiver.video_input_reading),
+        "available_video_inputs": _options(receiver.video_input_reading),
+        "audio_information": _value(receiver.audio_information_reading),
+        "video_information": _value(receiver.video_information_reading),
+        "streaming_source": _value(receiver.streaming_source_reading),
+        "available_stream_types": _options(receiver.streaming_source_reading),
+        "room_perfect_position": _value(receiver.room_perfect_position_selector),
+        "available_room_perfect_positions": _options(
+            receiver.room_perfect_position_selector
+        ),
+        "voicing": _value(receiver.voicing_selector),
+        "available_voicings": _options(receiver.voicing_selector),
         "lipsync": lipsync.value if lipsync is not None else None,
-        "zone_b_power_on": zone_b.power_on if zone_b is not None else None,
+        "zone_b_power_on": zone_b.power.value if zone_b is not None else None,
         "zone_b_volume": zone_b.volume.value if zone_b is not None else None,
-        "zone_b_mute_enabled": zone_b.muted if zone_b is not None else None,
-        "zone_b_source": zone_b.source if zone_b is not None else None,
-        "zone_b_audio_input": zone_b.audio_input if zone_b is not None else None,
-        "zone_b_streaming_source": zone_b.streaming_source
+        "zone_b_mute_enabled": zone_b.mute.value if zone_b is not None else None,
+        "zone_b_source": zone_b.source_selector.value if zone_b is not None else None,
+        "zone_b_audio_input": _value(zone_b.audio_input_reading)
+        if zone_b is not None
+        else None,
+        "zone_b_streaming_source": _value(zone_b.streaming_source_reading)
         if zone_b is not None
         else None,
     }

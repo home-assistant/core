@@ -22,11 +22,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.template.climate import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -141,7 +141,7 @@ async def _call_and_assert_action(
     await hass.services.async_call(
         climate.DOMAIN,
         service,
-        {**(service_data or {}), ATTR_ENTITY_ID: TEST_CLIMATE.entity_id},
+        {**(service_data or {}), TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id},
         blocking=True,
     )
     assert_action(
@@ -554,7 +554,7 @@ async def test_set_temperature_action_with_hvac_mode(
         {
             "hvac_mode": "heat",
             **action_variables,
-            ATTR_ENTITY_ID: TEST_CLIMATE.entity_id,
+            TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id,
         },
         blocking=True,
     )
@@ -577,7 +577,7 @@ async def test_set_temperature_action_with_hvac_mode(
             {
                 "hvac_mode": "fan_only",
                 "temperature": 20,
-                ATTR_ENTITY_ID: TEST_CLIMATE.entity_id,
+                TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id,
             },
             blocking=True,
         )
@@ -706,7 +706,7 @@ async def test_optimistic_set_temperature_action_with_hvac_mode(
         {
             "hvac_mode": "cool",
             **action_variables,
-            ATTR_ENTITY_ID: TEST_CLIMATE.entity_id,
+            TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id,
         },
         blocking=True,
     )
@@ -1156,7 +1156,7 @@ async def test_set_hvac_mode_action(
         await hass.services.async_call(
             climate.DOMAIN,
             "set_hvac_mode",
-            {"hvac_mode": "fan_only", ATTR_ENTITY_ID: TEST_CLIMATE.entity_id},
+            {"hvac_mode": "fan_only", TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id},
             blocking=True,
         )
 
@@ -1469,7 +1469,7 @@ async def test_set_group_actions(
         await hass.services.async_call(
             climate.DOMAIN,
             action,
-            {attribute: "turbo", ATTR_ENTITY_ID: TEST_CLIMATE.entity_id},
+            {attribute: "turbo", TargetKey.ENTITY_ID: TEST_CLIMATE.entity_id},
             blocking=True,
         )
 
@@ -1915,10 +1915,21 @@ async def test_flow_preview(
         hass,
         hass_ws_client,
         climate.DOMAIN,
-        {"name": "My template", "hvac_mode": "{{ 'heat' }}", **MINIMUM_REQUIREMENTS},
+        {
+            "name": "My template",
+            "hvac_mode_options": {
+                "hvac_mode": "{{ 'heat' }}",
+                **MINIMUM_REQUIREMENTS,
+            },
+            "temperature_options": {
+                "target_temperature": "{{ 21 }}",
+                "set_temperature": [],
+            },
+        },
     )
 
     assert state["state"] == HVACMode.HEAT
+    assert state["attributes"]["temperature"] == 21
 
 
 @pytest.mark.parametrize(
@@ -1959,7 +1970,8 @@ async def test_flow_preview(
                 "current_temperature": 35.0,
                 "fan_mode": None,
                 "fan_modes": None,
-                "hvac_action": HVACAction.IDLE,
+                # Not restored without an hvac_action template
+                "hvac_action": None,
                 "hvac_modes": [HVACMode.COOL],
                 "preset_mode": None,
                 "preset_modes": None,
@@ -2183,6 +2195,9 @@ async def test_restore_state(
         initial_state,
         initial_attributes,
     )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(hass, "sensor.test_state", "x", {"hvac_modes": ["heat"]})
     await async_trigger(

@@ -16,26 +16,26 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.energy import DOMAIN, async_get_manager, data
+from homeassistant.components.energy.data import HEAT_SOURCE_SCHEMA
+from homeassistant.components.energy.resources import POWER_UNITS
 from homeassistant.components.energy.sensor import (
     EnergyCostSensor,
-    EnergyPowerSensor,
+    EnergyRateSensor,
     SensorManager,
     SourceAdapter,
 )
 from homeassistant.components.recorder.core import Recorder
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
     SensorStateClass,
 )
 from homeassistant.components.sensor.recorder import compile_statistics  # pylint: disable=home-assistant-component-root-import
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfVolume,
@@ -89,23 +89,21 @@ async def test_cost_sensor_no_states(
 ) -> None:
     """Test sensors are created."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "foo",
-                    "stat_cost": None,
-                    "entity_energy_price": "bar",
-                    "number_energy_price": None,
-                }
-            ],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "foo",
+            "stat_cost": None,
+            "entity_energy_price": "bar",
+            "number_energy_price": None,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
     await setup_integration(hass)
     # pylint: disable-next=fixme
@@ -120,24 +118,21 @@ async def test_cost_sensor_attributes(
 ) -> None:
     """Test sensor attributes."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
     await setup_integration(hass)
 
@@ -155,9 +150,10 @@ async def test_cost_sensor_names(
 ) -> None:
     """Test cost sensors are named after their energy sensor."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.grid_import",
             "stat_energy_to": "sensor.grid_export",
             "stat_cost": None,
@@ -168,20 +164,26 @@ async def test_cost_sensor_names(
             "number_energy_price_export": 0.1,
         }
     )
-    hass_storage[data.STORAGE_KEY] = {"version": 1, "data": energy_data}
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
     hass.states.async_set(
-        "sensor.grid_import", 100, {ATTR_FRIENDLY_NAME: "Meter import"}
+        "sensor.grid_import", 100, {EntityStateAttribute.FRIENDLY_NAME: "Meter import"}
     )
     await setup_integration(hass)
 
     assert (
-        hass.states.get("sensor.grid_import_cost").attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get("sensor.grid_import_cost").attributes[
+            EntityStateAttribute.FRIENDLY_NAME
+        ]
         == "Meter import cost"
     )
     # The export sensor has no state yet, so its entity ID names it
     assert (
         hass.states.get("sensor.grid_export_compensation").attributes[
-            ATTR_FRIENDLY_NAME
+            EntityStateAttribute.FRIENDLY_NAME
         ]
         == "Grid export compensation"
     )
@@ -207,7 +209,8 @@ async def test_cost_sensor_names(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -217,7 +220,8 @@ async def test_cost_sensor_names(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -250,8 +254,8 @@ async def test_cost_sensor_price_entity_total_increasing(
             ).platform_stats
 
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
 
     energy_data = data.EnergyManager.default_preferences()
@@ -263,11 +267,12 @@ async def test_cost_sensor_price_entity_total_increasing(
     else:
         energy_source["entity_energy_price_export"] = price_entity
         energy_source["number_energy_price_export"] = fixed_price
-    energy_data["energy_sources"].append(energy_source)
+    energy_data["sources"].append(energy_source)
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     now = dt_util.utcnow()
@@ -286,11 +291,20 @@ async def test_cost_sensor_price_entity_total_increasing(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == initial_cost
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
     if initial_cost != "unknown":
-        assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+        assert (
+            state.attributes[SensorEntityStateAttribute.LAST_RESET]
+            == last_reset_cost_sensor
+        )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     # Optional late setup of dependent entities
     if initial_energy is None:
@@ -303,10 +317,19 @@ async def test_cost_sensor_price_entity_total_increasing(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     entry = entity_registry.async_get(cost_sensor_entity_id)
     assert entry
@@ -324,7 +347,10 @@ async def test_cost_sensor_price_entity_total_increasing(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 0 EUR + (10-0) kWh * 1 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Nothing happens when price changes
     if price_entity is not None:
@@ -332,14 +358,17 @@ async def test_cost_sensor_price_entity_total_increasing(
         await hass.async_block_till_done()
     else:
         energy_data = copy.deepcopy(energy_data)
-        energy_data["energy_sources"][0][price_update_key] = 2
+        energy_data["sources"][0][price_update_key] = 2
         client = await hass_ws_client(hass)
         await client.send_json({"id": 5, "type": "energy/save_prefs", **energy_data})
         msg = await client.receive_json()
         assert msg["success"]
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 10 EUR + (10-10) kWh * 2 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Additional consumption is using the new price
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -351,7 +380,10 @@ async def test_cost_sensor_price_entity_total_increasing(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "19.0"  # 10 EUR + (14.5-10) kWh * 2 EUR/kWh = 19 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -369,7 +401,10 @@ async def test_cost_sensor_price_entity_total_increasing(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "18.0"  # 19 EUR + (14-14.5) kWh * 2 EUR/kWh = 18 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Energy sensor is reset, with initial state at 4kWh, 0 kWh is used as zero-point
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -381,8 +416,11 @@ async def test_cost_sensor_price_entity_total_increasing(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "8.0"  # 0 EUR + (4-0) kWh * 2 EUR/kWh = 8 EUR
-    assert state.attributes[ATTR_LAST_RESET] != last_reset_cost_sensor
-    last_reset_cost_sensor = state.attributes[ATTR_LAST_RESET]
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        != last_reset_cost_sensor
+    )
+    last_reset_cost_sensor = state.attributes[SensorEntityStateAttribute.LAST_RESET]
 
     # Energy use bumped to 10 kWh
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -394,7 +432,10 @@ async def test_cost_sensor_price_entity_total_increasing(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "20.0"  # 8 EUR + (10-4) kWh * 2 EUR/kWh = 20 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -423,7 +464,8 @@ async def test_cost_sensor_price_entity_total_increasing(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -433,7 +475,8 @@ async def test_cost_sensor_price_entity_total_increasing(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -468,8 +511,8 @@ async def test_cost_sensor_price_entity_total(
             ).platform_stats
 
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: energy_state_class,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: energy_state_class,
     }
 
     energy_data = data.EnergyManager.default_preferences()
@@ -481,11 +524,12 @@ async def test_cost_sensor_price_entity_total(
     else:
         energy_source["entity_energy_price_export"] = price_entity
         energy_source["number_energy_price_export"] = fixed_price
-    energy_data["energy_sources"].append(energy_source)
+    energy_data["sources"].append(energy_source)
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     now = dt_util.utcnow()
@@ -505,11 +549,20 @@ async def test_cost_sensor_price_entity_total(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == initial_cost
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
     if initial_cost != "unknown":
-        assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+        assert (
+            state.attributes[SensorEntityStateAttribute.LAST_RESET]
+            == last_reset_cost_sensor
+        )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     # Optional late setup of dependent entities
     if initial_energy is None:
@@ -522,10 +575,19 @@ async def test_cost_sensor_price_entity_total(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     entry = entity_registry.async_get(cost_sensor_entity_id)
     assert entry
@@ -543,7 +605,10 @@ async def test_cost_sensor_price_entity_total(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 0 EUR + (10-0) kWh * 1 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Nothing happens when price changes
     if price_entity is not None:
@@ -551,14 +616,17 @@ async def test_cost_sensor_price_entity_total(
         await hass.async_block_till_done()
     else:
         energy_data = copy.deepcopy(energy_data)
-        energy_data["energy_sources"][0][price_update_key] = 2
+        energy_data["sources"][0][price_update_key] = 2
         client = await hass_ws_client(hass)
         await client.send_json({"id": 5, "type": "energy/save_prefs", **energy_data})
         msg = await client.receive_json()
         assert msg["success"]
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 10 EUR + (10-10) kWh * 2 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Additional consumption is using the new price
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -570,7 +638,10 @@ async def test_cost_sensor_price_entity_total(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "19.0"  # 10 EUR + (14.5-10) kWh * 2 EUR/kWh = 19 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -588,7 +659,10 @@ async def test_cost_sensor_price_entity_total(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "18.0"  # 19 EUR + (14-14.5) kWh * 2 EUR/kWh = 18 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Energy sensor is reset, with initial state at 4kWh, 0 kWh is used as zero-point
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -601,8 +675,11 @@ async def test_cost_sensor_price_entity_total(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "8.0"  # 0 EUR + (4-0) kWh * 2 EUR/kWh = 8 EUR
-    assert state.attributes[ATTR_LAST_RESET] != last_reset_cost_sensor
-    last_reset_cost_sensor = state.attributes[ATTR_LAST_RESET]
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        != last_reset_cost_sensor
+    )
+    last_reset_cost_sensor = state.attributes[SensorEntityStateAttribute.LAST_RESET]
 
     # Energy use bumped to 10 kWh
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -614,7 +691,10 @@ async def test_cost_sensor_price_entity_total(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "20.0"  # 8 EUR + (10-4) kWh * 2 EUR/kWh = 20 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -643,7 +723,8 @@ async def test_cost_sensor_price_entity_total(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -653,7 +734,8 @@ async def test_cost_sensor_price_entity_total(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -688,8 +770,8 @@ async def test_cost_sensor_price_entity_total_no_reset(
             ).platform_stats
 
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: energy_state_class,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: energy_state_class,
     }
 
     energy_data = data.EnergyManager.default_preferences()
@@ -701,11 +783,12 @@ async def test_cost_sensor_price_entity_total_no_reset(
     else:
         energy_source["entity_energy_price_export"] = price_entity
         energy_source["number_energy_price_export"] = fixed_price
-    energy_data["energy_sources"].append(energy_source)
+    energy_data["sources"].append(energy_source)
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     now = dt_util.utcnow()
@@ -724,11 +807,20 @@ async def test_cost_sensor_price_entity_total_no_reset(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == initial_cost
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
     if initial_cost != "unknown":
-        assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+        assert (
+            state.attributes[SensorEntityStateAttribute.LAST_RESET]
+            == last_reset_cost_sensor
+        )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     # Optional late setup of dependent entities
     if initial_energy is None:
@@ -741,10 +833,19 @@ async def test_cost_sensor_price_entity_total_no_reset(
 
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.MONETARY
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "EUR"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.MONETARY
+    )
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "EUR"
 
     entry = entity_registry.async_get(cost_sensor_entity_id)
     assert entry
@@ -762,7 +863,10 @@ async def test_cost_sensor_price_entity_total_no_reset(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 0 EUR + (10-0) kWh * 1 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Nothing happens when price changes
     if price_entity is not None:
@@ -770,14 +874,17 @@ async def test_cost_sensor_price_entity_total_no_reset(
         await hass.async_block_till_done()
     else:
         energy_data = copy.deepcopy(energy_data)
-        energy_data["energy_sources"][0][price_update_key] = 2
+        energy_data["sources"][0][price_update_key] = 2
         client = await hass_ws_client(hass)
         await client.send_json({"id": 5, "type": "energy/save_prefs", **energy_data})
         msg = await client.receive_json()
         assert msg["success"]
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "10.0"  # 10 EUR + (10-10) kWh * 2 EUR/kWh = 10 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Additional consumption is using the new price
     frozen_time.tick(TEST_TIME_ADVANCE_INTERVAL)
@@ -789,7 +896,10 @@ async def test_cost_sensor_price_entity_total_no_reset(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "19.0"  # 10 EUR + (14.5-10) kWh * 2 EUR/kWh = 19 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -807,7 +917,10 @@ async def test_cost_sensor_price_entity_total_no_reset(
     await hass.async_block_till_done()
     state = hass.states.get(cost_sensor_entity_id)
     assert state.state == "18.0"  # 19 EUR + (14-14.5) kWh * 2 EUR/kWh = 18 EUR
-    assert state.attributes[ATTR_LAST_RESET] == last_reset_cost_sensor
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == last_reset_cost_sensor
+    )
 
     # Check generated statistics
     await async_wait_recording_done(hass)
@@ -836,28 +949,25 @@ async def test_cost_sensor_handle_energy_units(
 ) -> None:
     """Test energy cost price from sensor entity."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: energy_unit,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: energy_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 0.5,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 0.5,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Initial state: 10kWh
@@ -903,32 +1013,29 @@ async def test_cost_sensor_handle_price_units(
 ) -> None:
     """Test energy cost price from sensor entity."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     price_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: price_unit,
-        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: price_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": "sensor.energy_price",
-                    "number_energy_price": None,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": "sensor.energy_price",
+            "number_energy_price": None,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Initial state: 10kWh
@@ -963,32 +1070,29 @@ async def test_cost_sensor_handle_late_price_sensor(
 ) -> None:
     """Test energy cost where the price sensor is not immediately available."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     price_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}",
-        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}",
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": "sensor.energy_price",
-                    "number_energy_price": None,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": "sensor.energy_price",
+            "number_energy_price": None,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Initial state: 10kWh, price sensor not yet available
@@ -1072,13 +1176,14 @@ async def test_cost_sensor_handle_gas(
 ) -> None:
     """Test gas cost price from sensor entity."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: unit,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1087,8 +1192,9 @@ async def test_cost_sensor_handle_gas(
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
@@ -1119,13 +1225,14 @@ async def test_cost_sensor_handle_gas_kwh(
 ) -> None:
     """Test gas cost price from sensor entity."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1134,8 +1241,9 @@ async def test_cost_sensor_handle_gas_kwh(
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
@@ -1158,6 +1266,95 @@ async def test_cost_sensor_handle_gas_kwh(
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.gas_consumption_cost")
+    assert state.state == "50.0"
+
+
+@pytest.mark.parametrize(
+    ("energy_unit", "factor", "number_energy_price", "entity_energy_price"),
+    [
+        pytest.param(
+            UnitOfEnergy.KILO_WATT_HOUR,
+            1,
+            0.5,
+            None,
+            id="kwh_fixed_price",
+        ),
+        pytest.param(
+            UnitOfEnergy.GIGA_JOULE,
+            _WH_TO_J / 1e6,
+            None,
+            "sensor.heat_price",
+            id="gj_eur_per_kwh",
+        ),
+        pytest.param(
+            UnitOfEnergy.MEGA_WATT_HOUR,
+            0.001,
+            None,
+            "sensor.heat_price",
+            id="mwh_eur_per_kwh",
+        ),
+    ],
+)
+async def test_cost_sensor_handle_heat(
+    setup_integration,
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    energy_unit: str,
+    factor: float,
+    number_energy_price: float | None,
+    entity_energy_price: str | None,
+) -> None:
+    """Test heat cost with fixed or entity price across energy units."""
+    energy_attributes = {
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: energy_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+    }
+    heat_source: dict[str, Any] = {
+        "resource": "heat",
+        "type": "meter",
+        "stat_energy_from": "sensor.heat_consumption",
+        "number_energy_price": number_energy_price,
+    }
+    if entity_energy_price is not None:
+        heat_source["entity_energy_price"] = entity_energy_price
+    energy_data = data.EnergyManager.default_preferences()
+    energy_data["sources"].append(HEAT_SOURCE_SCHEMA(heat_source))
+
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
+
+    if entity_energy_price is not None:
+        hass.states.async_set(
+            entity_energy_price,
+            "0.5",
+            {
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{UnitOfEnergy.KILO_WATT_HOUR}",
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+            },
+        )
+
+    hass.states.async_set(
+        "sensor.heat_consumption",
+        100 * factor,
+        energy_attributes,
+    )
+
+    await setup_integration(hass)
+
+    state = hass.states.get("sensor.heat_consumption_cost")
+    assert state.state == "0.0"
+
+    hass.states.async_set(
+        "sensor.heat_consumption",
+        200 * factor,
+        energy_attributes,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.heat_consumption_cost")
     assert state.state == "50.0"
 
 
@@ -1186,13 +1383,14 @@ async def test_cost_sensor_gas_price_unit_mismatch(
 ) -> None:
     """Test a gas price unit that cannot be converted to the usage unit."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: usage_unit,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: usage_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.gas_price",
@@ -1201,12 +1399,15 @@ async def test_cost_sensor_gas_price_unit_mismatch(
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
-        "sensor.gas_price", "0.5", {ATTR_UNIT_OF_MEASUREMENT: f"EUR/{price_unit}"}
+        "sensor.gas_price",
+        "0.5",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{price_unit}"},
     )
     hass.states.async_set("sensor.gas_consumption", 100, energy_attributes)
 
@@ -1236,7 +1437,9 @@ async def test_cost_sensor_gas_price_unit_mismatch(
 
     # Usage since the last update is priced once the units match
     hass.states.async_set(
-        "sensor.gas_price", "0.5", {ATTR_UNIT_OF_MEASUREMENT: f"EUR/{usage_unit}"}
+        "sensor.gas_price",
+        "0.5",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{usage_unit}"},
     )
     hass.states.async_set("sensor.gas_consumption", 310, energy_attributes)
     await hass.async_block_till_done()
@@ -1265,13 +1468,14 @@ async def test_cost_sensor_handle_water(
     """Test water cost price from sensor entity."""
     hass.config.units = unit_system
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: usage_unit,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: usage_unit,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "water",
+            "resource": "water",
+            "type": "meter",
             "stat_energy_from": "sensor.water_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1280,8 +1484,9 @@ async def test_cost_sensor_handle_water(
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
@@ -1307,27 +1512,32 @@ async def test_cost_sensor_handle_water(
     assert float(state.state) == pytest.approx(growth)
 
 
-@pytest.mark.parametrize("source_type", ["gas", "water"])
+@pytest.mark.parametrize("resource", ["gas", "water"])
 async def test_cost_sensor_fixed_price_without_other_cost_keys(
     setup_integration,
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    source_type: str,
+    resource: str,
 ) -> None:
     """Test a fixed price works for a meter stored without the other cost keys."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
-        ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": source_type,
+            "resource": resource,
+            "type": "meter",
             "stat_energy_from": "sensor.meter",
             "number_energy_price": 0.5,
         }
     )
-    hass_storage[data.STORAGE_KEY] = {"version": 1, "data": energy_data}
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
     hass.states.async_set("sensor.meter", 100, energy_attributes)
 
     await setup_integration(hass)
@@ -1350,28 +1560,25 @@ async def test_cost_sensor_wrong_state_class(
 ) -> None:
     """Test energy sensor rejects sensor with wrong state_class."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: state_class,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: state_class,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 0.5,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 0.5,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
@@ -1411,28 +1618,25 @@ async def test_cost_sensor_state_class_measurement_no_reset(
 ) -> None:
     """Test energy sensor rejects state_class measurement with no last_reset."""
     energy_attributes = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-        ATTR_STATE_CLASS: state_class,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+        SensorEntityCapabilityAttribute.STATE_CLASS: state_class,
     }
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 0.5,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 0.5,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
@@ -1466,9 +1670,10 @@ async def test_inherit_source_unique_id(
 ) -> None:
     """Test sensor inherits unique ID from source."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1477,8 +1682,9 @@ async def test_inherit_source_unique_id(
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     source_entry = entity_registry.async_get_or_create(
@@ -1489,8 +1695,8 @@ async def test_inherit_source_unique_id(
         "sensor.gas_consumption",
         100,
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -1515,16 +1721,21 @@ async def test_cost_sensor_rename(
 ) -> None:
     """Test energy/info reports the new cost sensor entity_id after a rename."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
             "number_energy_price": 0.5,
         }
     )
-    hass_storage[data.STORAGE_KEY] = {"version": 1, "data": energy_data}
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
     entity_registry.async_get_or_create(
         "sensor", "test", "123456", suggested_object_id="gas_consumption"
     )
@@ -1532,8 +1743,8 @@ async def test_cost_sensor_rename(
         "sensor.gas_consumption",
         100,
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfVolume.CUBIC_METERS,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await setup_integration(hass)
@@ -1553,27 +1764,32 @@ async def test_cost_sensor_rename(
 
 
 FIXED_PRICE_GRID_SOURCE = {
-    "type": "grid",
+    "resource": "electricity",
+    "type": "meter",
     "stat_energy_from": "sensor.energy_consumption",
     "stat_cost": None,
     "entity_energy_price": None,
     "number_energy_price": 2,
 }
 ENERGY_TOTAL_INCREASING_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-    ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
 }
 ENERGY_TOTAL_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-    ATTR_STATE_CLASS: SensorStateClass.TOTAL,
-    ATTR_LAST_RESET: "2022-04-01T00:00:00+00:00",
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+    SensorEntityStateAttribute.LAST_RESET: "2022-04-01T00:00:00+00:00",
 }
 
 
 def _fixed_price_grid_storage(hass_storage: dict[str, Any]) -> None:
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(FIXED_PRICE_GRID_SOURCE)
-    hass_storage[data.STORAGE_KEY] = {"version": 1, "data": energy_data}
+    energy_data["sources"].append(FIXED_PRICE_GRID_SOURCE)
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
 
 
 @pytest.mark.parametrize(
@@ -1639,14 +1855,20 @@ async def test_cost_sensor_restore_state(
 
     state = hass.states.get("sensor.energy_consumption_cost")
     assert state.state == startup_cost
-    assert state.attributes[ATTR_LAST_RESET] == dt_util.utcnow().isoformat()
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == dt_util.utcnow().isoformat()
+    )
 
     hass.states.async_set("sensor.energy_consumption", "128", energy_attributes)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.energy_consumption_cost")
     assert state.state == next_cost
-    assert state.attributes[ATTR_LAST_RESET] == dt_util.utcnow().isoformat()
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == dt_util.utcnow().isoformat()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1694,7 +1916,10 @@ async def test_cost_sensor_restore_invalid_data(
 
     state = hass.states.get("sensor.energy_consumption_cost")
     assert state.state == "0.0"
-    assert state.attributes[ATTR_LAST_RESET] == dt_util.utcnow().isoformat()
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == dt_util.utcnow().isoformat()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1758,7 +1983,7 @@ async def test_cost_sensor_readded_starts_over(
 
     manager = await async_get_manager(hass)
     await manager.async_update(
-        {"energy_sources": [{**FIXED_PRICE_GRID_SOURCE, "number_energy_price": None}]}
+        {"sources": [{**FIXED_PRICE_GRID_SOURCE, "number_energy_price": None}]}
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.energy_consumption_cost").state == "unavailable"
@@ -1766,16 +1991,16 @@ async def test_cost_sensor_readded_starts_over(
     hass.states.async_set(
         "sensor.energy_consumption", "400", ENERGY_TOTAL_INCREASING_ATTRIBUTES
     )
-    await manager.async_update({"energy_sources": [FIXED_PRICE_GRID_SOURCE]})
+    await manager.async_update({"sources": [FIXED_PRICE_GRID_SOURCE]})
     await hass.async_block_till_done()
     assert hass.states.get("sensor.energy_consumption_cost").state == "0.0"
 
 
 @pytest.mark.parametrize(
-    ("source_type", "first_unit", "second_unit", "readings"),
+    ("resource", "first_unit", "second_unit", "readings"),
     [
         pytest.param(
-            "grid",
+            "electricity",
             UnitOfEnergy.KILO_WATT_HOUR,
             UnitOfEnergy.WATT_HOUR,
             ("110000", "112000"),
@@ -1802,30 +2027,41 @@ async def test_cost_sensor_meter_unit_change(
     setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    source_type: str,
+    resource: str,
     first_unit: str,
     second_unit: str,
     readings: tuple[str, str],
 ) -> None:
     """Test a meter changing its unit is not priced as usage."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": source_type,
+            "resource": resource,
+            "type": "meter",
             "stat_energy_from": "sensor.meter",
             "stat_cost": None,
             "entity_energy_price": None,
             "number_energy_price": 2,
         }
     )
-    hass_storage[data.STORAGE_KEY] = {"version": 1, "data": energy_data}
-    attributes = {ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING}
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
+    attributes = {
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING
+    }
     hass.states.async_set(
-        "sensor.meter", "100", {**attributes, ATTR_UNIT_OF_MEASUREMENT: first_unit}
+        "sensor.meter",
+        "100",
+        {**attributes, EntityStateAttribute.UNIT_OF_MEASUREMENT: first_unit},
     )
     await setup_integration(hass)
     hass.states.async_set(
-        "sensor.meter", "110", {**attributes, ATTR_UNIT_OF_MEASUREMENT: first_unit}
+        "sensor.meter",
+        "110",
+        {**attributes, EntityStateAttribute.UNIT_OF_MEASUREMENT: first_unit},
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.meter_cost").state == "20.0"
@@ -1834,7 +2070,7 @@ async def test_cost_sensor_meter_unit_change(
     hass.states.async_set(
         "sensor.meter",
         readings[0],
-        {**attributes, ATTR_UNIT_OF_MEASUREMENT: second_unit},
+        {**attributes, EntityStateAttribute.UNIT_OF_MEASUREMENT: second_unit},
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.meter_cost").state == "20.0"
@@ -1843,7 +2079,7 @@ async def test_cost_sensor_meter_unit_change(
     hass.states.async_set(
         "sensor.meter",
         readings[1],
-        {**attributes, ATTR_UNIT_OF_MEASUREMENT: second_unit},
+        {**attributes, EntityStateAttribute.UNIT_OF_MEASUREMENT: second_unit},
     )
     await hass.async_block_till_done()
     assert float(hass.states.get("sensor.meter_cost").state) == pytest.approx(24.0)
@@ -1896,19 +2132,20 @@ async def test_power_sensor_manager_creation(
     hass.states.async_set(
         "sensor.battery_power",
         "100.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -1921,7 +2158,9 @@ async def test_power_sensor_manager_creation(
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
     assert float(state.state) == -100.0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
 
 
 async def test_power_sensor_inverted_propagates_unit(
@@ -1937,18 +2176,19 @@ async def test_power_sensor_inverted_propagates_unit(
     hass.states.async_set(
         "sensor.battery_power",
         "1.5",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
     )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -1960,20 +2200,25 @@ async def test_power_sensor_inverted_propagates_unit(
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
     assert float(state.state) == -1.5
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.KILO_WATT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.KILO_WATT
+    )
 
     # Source switches to Watts — the inverted sensor should follow.
     hass.states.async_set(
         "sensor.battery_power",
         "200.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
     assert float(state.state) == -200.0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
 
 
 async def test_power_sensor_inverted_source_without_unit(
@@ -1989,12 +2234,13 @@ async def test_power_sensor_inverted_source_without_unit(
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2006,7 +2252,7 @@ async def test_power_sensor_inverted_source_without_unit(
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
     assert float(state.state) == -100.0
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 async def test_power_sensor_manager_cleanup(
@@ -2021,15 +2267,16 @@ async def test_power_sensor_manager_cleanup(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Create with inverted power_config
+    # Create with inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2043,12 +2290,13 @@ async def test_power_sensor_manager_cleanup(
     assert state is not None
     assert state.state == "-100.0"
 
-    # Update to remove power_config (use direct stat_rate)
+    # Update to remove rate_config (use direct stat_rate)
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
                     "stat_rate": "sensor.battery_power",
@@ -2076,24 +2324,25 @@ async def test_power_sensor_grid_combined(
     hass.states.async_set(
         "sensor.grid_import",
         "500.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
         "sensor.grid_export",
         "200.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with grid that has combined power_config
+    # Update with grid that has combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_energy_import",
                     "stat_energy_to": "sensor.grid_energy_export",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.grid_import",
                         "stat_rate_to": "sensor.grid_export",
                     },
@@ -2108,8 +2357,10 @@ async def test_power_sensor_grid_combined(
     assert state is not None
     # 500 - 200 = 300 (net import)
     assert float(state.state) == 300.0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Grid power"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Grid power"
 
 
 async def test_power_sensor_device_assignment(
@@ -2147,19 +2398,20 @@ async def test_power_sensor_device_assignment(
     hass.states.async_set(
         "sensor.battery_power",
         "100.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2217,24 +2469,25 @@ async def test_power_sensor_device_assignment_combined_second_sensor(
     hass.states.async_set(
         "sensor.battery_discharge",
         "100.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
         "sensor.battery_charge",
         "50.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2264,15 +2517,16 @@ async def test_power_sensor_inverted_availability(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2318,15 +2572,16 @@ async def test_power_sensor_combined_availability(
     hass.states.async_set("sensor.battery_charge", "50.0")
     await hass.async_block_till_done()
 
-    # Configure battery with combined power_config
+    # Configure battery with combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2389,24 +2644,25 @@ async def test_power_sensor_battery_combined(
     hass.states.async_set(
         "sensor.battery_discharge",
         "150.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
         "sensor.battery_charge",
         "50.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2423,7 +2679,7 @@ async def test_power_sensor_battery_combined(
     assert state is not None
     # 150 - 50 = 100 (net discharging)
     assert float(state.state) == 100.0
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Battery power"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Battery power"
 
     # Test net charging scenario
     hass.states.async_set("sensor.battery_discharge", "30.0")
@@ -2450,24 +2706,25 @@ async def test_power_sensor_combined_unit_conversion(
     hass.states.async_set(
         "sensor.battery_discharge",
         "1.5",  # 1.5 kW = 1500 W
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
     )
     hass.states.async_set(
         "sensor.battery_charge",
         "500.0",  # 500 W
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2484,7 +2741,9 @@ async def test_power_sensor_combined_unit_conversion(
     assert state is not None
     # 1500 W - 500 W = 1000 W (units are converted to W internally)
     assert float(state.state) == 1000.0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
 
 
 async def test_power_sensor_inverted_negative_values(
@@ -2499,19 +2758,20 @@ async def test_power_sensor_inverted_negative_values(
     hass.states.async_set(
         "sensor.battery_power",
         "100.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2539,32 +2799,29 @@ async def test_energy_data_removal(
 ) -> None:
     """Test that cost sensors are removed when energy data is cleared."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -2578,7 +2835,7 @@ async def test_energy_data_removal(
 
     # Clear all energy data
     manager = await async_get_manager(hass)
-    await manager.async_update({"energy_sources": []})
+    await manager.async_update({"sources": []})
     await hass.async_block_till_done()
 
     # Verify cost sensor becomes unavailable
@@ -2592,32 +2849,29 @@ async def test_stat_cost_already_configured(
 ) -> None:
     """Test that no cost sensor is created when stat_cost is already configured."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": "sensor.existing_cost",  # Cost already configured
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": "sensor.existing_cost",
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     hass.states.async_set(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     hass.states.async_set("sensor.existing_cost", "50.0")
@@ -2634,24 +2888,21 @@ async def test_invalid_energy_state(
 ) -> None:
     """Test handling of invalid energy state value."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Set energy sensor with valid initial state
@@ -2659,8 +2910,8 @@ async def test_invalid_energy_state(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -2674,8 +2925,8 @@ async def test_invalid_energy_state(
         "sensor.energy_consumption",
         "not_a_number",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -2693,24 +2944,21 @@ async def test_invalid_energy_unit(
 ) -> None:
     """Test handling of invalid energy unit."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Set energy sensor with valid state
@@ -2718,8 +2966,8 @@ async def test_invalid_energy_unit(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -2733,8 +2981,8 @@ async def test_invalid_energy_unit(
         "sensor.energy_consumption",
         "200",
         {
-            ATTR_UNIT_OF_MEASUREMENT: "invalid_unit",
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit",
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -2750,8 +2998,8 @@ async def test_invalid_energy_unit(
         "sensor.energy_consumption",
         "300",
         {
-            ATTR_UNIT_OF_MEASUREMENT: "invalid_unit",
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit",
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -2768,24 +3016,21 @@ async def test_no_energy_unit(
 ) -> None:
     """Test handling of missing energy unit."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": None,
-                    "number_energy_price": 1,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 1,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Set energy sensor with valid state
@@ -2793,8 +3038,8 @@ async def test_no_energy_unit(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -2807,7 +3052,9 @@ async def test_no_energy_unit(
     hass.states.async_set(
         "sensor.energy_consumption",
         "200",
-        {ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING},
+        {
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING
+        },
     )
     await hass.async_block_till_done()
 
@@ -2829,15 +3076,16 @@ async def test_power_sensor_inverted_invalid_value(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2874,15 +3122,16 @@ async def test_power_sensor_combined_invalid_value(
     hass.states.async_set("sensor.battery_charge", "50.0")
     await hass.async_block_till_done()
 
-    # Configure battery with combined power_config
+    # Configure battery with combined rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2955,28 +3204,29 @@ async def test_power_sensor_combined_invalid_unit(
     hass.states.async_set(
         "sensor.battery_discharge",
         "150.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
         "sensor.battery_charge",
         "50.0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
         invalid_source,
         value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2998,7 +3248,9 @@ async def test_power_sensor_combined_invalid_unit(
     )
 
     hass.states.async_set(
-        invalid_source, value, {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        invalid_source,
+        value,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
@@ -3011,7 +3263,7 @@ async def test_power_sensor_combined_invalid_unit(
     hass.states.async_set(
         invalid_source,
         value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
@@ -3035,15 +3287,16 @@ async def test_power_sensor_naming_fallback(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3056,7 +3309,9 @@ async def test_power_sensor_naming_fallback(
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
     # Name should be based on entity_id since not in registry
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Battery power inverted"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Battery power inverted"
+    )
 
 
 async def test_power_sensor_no_device_assignment(
@@ -3081,15 +3336,16 @@ async def test_power_sensor_no_device_assignment(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3117,12 +3373,13 @@ async def test_power_sensor_keeps_existing_on_update(
 
     # Create initial config
     config = {
-        "energy_sources": [
+        "sources": [
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_inverted": "sensor.battery_power",
                 },
             }
@@ -3157,24 +3414,21 @@ async def test_invalid_price_entity_value(
 ) -> None:
     """Test handling of invalid energy price entity value."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": "sensor.energy_price",
-                    "number_energy_price": None,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": "sensor.energy_price",
+            "number_energy_price": None,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Set up energy sensor
@@ -3182,8 +3436,8 @@ async def test_invalid_price_entity_value(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -3200,8 +3454,8 @@ async def test_invalid_price_entity_value(
         "sensor.energy_consumption",
         "200",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -3234,15 +3488,16 @@ async def test_power_sensor_naming_with_registry_name(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3254,7 +3509,10 @@ async def test_power_sensor_naming_with_registry_name(
     # Verify sensor was created with registry name
     state = hass.states.get("sensor.battery_power_inverted")
     assert state is not None
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "My Battery Power inverted"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "My Battery Power inverted"
+    )
 
 
 async def test_missing_price_entity(
@@ -3264,24 +3522,21 @@ async def test_missing_price_entity(
 ) -> None:
     """Test handling when energy price entity doesn't exist."""
     energy_data = data.EnergyManager.default_preferences()
-    energy_data["energy_sources"].append(
+    energy_data["sources"].append(
         {
-            "type": "grid",
-            "flow_from": [
-                {
-                    "stat_energy_from": "sensor.energy_consumption",
-                    "stat_cost": None,
-                    "entity_energy_price": "sensor.nonexistent_price",
-                    "number_energy_price": None,
-                }
-            ],
-            "flow_to": [],
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.energy_consumption",
+            "stat_cost": None,
+            "entity_energy_price": "sensor.nonexistent_price",
+            "number_energy_price": None,
         }
     )
 
     hass_storage[data.STORAGE_KEY] = {
-        "version": 1,
+        "version": data.STORAGE_VERSION,
         "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
     }
 
     # Set up energy sensor only (price sensor doesn't exist)
@@ -3289,8 +3544,8 @@ async def test_missing_price_entity(
         "sensor.energy_consumption",
         "100",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
 
@@ -3309,8 +3564,8 @@ async def test_missing_price_entity(
         "sensor.energy_consumption",
         "200",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -3325,8 +3580,8 @@ async def test_missing_price_entity(
         "sensor.energy_consumption",
         "300",
         {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-            ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
         },
     )
     await hass.async_block_till_done()
@@ -3340,7 +3595,9 @@ def _make_cost_sensor() -> EnergyCostSensor:
     """Build an EnergyCostSensor for the abort test."""
     return EnergyCostSensor(
         SourceAdapter(
-            source_type="grid",
+            resource="electricity",
+            source_type="meter",
+            id_prefix="grid",
             flow_type="flow_from",
             stat_energy_key="stat_energy_from",
             total_money_key="stat_cost",
@@ -3356,10 +3613,11 @@ def _make_cost_sensor() -> EnergyCostSensor:
     )
 
 
-def _make_power_sensor() -> EnergyPowerSensor:
-    """Build an EnergyPowerSensor for the abort test."""
-    return EnergyPowerSensor(
-        source_type="battery",
+def _make_power_sensor() -> EnergyRateSensor:
+    """Build an EnergyRateSensor for the abort test."""
+    return EnergyRateSensor(
+        id_prefix="battery",
+        rate_spec=POWER_UNITS,
         config={"stat_rate_inverted": "sensor.battery_power"},
         unique_id="test_unique_id",
         entity_id="sensor.test_power",
@@ -3375,7 +3633,7 @@ def _make_power_sensor() -> EnergyPowerSensor:
     ],
 )
 async def test_add_finished_resolved_on_abort(
-    make_sensor: Callable[[], EnergyCostSensor | EnergyPowerSensor],
+    make_sensor: Callable[[], EnergyCostSensor | EnergyRateSensor],
 ) -> None:
     """Test an aborted add resolves add_finished so SensorManager does not hang."""
     sensor = make_sensor()
@@ -3399,13 +3657,15 @@ async def test_add_finished_resolved_on_abort(
         ),
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
             },
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
                 "stat_rate": "sensor.battery_power",
@@ -3437,11 +3697,11 @@ async def test_disabled_sensor_removed_from_config(
     manager = await async_get_manager(hass)
     manager.data = manager.default_preferences()
 
-    await manager.async_update({"energy_sources": [source]})
+    await manager.async_update({"sources": [source]})
     await hass.async_block_till_done()
     assert hass.states.get(entity_id) is None
 
-    await manager.async_update({"energy_sources": [source_without_sensor]})
+    await manager.async_update({"sources": [source_without_sensor]})
     await hass.async_block_till_done()
     assert hass.states.get(entity_id) is None
     assert entity_registry.async_get(entity_id).disabled_by is (
@@ -3454,20 +3714,22 @@ async def test_disabled_sensor_removed_from_config(
     [
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
             },
             "sensor.battery_power_inverted",
             id="battery_inverted",
         ),
         pytest.param(
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.grid_energy_import",
                 "stat_energy_to": "sensor.grid_energy_export",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_from": "sensor.grid_import",
                     "stat_rate_to": "sensor.grid_export",
                 },
@@ -3477,10 +3739,11 @@ async def test_disabled_sensor_removed_from_config(
         ),
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from_grid": "sensor.battery_from_grid",
                 "stat_energy_to_home": "sensor.battery_to_home",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_from_grid": "sensor.battery_from_grid_power",
                     "stat_rate_to_home": "sensor.battery_to_home_power",
                 },
@@ -3505,9 +3768,9 @@ async def test_power_sensor_rename_updates_stat_rate(
     manager = await async_get_manager(hass)
     manager.data = manager.default_preferences()
 
-    await manager.async_update({"energy_sources": [energy_source]})
+    await manager.async_update({"sources": [energy_source]})
     await hass.async_block_till_done()
-    assert manager.data["energy_sources"][0]["stat_rate"] == power_entity_id
+    assert manager.data["sources"][0]["stat_rate"] == power_entity_id
 
     entity_registry.async_update_entity(
         power_entity_id, new_entity_id="sensor.renamed_power"
@@ -3515,13 +3778,13 @@ async def test_power_sensor_rename_updates_stat_rate(
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.renamed_power") is not None
-    assert manager.data["energy_sources"][0]["stat_rate"] == "sensor.renamed_power"
+    assert manager.data["sources"][0]["stat_rate"] == "sensor.renamed_power"
 
     freezer.tick(timedelta(seconds=60))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass_storage[data.STORAGE_KEY]["data"]["energy_sources"][0]["stat_rate"]
+        hass_storage[data.STORAGE_KEY]["data"]["sources"][0]["stat_rate"]
         == "sensor.renamed_power"
     )
 
@@ -3541,12 +3804,13 @@ async def test_power_sensor_rename_other_entity_keeps_prefs(
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
                 }
             ],
         }
@@ -3560,7 +3824,7 @@ async def test_power_sensor_rename_other_entity_keeps_prefs(
     await hass.async_block_till_done()
 
     assert manager.data is prefs
-    assert prefs["energy_sources"][0]["stat_rate"] == "sensor.battery_power_inverted"
+    assert prefs["sources"][0]["stat_rate"] == "sensor.battery_power_inverted"
 
 
 async def test_power_sensor_suggested_entity_id_taken(
@@ -3578,12 +3842,13 @@ async def test_power_sensor_suggested_entity_id_taken(
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
                 }
             ],
         }
@@ -3596,10 +3861,7 @@ async def test_power_sensor_suggested_entity_id_taken(
         )
         == "sensor.battery_power_inverted_2"
     )
-    assert (
-        manager.data["energy_sources"][0]["stat_rate"]
-        == "sensor.battery_power_inverted_2"
-    )
+    assert manager.data["sources"][0]["stat_rate"] == "sensor.battery_power_inverted_2"
 
 
 BATTERY_DIRECTIONS_ENERGY = {
@@ -3634,26 +3896,35 @@ async def test_power_sensor_battery_directions(
     manager.data = manager.default_preferences()
 
     hass.states.async_set(
-        "sensor.from_grid", "0.5", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+        "sensor.from_grid",
+        "0.5",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
     )
     hass.states.async_set(
-        "sensor.from_solar", "300", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        "sensor.from_solar",
+        "300",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
-        "sensor.to_home", "1200", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        "sensor.to_home",
+        "1200",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     hass.states.async_set(
-        "sensor.to_grid", "100", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        "sensor.to_grid",
+        "100",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -3664,14 +3935,16 @@ async def test_power_sensor_battery_directions(
     assert state
     # (1200 + 100) - (500 + 300): discharging is positive
     assert float(state.state) == 500.0
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Battery power"
-    assert manager.data["energy_sources"][0]["stat_rate"] == (
-        BATTERY_DIRECTIONS_NET_POWER
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
     )
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Battery power"
+    assert manager.data["sources"][0]["stat_rate"] == (BATTERY_DIRECTIONS_NET_POWER)
 
     hass.states.async_set(
-        "sensor.to_home", "0", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        "sensor.to_home",
+        "0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
     state = hass.states.get(BATTERY_DIRECTIONS_NET_POWER)
@@ -3695,17 +3968,20 @@ async def test_power_sensor_battery_one_charge_direction(
     manager.data = manager.default_preferences()
 
     hass.states.async_set(
-        "sensor.from_grid", "200", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+        "sensor.from_grid",
+        "200",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": {"stat_rate_from_grid": "sensor.from_grid"},
+                    "rate_config": {"stat_rate_from_grid": "sensor.from_grid"},
                 }
             ],
         }
@@ -3747,17 +4023,20 @@ async def test_power_sensor_battery_directions_device_assignment(
     )
     for entity_id in BATTERY_DIRECTIONS_POWER.values():
         hass.states.async_set(
-            entity_id, "100", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+            entity_id,
+            "100",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
         )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -3779,20 +4058,25 @@ async def test_power_sensor_battery_directions_invalid_unit(
 
     for entity_id in BATTERY_DIRECTIONS_POWER.values():
         hass.states.async_set(
-            entity_id, "100", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+            entity_id,
+            "100",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
         )
     hass.states.async_set(
-        "sensor.to_grid", "1", {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+        "sensor.to_grid",
+        "1",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -3822,15 +4106,18 @@ async def test_power_sensor_battery_measurement_switch(
         *BATTERY_DIRECTIONS_POWER.values(),
     ):
         hass.states.async_set(
-            entity_id, "100", {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+            entity_id,
+            "100",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
         )
     await hass.async_block_till_done()
 
     total_battery = {
-        "type": "battery",
+        "resource": "electricity",
+        "type": "storage",
         "stat_energy_from": "sensor.battery_energy_from",
         "stat_energy_to": "sensor.battery_energy_to",
-        "power_config": {
+        "rate_config": {
             "stat_rate_from": "sensor.battery_discharge",
             "stat_rate_to": "sensor.battery_charge",
         },
@@ -3842,17 +4129,18 @@ async def test_power_sensor_battery_measurement_switch(
     }
     two_directions_net_power = "sensor.energy_battery_from_grid_to_home_net_power"
 
-    await manager.async_update({"energy_sources": [total_battery]})
+    await manager.async_update({"sources": [total_battery]})
     await hass.async_block_till_done()
     assert hass.states.get(total_net_power).state == "0.0"
 
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": two_directions,
+                    "rate_config": two_directions,
                 }
             ]
         }
@@ -3860,16 +4148,17 @@ async def test_power_sensor_battery_measurement_switch(
     await hass.async_block_till_done()
     assert hass.states.get(total_net_power).state == "unavailable"
     assert hass.states.get(two_directions_net_power).state == "0.0"
-    assert manager.data["energy_sources"][0]["stat_rate"] == two_directions_net_power
+    assert manager.data["sources"][0]["stat_rate"] == two_directions_net_power
 
     # Another set of directions is another sensor
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ]
         }
@@ -3878,8 +4167,743 @@ async def test_power_sensor_battery_measurement_switch(
     assert hass.states.get(two_directions_net_power).state == "unavailable"
     assert hass.states.get(BATTERY_DIRECTIONS_NET_POWER).state == "0.0"
 
-    await manager.async_update({"energy_sources": [total_battery]})
+    await manager.async_update({"sources": [total_battery]})
     await hass.async_block_till_done()
     assert hass.states.get(BATTERY_DIRECTIONS_NET_POWER).state == "unavailable"
     assert hass.states.get(total_net_power).state == "0.0"
-    assert manager.data["energy_sources"][0]["stat_rate"] == total_net_power
+    assert manager.data["sources"][0]["stat_rate"] == total_net_power
+
+
+FIXED_COST = {
+    "id": "standing_charge",
+    "resource": "electricity",
+    "name": "Standing charge",
+    "number_amount": 0.62,
+    "entity_amount": None,
+    "period": "day",
+}
+FIXED_COST_ENTITY_ID = "sensor.standing_charge_fixed_cost"
+FIXED_COST_AMOUNT_ATTRIBUTES = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "EUR"}
+# The start of the day of the frozen time, in Europe/Amsterdam
+FIXED_COST_TODAY = "2022-04-19T00:00:00+02:00"
+
+
+async def _setup_fixed_costs(
+    hass: HomeAssistant,
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass_storage: dict[str, Any],
+    *fixed_costs: dict[str, Any],
+) -> None:
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    energy_data = data.EnergyManager.default_preferences()
+    energy_data["fixed_costs"] = list(fixed_costs)
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
+    await setup_integration(hass)
+    # Run the charge that is due once the sensor is added
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def _move_to(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, time: str
+) -> None:
+    freezer.move_to(time)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def _fixed_cost_total(hass: HomeAssistant) -> float:
+    return float(hass.states.get(FIXED_COST_ENTITY_ID).state)
+
+
+@pytest.mark.parametrize(
+    ("period", "next_period_start"),
+    [
+        ("day", "2022-04-19 22:00:00+00:00"),
+        ("month", "2022-04-30 22:00:00+00:00"),
+        # Midnight in winter time
+        ("year", "2022-12-31 23:00:00+00:00"),
+    ],
+)
+async def test_fixed_cost_sensor_charges_at_period_start(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    frozen_time: FrozenDateTimeFactory,
+    period: str,
+    next_period_start: str,
+) -> None:
+    """Test a fixed cost is charged for the current period and each new one."""
+    await _setup_fixed_costs(
+        hass, setup_integration, hass_storage, {**FIXED_COST, "period": period}
+    )
+
+    state = hass.states.get(FIXED_COST_ENTITY_ID)
+    assert state.state == "0.62"
+    assert state.attributes == {
+        EntityStateAttribute.FRIENDLY_NAME: "Standing charge",
+        EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.MONETARY,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: "EUR",
+        SensorEntityStateAttribute.LAST_RESET: dt_util.utcnow().isoformat(),
+    }
+    entry = entity_registry.async_get(FIXED_COST_ENTITY_ID)
+    assert entry.unique_id == "fixed_cost_standing_charge"
+    assert entry.hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert hass.data[DOMAIN]["fixed_cost_sensors"] == {
+        "standing_charge": FIXED_COST_ENTITY_ID
+    }
+
+    next_start = dt_util.parse_datetime(next_period_start)
+    await _move_to(hass, frozen_time, next_start - timedelta(seconds=1))
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    await _move_to(hass, frozen_time, next_start)
+    assert _fixed_cost_total(hass) == pytest.approx(1.24)
+
+
+async def test_fixed_cost_sensor_first_charge_in_statistics(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test the first charge is added after the zero point of the statistics."""
+    now = dt_util.utcnow()
+
+    def _compile_statistics(_):
+        with session_scope(hass=hass) as session:
+            return compile_statistics(
+                hass, session, now, now + timedelta(seconds=1), {}
+            ).platform_stats
+
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    await async_wait_recording_done(hass)
+
+    all_statistics = await hass.loop.run_in_executor(None, _compile_statistics, hass)
+    statistics = get_statistics_for_entity(all_statistics, FIXED_COST_ENTITY_ID)
+    assert statistics["stat"]["sum"] == pytest.approx(0.62)
+
+
+async def test_fixed_cost_sensor_daylight_saving_time(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test a daily charge follows local midnight when the clocks change."""
+    frozen_time.move_to("2022-03-26 12:00:00+00:00")
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    await _move_to(hass, frozen_time, "2022-03-26 23:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.24)
+
+    # The clocks go forward, so the next midnight is an hour earlier in UTC
+    await _move_to(hass, frozen_time, "2022-03-27 21:59:59+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.24)
+
+    await _move_to(hass, frozen_time, "2022-03-27 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.86)
+
+
+async def test_fixed_cost_sensor_negative_amount(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a negative fixed cost, like a tax rebate, lowers the total."""
+    await _setup_fixed_costs(
+        hass,
+        setup_integration,
+        hass_storage,
+        {**FIXED_COST, "number_amount": -0.4561},
+    )
+
+    assert _fixed_cost_total(hass) == pytest.approx(-0.4561)
+
+
+@pytest.mark.parametrize(
+    ("last_charged", "expected_total"),
+    [
+        pytest.param(FIXED_COST_TODAY, 10.0, id="charged_today"),
+        pytest.param("2022-04-17T00:00:00+02:00", 11.24, id="missed_two_days"),
+    ],
+)
+async def test_fixed_cost_sensor_restore(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    last_charged: str | None,
+    expected_total: float,
+) -> None:
+    """Test the total continues and only periods that are due are charged."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(FIXED_COST_ENTITY_ID, "10.0"),
+                {
+                    "native_value": 10.0,
+                    "native_unit_of_measurement": "EUR",
+                    "last_reset": "2022-01-01T00:00:00+00:00",
+                    "last_charged": last_charged,
+                    "period": "day",
+                },
+            )
+        ],
+    )
+
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    state = hass.states.get(FIXED_COST_ENTITY_ID)
+    assert float(state.state) == pytest.approx(expected_total)
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2022-01-01T00:00:00+00:00"
+    )
+
+
+@pytest.mark.parametrize(
+    "extra_data",
+    [
+        pytest.param(
+            {
+                "native_value": 10.0,
+                "native_unit_of_measurement": "EUR",
+                "last_charged": FIXED_COST_TODAY,
+            },
+            id="no_last_reset",
+        ),
+        pytest.param(
+            {
+                "native_value": "abc",
+                "native_unit_of_measurement": "EUR",
+                "last_reset": "2022-01-01T00:00:00+00:00",
+                "last_charged": FIXED_COST_TODAY,
+            },
+            id="non_numeric_total",
+        ),
+        pytest.param(
+            {
+                "native_value": 10.0,
+                "native_unit_of_measurement": "EUR",
+                "last_reset": "2022-01-01T00:00:00+00:00",
+                "last_charged": "yesterday",
+            },
+            id="invalid_last_charged",
+        ),
+        pytest.param(
+            {
+                "native_value": 10.0,
+                "native_unit_of_measurement": "EUR",
+                "last_reset": "2022-01-01T00:00:00+00:00",
+                "last_charged": None,
+                "period": "day",
+            },
+            id="no_last_charged",
+        ),
+        pytest.param(
+            {
+                "native_value": 10.0,
+                "native_unit_of_measurement": "EUR",
+                "last_reset": "2022-01-01T00:00:00+00:00",
+                "last_charged": FIXED_COST_TODAY,
+            },
+            id="no_period",
+        ),
+    ],
+)
+async def test_fixed_cost_sensor_restore_invalid(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    extra_data: dict[str, Any],
+) -> None:
+    """Test incomplete restore data starts a new cycle."""
+    mock_restore_cache_with_extra_data(
+        hass, [(State(FIXED_COST_ENTITY_ID, "10.0"), extra_data)]
+    )
+
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    state = hass.states.get(FIXED_COST_ENTITY_ID)
+    assert state.state == "0.62"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == dt_util.utcnow().isoformat()
+    )
+
+
+async def test_fixed_cost_sensor_saves_restore_data(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test the total is stored with its cycle and the last charged period."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    [stored_state] = restore_state.async_get(hass).async_get_stored_states()
+
+    assert json_loads(json_bytes(stored_state.extra_data.as_dict())) == {
+        "native_value": 0.62,
+        "native_unit_of_measurement": "EUR",
+        "last_reset": dt_util.utcnow().isoformat(),
+        "last_charged": "2022-04-19T00:00:00+02:00",
+        "period": "day",
+    }
+
+
+async def test_fixed_cost_sensor_entity_amount(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test an amount entity is charged once it has a valid state."""
+    await _setup_fixed_costs(
+        hass,
+        setup_integration,
+        hass_storage,
+        {**FIXED_COST, "number_amount": None, "entity_amount": "sensor.amount"},
+    )
+    assert _fixed_cost_total(hass) == 0
+
+    hass.states.async_set("sensor.amount", "unavailable", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == 0
+
+    hass.states.async_set("sensor.amount", "0.5", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.5)
+
+    # A new amount is charged from the next period
+    hass.states.async_set("sensor.amount", "0.7", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.5)
+
+    await _move_to(hass, frozen_time, "2022-04-19 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.2)
+
+    # Unknown at the period start, so charged once the amount is known
+    hass.states.async_set("sensor.amount", "nan", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await _move_to(hass, frozen_time, "2022-04-20 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.2)
+
+    hass.states.async_set("sensor.amount", "0.8", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(2.0)
+
+
+async def test_fixed_cost_sensor_entity_amount_unit(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test an amount in another unit is charged once the unit is corrected."""
+    hass.states.async_set(
+        "sensor.amount", "30", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "EUR/month"}
+    )
+    await _setup_fixed_costs(
+        hass,
+        setup_integration,
+        hass_storage,
+        {**FIXED_COST, "number_amount": None, "entity_amount": "sensor.amount"},
+    )
+    assert _fixed_cost_total(hass) == 0
+
+    hass.states.async_set(
+        "sensor.amount", "1", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "EUR/day"}
+    )
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(1)
+
+
+async def test_fixed_cost_sensor_entity_amount_unknown_for_days(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test every period since the fixed cost was added waits for the amount."""
+    await _setup_fixed_costs(
+        hass,
+        setup_integration,
+        hass_storage,
+        {**FIXED_COST, "number_amount": None, "entity_amount": "sensor.amount"},
+    )
+    await _move_to(hass, frozen_time, "2022-04-20 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == 0
+
+    hass.states.async_set("sensor.amount", "0.5", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(1.5)
+
+
+async def test_fixed_cost_sensor_update_config(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test a changed fixed cost applies from the next period."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    manager = await async_get_manager(hass)
+
+    await manager.async_update(
+        {"fixed_costs": [{**FIXED_COST, "name": "Network fee", "number_amount": 0.7}]}
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(FIXED_COST_ENTITY_ID)
+    assert float(state.state) == pytest.approx(0.62)
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Network fee"
+
+    await _move_to(hass, frozen_time, "2022-04-19 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.32)
+
+    # The current month counts as charged, the next one starts on May 1
+    await manager.async_update(
+        {"fixed_costs": [{**FIXED_COST, "number_amount": 0.7, "period": "month"}]}
+    )
+    await hass.async_block_till_done()
+    await _move_to(hass, frozen_time, "2022-04-20 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.32)
+
+    await _move_to(hass, frozen_time, "2022-04-30 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(2.02)
+
+    # The days since the start of the month are not charged again
+    await _move_to(hass, frozen_time, "2022-05-10 12:00:00+00:00")
+    await manager.async_update(
+        {"fixed_costs": [{**FIXED_COST, "number_amount": 0.7, "period": "day"}]}
+    )
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(2.02)
+
+    await _move_to(hass, frozen_time, "2022-05-10 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(2.72)
+
+
+async def test_fixed_cost_sensor_period_change_while_amount_unknown(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a period change keeps the current period due until it is charged."""
+    fixed_cost = {**FIXED_COST, "number_amount": None, "entity_amount": "sensor.amount"}
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, fixed_cost)
+    manager = await async_get_manager(hass)
+
+    await manager.async_update({"fixed_costs": [{**fixed_cost, "period": "month"}]})
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == 0
+
+    hass.states.async_set("sensor.amount", "5", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(5)
+
+
+async def test_fixed_cost_sensor_restore_with_other_period(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a period changed while the sensor was not running is not charged again."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(FIXED_COST_ENTITY_ID, "10.0"),
+                {
+                    "native_value": 10.0,
+                    "native_unit_of_measurement": "EUR",
+                    "last_reset": "2022-01-01T00:00:00+00:00",
+                    "last_charged": "2022-04-01T00:00:00+02:00",
+                    "period": "month",
+                },
+            )
+        ],
+    )
+
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    assert _fixed_cost_total(hass) == pytest.approx(10.0)
+
+
+async def test_fixed_cost_sensor_amount_entity_replaced(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a period that waited for its amount entity is charged with a number."""
+    fixed_cost = {**FIXED_COST, "number_amount": None, "entity_amount": "sensor.amount"}
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, fixed_cost)
+    manager = await async_get_manager(hass)
+    assert _fixed_cost_total(hass) == 0
+
+    await manager.async_update({"fixed_costs": [FIXED_COST]})
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    hass.states.async_set("sensor.amount", "0.5", FIXED_COST_AMOUNT_ATTRIBUTES)
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+
+async def test_fixed_cost_sensor_time_zone_change_east(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test a time zone where the next day already started charges that day."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    await hass.config.async_update(time_zone="America/Los_Angeles")
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    # 20:00 on April 19 in Los Angeles, 05:00 on April 20 in Amsterdam
+    await _move_to(hass, frozen_time, "2022-04-20 03:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    await hass.config.async_update(time_zone="Europe/Amsterdam")
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(1.24)
+
+
+async def test_fixed_cost_sensor_restore_in_other_time_zone(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a day charged in another time zone is not charged again."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(FIXED_COST_ENTITY_ID, "10.0"),
+                {
+                    "native_value": 10.0,
+                    "native_unit_of_measurement": "EUR",
+                    "last_reset": "2022-01-01T00:00:00+00:00",
+                    "last_charged": FIXED_COST_TODAY,
+                    "period": "day",
+                },
+            )
+        ],
+    )
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    energy_data = data.EnergyManager.default_preferences()
+    energy_data["fixed_costs"] = [FIXED_COST]
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "data": energy_data,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+    }
+    await setup_integration(hass)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert _fixed_cost_total(hass) == pytest.approx(10.0)
+
+
+async def test_fixed_cost_sensor_time_zone_change(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    frozen_time: FrozenDateTimeFactory,
+) -> None:
+    """Test the next charge moves to midnight in a new time zone."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    await hass.config.async_update(currency="USD")
+    await hass.config.async_update(time_zone="America/New_York")
+    await hass.async_block_till_done()
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    await _move_to(hass, frozen_time, "2022-04-19 22:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(0.62)
+
+    await _move_to(hass, frozen_time, "2022-04-20 04:00:00+00:00")
+    assert _fixed_cost_total(hass) == pytest.approx(1.24)
+
+
+async def test_fixed_cost_sensor_rename(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the entity ID for the frontend follows a renamed sensor."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+
+    entity_registry.async_update_entity(
+        FIXED_COST_ENTITY_ID, new_entity_id="sensor.network_fee"
+    )
+    await hass.async_block_till_done()
+
+    assert hass.data[DOMAIN]["fixed_cost_sensors"] == {
+        "standing_charge": "sensor.network_fee"
+    }
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        {"number_amount": 0.62, "entity_amount": None},
+        {"number_amount": None, "entity_amount": "sensor.amount"},
+    ],
+)
+async def test_fixed_cost_sensor_removed(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    amount: dict[str, Any],
+) -> None:
+    """Test deleting a fixed cost removes its sensor and registry entry."""
+    await _setup_fixed_costs(
+        hass, setup_integration, hass_storage, {**FIXED_COST, **amount}
+    )
+    manager = await async_get_manager(hass)
+
+    await manager.async_update({"fixed_costs": []})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(FIXED_COST_ENTITY_ID) is None
+    assert entity_registry.async_get(FIXED_COST_ENTITY_ID) is None
+    assert hass.data[DOMAIN]["fixed_cost_sensors"] == {}
+
+    # The same fixed cost can be added again right away
+    await manager.async_update({"fixed_costs": [{**FIXED_COST, **amount}]})
+    assert hass.data[DOMAIN]["fixed_cost_sensors"] == {
+        "standing_charge": FIXED_COST_ENTITY_ID
+    }
+
+
+async def test_fixed_cost_sensor_disabled_after_added(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    frozen_time: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a fixed cost sensor disabled while running is left alone."""
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    manager = await async_get_manager(hass)
+    entity_registry.async_update_entity(
+        FIXED_COST_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    await manager.async_update({"fixed_costs": [{**FIXED_COST, "name": "Fee"}]})
+    await _move_to(hass, frozen_time, "2022-04-19 22:00:00+00:00")
+
+    assert hass.states.get(FIXED_COST_ENTITY_ID) is None
+    assert "while it is disabled" not in caplog.text
+
+
+async def test_fixed_cost_sensor_disabled(
+    setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a disabled fixed cost sensor can be updated and deleted."""
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "fixed_cost_standing_charge",
+        suggested_object_id="standing_charge_fixed_cost",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await _setup_fixed_costs(hass, setup_integration, hass_storage, FIXED_COST)
+    manager = await async_get_manager(hass)
+    assert hass.states.get(FIXED_COST_ENTITY_ID) is None
+
+    await manager.async_update({"fixed_costs": [{**FIXED_COST, "name": "Fee"}]})
+    await hass.async_block_till_done()
+    assert hass.states.get(FIXED_COST_ENTITY_ID) is None
+
+    await manager.async_update({"fixed_costs": []})
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(FIXED_COST_ENTITY_ID) is None
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_sensor_ids_keep_source_types_of_version_1(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the sensors keep the unique and entity IDs of storage version 1."""
+    meter_price = {"stat_cost": None, "number_energy_price": 0.5}
+    assert await async_setup_component(hass, DOMAIN, {"energy": {}})
+    manager = await async_get_manager(hass)
+    manager.data = manager.default_preferences()
+
+    await manager.async_update(
+        {
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.grid_import",
+                    "stat_energy_to": "sensor.grid_export",
+                    **meter_price,
+                    "stat_compensation": None,
+                    "number_energy_price_export": 0.1,
+                    "rate_config": {
+                        "stat_rate_from": "sensor.grid_import_power",
+                        "stat_rate_to": "sensor.grid_export_power",
+                    },
+                },
+                {
+                    "resource": "electricity",
+                    "type": "storage",
+                    "stat_energy_from": "sensor.battery_from",
+                    "stat_energy_to": "sensor.battery_to",
+                    "rate_config": {
+                        "stat_rate_from": "sensor.battery_discharge",
+                        "stat_rate_to": "sensor.battery_charge",
+                    },
+                },
+                *(
+                    {
+                        "resource": resource,
+                        "type": "meter",
+                        "stat_energy_from": f"sensor.{resource}",
+                        **meter_price,
+                    }
+                    for resource in ("gas", "water", "heat")
+                ),
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert {
+        entry.unique_id: (entry.entity_id, entry.translation_key)
+        for entry in entity_registry.entities.values()
+        if entry.platform == DOMAIN
+    } == {
+        "sensor.grid_import_grid_cost": ("sensor.grid_import_cost", "cost"),
+        "sensor.grid_export_grid_compensation": (
+            "sensor.grid_export_compensation",
+            "compensation",
+        ),
+        "sensor.gas_gas_cost": ("sensor.gas_cost", "cost"),
+        "sensor.water_water_cost": ("sensor.water_cost", "cost"),
+        "sensor.heat_heat_cost": ("sensor.heat_cost", "cost"),
+        "energy_power_grid_combined_sensor_grid_import_power_sensor_grid_export_power": (
+            "sensor.energy_grid_grid_import_power_grid_export_power_net_power",
+            "grid_power",
+        ),
+        "energy_power_battery_combined_sensor_battery_discharge_sensor_battery_charge": (
+            "sensor.energy_battery_battery_discharge_battery_charge_net_power",
+            "battery_power",
+        ),
+    }

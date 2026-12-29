@@ -111,6 +111,19 @@ def test_generate_power_sensor_entity_id_grid() -> None:
     assert entity_id == "sensor.energy_grid_grid_import_grid_export_net_power"
 
 
+def test_generate_power_sensor_entity_id_combined_non_sensor_domain() -> None:
+    """Test entity ID generation sanitizes dots from non-sensor entity domains."""
+    config = {
+        "stat_rate_from": "input_number.grid_import",
+        "stat_rate_to": "input_number.grid_export",
+    }
+    entity_id = generate_power_sensor_entity_id("grid", config)
+    assert (
+        entity_id
+        == "sensor.energy_grid_input_number_grid_import_input_number_grid_export_net_power"
+    )
+
+
 @pytest.mark.parametrize(
     ("config", "unique_id", "entity_id"),
     [

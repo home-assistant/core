@@ -313,6 +313,53 @@ async def test_idle_stream_is_dropped_so_the_next_open_fetches_again(
     indirect=True,
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+async def test_hls_stream_stays_cached_when_idle(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_imou_ha_device_manager: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """HLS addresses do not expire, so leaving the live view keeps the Stream."""
+    hls_url = "http://cdn.example/live.m3u8"
+    mock_imou_ha_device_manager.async_get_device_stream.return_value = hls_url
+    entity_id = _camera_entity_id(entity_registry, mock_config_entry)
+    camera = get_camera_from_entity_id(hass, entity_id)
+    stream = _idle_stream_mock()
+
+    with patch(
+        "homeassistant.components.camera.entity.create_stream",
+        return_value=stream,
+    ) as create_stream:
+        assert await camera.async_create_stream() is stream
+        assert create_stream.call_args.args[1] == hls_url
+
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + STREAM_IDLE_CHECK + timedelta(seconds=2)
+        )
+        await hass.async_block_till_done()
+
+        stream.stop.assert_not_awaited()
+        assert camera.stream is stream
+        assert await camera.async_create_stream() is stream
+        assert create_stream.call_count == 1
+        assert mock_imou_ha_device_manager.async_get_device_stream.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "imou_mock_devices",
+    [
+        [
+            create_online_device(
+                "d1",
+                "Device 1",
+                channel_id="1",
+                button_keys=(),
+            )
+        ]
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 async def test_watching_keeps_the_cached_stream(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

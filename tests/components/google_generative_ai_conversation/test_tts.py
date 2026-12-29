@@ -14,7 +14,7 @@ from google.genai.errors import APIError
 from google.genai.voices import Voice, VoiceListResponse
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
-from pytest_homeassistant.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.google_generative_ai_conversation.const import (
@@ -26,17 +26,19 @@ from homeassistant.components.google_generative_ai_conversation.tts import (
     GoogleGenerativeAITextToSpeechOption,
 )
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
-from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.components.tts import (
+    TextToSpeechCommonOption,
+    TextToSpeechServiceArgument,
+)
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.setup import async_setup_component
 
 from tests.components.tts.common import retrieve_media
 
@@ -57,7 +59,7 @@ def mock_tts_cache_dir_autouse(mock_tts_cache_dir: Path) -> None:
 @pytest.fixture
 async def calls(hass: HomeAssistant) -> list[ServiceCall]:
     """Mock media player calls."""
-    return async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    return async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
 
 @pytest.fixture(autouse=True)
@@ -71,32 +73,13 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
 @pytest.fixture
 def mock_genai_client() -> Generator[AsyncMock]:
     """Mock genai_client."""
-    response = types.GenerateContentResponse(
-        candidates=(
-            types.Candidate(
-                content=types.Content(
-                    parts=(
-                        types.Part(
-                            inline_data=types.Blob(
-                                data=b"raw-audio-bytes",
-                                mime_type="audio/L16;rate=24000",
-                            )
-                        ),
-                    )
-                )
-            ),
-        )
-    )
+    response = _stream_chunk(b"raw-audio-bytes", "audio/L16;rate=24000")
     client = Mock()
     client.aio.models.get = AsyncMock()
     client.aio.models.generate_content = AsyncMock(return_value=response)
 
-    async def _stream() -> AsyncGenerator[types.GenerateContentResponse]:
-        for chunk in client.aio.models.generate_content_stream.return_value:
-            yield chunk
-
     client.aio.models.generate_content_stream = AsyncMock(
-        return_value=[response], side_effect=lambda **kwargs: _stream()
+        side_effect=lambda **kwargs: _stream(response)
     )
     client.voices.list = Mock(return_value=VoiceListResponse(voices=[]))
     with patch(
@@ -136,9 +119,7 @@ async def setup_fixture(
     config_entry.runtime_data = mock_genai_client
 
     hass.config_entries.async_add_subentry(config_entry, sub_entry)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    assert await async_setup_component(hass, DOMAIN, config)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
@@ -154,16 +135,18 @@ def config_fixture() -> dict[str, Any]:
     "service_data",
     [
         {
-            ATTR_ENTITY_ID: "tts.google_ai_tts",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
-            tts.ATTR_OPTIONS: {},
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+            TextToSpeechServiceArgument.OPTIONS: {},
         },
         {
-            ATTR_ENTITY_ID: "tts.google_ai_tts",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
-            tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice2"},
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+            TextToSpeechServiceArgument.OPTIONS: {
+                TextToSpeechCommonOption.VOICE: "voice2"
+            },
         },
     ],
 )
@@ -171,13 +154,13 @@ def config_fixture() -> dict[str, Any]:
 async def test_tts_service_speak(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    mock_genai_client: AsyncMock,
     calls: list[ServiceCall],
     service_data: dict[str, Any],
 ) -> None:
     """Test tts service."""
 
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
-    tts_entity._genai_client.aio.models.generate_content_stream.reset_mock()
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -188,14 +171,18 @@ async def test_tts_service_speak(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
-    voice_id = service_data[tts.ATTR_OPTIONS].get(
+    voice_id = service_data[TextToSpeechServiceArgument.OPTIONS].get(
         TextToSpeechCommonOption.VOICE, "zephyr"
     )
 
-    tts_entity._genai_client.aio.models.generate_content_stream.assert_called_once_with(
+    generate.assert_awaited_once_with(
         model=TEST_CHAT_MODEL,
         contents="There is a person at the front door.",
         config=types.GenerateContentConfig(
@@ -330,20 +317,18 @@ async def test_tts_voice_library_not_loaded_for_older_model(
 async def test_tts_service_speak_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    mock_genai_client: AsyncMock,
     calls: list[ServiceCall],
 ) -> None:
     """Test service call with HTTP response 500."""
     service_data = {
-        ATTR_ENTITY_ID: "tts.google_ai_tts",
-        tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-        tts.ATTR_MESSAGE: "There is a person at the front door.",
-        tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
+        TargetKey.ENTITY_ID: "tts.google_ai_tts",
+        TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+        TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+        TextToSpeechServiceArgument.OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
     }
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
-    tts_entity._genai_client.aio.models.generate_content_stream.reset_mock()
-    tts_entity._genai_client.aio.models.generate_content_stream.side_effect = (
-        API_ERROR_500
-    )
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    generate.side_effect = API_ERROR_500
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -354,13 +339,19 @@ async def test_tts_service_speak_error(
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
-    voice_id = service_data[tts.ATTR_OPTIONS].get(TextToSpeechCommonOption.VOICE)
+    voice_id = service_data[TextToSpeechServiceArgument.OPTIONS].get(
+        TextToSpeechCommonOption.VOICE
+    )
 
-    tts_entity._genai_client.aio.models.generate_content_stream.assert_called_once_with(
+    generate.assert_awaited_once_with(
         model=TEST_CHAT_MODEL,
         contents="There is a person at the front door.",
         config=types.GenerateContentConfig(
@@ -513,18 +504,22 @@ async def test_tts_audio_formats(
 def _stream_chunk(data: bytes, mime_type: str) -> types.GenerateContentResponse:
     """Build a response carrying an audio payload."""
     return types.GenerateContentResponse(
-        candidates=(
+        candidates=[
             types.Candidate(
                 content=types.Content(
-                    parts=(
-                        types.Part(
-                            inline_data=types.Blob(data=data, mime_type=mime_type)
-                        ),
-                    )
+                    parts=[types.Part.from_bytes(data=data, mime_type=mime_type)]
                 )
-            ),
-        )
+            )
+        ]
     )
+
+
+async def _stream(
+    *chunks: types.GenerateContentResponse,
+) -> AsyncGenerator[types.GenerateContentResponse]:
+    """Yield the responses for one synthesis request."""
+    for chunk in chunks:
+        yield chunk
 
 
 @pytest.mark.usefixtures("setup")
@@ -533,13 +528,25 @@ async def test_tts_audio_stream(
 ) -> None:
     """Synthesize each sentence as it arrives instead of buffering the message."""
     generate = mock_genai_client.return_value.aio.models.generate_content_stream
-    audio_chunks = [b"\x00\x00\x01\x00", b"\xff\x7f\x00\x80"]
+    mime_type = "audio/l16; rate=24000; channels=1"
+    parts = [
+        types.Part(text="metadata"),
+        types.Part.from_bytes(data=b"\xff\x7f", mime_type=mime_type),
+        types.Part.from_bytes(data=b"\x00\x80", mime_type=mime_type),
+    ]
+    generate.side_effect = [
+        _stream(
+            _stream_chunk(b"\x00\x00", mime_type),
+            _stream_chunk(b"", "audio/wav"),
+            _stream_chunk(b"\x01\x00", mime_type),
+        ),
+        _stream(
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(content=types.Content(parts=parts))]
+            )
+        ),
+    ]
     rest_of_message = asyncio.Event()
-
-    async def _stream() -> AsyncGenerator[types.GenerateContentResponse]:
-        yield _stream_chunk(audio_chunks.pop(0), "audio/L16;rate=24000")
-
-    generate.side_effect = lambda **kwargs: _stream()
 
     async def _message() -> AsyncGenerator[str]:
         yield "First sentence. "
@@ -560,7 +567,7 @@ async def test_tts_audio_stream(
         async with asyncio.timeout(1):
             header = await anext(chunks)
             first_chunk = await anext(chunks)
-        assert first_chunk == b"\x00\x00\x01\x00"
+        assert first_chunk == b"\x00\x00"
     finally:
         rest_of_message.set()
 
@@ -580,37 +587,28 @@ async def test_tts_audio_stream(
 
 
 @pytest.mark.usefixtures("setup")
+@pytest.mark.parametrize("missing", [0, 1], ids=["first", "last"])
 async def test_tts_audio_stream_missing_sentence(
-    hass: HomeAssistant, mock_genai_client: AsyncMock
+    hass: HomeAssistant, mock_genai_client: AsyncMock, missing: int
 ) -> None:
-    """Raise when one sentence of the message produces no audio."""
+    """Stop at the first sentence without audio."""
     generate = mock_genai_client.return_value.aio.models.generate_content_stream
-    replies = [
-        [_stream_chunk(b"\x00\x00", "audio/L16;rate=24000")],
-        [types.GenerateContentResponse(candidates=())],
-    ]
-
-    async def _stream() -> AsyncGenerator[types.GenerateContentResponse]:
-        for chunk in replies.pop(0):
-            yield chunk
-
-    generate.side_effect = lambda **kwargs: _stream()
-
-    async def _message() -> AsyncGenerator[str]:
-        yield "First sentence. "
-        yield "Second sentence."
+    replies = [_stream(_stream_chunk(b"\x00\x00", "audio/L16;rate=24000"))]
+    replies.insert(missing, _stream(types.GenerateContentResponse(candidates=[])))
+    generate.side_effect = replies
 
     stream = tts.async_create_stream(
         hass,
         "tts.google_ai_tts",
         options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
     )
-    stream.async_set_message_stream(_message())
+    stream.async_set_message("First sentence. Second sentence.")
 
     with pytest.raises(
         HomeAssistantError, match="No audio was returned for one sentence"
     ):
         _ = b"".join([chunk async for chunk in stream.async_stream_result()])
+    assert generate.await_count == missing + 1
 
 
 @pytest.mark.usefixtures("setup")
@@ -644,6 +642,11 @@ async def test_tts_audio_stream_without_message(hass: HomeAssistant) -> None:
             id="empty_payload",
         ),
         pytest.param(
+            [_stream_chunk(b"RIFF", "audio/wav")],
+            "Unsupported audio MIME type: audio/wav",
+            id="wav_container",
+        ),
+        pytest.param(
             [_stream_chunk(b"\x00\x00", "audio/mpeg")],
             "Unsupported audio MIME type: audio/mpeg",
             id="unsupported_format",
@@ -668,9 +671,8 @@ async def test_tts_audio_stream_errors(
     expected_error: str,
 ) -> None:
     """Raise when the stream has no usable audio."""
-    mock_genai_client.return_value.aio.models.generate_content_stream.return_value = (
-        chunks
-    )
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    generate.side_effect = [_stream(*chunks)]
 
     stream = tts.async_create_stream(
         hass,
@@ -783,10 +785,10 @@ async def test_tts_style_not_supported_by_model(
             tts.DOMAIN,
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.google_ai_tts",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "Hello",
-                tts.ATTR_OPTIONS: {
+                TargetKey.ENTITY_ID: "tts.google_ai_tts",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "Hello",
+                TextToSpeechServiceArgument.OPTIONS: {
                     GoogleGenerativeAITextToSpeechOption.STYLE: "cheerful"
                 },
             },
@@ -812,13 +814,62 @@ async def test_tts_unsupported_audio_format(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("mock_init_component")
 async def test_tts_default_model(
     hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    calls: list[ServiceCall],
     mock_genai_transport: AsyncMock,
 ) -> None:
     """Test the recommended model is used when the subentry sets none."""
-    mock_genai_transport.return_value = [_audio_response("audio/wav")]
-    entity = hass.data[tts.DOMAIN].get_entity("tts.google_ai_tts")
+    mock_genai_transport.return_value = [_audio_response("audio/L16;rate=24000")]
 
-    await entity.async_get_tts_audio("Hello", "en-US", dict(entity.default_options))
+    await hass.services.async_call(
+        tts.DOMAIN,
+        "speak",
+        {
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "Hello",
+        },
+        blocking=True,
+    )
+    assert (
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
+        == HTTPStatus.OK
+    )
 
+    mock_genai_transport.assert_awaited_once()
     request = mock_genai_transport.call_args.kwargs["http_request"]
-    assert request.url.endswith("/models/gemini-3.8-flash-tts:generateContent")
+    assert "models/gemini-3.8-flash-tts:streamGenerateContent" in request.url
+
+
+async def test_tts_list_voices(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_genai_voices: Mock,
+) -> None:
+    """Test the voices of the voice library are offered for their language."""
+    mock_genai_voices.return_value = VoiceListResponse(
+        voices=[_library_voice("es-es-narrator-1", "es-ES")]
+    )
+    with patch("google.genai.models.AsyncModels.get"):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {
+            "type": "tts/engine/voices",
+            "engine_id": "tts.google_ai_tts",
+            "language": "es-ES",
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert {
+        "voice_id": "es-es-narrator-1",
+        "name": "Es-Es-Narrator-1 (female)",
+    } in msg["result"]["voices"]
