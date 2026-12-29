@@ -4,6 +4,7 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, MagicMock
 
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -936,6 +937,65 @@ async def test_zeroconf_flow_configured_zeroconf_invalid_ips(
     }
     assert len(mock_unload_entry.mock_calls) == 0
     assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("host_existing", "discovered", "host_expected"),
+    [
+        pytest.param("1.2.3.4", "2001:db8::1", "1.2.3.4", id="ipv4_kept"),
+        pytest.param(
+            "my-android-tv.local", "2001:db8::1", "2001:db8::1", id="hostname_updated"
+        ),
+        pytest.param("2001:db8::1", "2001:db8::2", "2001:db8::2", id="ipv6_updated"),
+        pytest.param("1.2.3.4", "1.2.3.5", "1.2.3.5", id="ipv4_updated"),
+    ],
+)
+async def test_zeroconf_flow_configured_ipv6_only(
+    hass: HomeAssistant,
+    host_existing: str,
+    discovered: str,
+    host_expected: str,
+) -> None:
+    """Test an IPv6-only announcement doesn't replace a configured IPv4 host."""
+    name = "My Android TV"
+    mac = "1A:2B:3C:4D:5E:6F"
+    unique_id = "1a:2b:3c:4d:5e:6f"
+
+    mock_config_entry = MockConfigEntry(
+        title=name,
+        domain=DOMAIN,
+        data={
+            "host": host_existing,
+            "name": "Old name",
+            "mac": mac,
+        },
+        unique_id=unique_id,
+        state=ConfigEntryState.LOADED,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(discovered),
+            ip_addresses=[ip_address(discovered)],
+            port=6466,
+            hostname="Android.local.",
+            type="mock_type",
+            name=name + "._androidtvremote2._tcp.local.",
+            properties={"bt": mac},
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    await hass.async_block_till_done()
+    assert mock_config_entry.data == {
+        "host": host_expected,
+        "name": name,
+        "mac": mac,
+    }
 
 
 async def test_reauth_flow_success(

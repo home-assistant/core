@@ -327,6 +327,20 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         entity_description=MatterBinarySensorEntityDescription(
+            key="EnergyEvseDischargingStatusSensor",
+            translation_key="evse_discharging_status",
+            device_to_ha=lambda x: (
+                x == clusters.EnergyEvse.Enums.StateEnum.kPluggedInDischarging
+            ),
+        ),
+        entity_class=MatterBinarySensor,
+        required_attributes=(clusters.EnergyEvse.Attributes.State,),
+        featuremap_contains=clusters.EnergyEvse.Bitmaps.Feature.kV2x,
+        allow_multi=True,  # also used for sensor entity
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        entity_description=MatterBinarySensorEntityDescription(
             key="EnergyEvsePlugStateSensor",
             translation_key="evse_plug_state",
             device_class=BinarySensorDeviceClass.PLUG,
@@ -354,7 +368,9 @@ DISCOVERY_SCHEMAS = [
                 clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabled: False,
                 clusters.EnergyEvse.Enums.SupplyStateEnum.kChargingEnabled: True,
                 clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: False,
+                clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledError: False,
                 clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
+                clusters.EnergyEvse.Enums.SupplyStateEnum.kEnabled: True,
             }.get,
         ),
         entity_class=MatterBinarySensor,

@@ -105,13 +105,13 @@ async def async_validate_condition_config(
         ) from err
 
     if bypass_dynamic_config_validation:
-        return config
+        return config  # type: ignore[no-any-return]
 
     if config[CONF_TYPE] == VALUE_TYPE:
         node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
         get_zwave_value_from_config(node, config)
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_get_conditions(

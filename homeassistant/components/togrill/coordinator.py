@@ -8,6 +8,7 @@ from typing import override
 
 from bleak.exc import BleakError
 from togrill_bluetooth.client import Client
+from togrill_bluetooth.estimator import DeviceEstimator
 from togrill_bluetooth.exceptions import DecodeError
 from togrill_bluetooth.packets import (
     Packet,
@@ -34,6 +35,7 @@ from homeassistant.helpers.device_registry import (
     DeviceInfo,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_HAS_AMBIENT, CONF_PROBE_COUNT, DOMAIN
 
@@ -78,6 +80,7 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         self.address: str = config_entry.data[CONF_ADDRESS]
         self.data = {}
         self._packet_listeners: list[Callable[[Packet], None]] = []
+        self.estimator = DeviceEstimator()
 
         device_registry = dr.async_get(self.hass)
         self.device_id = device_registry.async_get_or_create(
@@ -196,6 +199,7 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
     def _notify_callback(self, packet: Packet):
         probe = getattr(packet, "probe", None)
         self.data[(packet.type, probe)] = packet
+        self.estimator.handle(dt_util.utcnow(), packet)
         self.async_update_packet_listeners(packet)
         self.async_update_listeners()
 

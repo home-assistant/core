@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 import dataclasses
 from datetime import timedelta
+import inspect
 import logging
 import threading
 from typing import Any
@@ -523,6 +524,30 @@ async def test_update_cancelled_while_waiting_for_parallel_updates(
     await ent.async_device_update()
 
     assert updates == 1
+
+
+async def test_request_call_cancelled_while_waiting_for_parallel_updates(
+    hass: HomeAssistant,
+) -> None:
+    """Test a request call cancelled while waiting for a slot closes its coroutine."""
+    semaphore = asyncio.Semaphore(1)
+    ent = entity.Entity()
+    ent.hass = hass
+    ent.parallel_updates = semaphore
+
+    async def request() -> None:
+        """Test request."""
+
+    coro = request()
+
+    await semaphore.acquire()
+    task = hass.async_create_task(ent.async_request_call(coro))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert inspect.getcoroutinestate(coro) == inspect.CORO_CLOSED
 
 
 async def test_async_parallel_updates_with_two(hass: HomeAssistant) -> None:

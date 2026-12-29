@@ -7,7 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.vicare.const import DOMAIN
+from homeassistant.components.vicare.const import DOMAIN, VIESSMANN_DEVELOPER_PORTAL
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -95,6 +95,9 @@ async def test_reauth_flow(
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
+    placeholders = result["description_placeholders"]
+    assert placeholders["viessmann_developer_portal"] == VIESSMANN_DEVELOPER_PORTAL
+    assert placeholders["redirect_url"] == "https://your_domain/auth/external/callback"
 
     # User confirms, gets redirected to OAuth
     result = await hass.config_entries.flow.async_configure(

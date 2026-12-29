@@ -11,7 +11,7 @@
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_response": "The device returned an invalid response. Verify the host or IP address and make sure JSON API is enabled in the NRGkick mobile app.",
       "json_api_disabled": "JSON API is disabled on the device.\n\nEnable JSON API in the NRGkick mobile app:\n1. Open the NRGkick mobile app \u2192 Extended \u2192 Local API\n2. Enable JSON API under API Variants\n3. (Optional \u0026 recommended) Enable Authentication (JSON) and set credentials\n\nAfter enabling JSON API, submit this form again.",
-      "no_serial_number": "Device does not provide a serial number",
+      "no_serial_number": "[%key:component::nrgkick::config::abort::no_serial_number%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {

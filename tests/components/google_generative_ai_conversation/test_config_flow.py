@@ -824,6 +824,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
         state=config_entries.ConfigEntryState.LOADED,
         title="Gemini",
         version=2,
+        minor_version=4,
     )
     mock_config_entry.add_to_hass(hass)
     mock_config_entry.async_start_reauth(hass)

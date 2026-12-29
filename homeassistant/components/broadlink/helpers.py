@@ -1,15 +1,17 @@
 """Helper functions for the Broadlink integration."""
 
 from base64 import b64decode
+from typing import Any
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 
 
-def data_packet(value):
+def data_packet(value: Any) -> bytes:
     """Decode a data packet given for a Broadlink remote."""
     value = cv.string(value)
     extra = len(value) % 4
@@ -18,7 +20,7 @@ def data_packet(value):
     return b64decode(value)
 
 
-def mac_address(mac):
+def mac_address(mac: Any) -> bytes:
     """Validate and convert a MAC address to bytes."""
     mac = cv.string(mac)
     if len(mac) == 17:
@@ -30,12 +32,12 @@ def mac_address(mac):
     return bytes.fromhex(mac)
 
 
-def format_mac(mac):
+def format_mac(mac: bytes) -> str:
     """Format a MAC address."""
     return ":".join([format(octet, "02x") for octet in mac])
 
 
-def import_device(hass, host):
+def import_device(hass: HomeAssistant, host: str) -> None:
     """Create a config flow for a device."""
     configured_hosts = {
         entry.data.get(CONF_HOST) for entry in hass.config_entries.async_entries(DOMAIN)

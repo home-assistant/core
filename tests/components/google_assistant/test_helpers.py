@@ -136,6 +136,47 @@ async def test_google_entity_sync_serialize_with_matter(
     assert serialized["matterOriginalProductId"] == "mock-product-id"
 
 
+@pytest.mark.parametrize(
+    ("attributes", "entity_config"),
+    [
+        pytest.param({}, {}, id="no_friendly_name"),
+        pytest.param({"friendly_name": "  "}, {}, id="blank_friendly_name"),
+        pytest.param(
+            {},
+            {"light.ceiling_lights": {"name": " ", "aliases": ["", " "]}},
+            id="blank_config_name_and_aliases",
+        ),
+    ],
+)
+async def test_google_entity_sync_serialize_empty_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    attributes: dict[str, str],
+    entity_config: dict[str, dict[str, str | list[str]]],
+) -> None:
+    """Test an entity with an empty name gets a fallback name and no empty nicknames."""
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "1235", suggested_object_id="ceiling_lights"
+    )
+    entity_registry.async_update_entity(
+        entity_entry.entity_id, name="", aliases=[er.COMPUTED_NAME, " ", "Lamp"]
+    )
+    hass.states.async_set("light.ceiling_lights", "off", attributes)
+
+    entity = helpers.GoogleEntity(
+        hass,
+        MockConfig(hass=hass, entity_config=entity_config),
+        hass.states.get("light.ceiling_lights"),
+    )
+    serialized = entity.sync_serialize(None, "mock-uuid")
+
+    # Google rejects the whole SYNC response if any device has an empty name
+    assert serialized["name"] == {
+        "name": "ceiling lights",
+        "nicknames": ["ceiling lights", "Lamp"],
+    }
+
+
 async def test_google_entity_sync_serialize_child_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

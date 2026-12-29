@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
+    EVSE_V2X_ATTRIBUTES,
     set_node_attribute,
     snapshot_matter_entities,
     trigger_subscription_callback,
@@ -698,6 +699,42 @@ async def test_list_sensor(
     state = hass.states.get("sensor.laundrywasher_current_phase")
     assert state
     assert state.state == "rinse"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+async def test_evse_v2x_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test EVSE sensors with the V2X feature."""
+    state = hass.states.get("sensor.evse_max_discharge_current")
+    assert state
+    assert state.state == "0.0"
+
+    state = hass.states.get("sensor.evse_session_energy_discharged")
+    assert state
+    assert state.state == "1.5"
+
+    set_node_attribute(matter_node, 1, 153, 8, 16000)
+    set_node_attribute(matter_node, 1, 153, 67, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get("sensor.evse_max_discharge_current").state == "16.0"
+    assert hass.states.get("sensor.evse_session_energy_discharged").state == "unknown"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [{**EVSE_V2X_ATTRIBUTES, "1/153/67": None}])
+@pytest.mark.usefixtures("matter_node")
+async def test_evse_session_energy_discharged_null_at_startup(
+    hass: HomeAssistant,
+) -> None:
+    """Test the session energy discharged sensor is created when null at startup."""
+    state = hass.states.get("sensor.evse_session_energy_discharged")
+    assert state
+    assert state.state == "unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
@@ -1650,3 +1687,162 @@ async def test_commodity_price_sensor_real_device(
     assert state
     assert state.state == "0.1807"
     assert state.attributes["unit_of_measurement"] == "EUR/kWh"
+
+
+GRID_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_grid_carbon_intensity"
+GRID_CARBON_LEVEL = "sensor.mock_electrical_grid_conditions_grid_carbon_level"
+LOCAL_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_local_carbon_intensity"
+LOCAL_CARBON_LEVEL = "sensor.mock_electrical_grid_conditions_local_carbon_level"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+async def test_electrical_grid_conditions_local_sensors_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+) -> None:
+    """Test the local carbon sensors are disabled by default."""
+    for entity_id in (LOCAL_CARBON_INTENSITY, LOCAL_CARBON_LEVEL):
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    for entity_id in (GRID_CARBON_INTENSITY, GRID_CARBON_LEVEL):
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.disabled_by is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+async def test_electrical_grid_conditions(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the electrical grid conditions sensors follow CurrentConditions."""
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "50"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "medium"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "20"
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == "low"
+
+    set_node_attribute(
+        matter_node,
+        1,
+        160,
+        1,
+        {"0": 789051600, "1": None, "2": -5, "3": 2, "4": 120, "5": 7},
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "-5"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "120"
+    # 7 is not a valid ThreeLevelEnum value
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == STATE_UNKNOWN
+
+    set_node_attribute(matter_node, 1, 160, 1, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    for entity_id in (
+        GRID_CARBON_INTENSITY,
+        GRID_CARBON_LEVEL,
+        LOCAL_CARBON_INTENSITY,
+        LOCAL_CARBON_LEVEL,
+    ):
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+@pytest.mark.parametrize("attributes", [{"1/160/1": None}])
+async def test_electrical_grid_conditions_null_at_startup(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the sensors are discovered when CurrentConditions is null at startup."""
+    for entity_id in (
+        GRID_CARBON_INTENSITY,
+        GRID_CARBON_LEVEL,
+        LOCAL_CARBON_INTENSITY,
+        LOCAL_CARBON_LEVEL,
+    ):
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    set_node_attribute(
+        matter_node,
+        1,
+        160,
+        1,
+        {"0": 789048000, "1": None, "2": 80, "3": 2, "4": 30, "5": 0},
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "80"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "30"
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == "low"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+async def test_aqara_presence_fp400_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test custom sensors on Aqara Spatial Multi-Sensor FP400."""
+    human_count = "sensor.aqara_spatial_multi_sensor_fp400_human_count_1"
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "0"
+    assert (
+        hass.states.get("sensor.aqara_spatial_multi_sensor_fp400_human_count_3") is None
+    )
+
+    set_node_attribute(matter_node, 1, 291503115, 2, 3)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "3"
+
+    set_node_attribute(matter_node, 1, 291503115, 2, None)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "unknown"
+
+    mounting_angle = "sensor.aqara_spatial_multi_sensor_fp400_mounting_angle"
+    state = hass.states.get(mounting_angle)
+    assert state
+    assert state.state == "24"
+
+    set_node_attribute(matter_node, 1, 291503114, 8, 15)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(mounting_angle)
+    assert state
+    assert state.state == "15"
+
+    mounting_orientation = (
+        "sensor.aqara_spatial_multi_sensor_fp400_mounting_orientation"
+    )
+    state = hass.states.get(mounting_orientation)
+    assert state
+    assert state.state == "reverse_tilted_facing_down"
+
+    set_node_attribute(matter_node, 1, 291503114, 7, 3)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(mounting_orientation)
+    assert state
+    assert state.state == "side_facing_forward"
+
+    detection_zones = "sensor.aqara_spatial_multi_sensor_fp400_detection_zones"
+    state = hass.states.get(detection_zones)
+    assert state
+    assert state.state == "8"
+
+    set_node_attribute(matter_node, 1, 291503114, 16, [])
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(detection_zones)
+    assert state
+    assert state.state == "0"

@@ -46,9 +46,10 @@ def _format_tool(
         custom_serializer=custom_serializer,
         openapi_version="3.1.0",
     )
+    # to_openapi omits "properties" for an open object without declared keys.
     mcp_schema: dict[str, Any] = {
         "type": "object",
-        "properties": input_schema["properties"],
+        "properties": input_schema.get("properties", {}),
     }
     # Omitted by to_openapi when the tool has no required parameters.
     if required := input_schema.get("required"):

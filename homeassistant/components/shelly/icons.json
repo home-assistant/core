@@ -225,13 +225,6 @@
       },
       "right_slot_boost": {
         "default": "mdi:rocket-launch"
-      },
-      "valve_switch": {
-        "default": "mdi:valve",
-        "state": {
-          "off": "mdi:valve-closed",
-          "on": "mdi:valve-open"
-        }
       }
     }
   },

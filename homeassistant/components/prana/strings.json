@@ -6,7 +6,7 @@
       "invalid_device_or_unreachable": "The device is invalid or unreachable"
     },
     "error": {
-      "invalid_device_or_unreachable": "The device is invalid or unreachable"
+      "invalid_device_or_unreachable": "[%key:component::prana::config::abort::invalid_device_or_unreachable%]"
     },
     "step": {
       "confirm": {
@@ -72,8 +72,14 @@
       "auto": {
         "name": "Auto"
       },
+      "auto_comfort": {
+        "name": "Auto comfort"
+      },
       "auto_plus": {
         "name": "Auto plus"
+      },
+      "auto_turbo": {
+        "name": "Auto turbo"
       },
       "bound": {
         "name": "Bound"

@@ -43,6 +43,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) -> 
         raise ConfigEntryNotReady(f"Could not set up bridge at {bridge.host}")
 
     entry.runtime_data = bridge
+    entry.async_on_unload(bridge.async_reset)
     entry.async_on_unload(entry.add_update_listener(async_entry_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

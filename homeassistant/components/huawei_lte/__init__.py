@@ -21,7 +21,6 @@ from requests.exceptions import Timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
     CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
@@ -51,6 +50,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ALL_KEYS,
+    CONF_CONFIG_ENTRY_ID,
     CONF_MANUFACTURER,
     CONF_UNAUTHENTICATED_MODE,
     CONF_UPNP_UDN,
@@ -400,7 +400,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         Platform.NOTIFY,
         DOMAIN,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CONF_CONFIG_ENTRY_ID: entry.entry_id,
             CONF_NAME: entry.options.get(CONF_NAME, DEFAULT_NOTIFY_SERVICE_NAME),
             CONF_RECIPIENT: entry.options.get(CONF_RECIPIENT),
         },

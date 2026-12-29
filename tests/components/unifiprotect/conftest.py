@@ -86,37 +86,6 @@ def mock_discovery():
         yield
 
 
-@pytest.fixture
-def mock_private_only_entities_registered():
-    """Create the deprecated private-only entities as if they were registered.
-
-    New installs skip them; the platform tests cover existing installs.
-    """
-    with (
-        patch(
-            "homeassistant.components.unifiprotect.entity.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.switch.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.sensor.async_is_new_private_only_entity",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.sensor.async_is_new_ring_or_motion_sensor",
-            return_value=False,
-        ),
-        patch(
-            "homeassistant.components.unifiprotect.binary_sensor.async_is_new_ring_or_motion_sensor",
-            return_value=False,
-        ),
-    ):
-        yield
-
-
 @pytest.fixture(name="nvr")
 def mock_nvr():
     """Mock UniFi Protect Camera device."""
@@ -594,6 +563,7 @@ def mock_ufp_reauth_entry():
             CONF_PORT: DEFAULT_PORT,
             CONF_VERIFY_SSL: DEFAULT_VERIFY_SSL,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -612,6 +582,7 @@ def mock_ufp_reauth_entry_alt():
             CONF_PORT: 8443,
             CONF_VERIFY_SSL: True,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 

@@ -2314,6 +2314,131 @@ async def test_secondary_pipeline(
     assert pipeline_kwargs["wake_word_phrase"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("wake_word_audio_wanted", "answer_phrase"),
+    [
+        pytest.param(True, None, id="sends_wake_word_audio"),
+        # A wake-up looks the same as a run that answers
+        pytest.param(False, "Hey Jarvis", id="sends_no_wake_word_audio"),
+    ],
+)
+async def test_a_run_that_answers_is_no_wake_up(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    wake_word_audio_wanted: bool,
+    answer_phrase: str | None,
+) -> None:
+    """Test a run that answers the satellite's question passes on no wake word.
+
+    It repeats the wake word of the conversation, but nobody said it again.
+    """
+    with patch.object(
+        EsphomeAssistSatellite,
+        "_wake_word_audio_wanted",
+        property(lambda _self: wake_word_audio_wanted),
+    ):
+        mock_device = await mock_esphome_device(
+            mock_client=mock_client,
+            device_info={
+                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+                | VoiceAssistantFeature.API_AUDIO
+                | VoiceAssistantFeature.ANNOUNCE
+                | VoiceAssistantFeature.WAKE_WORD_AUDIO
+            },
+        )
+        await hass.async_block_till_done()
+        assert mock_device.voice_assistant_wake_word_audio == wake_word_audio_wanted
+
+        satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+        assert satellite is not None
+
+        async def start(
+            wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
+        ) -> str | None:
+            """Start a run after "Hey Jarvis", returning the phrase passed on."""
+            with patch(
+                "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            ) as mock_pipeline_from_audio_stream:
+                await satellite.handle_pipeline_start(
+                    conversation_id="",
+                    flags=0,
+                    audio_settings=VoiceAssistantAudioSettings(),
+                    wake_word_phrase="Hey Jarvis",
+                    wake_word_audio=wake_word_audio,
+                )
+                mock_pipeline_from_audio_stream.assert_called_once()
+                return mock_pipeline_from_audio_stream.call_args.kwargs[
+                    "wake_word_phrase"
+                ]
+
+        asks = PipelineEvent(
+            type=PipelineEventType.INTENT_END,
+            data={
+                "intent_output": {
+                    "conversation_id": "conversation",
+                    "continue_conversation": True,
+                    "response": {"speech": {}},
+                }
+            },
+        )
+
+        satellite.on_pipeline_event(asks)
+        assert (await start()) == answer_phrase
+
+        # Only the run right after
+        assert (await start()) == "Hey Jarvis"
+
+        # A wake-up the satellite sends the audio of is one of its own
+        satellite.on_pipeline_event(asks)
+        assert (
+            await start(
+                VoiceAssistantWakeWordAudio(
+                    wake_word_id="hey_jarvis",
+                    audio_bytes=48000,
+                    audio_bytes2=48000,
+                    probability=0.75,
+                    probability_cutoff=0.375,
+                )
+            )
+        ) == "Hey Jarvis"
+
+        # A reply that failed is not followed up
+        satellite.on_pipeline_event(asks)
+        satellite.on_pipeline_event(
+            PipelineEvent(
+                type=PipelineEventType.ERROR,
+                data={"code": "tts-failed", "message": "Reply failed"},
+            )
+        )
+        assert (await start()) == "Hey Jarvis"
+
+        # Nor is a conversation the satellite stopped
+        satellite.on_pipeline_event(asks)
+        await satellite.handle_pipeline_stop(abort=True)
+        assert (await start()) == "Hey Jarvis"
+
+        # Nor one an announcement replaced
+        satellite.on_pipeline_event(asks)
+        with patch.object(
+            mock_client,
+            "send_voice_assistant_announcement_await_response",
+            AsyncMock(),
+        ) as mock_announce:
+            await hass.services.async_call(
+                assist_satellite.DOMAIN,
+                "announce",
+                {
+                    ATTR_ENTITY_ID: satellite.entity_id,
+                    "media_id": "https://www.home-assistant.io/resolved.mp3",
+                    "preannounce": False,
+                },
+                blocking=True,
+            )
+        mock_announce.assert_awaited_once()
+        assert (await start()) == "Hey Jarvis"
+
+
 @pytest.mark.timeout(5)
 async def test_pipeline_start_missing_wake_word_entity_state(
     hass: HomeAssistant,

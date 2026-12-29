@@ -957,6 +957,33 @@ async def test_mcp_tools_list_required_parameters(
     assert tool.input_schema.get("required") == expected_required
 
 
+@pytest.mark.parametrize("llm_hass_api", [TEST_LLM_API_ID])
+async def test_mcp_tools_list_schema_without_properties(
+    hass: HomeAssistant,
+    setup_integration: None,
+    mcp_url: str,
+    mcp_client: MCPClientFactory,
+    hass_supervisor_access_token: str,
+) -> None:
+    """Test a tool whose schema has no properties does not break tools/list."""
+
+    llm.async_register_api(
+        hass,
+        MockLLMAPI(
+            hass=hass,
+            id=TEST_LLM_API_ID,
+            name="Test API",
+            tools=[_StubTool(probatio.from_openapi({"type": "object"}))],
+        ),
+    )
+
+    async with mcp_client(hass, mcp_url, hass_supervisor_access_token) as session:
+        result = await session.list_tools()
+
+    tool = next(iter(tool for tool in result.tools if tool.name == "test_tool"))
+    assert tool.input_schema == {"type": "object", "properties": {}}
+
+
 @pytest.mark.parametrize(("all_llm_apis", "llm_hass_api"), [(True, [])])
 async def test_mcp_tools_list_all_llm_apis(
     hass: HomeAssistant,

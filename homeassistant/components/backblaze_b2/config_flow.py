@@ -124,9 +124,6 @@ class BackblazeConfigFlow(ConfigFlow, domain=DOMAIN):
             # Check if allowed info is available
             if allowed is None or not allowed.get("capabilities"):
                 errors["base"] = "invalid_capability"
-                placeholders["missing_capabilities"] = ", ".join(
-                    sorted(REQUIRED_CAPABILITIES)
-                )
             else:
                 # Check if all required capabilities are present
                 current_caps = set(allowed["capabilities"])
@@ -139,9 +136,6 @@ class BackblazeConfigFlow(ConfigFlow, domain=DOMAIN):
                         ", ".join(sorted(missing_caps)),
                     )
                     errors["base"] = "invalid_capability"
-                    placeholders["missing_capabilities"] = ", ".join(
-                        sorted(missing_caps)
-                    )
                 else:
                     # Only check prefix if capabilities are valid
                     configured_prefix: str = user_input[CONF_PREFIX]

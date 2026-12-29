@@ -101,6 +101,24 @@ def object_analytics_name_fn(hub: AxisHub, event: Event) -> str:
 
 ENTITY_DESCRIPTIONS = (
     AxisBinarySensorDescription(
+        key="Air quality alarm",
+        translation_key="air_quality_alarm",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        event_topic=EventTopic.AIR_QUALITY_ALARM,
+    ),
+    AxisBinarySensorDescription(
+        key="Air quality sensor masking",
+        translation_key="masking",
+        device_class=BinarySensorDeviceClass.TAMPER,
+        event_topic=EventTopic.AIR_QUALITY_MASKING,
+    ),
+    AxisBinarySensorDescription(
+        key="Vaping",
+        translation_key="vaping",
+        device_class=BinarySensorDeviceClass.SMOKE,
+        event_topic=EventTopic.AIR_QUALITY_VAPING,
+    ),
+    AxisBinarySensorDescription(
         key="Input port state",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         event_topic=(EventTopic.PORT_INPUT, EventTopic.PORT_SUPERVISED_INPUT),
@@ -185,6 +203,9 @@ class AxisBinarySensor(AxisEventEntity, BinarySensorEntity):
     ) -> None:
         """Initialize the Axis binary sensor."""
         super().__init__(hub, description, event)
+
+        if event.topic_base is EventTopic.AIR_QUALITY_ALARM:
+            self._attr_translation_placeholders = {"event_id": event.id}
 
         self._attr_is_on = event.is_tripped
         self.cancel_scheduled_update: Callable[[], None] | None = None

@@ -2,12 +2,21 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import EpexGranularity, EpexSlot, Peak, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    EpexSlot,
+    Peak,
+    TouDirectionSchedule,
+    TouSchedule,
+    TouSlotCode,
+    bare_ean,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -22,13 +31,15 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePeaksData,
     EngieBePricesCoordinator,
     EngieBePricesData,
+    EngieBeTouCoordinator,
+    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -36,7 +47,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    from . import EngieBeConfigEntry
+    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators
 
 PARALLEL_UPDATES = 0
 
@@ -49,6 +60,7 @@ _SLOT_CODE_SUFFIXES = {
     "SUPEROFFPEAK": "_superoffpeak",
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
+_TOU_SLOT_CODES = [code.value for code in TouSlotCode]
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -76,6 +88,115 @@ def _duplicate_type_eans(
     type_keys = {ean: _energy_type_key(ean, ean_energy_types) for ean in eans}
     counts = Counter(type_keys.values())
     return {ean for ean, type_key in type_keys.items() if counts[type_key] > 1}
+
+
+class EngieBeTouDirection(StrEnum):
+    """Direction of a time-of-use schedule."""
+
+    OFFTAKE = "offtake"
+    INJECTION = "injection"
+
+    def schedule(self, schedule: TouSchedule) -> TouDirectionSchedule | None:
+        """Return the part of a time-of-use schedule for this direction."""
+        return (
+            schedule.offtake
+            if self is EngieBeTouDirection.OFFTAKE
+            else schedule.injection
+        )
+
+
+class _TouSensorKey(NamedTuple):
+    """Identify one slot sensor within a household."""
+
+    ean: str
+    direction: EngieBeTouDirection
+
+
+def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
+    """Return the EAN and direction of each multi-rate supplier schedule."""
+    return [
+        _TouSensorKey(ean, direction)
+        for ean, meter in tou_data.meters.items()
+        if (supplier := meter.supplier) is not None
+        for direction in EngieBeTouDirection
+        if (slots := direction.schedule(supplier)) is not None
+        and slots.has_multiple_slot_codes()
+    ]
+
+
+def _has_several_slot_meters(keys: Iterable[_TouSensorKey]) -> bool:
+    """Return True when the slot sensors belong to more than one meter."""
+    return len({key.ean for key in keys}) > 1
+
+
+@dataclass
+class _TouKnownSensors:
+    """Slot sensors already added for one household.
+
+    unsuffixed is True once any of them was named without EAN digits.
+    """
+
+    keys: set[_TouSensorKey] = field(default_factory=set)
+    unsuffixed: bool = False
+
+
+def _new_household_tou_sensors(
+    household: EngieBeHouseholdCoordinators,
+    known: _TouKnownSensors,
+) -> list[EngieBeTouSlotSensor]:
+    """Build the slot sensors of one household's EAN/direction combinations not yet known.
+
+    Names get the last 4 EAN digits when more than one meter of the household has a slot sensor.
+    """
+    tou = household.tou
+    if tou is None or tou.data is None:
+        return []
+    slot_keys = _tou_slot_keys(tou.data)
+    add_ean_suffix = _has_several_slot_meters(slot_keys)
+    new_entities: list[EngieBeTouSlotSensor] = []
+    for key in slot_keys:
+        if key in known.keys:
+            continue
+        known.keys.add(key)
+        new_entities.append(
+            EngieBeTouSlotSensor(
+                tou,
+                device_info=household.prices.device_info,
+                meter_ean=key.ean,
+                direction=key.direction,
+                ean_suffix=bare_ean(key.ean)[-4:] if add_ean_suffix else "",
+            )
+        )
+    if new_entities:
+        known.unsuffixed = known.unsuffixed or not add_ean_suffix
+    return new_entities
+
+
+def _tou_names_outdated(
+    households: Mapping[str, EngieBeHouseholdCoordinators],
+    known_sensors: Mapping[str, _TouKnownSensors],
+) -> bool:
+    """Return True when a household has several slot meters while an existing slot sensor was named without EAN digits."""
+    return any(
+        sensors.unsuffixed and _has_several_slot_meters(_tou_slot_keys(tou.data))
+        for ban, sensors in known_sensors.items()
+        if (household := households.get(ban)) is not None
+        and (tou := household.tou) is not None
+        and tou.data is not None
+    )
+
+
+def _new_tou_sensors(
+    households: Mapping[str, EngieBeHouseholdCoordinators],
+    known_sensors: dict[str, _TouKnownSensors],
+) -> list[EngieBeTouSlotSensor]:
+    """Build the slot sensors of any household/EAN/direction combination not yet known."""
+    return [
+        sensor
+        for ban, sensors in known_sensors.items()
+        if (household := households.get(ban)) is not None
+        for sensor in _new_household_tou_sensors(household, sensors)
+    ]
 
 
 async def async_setup_entry(
@@ -170,6 +291,42 @@ async def async_setup_entry(
         )
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
+
+    known_tou_sensors: dict[str, _TouKnownSensors] = {}
+
+    @callback
+    def _async_reload_once_to_rename_tou_sensors() -> None:
+        """Reload the entry to rename the slot sensors.
+
+        Forgetting the known slot sensors stops later updates from scheduling a second reload.
+        """
+        known_tou_sensors.clear()
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    @callback
+    def _async_add_new_tou_sensors() -> None:
+        """Add slot sensors for any household/EAN/direction combination not yet known."""
+        if _tou_names_outdated(runtime_data.households, known_tou_sensors):
+            _async_reload_once_to_rename_tou_sensors()
+            return
+        new_entities = _new_tou_sensors(runtime_data.households, known_tou_sensors)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    @callback
+    def _async_add_tou_sensors(bans: list[str]) -> None:
+        """Follow the time-of-use schedules of new households and add their slot sensors."""
+        for ban in bans:
+            household = runtime_data.households[ban]
+            if TYPE_CHECKING:
+                assert household.tou is not None
+            known_tou_sensors[ban] = _TouKnownSensors()
+            entry.async_on_unload(
+                household.tou.async_add_listener(_async_add_new_tou_sensors)
+            )
+        _async_add_new_tou_sensors()
+
+    runtime_data.async_add_tou_entities(_async_add_tou_sensors)
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
@@ -371,6 +528,59 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
         """Return the EPEX day-ahead price."""
         slot = self.entity_description.slot_fn(self)
         return None if slot is None else slot.value_eur_per_kwh
+
+
+class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
+    """Supplier time-of-use slot sensor on a business-agreement device."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_has_entity_name = True
+    _attr_options = _TOU_SLOT_CODES
+
+    def __init__(
+        self,
+        coordinator: EngieBeTouCoordinator,
+        *,
+        device_info: DeviceInfo,
+        meter_ean: str,
+        direction: EngieBeTouDirection,
+        ean_suffix: str,
+    ) -> None:
+        """Initialize the slot sensor."""
+        super().__init__(coordinator)
+        self._attr_device_info = device_info
+        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
+        self._attr_translation_key = f"supplier_{direction}_slot"
+        if ean_suffix:
+            self._attr_translation_key = f"{self._attr_translation_key}_with_ean"
+            self._attr_translation_placeholders = {"ean_suffix": ean_suffix}
+        self._meter_ean = meter_ean
+        self._direction = direction
+        self._warned_codes: set[str] = set()
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the supplier slot code covering now, or None in a schedule gap."""
+        meter = self.coordinator.data.meters.get(self._meter_ean)
+        if (
+            meter is None
+            or meter.supplier is None
+            or (direction_schedule := self._direction.schedule(meter.supplier)) is None
+        ):
+            return None
+        code, _ = direction_schedule.current_slot(
+            dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE
+        )
+        if code is None:
+            return None
+        if code not in _TOU_SLOT_CODES:
+            if code not in self._warned_codes:
+                self._warned_codes.add(code)
+                LOGGER.warning("Unknown time-of-use slot code: %s", code)
+            return None
+        return code
 
 
 def _monthly_peak_value[_T](

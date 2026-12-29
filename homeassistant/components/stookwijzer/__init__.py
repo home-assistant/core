@@ -68,9 +68,6 @@ async def async_migrate_entry(
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key="location_migration_failed",
-                translation_placeholders={
-                    "entry_title": entry.title,
-                },
             )
             raise ConfigEntryError(
                 translation_domain=DOMAIN,

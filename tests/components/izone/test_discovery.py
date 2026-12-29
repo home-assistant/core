@@ -510,21 +510,6 @@ async def test_setup_runtime_error_from_discovery_retries(
     assert DATA_DISCOVERY_SERVICE not in hass.data
 
 
-async def test_discover_all_endpoints(
-    hass: HomeAssistant,
-    mock_pizone_create_discovery: tuple[AsyncMock, Mock],
-) -> None:
-    """User/HomeKit scan returns endpoints from discover_all."""
-    _, mock_service = mock_pizone_create_discovery
-    endpoint = create_mock_endpoint("000000001", "192.0.2.1")
-    mock_service.discover_all = AsyncMock(return_value=[endpoint])
-
-    result = await izone_discovery.async_discover_all_endpoints(hass)
-
-    assert result == {endpoint.uid: endpoint}
-    mock_service.discover_all.assert_awaited_once()
-
-
 @pytest.mark.parametrize(
     ("unverified", "expected"),
     [

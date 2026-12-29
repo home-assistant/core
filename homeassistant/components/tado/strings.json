@@ -18,7 +18,7 @@
       },
       "reauth_confirm": {
         "description": "You need to reauthenticate with Tado. Press `Submit` to start the authentication process.",
-        "title": "Authenticate with Tado"
+        "title": "[%key:component::tado::config::step::homekit::title%]"
       },
       "timeout": {
         "description": "The authentication process timed out. Please try again."

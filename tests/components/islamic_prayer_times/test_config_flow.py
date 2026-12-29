@@ -47,6 +47,8 @@ async def test_options(hass: HomeAssistant, isha_end: str) -> None:
         title="Islamic Prayer Times",
         data=MOCK_CONFIG,
         options={CONF_CALC_METHOD: "isna"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

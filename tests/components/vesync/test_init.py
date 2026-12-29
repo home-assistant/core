@@ -11,8 +11,11 @@ from pyvesync import VeSync
 from pyvesync.base_devices.fan_base import VeSyncFanBase
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncAPIStatusCodeError,
     VeSyncLoginError,
+    VeSyncRateLimitError,
     VeSyncServerError,
+    VeSyncTokenError,
 )
 
 from homeassistant.components.vesync import async_remove_config_entry_device
@@ -52,6 +55,33 @@ async def test_async_setup_entry_login_errors(
     assert manager.login.call_count == 1
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert config_entry.state is expected_state
+
+
+@pytest.mark.parametrize("method", ["update", "check_firmware"])
+@pytest.mark.parametrize(
+    "exception",
+    [
+        VeSyncAPIResponseError("Mock error"),
+        VeSyncAPIStatusCodeError("503"),
+        VeSyncRateLimitError(),
+        VeSyncServerError("Mock error"),
+        VeSyncTokenError("Re-authentication failed"),
+    ],
+)
+async def test_async_setup_entry_errors_after_login(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    method: str,
+    exception: Exception,
+) -> None:
+    """Test setup is retried when a request after the login fails."""
+    setattr(manager, method, AsyncMock(side_effect=exception))
+
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_async_setup_entry__no_devices(

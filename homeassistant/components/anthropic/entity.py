@@ -1068,6 +1068,7 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                 web_search = WebSearchTool20260209Param(
                     name="web_search",
                     type="web_search_20260209",
+                    allowed_callers=["direct", "code_execution_20260120"],
                     max_uses=options[CONF_WEB_SEARCH_MAX_USES],
                 )
             if options[CONF_WEB_SEARCH_USER_LOCATION]:
@@ -1098,6 +1099,7 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                     WebFetchTool20260209Param(
                         name="web_fetch",
                         type="web_fetch_20260209",
+                        allowed_callers=["direct", "code_execution_20260120"],
                         max_uses=options[CONF_WEB_FETCH_MAX_USES],
                     )
                 )

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import timedelta
 from http import HTTPStatus
+from ipaddress import IPv4Network
 import logging
 import time
 from types import MappingProxyType
@@ -63,6 +64,7 @@ from homeassistant.components.homeassistant import (
 )
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.lock import LockState
+from homeassistant.components.network import Adapter
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -2342,6 +2344,96 @@ async def test_local_gateway_rediscovered_through_cloud(
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
+def _adapter(address: str, enabled: bool = True) -> Adapter:
+    """Return a network adapter with one /24 IPv4 address."""
+    return Adapter(
+        name="eth0",
+        index=0,
+        enabled=enabled,
+        auto=True,
+        default=True,
+        ipv4=[{"address": address, "network_prefix": 24}],
+        ipv6=[],
+    )
+
+
+def _networking_status(eth: str, wifi: str) -> dict[str, Any]:
+    """Return a networking_status response with ethernet and Wi-Fi addresses."""
+    return {
+        "response": {
+            "eth": {"ipv4_config": {"address": eth}},
+            "wifi": {"ipv4_config": {"address": wifi}},
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("adapters", "networking_status", "expected_host"),
+    [
+        pytest.param(
+            [_adapter("192.168.1.10")],
+            _networking_status("192.168.90.2", "192.168.1.252"),
+            "192.168.1.252",
+            id="multi_powerwall_wifi_on_ha_network",
+        ),
+        pytest.param(
+            [_adapter("192.168.1.10")],
+            _networking_status("192.168.2.252", "192.168.1.252"),
+            "192.168.1.252",
+            id="ha_network_over_ethernet",
+        ),
+        pytest.param(
+            [_adapter("10.0.0.10")],
+            _networking_status("192.168.2.252", "192.168.1.252"),
+            "192.168.2.252",
+            id="no_matching_network_prefers_ethernet",
+        ),
+        pytest.param(
+            [_adapter("10.0.0.10"), _adapter("192.168.1.10", enabled=False)],
+            _networking_status("192.168.2.252", "192.168.1.252"),
+            "192.168.2.252",
+            id="disabled_adapter_ignored",
+        ),
+    ],
+)
+async def test_local_gateway_rediscovered_on_home_assistant_network(
+    hass: HomeAssistant,
+    mock_powerwall_connect: AsyncMock,
+    adapters: list[Adapter],
+    networking_status: dict[str, Any],
+    expected_host: str,
+) -> None:
+    """Rediscovery prefers the gateway address on a network Home Assistant is on."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = [
+        PowerwallConnectionError("unreachable"),
+        GATEWAY_DIN,
+    ]
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.get_networking_status",
+            return_value=networking_status,
+        ),
+        patch(
+            "homeassistant.components.network.async_get_adapters",
+            return_value=adapters,
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == expected_host
+
+
 async def test_gateway_1_connects_with_full_password(
     hass: HomeAssistant, mock_powerwall_connect: AsyncMock
 ) -> None:
@@ -2598,7 +2690,7 @@ async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
     subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
     mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
 
-    async def _remove_subentry_and_find_nothing() -> None:
+    async def _remove_subentry_and_find_nothing(networks: list[IPv4Network]) -> None:
         hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
 
     with patch.object(hass.config_entries, "async_schedule_reload"):
@@ -2947,6 +3039,40 @@ async def test_stale_gateway_repairs_deleted_on_setup(
         assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
     for issue_id in kept_issue_ids:
         assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_stale_remote_services_repairs_deleted_on_setup(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Remote Services repairs of sites the entry no longer sets up are deleted."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+    # Site 98765 is in the products but without access, 111 is gone
+    issue_ids = {
+        site_id: f"remote_services_disabled_{entry.entry_id}_{site_id}"
+        for site_id in (SITE_ID, 98765, 111)
+    }
+    for issue_id in issue_ids.values():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="remote_services_disabled",
+            translation_placeholders={"site": "Energy Site"},
+        )
+
+    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[SITE_ID])
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[98765]) is None
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[111]) is None
 
 
 async def test_gateway_repairs_refresh_cancelled_on_setup_failure(

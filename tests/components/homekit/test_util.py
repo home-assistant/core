@@ -79,7 +79,7 @@ from homeassistant.components.homekit.util import (
 )
 from homeassistant.components.persistent_notification import async_create, async_dismiss
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -189,26 +189,26 @@ def test_validate_entity_config() -> None:
     }
 
     assert vec({"alarm_control_panel.demo": {}}) == {
-        "alarm_control_panel.demo": {ATTR_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
+        "alarm_control_panel.demo": {CONF_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
-    assert vec({"alarm_control_panel.demo": {ATTR_CODE: "1234"}}) == {
-        "alarm_control_panel.demo": {ATTR_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
+    assert vec({"alarm_control_panel.demo": {CONF_CODE: "1234"}}) == {
+        "alarm_control_panel.demo": {CONF_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
     assert vec({"lock.demo": {}}) == {
-        "lock.demo": {ATTR_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
+        "lock.demo": {CONF_CODE: None, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
     assert vec(
         {
             "lock.demo": {
-                ATTR_CODE: "1234",
+                CONF_CODE: "1234",
                 CONF_LINKED_DOORBELL_SENSOR: "event.doorbell",
             }
         }
     ) == {
         "lock.demo": {
-            ATTR_CODE: "1234",
+            CONF_CODE: "1234",
             CONF_LOW_BATTERY_THRESHOLD: 20,
             CONF_LINKED_DOORBELL_SENSOR: "event.doorbell",
         }

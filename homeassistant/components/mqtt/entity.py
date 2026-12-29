@@ -253,7 +253,7 @@ def _verify_mqtt_config_entry_enabled_for_discovery(
     return True
 
 
-class _SetupNonEntityHelperCallbackProtocol(Protocol):  # pragma: no cover
+class _SetupNonEntityHelperCallbackProtocol(Protocol):
     """Callback protocol for async_setup in async_setup_non_entity_entry_helper."""
 
     async def __call__(

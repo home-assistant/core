@@ -10,6 +10,17 @@
         "default": "mdi:play-speed"
       }
     },
+    "sensor": {
+      "sleep_timer": {
+        "default": "mdi:sleep"
+      },
+      "sleep_timer_mode": {
+        "default": "mdi:sleep",
+        "state": {
+          "off": "mdi:sleep-off"
+        }
+      }
+    },
     "switch": {
       "queue_autoplay": {
         "default": "mdi:infinity"
@@ -20,12 +31,14 @@
     }
   },
   "services": {
+    "clear_sleep_timer": { "service": "mdi:sleep-off" },
     "get_library": { "service": "mdi:music-box-multiple" },
     "get_queue": { "service": "mdi:playlist-music" },
     "play_announcement": { "service": "mdi:bullhorn" },
     "play_media": { "service": "mdi:play" },
     "play_queue_item": { "service": "mdi:playlist-play" },
     "search": { "service": "mdi:magnify" },
+    "set_sleep_timer": { "service": "mdi:sleep" },
     "transfer_queue": { "service": "mdi:arrow-collapse-right" }
   }
 }
