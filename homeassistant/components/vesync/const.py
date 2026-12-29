@@ -77,3 +77,5 @@ AIR_FRYER_MODE_MAP = {
     "pullout": "pull_out",
     "standby": "standby",
 }
+
+CONF_SESSION = "session"
