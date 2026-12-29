@@ -2135,7 +2135,7 @@ async def test_restore_away_round_trip(
     device: MagicMock,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test away preset is saved at shutdown and preserved on reload."""
+    """Test away preset is saved at shutdown and restored from storage."""
     device.system_mode = "heat"
     device.raw_ui_data["StatusHeat"] = MODE_PERMANENT_HOLD
     await init_integration(hass, config_entry)
@@ -2154,6 +2154,9 @@ async def test_restore_away_round_trip(
     assert state is not None
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
 
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
     await async_mock_restore_state_shutdown_restart(hass)
 
     (saved,) = [
@@ -2168,7 +2171,7 @@ async def test_restore_away_round_trip(
         "setpoint_cool": None,
     }
 
-    await hass.config_entries.async_reload(config_entry.entry_id)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
