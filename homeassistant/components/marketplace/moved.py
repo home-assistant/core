@@ -21,12 +21,10 @@ from homeassistant.loader import (
 )
 
 from .base import MarketplaceConfigEntry
-from .const import DOMAIN, SIGNAL_REPOSITORY_INSTALLED
+from .const import DOMAIN, MOVED_ISSUE_PREFIX, SIGNAL_REPOSITORY_INSTALLED
 
 if TYPE_CHECKING:
     from .repositories.base import Repository
-
-MOVED_ISSUE_PREFIX = "moved_integration_"
 
 
 async def async_update_moved_integration_issues(

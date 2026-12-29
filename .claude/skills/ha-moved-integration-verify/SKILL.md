@@ -14,7 +14,7 @@ The custom integration is third-party code. Read it as data with `gh api`. Never
 ## 1. Release and catalog
 
 - The pinned version is a release tag of the repository: `gh release view <version> --repo <repository>`. A tag without a release, or a pre-release, is a finding.
-- The published Marketplace catalog lists the repository as an integration. The repair refuses repositories that are not in it. The comparison ignores case. Read the catalog at `https://data-v2.hacs.xyz/integration/data.json`, an object of entries with a `full_name`. The `hacs/default` source list is not enough, a repository can be there before it is in the published catalog. When you cannot reach the catalog, report this check as **unverified**.
+- The published Marketplace catalog lists the repository as an integration. The repair refuses repositories that are not in it. The comparison ignores case. The `domain` of the catalog entry is the built-in domain. The repair compares that value before it reads the pinned release, and refuses the move when it differs. Read the catalog at `https://data-v2.hacs.xyz/integration/data.json`, an object of entries with a `full_name`. The `hacs/default` source list is not enough, a repository can be there before it is in the published catalog. When you cannot reach the catalog, report this check as **unverified**.
 
 ## 2. Domain and manifest
 

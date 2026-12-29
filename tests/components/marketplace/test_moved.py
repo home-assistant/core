@@ -335,6 +335,7 @@ async def test_moved_integration_partial_install_removed(
         raise MarketplaceError
 
     async def uninstall() -> None:
+        repository.pending_restart = True
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -357,6 +358,7 @@ async def test_moved_integration_partial_install_removed(
     assert data["reason"] == "install_failed"
     mock_uninstall.assert_awaited_once()
     assert issue_registry.async_get_issue(DOMAIN, restart_issue_id) is None
+    assert repository.pending_restart is False
 
 
 @pytest.mark.usefixtures("moved_issue")

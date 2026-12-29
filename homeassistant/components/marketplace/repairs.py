@@ -15,13 +15,13 @@ from .base import async_get_marketplace
 from .const import (
     CONF_PROFILE,
     DOMAIN,
+    MOVED_ISSUE_PREFIX,
     RESTART_ISSUE_PREFIX,
     SIGNAL_REPOSITORY_INSTALLED,
 )
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
 from .enums import RepositoryCategory
 from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
-from .moved import MOVED_ISSUE_PREFIX
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
 from .repositories.base import Repository
 from .utils.logger import LOGGER
@@ -241,6 +241,8 @@ class MovedIntegrationFixFlow(RepairsFlow):
         except MarketplaceError:
             LOGGER.exception("%s Removing the failed install failed", repository.string)
             return
+        repository.pending_restart = False
+        repository.async_dispatch_changed("uninstall")
         restart_prefix = f"{RESTART_ISSUE_PREFIX}{repository.data.id}_"
         for domain, issue_id in list(ir.async_get(self.hass).issues):
             if domain == DOMAIN and issue_id.startswith(restart_prefix):
