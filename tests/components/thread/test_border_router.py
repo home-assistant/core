@@ -38,6 +38,7 @@ async def test_change_channel() -> None:
     ("active_dataset", "translation_key"),
     [
         pytest.param(None, "border_router_has_no_dataset", id="no_dataset"),
+        pytest.param(b"", "border_router_has_no_dataset", id="empty_dataset"),
         pytest.param(
             b"\x0e\x08", "border_router_dataset_invalid", id="invalid_dataset"
         ),

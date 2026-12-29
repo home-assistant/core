@@ -33,7 +33,10 @@ class ThreadBorderRouter(ABC):
 
     @abstractmethod
     async def async_set_pending_dataset_tlvs(self, dataset: bytes) -> None:
-        """Register a pending operational dataset, as TLVs, with the Thread network."""
+        """Register a pending operational dataset, as TLVs, with the Thread network.
+
+        Has to refuse the dataset while another pending dataset is in place.
+        """
 
 
 DATA_BORDER_ROUTERS: HassKey[list[tuple[str, ThreadBorderRouter]]] = HassKey(
@@ -75,7 +78,7 @@ async def async_change_channel(
 
     The network switches once the delay, in milliseconds, has run out.
     """
-    if (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()) is None:
+    if not (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()):
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
         )
