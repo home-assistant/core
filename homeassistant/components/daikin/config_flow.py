@@ -170,7 +170,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 # Keep the UUID that is already registered with the adapter,
                 # and do not register a new one for every attempt
                 uuid = reauth_entry.data.get(CONF_UUID)
-                if uuid is None:
+                if not uuid:
                     if self._reauth_uuid is None:
                         self._reauth_uuid = str(uuid4())
                     uuid = self._reauth_uuid

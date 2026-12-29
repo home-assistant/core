@@ -450,11 +450,15 @@ async def test_reauth_empty_credential(
     assert len(mock_setup_entry.mock_calls) == 0
 
 
+@pytest.mark.parametrize("stored_uuid", [None, ""])
 async def test_reauth_keeps_new_uuid(
-    hass: HomeAssistant, mock_daikin: MagicMock, mock_setup_entry: AsyncMock
+    hass: HomeAssistant,
+    mock_daikin: MagicMock,
+    mock_setup_entry: AsyncMock,
+    stored_uuid: str | None,
 ) -> None:
     """Test reauth uses one new UUID for all attempts of an entry without one."""
-    entry = _entry_with_credentials(hass, {CONF_API_KEY: "old"})
+    entry = _entry_with_credentials(hass, {CONF_API_KEY: "old", CONF_UUID: stored_uuid})
     result = await entry.start_reauth_flow(hass)
 
     with patch(
@@ -466,7 +470,7 @@ async def test_reauth_keeps_new_uuid(
             result["flow_id"], user_input={CONF_API_KEY: "wrong"}
         )
         assert result["errors"] == {"base": "invalid_auth"}
-        assert entry.data[CONF_UUID] is None
+        assert entry.data[CONF_UUID] == stored_uuid
 
         mock_daikin.side_effect = _adapter(DaikinBRP072C)
         result = await hass.config_entries.flow.async_configure(
