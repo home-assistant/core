@@ -2,7 +2,7 @@
 
 import asyncio
 from binascii import unhexlify
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Generator
 from copy import deepcopy
 import logging
 from typing import TYPE_CHECKING, Any
@@ -54,6 +54,9 @@ from homeassistant.components.websocket_api import (
     ERR_NOT_SUPPORTED,
     TYPE_RESULT,
 )
+
+# pylint: disable-next=home-assistant-component-root-import
+from homeassistant.components.websocket_api.const import SIGNAL_WEBSOCKET_DISCONNECTED
 from homeassistant.components.zha import DOMAIN
 from homeassistant.components.zha.const import (
     ATTR_DURATION,
@@ -87,6 +90,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .conftest import FIXTURE_GRP_ID, FIXTURE_GRP_NAME
 from .data import BASE_CUSTOM_CONFIGURATION, CONFIG_WITH_ALARM_OPTIONS
@@ -1479,6 +1483,91 @@ async def test_websocket_change_channel(new_channel: int | str, zha_client) -> N
     assert msg["success"]
 
     change_channel_mock.assert_has_calls([call(ANY, new_channel)])
+
+
+class HeldScan:
+    """Topology scan that runs until it is released."""
+
+    def __init__(self) -> None:
+        """Initialize the scan."""
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.finished = asyncio.Event()
+
+    async def scan(self, devices: None) -> None:
+        """Run the scan until it is released."""
+        self.started.set()
+        await self.release.wait()
+        self.finished.set()
+
+
+@pytest.fixture
+def held_scan(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket
+) -> Generator[HeldScan]:
+    """Hold topology scans open until they are released."""
+    held_scan = HeldScan()
+    topology = get_zha_gateway(hass).application_controller.topology
+    with patch.object(topology, "_scan", side_effect=held_scan.scan):
+        yield held_scan
+
+
+async def test_websocket_update_topology(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test the topology update returns a result once the scan is done."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    # Other commands are answered while the scan runs
+    await zha_client.send_json({ID: 7, TYPE: "ping"})
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 7
+    assert msg["type"] == "pong"
+
+    held_scan.release.set()
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 6
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
+async def test_websocket_update_topology_overlapping(
+    zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test a refresh whose scan a newer refresh cancels still gets a result."""
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    await zha_client.send_json({ID: 7, TYPE: f"{DOMAIN}/topology/update"})
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 6
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+    assert not held_scan.finished.is_set()
+
+    held_scan.release.set()
+    msg = await zha_client.receive_json()
+    assert msg["id"] == 7
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
+async def test_websocket_update_topology_disconnect(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket, held_scan: HeldScan
+) -> None:
+    """Test the scan continues after the client disconnects."""
+    disconnected = asyncio.Event()
+    async_dispatcher_connect(hass, SIGNAL_WEBSOCKET_DISCONNECTED, disconnected.set)
+
+    await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+    await held_scan.started.wait()
+
+    await zha_client.close()
+    await disconnected.wait()
+
+    held_scan.release.set()
+    await held_scan.finished.wait()
 
 
 @pytest.mark.parametrize(
