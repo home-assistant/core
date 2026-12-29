@@ -13,7 +13,7 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import DATA_COMPONENT as NUMBER_DATA_COMPONENT
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -1835,7 +1835,7 @@ async def test_aqara_led_strip_t2_segment_count_updates(
     assert state.attributes["max"] == 32
     assert state.state == "1"
 
-    # Clearing all segment masks makes value unknown and skips writes
+    # Clearing all segment masks makes the entity unavailable and skips writes
     set_node_attribute(matter_node, 1, 291503119, 17, AQARA_LED_MASK_ZERO)
     await set_node_attribute_and_notify(
         hass,
@@ -1848,8 +1848,7 @@ async def test_aqara_led_strip_t2_segment_count_updates(
     )
     state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
     assert state
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes["max"] == 1
+    assert state.state == STATE_UNAVAILABLE
 
     await hass.services.async_call(
         "number",
@@ -1858,6 +1857,21 @@ async def test_aqara_led_strip_t2_segment_count_updates(
         blocking=True,
     )
     assert matter_client.write_attribute.call_count == 0
+
+    # Restoring a non-zero mask makes the entity available again
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=291503119,
+        attribute_id=17,
+        value=AQARA_LED_MASK_32,
+    )
+    state = hass.states.get(AQARA_SEGMENT_COUNT_ENTITY_ID)
+    assert state
+    assert state.state == "1"
+    assert state.attributes["max"] == 32
 
 
 @pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])

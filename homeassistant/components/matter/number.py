@@ -421,8 +421,6 @@ class AqaraLightStripSegmentCountNumber(MatterEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the active segment count via lightStripTrimSegmentCount."""
         base_count = _aqara_base_segment_count(self._endpoint)
-        if base_count <= 0:
-            return
         active = max(1, min(base_count, round(value)))
         trim_count = base_count - active
         current = self.get_matter_attribute_value(self._entity_info.primary_attribute)
@@ -439,6 +437,7 @@ class AqaraLightStripSegmentCountNumber(MatterEntity, NumberEntity):
     def _update_from_device(self) -> None:
         """Update from device."""
         base_count = _aqara_base_segment_count(self._endpoint)
+        self._attr_available = self._attr_available and base_count > 0
         self._attr_native_max_value = max(1, base_count)
         if base_count <= 0:
             self._attr_native_value = None
