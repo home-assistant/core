@@ -142,26 +142,15 @@ async def test_sensors(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default", "mock_init_live_component"
+)
 async def test_sensors_share_device_with_primary_entities(
-    hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test each subentry's token sensors attach to its primary entity's device."""
-    hass.config_entries.async_add_subentry(
-        mock_config_entry,
-        ConfigSubentry(
-            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
-            subentry_type="live",
-            title=DEFAULT_LIVE_NAME,
-            subentry_id="ulid-live",
-            unique_id=None,
-        ),
-    )
-
-    await setup_integration(hass, mock_config_entry)
 
     subentries = {
         subentry.subentry_type: subentry
