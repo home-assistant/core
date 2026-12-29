@@ -4,6 +4,19 @@
     'updates': list([
       dict({
         'auto_update': False,
+        'entity_id': 'update.command_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Command update',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
         'entity_id': 'update.no_update',
         'features': list([
           'install',
@@ -111,33 +124,6 @@
         'update_available': False,
       }),
       dict({
-        'auto_update': False,
-        'entity_id': 'update.update_unavailable',
-        'features': list([
-          'install',
-          'release_notes',
-        ]),
-        'in_progress': False,
-        'installed_version': None,
-        'latest_version': None,
-        'name': 'Update unavailable',
-        'skipped': False,
-        'update_available': False,
-      }),
-      dict({
-        'auto_update': False,
-        'entity_id': 'update.update_unknown',
-        'features': list([
-          'install',
-        ]),
-        'in_progress': False,
-        'installed_version': '1.0.0',
-        'latest_version': None,
-        'name': 'Update Unknown',
-        'skipped': False,
-        'update_available': False,
-      }),
-      dict({
         'auto_update': True,
         'entity_id': 'update.update_with_auto_update',
         'features': list([
@@ -186,6 +172,19 @@
 # name: test_get_updates[pending]
   dict({
     'updates': list([
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.command_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Command update',
+        'skipped': False,
+        'update_available': True,
+      }),
       dict({
         'auto_update': False,
         'entity_id': 'update.slow_update',
@@ -322,7 +321,7 @@
         'open_world': True,
         'read_only': True,
       }),
-      'description': "Get the full release notes of the latest version of an update that has 'release_notes' in its features. 'messages' holds warnings about installing the update, which the user must know before the install. Returns at most 16384 characters. When truncated is set, the release_url of the update has the full text.",
+      'description': "Get the full release notes of the latest version of an update that has 'release_notes' in its features. 'messages' holds warnings about installing the update, which the user must know before the install. Returns at most 16384 characters. The returned notes are incomplete when 'truncated' is true.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -366,7 +365,7 @@
         'open_world': True,
         'read_only': False,
       }),
-      'description': "Install an update that has 'install' in its features. An install can restart Home Assistant or the device, and it cannot be undone, so only install an update when the user asks for it. Read the 'messages' of update__get_release_notes first, when the update has release notes. Status 'finished' comes with the version that is now installed. With status 'in_progress', the install takes longer and continues: use update__get_updates to follow it.",
+      'description': "Install an update that has 'install' in its features. An install can restart Home Assistant or the device, and it cannot be undone, so only install an update when the user asks for it. Read the 'messages' of update__get_release_notes first, when the update has release notes. Status 'finished' comes with the version that is now installed. With status 'in_progress', the install takes longer and continues, or the device installs the update later: use update__get_updates to follow it.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({

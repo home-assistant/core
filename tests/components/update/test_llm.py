@@ -48,6 +48,15 @@ class SlowUpdateEntity(MockUpdateEntity):
         self._attr_installed_version = self.latest_version
 
 
+class CommandUpdateEntity(MockUpdateEntity):
+    """Update entity with an install that only sends a command."""
+
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Send the install command."""
+
+
 @pytest.fixture
 def slow_update() -> SlowUpdateEntity:
     """Return an update entity with a slow install."""
@@ -87,6 +96,13 @@ async def llm_api(
         [
             *mock_update_entities,
             slow_update,
+            CommandUpdateEntity(
+                name="Command update",
+                unique_id="command_update",
+                installed_version="1.0.0",
+                latest_version="1.0.1",
+                supported_features=UpdateEntityFeature.INSTALL,
+            ),
             MockUpdateEntity(
                 name="Update with messages",
                 unique_id="with_messages",
@@ -371,6 +387,19 @@ async def test_install_errors(
         await llm_api.async_call_tool(llm.ToolInput(INSTALL_TOOL, tool_args))
 
     assert exc_info.value.translation_key == translation_key
+
+
+async def test_install_command_only(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Test an install that only sends a command is not reported as finished."""
+    entity_id = "update.command_update"
+
+    result = await _call(llm_api, INSTALL_TOOL, entity_id=entity_id)
+
+    assert result == {"entity_id": entity_id, "status": "in_progress"}
+    state = hass.states.get(entity_id)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
 
 
 @pytest.mark.parametrize(

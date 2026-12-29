@@ -7,7 +7,7 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, ServiceResponse, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
@@ -137,7 +137,8 @@ class GetUpdatesTool(Tool):
             (
                 state
                 for state in hass.states.async_all(DOMAIN)
-                if args["include_up_to_date"] or _is_pending(state)
+                if _is_pending(state)
+                or (args["include_up_to_date"] and state.state == STATE_OFF)
             ),
             key=lambda state: (state.name.lower(), state.entity_id),
         )
@@ -159,8 +160,8 @@ class GetReleaseNotesTool(Tool):
         "Get the full release notes of the latest version of an update that has "
         "'release_notes' in its features. 'messages' holds warnings about "
         "installing the update, which the user must know before the install. "
-        f"Returns at most {_MAX_RELEASE_NOTES} characters. When truncated is set, "
-        "the release_url of the update has the full text."
+        f"Returns at most {_MAX_RELEASE_NOTES} characters. The returned notes "
+        "are incomplete when 'truncated' is true."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=True
@@ -214,8 +215,8 @@ class InstallTool(Tool):
         "install an update when the user asks for it. Read the 'messages' of "
         "update__get_release_notes first, when the update has release notes. "
         "Status 'finished' comes with the version that is now installed. With "
-        "status 'in_progress', the install takes longer and continues: use "
-        "update__get_updates to follow it."
+        "status 'in_progress', the install takes longer and continues, or the "
+        "device installs the update later: use update__get_updates to follow it."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=False, open_world=True
@@ -266,7 +267,18 @@ class InstallTool(Tool):
         )
         # An install can take long, and it can restart Home Assistant
         done, _ = await asyncio.wait([install], timeout=_INSTALL_WAIT)
-        if not done:
+        if done:
+            install.result()
+            # Some devices only take the command and install the update later
+            if entity.installed_version == args.get("version", entity.latest_version):
+                return ToolResult(
+                    data={
+                        "entity_id": entity_id,
+                        "status": "finished",
+                        "installed_version": entity.installed_version,
+                    }
+                )
+        else:
 
             @callback
             def log_install_error(install: asyncio.Task[ServiceResponse]) -> None:
@@ -275,16 +287,8 @@ class InstallTool(Tool):
                     _LOGGER.error("Error installing %s: %s", entity_id, err)
 
             install.add_done_callback(log_install_error)
-            return ToolResult(data={"entity_id": entity_id, "status": "in_progress"})
 
-        install.result()
-        return ToolResult(
-            data={
-                "entity_id": entity_id,
-                "status": "finished",
-                "installed_version": entity.installed_version,
-            }
-        )
+        return ToolResult(data={"entity_id": entity_id, "status": "in_progress"})
 
 
 class SkipTool(Tool):
