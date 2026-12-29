@@ -473,12 +473,12 @@ async def test_adjust_statistics_sum(
     sums: list[float],
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the sum changes from the given hour on."""
+    """Test the sum changes from the hour that holds the given time on."""
     result = await _call_tool(
         llm_api,
         ADJUST_TOOL,
         statistic_id=statistic_id,
-        start_time="2026-01-01T13:00:00+00:00",
+        start_time="2026-01-01T13:30:15+00:00",
         **tool_args,
     )
 
@@ -725,10 +725,17 @@ async def test_change_statistics_unit_invalid(
 
 @pytest.mark.usefixtures("mock_statistics")
 async def test_recorder_busy(llm_api: llm.APIInstance) -> None:
-    """Test the tool reports when the recorder does not finish in time."""
+    """Test the result tells when the recorder does not finish in time."""
     with (
         patch("homeassistant.components.recorder.llm._TASK_TIMEOUT", 0),
         patch("homeassistant.components.recorder.llm.SynchronizeTask"),
-        pytest.raises(HomeAssistantError, match="The recorder is busy"),
     ):
-        await _call_tool(llm_api, CLEAR_TOOL, statistic_ids=[ENERGY_ID])
+        result = await _call_tool(llm_api, CLEAR_TOOL, statistic_ids=[ENERGY_ID])
+
+    assert result == {
+        "cleared": [ENERGY_ID],
+        "pending": (
+            "The recorder is busy. The change is queued and is applied later. "
+            "Do not repeat the call."
+        ),
+    }

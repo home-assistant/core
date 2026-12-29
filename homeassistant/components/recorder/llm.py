@@ -282,18 +282,21 @@ def _parse_time(args: dict[str, str], key: str) -> datetime:
     return value
 
 
-async def _async_wait_for_recorder(hass: HomeAssistant) -> None:
-    """Wait until the recorder has done the queued change."""
+async def _async_result(hass: HomeAssistant, data: JsonObjectType) -> ToolResult:
+    """Return the result after the recorder has done the queued change."""
     # The recorder runs its tasks in order, so this task runs after the change
     future: asyncio.Future[None] = hass.loop.create_future()
     get_instance(hass).queue_task(SynchronizeTask(future))
     try:
         async with asyncio.timeout(_TASK_TIMEOUT):
             await future
-    except TimeoutError as err:
-        raise HomeAssistantError(
-            "The recorder is busy. The change is queued and is applied later."
-        ) from err
+    except TimeoutError:
+        # Not an error, as a repeated call would make the change twice
+        data["pending"] = (
+            "The recorder is busy. The change is queued and is applied later. "
+            "Do not repeat the call."
+        )
+    return ToolResult(data=data)
 
 
 class ValidateStatisticsTool(Tool):
@@ -391,7 +394,10 @@ class AdjustStatisticsSumTool(Tool):
         """Adjust the sum of a statistic."""
         args = self.parameters(tool_input.tool_args)
         statistic_id: str = args["statistic_id"]
-        start_time = _parse_time(args, "start_time")
+        # The recorder only adjusts the periods that start at or after this time
+        start_time = _parse_time(args, "start_time").replace(
+            minute=0, second=0, microsecond=0
+        )
         if not math.isfinite(args["adjustment"]):
             raise HomeAssistantError("The adjustment must be a finite number.")
         metadata = (await _async_get_metadata(hass, [statistic_id]))[statistic_id]
@@ -407,14 +413,14 @@ class AdjustStatisticsSumTool(Tool):
         get_instance(hass).async_adjust_statistics(
             statistic_id, start_time, args["adjustment"], adjustment_unit
         )
-        await _async_wait_for_recorder(hass)
-        return ToolResult(
-            data={
+        return await _async_result(
+            hass,
+            {
                 "statistic_id": statistic_id,
                 "start_time": dt_util.as_local(start_time).isoformat(),
                 "adjustment": args["adjustment"],
                 "adjustment_unit": adjustment_unit,
-            }
+            },
         )
 
 
@@ -484,8 +490,9 @@ class ClearStatisticsTool(Tool):
         get_instance(hass).async_clear_statistics(
             statistic_ids, start_time=start_time, end_time=end_time
         )
-        await _async_wait_for_recorder(hass)
-        return ToolResult(data={"cleared": list[JsonValueType](statistic_ids)})
+        return await _async_result(
+            hass, {"cleared": list[JsonValueType](statistic_ids)}
+        )
 
 
 class ChangeStatisticsUnitTool(Tool):
@@ -572,14 +579,14 @@ class ChangeStatisticsUnitTool(Tool):
                 new_unit_class=unit_class,
                 new_unit_of_measurement=new_unit,
             )
-        await _async_wait_for_recorder(hass)
-        return ToolResult(
-            data={
+        return await _async_result(
+            hass,
+            {
                 "statistic_id": statistic_id,
                 "old_unit_of_measurement": old_unit,
                 "unit_of_measurement": new_unit,
                 "converted": args["convert"],
-            }
+            },
         )
 
 
