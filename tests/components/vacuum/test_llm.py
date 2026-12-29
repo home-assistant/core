@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from typing import Any
+from unittest.mock import patch
 
 import probatio
 import pytest
@@ -184,6 +185,7 @@ async def test_get_segments_without_mapping(
     ("last_seen_segments", "segments_changed"),
     [
         pytest.param(SEGMENTS, False, id="same_segments"),
+        pytest.param(SEGMENTS[::-1], False, id="other_order"),
         pytest.param(SEGMENTS[:2], True, id="segments_changed"),
     ],
 )
@@ -254,6 +256,81 @@ async def test_set_area_mapping(
         "area_mapping": area_mapping,
         "last_seen_segments": [asdict(segment) for segment in SEGMENTS],
         "other": "kept",
+    }
+
+
+async def test_get_segments_mapping_set_during_fetch(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    vacuum: MockVacuumWithCleanArea,
+) -> None:
+    """Test a mapping that is set while the segments are fetched is returned."""
+
+    async def get_segments() -> list[Segment]:
+        entity_registry.async_update_entity_options(
+            VACUUM,
+            DOMAIN,
+            {
+                "area_mapping": {"kitchen": ["seg_1"]},
+                "last_seen_segments": [asdict(segment) for segment in SEGMENTS],
+            },
+        )
+        return SEGMENTS
+
+    with patch.object(vacuum, "async_get_segments", get_segments):
+        result = await _async_call_tool(hass, GET_SEGMENTS_TOOL, {"entity_id": VACUUM})
+
+    assert result.data["areas"] == [{"area_id": "kitchen", "segment_ids": ["seg_1"]}]
+    assert result.data["segments_changed"] is False
+
+
+async def test_set_area_mapping_keeps_option_set_during_fetch(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    vacuum: MockVacuumWithCleanArea,
+) -> None:
+    """Test an option that is set while the segments are fetched is kept."""
+
+    async def get_segments() -> list[Segment]:
+        entity_registry.async_update_entity_options(VACUUM, DOMAIN, {"other": "new"})
+        return SEGMENTS
+
+    with patch.object(vacuum, "async_get_segments", get_segments):
+        await _async_call_tool(
+            hass,
+            SET_AREA_MAPPING_TOOL,
+            {
+                "entity_id": VACUUM,
+                "areas": [{"area_id": "kitchen", "segment_ids": ["seg_1"]}],
+            },
+        )
+
+    assert entity_registry.async_get(VACUUM).options[DOMAIN] == {
+        "area_mapping": {"kitchen": ["seg_1"]},
+        "last_seen_segments": [asdict(segment) for segment in SEGMENTS],
+        "other": "new",
+    }
+
+
+async def test_set_area_mapping_keeps_segment_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    vacuum: MockVacuumWithCleanArea,
+) -> None:
+    """Test a segment ID with whitespace is stored as the vacuum gives it."""
+    vacuum.segments = [Segment(id="room ", name="Room")]
+
+    await _async_call_tool(
+        hass,
+        SET_AREA_MAPPING_TOOL,
+        {
+            "entity_id": VACUUM,
+            "areas": [{"area_id": "kitchen", "segment_ids": ["room "]}],
+        },
+    )
+
+    assert entity_registry.async_get(VACUUM).options[DOMAIN]["area_mapping"] == {
+        "kitchen": ["room "]
     }
 
 

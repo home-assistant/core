@@ -77,7 +77,6 @@
                 }),
                 'segment_ids': dict({
                   'items': dict({
-                    'format': 'strip',
                     'type': 'string',
                   }),
                   'minItems': 1,

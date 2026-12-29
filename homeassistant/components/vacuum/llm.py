@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 
@@ -51,10 +51,8 @@ LLM_INTENTS = {
 }
 
 
-def _get_entity(
-    hass: HomeAssistant, entity_id: str
-) -> tuple[StateVacuumEntity, Mapping[str, Any]]:
-    """Return a vacuum entity that can clean areas, and its vacuum options."""
+def _get_entity(hass: HomeAssistant, entity_id: str) -> StateVacuumEntity:
+    """Return a vacuum entity that can clean areas."""
     if (entity := hass.data[DATA_COMPONENT].get_entity(entity_id)) is None:
         raise HomeAssistantError(f"Vacuum '{entity_id}' not found.")
     if (
@@ -62,7 +60,14 @@ def _get_entity(
         or entity.registry_entry is None
     ):
         raise HomeAssistantError(f"Vacuum '{entity_id}' cannot clean areas.")
-    return entity, entity.registry_entry.options.get(DOMAIN, {})
+    return entity
+
+
+def _get_options(entity: StateVacuumEntity) -> Mapping[str, Any]:
+    """Return the vacuum options of the entity."""
+    if TYPE_CHECKING:
+        assert entity.registry_entry is not None
+    return entity.registry_entry.options.get(DOMAIN, {})
 
 
 def _format_areas(area_mapping: dict[str, list[str]]) -> list[JsonValueType]:
@@ -98,7 +103,7 @@ class GetSegmentsTool(Tool):
     ) -> ToolResult:
         """Return the segments and the area mapping of the vacuum."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        entity, options = _get_entity(hass, entity_id)
+        entity = _get_entity(hass, entity_id)
         segments = await entity.async_get_segments()
         result: JsonObjectType = {
             "entity_id": entity_id,
@@ -111,9 +116,13 @@ class GetSegmentsTool(Tool):
                 for segment in segments
             ],
         }
-        if (area_mapping := options.get("area_mapping")) is not None:
+        # Read the options after the fetch, which can take long
+        if (area_mapping := _get_options(entity).get("area_mapping")) is not None:
             result["areas"] = _format_areas(area_mapping)
-            result["segments_changed"] = entity.last_seen_segments != segments
+            # The order of the segments can change between fetches
+            result["segments_changed"] = {
+                segment.id: segment for segment in entity.last_seen_segments or []
+            } != {segment.id: segment for segment in segments}
         return ToolResult(data=result)
 
 
@@ -141,7 +150,7 @@ class SetAreaMappingTool(Tool):
                 {
                     probatio.Required("area_id"): _NON_EMPTY_STRING,
                     probatio.Required("segment_ids"): probatio.All(
-                        [_NON_EMPTY_STRING], probatio.Length(min=1)
+                        [str], probatio.Length(min=1)
                     ),
                 }
             ],
@@ -155,7 +164,7 @@ class SetAreaMappingTool(Tool):
         """Set the area mapping of the vacuum."""
         args = self.parameters(tool_input.tool_args)
         entity_id: str = args["entity_id"]
-        entity, options = _get_entity(hass, entity_id)
+        entity = _get_entity(hass, entity_id)
         area_mapping: dict[str, list[str]] = {
             area["area_id"]: area["segment_ids"] for area in args["areas"]
         }
@@ -187,7 +196,7 @@ class SetAreaMappingTool(Tool):
             entity_id,
             DOMAIN,
             {
-                **options,
+                **_get_options(entity),
                 "area_mapping": area_mapping,
                 "last_seen_segments": [asdict(segment) for segment in segments],
             },
