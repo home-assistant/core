@@ -13,7 +13,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.meteoalarm.const import DOMAIN
-from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
+from homeassistant.components.meteoalarm.coordinator import (
+    MIN_FETCH_INTERVAL,
+    SCAN_INTERVAL,
+)
 from homeassistant.components.meteoalarm.services import MeteoAlarmService
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceResponse
@@ -261,21 +264,23 @@ async def test_get_warnings_retries_after_failure(
     assert hass.states.get("binary_sensor.test_province").state == STATE_ON
 
 
-async def test_scheduled_update_slightly_early(
+async def test_get_warnings_reuses_recent_data(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_meteoalert: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a scheduled update still fetches when it runs a bit early."""
+    """Test the warnings are only fetched again once they're a minute old."""
     api = mock_meteoalert.return_value
     await _setup(hass, mock_config_entry)
     api.async_get_alerts.reset_mock()
 
-    freezer.tick(SCAN_INTERVAL - timedelta(seconds=1))
-    async_fire_time_changed(hass, fire_all=True)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(MIN_FETCH_INTERVAL - 1)
+    await _get_warnings(hass, mock_config_entry.entry_id)
+    api.async_get_alerts.assert_not_called()
 
+    freezer.tick(1)
+    await _get_warnings(hass, mock_config_entry.entry_id)
     api.async_get_alerts.assert_called_once()
 
 

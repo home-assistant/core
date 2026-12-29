@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 import logging
+from time import monotonic
 from typing import Any, override
 
 from meteoalarmapi import ServerError, UnexpectedError, WrongCountry
@@ -37,8 +38,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(minutes=5)
-# Slightly shorter than the interval, as a scheduled update can run a bit early
-MIN_FETCH_INTERVAL = SCAN_INTERVAL - timedelta(seconds=10)
+# In seconds. Kept short, as reusing the data also restarts the update interval
+MIN_FETCH_INTERVAL = 60
 
 type MeteoAlarmConfigEntry = ConfigEntry[MeteoAlarmCoordinator]
 
@@ -119,7 +120,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             update_interval=SCAN_INTERVAL,
         )
         self.api = api
-        self._last_fetch: datetime | None = None
+        self._last_fetch: float | None = None
 
     @override
     async def _async_update_data(self) -> list[dict[str, Any]]:
@@ -127,7 +128,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         if (
             self.last_update_success
             and self._last_fetch is not None
-            and dt_util.utcnow() - self._last_fetch < MIN_FETCH_INTERVAL
+            and monotonic() - self._last_fetch < MIN_FETCH_INTERVAL
         ):
             return self.data
         try:
@@ -150,7 +151,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             and not self.config_entry.data.get(CONF_PROVINCE_CONFIRMED, False)
         ):
             self._async_raise_partial_province_issue()
-        self._last_fetch = dt_util.utcnow()
+        self._last_fetch = monotonic()
         return alerts
 
     def current_alerts(self) -> list[dict[str, Any]]:
