@@ -1,5 +1,6 @@
 """Tests for the Discovergy statistics import."""
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -54,6 +55,15 @@ class FakeMeterApi:
         self.missing_hours: set[datetime] = set()
         self.volume_reset: datetime | None = None
         self.delay = timedelta(0)
+        self.max_concurrent_requests = 0
+        self._requests = 0
+
+    async def _request(self) -> None:
+        """Count the requests in flight while yielding to other tasks."""
+        self._requests += 1
+        self.max_concurrent_requests = max(self.max_concurrent_requests, self._requests)
+        await asyncio.sleep(0)
+        self._requests -= 1
 
     def _values(
         self, meter_id: str, time: datetime, keys: set[str]
@@ -73,6 +83,7 @@ class FakeMeterApi:
 
     async def last_reading(self, meter_id: str) -> Reading:
         """Return the current counter values."""
+        await self._request()
         now = dt_util.utcnow()
         return Reading(time=now, values=self._values(meter_id, now, self.keys))
 
@@ -86,6 +97,7 @@ class FakeMeterApi:
     ) -> list[Reading]:
         """Return the hourly readings between start and end, both inclusive."""
         assert resolution is Resolution.ONE_HOUR
+        await self._request()
         keys = self.keys & set(field_names)
         assert end_time - start_time <= timedelta(days=93)
         end_time = min(end_time, dt_util.utcnow() - self.delay)
@@ -472,6 +484,19 @@ async def test_fetch_error(
     assert {
         statistic_id: len(rows) for statistic_id, rows in stats.items()
     } == dict.fromkeys(STATISTIC_IDS, 365 * 24)
+
+
+async def test_one_request_at_a_time(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_api: FakeMeterApi,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the API is never called concurrently, as inexogy rejects that."""
+    await _setup(hass, config_entry)
+    await _next_poll(hass, freezer, timedelta(hours=1))
+
+    assert fake_api.max_concurrent_requests == 1
 
 
 async def test_fetch_auth_error(

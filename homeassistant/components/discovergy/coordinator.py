@@ -1,5 +1,6 @@
 """DataUpdateCoordinator for the Discovergy integration."""
 
+import asyncio
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -70,10 +71,12 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         config_entry: DiscovergyConfigEntry,
         meter: Meter,
         discovergy_client: Discovergy,
+        api_lock: asyncio.Lock,
     ) -> None:
         """Initialize the Discovergy coordinator."""
         self.meter = meter
         self.discovergy_client = discovergy_client
+        self._api_lock = api_lock
 
         super().__init__(
             hass,
@@ -87,9 +90,10 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
     async def _async_update_data(self) -> Reading:
         """Get last reading for meter."""
         try:
-            return await self.discovergy_client.meter_last_reading(
-                meter_id=self.meter.meter_id
-            )
+            async with self._api_lock:
+                return await self.discovergy_client.meter_last_reading(
+                    meter_id=self.meter.meter_id
+                )
         except InvalidLogin as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -114,10 +118,12 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
         config_entry: DiscovergyConfigEntry,
         meter: Meter,
         discovergy_client: Discovergy,
+        api_lock: asyncio.Lock,
     ) -> None:
         """Initialize the Discovergy statistics coordinator."""
         self.meter = meter
         self.discovergy_client = discovergy_client
+        self._api_lock = api_lock
         self._descriptions = STATISTIC_DESCRIPTIONS[meter.measurement_type]
         self._field_names = [description.key for description in self._descriptions]
 
@@ -171,13 +177,14 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
         while start < now:
             end = min(start + _MAX_FETCH_WINDOW, now)
             try:
-                readings = await self.discovergy_client.meter_readings(
-                    meter_id=self.meter.meter_id,
-                    start_time=start,
-                    end_time=end,
-                    resolution=Resolution.ONE_HOUR,
-                    field_names=self._field_names,
-                )
+                async with self._api_lock:
+                    readings = await self.discovergy_client.meter_readings(
+                        meter_id=self.meter.meter_id,
+                        start_time=start,
+                        end_time=end,
+                        resolution=Resolution.ONE_HOUR,
+                        field_names=self._field_names,
+                    )
             except InvalidLogin as err:
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,

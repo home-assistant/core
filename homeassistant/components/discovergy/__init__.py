@@ -1,5 +1,7 @@
 """The Discovergy integration."""
 
+import asyncio
+
 from pydiscovergy import Discovergy
 from pydiscovergy.authentication import BasicAuth
 import pydiscovergy.error as discovergyError
@@ -45,6 +47,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             translation_key="cannot_connect_meters_setup",
         ) from err
 
+    # inexogy rejects more than one concurrent connection per client IP
+    api_lock = asyncio.Lock()
     # Init coordinators for meters
     coordinators = []
     for meter in meters:
@@ -55,6 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             config_entry=entry,
             meter=meter,
             discovergy_client=client,
+            api_lock=api_lock,
         )
         await coordinator.async_config_entry_first_refresh()
         if (
@@ -66,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
                 config_entry=entry,
                 meter=meter,
                 discovergy_client=client,
+                api_lock=api_lock,
             )
             # No entity uses the statistics, so the coordinator needs a listener to poll
             entry.async_on_unload(statistics.async_add_listener(lambda: None))
