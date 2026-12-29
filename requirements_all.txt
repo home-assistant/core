@@ -2925,7 +2925,7 @@ python-technove==2.1.4
 python-telegram-bot[socks]==22.7
 
 # homeassistant.components.xbox
-python-xbox==0.4.0
+python-xbox==0.4.1
 
 # homeassistant.components.discogs
 python3-discogs-client==2.10
