@@ -3,7 +3,7 @@
 from typing import Any, override
 
 import probatio
-from pynina import ApiError, Nina
+from pynina import ApiError, Nina, Region
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -37,21 +37,19 @@ from .const import (
 from .coordinator import NinaConfigEntry
 
 
-def swap_key_value(dict_to_sort: dict[str, str]) -> dict[str, str]:
-    """Swap keys and values in dict."""
-    all_region_codes_swaped: dict[str, str] = {}
+def create_region_selection(regions: list[Region]) -> dict[str, str]:
+    """Map unique selection keys to region names and sort by name."""
+    selection: dict[str, str] = {}
 
-    for key, value in dict_to_sort.items():
-        if value not in all_region_codes_swaped:
-            all_region_codes_swaped[value] = key
-        else:
-            for i in range(len(dict_to_sort)):
-                tmp_value: str = f"{value}_{i}"
-                if tmp_value not in all_region_codes_swaped:
-                    all_region_codes_swaped[tmp_value] = key
-                    break
+    for region in regions:
+        key = region.code
+        suffix = 0
+        while key in selection:
+            key = f"{region.code}_{suffix}"
+            suffix += 1
+        selection[key] = region.name
 
-    return dict(sorted(all_region_codes_swaped.items(), key=lambda ele: ele[1]))
+    return dict(sorted(selection.items(), key=lambda item: item[1]))
 
 
 def split_regions(
@@ -228,7 +226,7 @@ class NinaConfigFlow(ConfigFlow, domain=DOMAIN):
         nina: Nina = Nina(async_get_clientsession(self.hass))
 
         try:
-            self._all_region_codes_sorted = swap_key_value(
+            self._all_region_codes_sorted = create_region_selection(
                 await nina.get_all_regional_codes()
             )
         except ApiError:

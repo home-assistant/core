@@ -33,7 +33,7 @@
     'suggested_object_id': None,
     'supported_features': <MediaPlayerEntityFeature: 20531>,
     'translation_key': None,
-    'unique_id': 'a1b2c3.Emby Theater',
+    'unique_id': '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_a1b2c3.Emby Theater',
     'unit_of_measurement': None,
   })
 # ---
@@ -93,7 +93,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'd4e5f6.Emby for Android',
+    'unique_id': '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_d4e5f6.Emby for Android',
     'unit_of_measurement': None,
   })
 # ---

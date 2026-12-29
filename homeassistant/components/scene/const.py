@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .entity import BaseScene
 
 DOMAIN: Final = "scene"
+STATES: Final = "states"
 DATA_COMPONENT: HassKey[EntityComponent[BaseScene]] = HassKey(DOMAIN)
 
 

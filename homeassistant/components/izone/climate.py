@@ -25,13 +25,12 @@ from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemper
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.temperature import display_temp as show_temp
 
 from .const import DOMAIN
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
-from .entity import IZoneCoordinatorEntity, zone_device_info
+from .entity import IZoneCoordinatorEntity, controller_device_info, zone_device_info
 from .services import IZoneService, async_create_deprecated_airflow_issue
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,7 +78,6 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
 
     _attr_precision = PRECISION_TENTHS
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_target_temperature_step = 0.5
 
@@ -112,12 +110,7 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
             self._fan_to_pizone[_IZONE_FAN_TO_HA[fan]] = fan
 
         self._attr_unique_id = controller.device_uid
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, controller.device_uid)},
-            manufacturer="IZone",
-            model=controller.sys_type,
-            name=f"iZone Controller {controller.device_uid}",
-        )
+        self._attr_device_info = controller_device_info(controller)
 
         # Create the zones
         self.zones = {}
@@ -417,7 +410,6 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     """Representation of iZone Zone."""
 
     _attr_precision = PRECISION_TENTHS
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5

@@ -10,8 +10,11 @@ LOGGER = logging.getLogger(__package__)
 CONF_STT_CUSTOM_PROMPT_KEYWORDS = "custom_prompt_keywords"
 CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
+CONF_TTS_PREFERRED_FORMAT = "preferred_format"
 CONF_TTS_VOICE = "voice"
 CONF_WEB_SEARCH = "web_search"
+DEFAULT_TTS_FORMAT = "mp3"
+SUPPORTED_TTS_FORMATS = ["mp3", "opus", "aac", "flac", "wav"]
 
 # LiteLLM proxies may run without authentication. The OpenAI client requires a
 # non-empty API key, so we send a placeholder when the user did not provide one.

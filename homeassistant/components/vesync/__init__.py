@@ -24,17 +24,15 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import (
-    CONF_ACCOUNT_ID,
-    CONF_COUNTRY_CODE,
-    CONF_CURRENT_REGION,
-    CONF_SESSION_TOKEN,
-    DOMAIN,
-    UPDATE_INTERVAL_DEVICES,
+from .common import device_id
+from .const import CONF_SESSION, DOMAIN, UPDATE_INTERVAL_DEVICES
+from .coordinator import (
+    VesyncConfigEntry,
+    VeSyncDataCoordinator,
+    async_add_new_devices,
+    persist_session,
 )
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
 from .services import async_setup_services
-from .session import persist_session
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -78,22 +76,26 @@ async def async_setup_entry(
         session=async_get_clientsession(hass),
     )
     try:
-        token = config_entry.data.get(CONF_SESSION_TOKEN)
-        account_id = config_entry.data.get(CONF_ACCOUNT_ID)
-        country_code = config_entry.data.get(CONF_COUNTRY_CODE)
-        region = config_entry.data.get(CONF_CURRENT_REGION)
+        session = config_entry.data.get(CONF_SESSION)
         if (
-            isinstance(token, str)
-            and token
-            and isinstance(account_id, str)
-            and account_id
-            and isinstance(country_code, str)
-            and country_code
-            and region in ("US", "EU")
+            isinstance(session, dict)
+            and session.get("account_id") == config_entry.unique_id
+            and config_entry.unique_id
+            and session.get("current_region") in ("US", "EU")
+            and all(
+                isinstance(session.get(key), str) and session[key]
+                for key in ("token", "country_code")
+            )
         ):
-            manager.set_credentials(token, account_id, country_code, region)
+            manager.set_credentials(
+                session["token"],
+                config_entry.unique_id,
+                session["country_code"],
+                session["current_region"],
+            )
         else:
             await manager.login()
+        # pyvesync handles token renewal and limits repeated login attempts.
         await manager.update()
         await manager.check_firmware()
         persist_session(hass, config_entry, manager)
@@ -204,12 +206,8 @@ async def async_remove_config_entry_device(
     manager = config_entry.runtime_data.manager
     await manager.get_devices()
     for dev in manager.devices:
-        if isinstance(dev.sub_device_no, int):
-            device_id = f"{dev.cid}{dev.sub_device_no!s}"
-        else:
-            device_id = dev.cid
         identifier = next(iter(device_entry.identifiers), None)
-        if identifier and device_id == identifier[1]:
+        if identifier and device_id(dev) == identifier[1]:
             return False
 
     return True

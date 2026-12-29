@@ -8,6 +8,7 @@ import zoneinfo
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zha.application.gateway import Gateway
 from zigpy.application import ControllerApplication
 from zigpy.config import CONF_DEVICE, CONF_DEVICE_PATH
 from zigpy.device import ZigbeeDevice
@@ -20,6 +21,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_is_firmware_update_in_progress,
     async_register_firmware_update_in_progress,
 )
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.usb import USBDevice
 from homeassistant.components.zha.config_flow import ZhaConfigFlowHandler
 from homeassistant.components.zha.const import (
@@ -307,6 +309,57 @@ async def test_zha_retry_unique_ids(
     await hass.config_entries.async_unload(config_entry.entry_id)
 
     assert "does not generate unique IDs" not in caplog.text
+
+
+@patch("homeassistant.components.zha.PLATFORMS", [Platform.LIGHT])
+async def test_failed_setup_leaves_no_entities_behind(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    mock_zigpy_connect: ControllerApplication,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a setup failing after entity discovery leaves no entities behind."""
+
+    config_entry.add_to_hass(hass)
+
+    app = mock_zigpy_connect
+    light = zigpy_device_mock(LIGHT_ON_OFF)
+    app.devices[light.ieee] = light
+
+    initialize_devices = Gateway.async_initialize_devices_and_entities
+
+    async def fail_first_time(gateway: Gateway) -> None:
+        if mock_initialize.call_count == 1:
+            raise RuntimeError("Device failed to initialize")
+        await initialize_devices(gateway)
+
+    with patch.object(
+        Gateway,
+        "async_initialize_devices_and_entities",
+        autospec=True,
+        side_effect=fail_first_time,
+    ) as mock_initialize:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.LOADED
+
+    assert "does not generate unique IDs" not in caplog.text
+
+    # The light is the one of the running gateway, not of the failed setup
+    gateway_proxy = get_zha_data(hass).gateway_proxy
+    assert gateway_proxy is not None
+    entity_ids = hass.states.async_entity_ids(LIGHT_DOMAIN)
+    assert len(entity_ids) == 1
+    entity_id = entity_ids[0]
+    entity = hass.data[LIGHT_DOMAIN].get_entity(entity_id)
+    assert entity.entity_data.device_proxy.gateway_proxy is gateway_proxy
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 @pytest.mark.usefixtures("mock_zigpy_connect")

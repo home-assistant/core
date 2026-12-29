@@ -1,29 +1,29 @@
 """Config flow utilities."""
 
 from collections.abc import Mapping
-import logging
 from typing import Any, override
 
 import probatio
 from pyvesync import VeSync
-from pyvesync.mfa import (
-    MFAAccountLockedError,
-    MFAError,
-    MFAInvalidCodeError,
-    MFARateLimitError,
+from pyvesync.const import TwoFactorAuthMethod
+from pyvesync.utils.errors import (
+    TwoFactorErrorReason,
+    VeSyncError,
+    VeSyncTwoFactorError,
+    VeSyncTwoFactorRequiredError,
 )
-from pyvesync.utils.errors import VeSyncError, VeSyncMFARequiredError
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import callback
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
+from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_COUNTRY_CODE, CONF_OTP_CODE, DOMAIN
-from .session import SESSION_KEYS, session_data
-
-_LOGGER = logging.getLogger(__name__)
+from .const import CONF_SESSION, DOMAIN
 
 DATA_SCHEMA = probatio.Schema(
     {
@@ -39,63 +39,103 @@ class VeSyncFlowHandler(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 3
 
-    def __init__(self) -> None:
-        """Initialize pending authentication data."""
-        super().__init__()
-        self._mfa_input: dict[str, Any] = {}
-        self._mfa_mode = ""
+    _pending: tuple[VeSync, dict[str, Any]] | None = None
 
-    @callback
-    def _show_form(self, errors: dict[str, str] | None = None) -> ConfigFlowResult:
-        """Show form to the user."""
-        return self.async_show_form(
-            step_id="user",
-            data_schema=DATA_SCHEMA,
-            errors=errors or {},
-        )
-
-    async def _async_try_login(self, username: str, password: str) -> str | None:
-        """Log in to VeSync and return the account ID, or None on failure."""
+    async def _async_login(self, user_input: dict[str, Any]) -> ConfigFlowResult | None:
+        """Authenticate once and keep the resulting session for setup."""
         manager = VeSync(
-            username,
-            password,
+            user_input[CONF_USERNAME],
+            user_input[CONF_PASSWORD],
             time_zone=str(self.hass.config.time_zone),
             session=async_get_clientsession(self.hass),
         )
         try:
             await manager.login()
-        except VeSyncMFARequiredError:
-            raise
-        except VeSyncError as e:
-            _LOGGER.error("VeSync login failed: %s", str(e))
+        except VeSyncTwoFactorRequiredError as err:
+            if TwoFactorAuthMethod.OTP not in err.methods:
+                return self.async_abort(reason="unsupported_mfa")
+            self._pending = (manager, user_input)
+            return await self.async_step_mfa()
+        except VeSyncError:
             return None
-        return manager.account_id
+        return await self._async_finish_login(manager, user_input)
+
+    async def async_step_mfa(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Complete the pending challenge without storing the one-time code."""
+        if not self._pending:
+            return self.async_abort(reason="challenge_expired")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            manager, credentials = self._pending
+            code = "".join(user_input[CONF_CODE].split())
+            if not (code.isascii() and code.isdigit() and len(code) == 6):
+                errors[CONF_CODE] = "invalid_code"
+            else:
+                try:
+                    await manager.complete_2fa_login(
+                        code, method=TwoFactorAuthMethod.OTP
+                    )
+                except VeSyncTwoFactorError as err:
+                    if err.reason not in (
+                        TwoFactorErrorReason.INVALID_CODE,
+                        TwoFactorErrorReason.CODE_EXPIRED,
+                    ):
+                        self._pending = None
+                        if err.reason == TwoFactorErrorReason.CHALLENGE_EXPIRED:
+                            return self.async_abort(reason="challenge_expired")
+                        return self.async_abort(reason="verification_failed")
+                    errors[CONF_CODE] = "invalid_code"
+                except VeSyncError:
+                    self._pending = None
+                    return self.async_abort(reason="verification_failed")
+                else:
+                    self._pending = None
+                    return await self._async_finish_login(manager, credentials)
+        return self.async_show_form(
+            step_id="mfa",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_CODE)): str}
+            ),
+            errors=errors,
+        )
+
+    async def _async_finish_login(
+        self, manager: VeSync, user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Check account identity before replacing any credentials."""
+        account_id = manager.account_id
+        await self.async_set_unique_id(account_id)
+        data = {**user_input, CONF_SESSION: manager.output_credentials_dict()}
+        if self.source == SOURCE_REAUTH:
+            self._abort_if_unique_id_mismatch(reason="wrong_account")
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), unique_id=account_id, data_updates=data
+            )
+        if self.source == SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+            if entry.unique_id:
+                self._abort_if_unique_id_mismatch()
+            else:
+                self._abort_if_unique_id_configured()
+            return self.async_update_reload_and_abort(
+                entry, unique_id=account_id, data_updates=data
+            )
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title=user_input[CONF_USERNAME], data=data)
 
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a flow start."""
-
-        if not user_input:
-            return self._show_form()
-
-        username = user_input[CONF_USERNAME]
-        password = user_input[CONF_PASSWORD]
-
-        try:
-            account_id = await self._async_try_login(username, password)
-        except VeSyncMFARequiredError:
-            return await self._start_mfa(user_input, "user")
-        if account_id is None:
-            return self._show_form(errors={"base": "invalid_auth"})
-
-        await self.async_set_unique_id(account_id)
-        self._abort_if_unique_id_configured()
-
-        return self.async_create_entry(
-            title=username,
-            data={CONF_USERNAME: username, CONF_PASSWORD: password},
+        if user_input and (result := await self._async_login(user_input)):
+            return result
+        return self.async_show_form(
+            step_id="user",
+            data_schema=DATA_SCHEMA,
+            errors={"base": "invalid_auth"} if user_input else {},
         )
 
     async def async_step_reauth(
@@ -109,53 +149,13 @@ class VeSyncFlowHandler(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Confirm re-authentication with vesync."""
 
-        if user_input:
-            username = user_input[CONF_USERNAME]
-            password = user_input[CONF_PASSWORD]
-
-            time_zone = str(self.hass.config.time_zone)
-
-            manager = VeSync(
-                username,
-                password,
-                time_zone=time_zone,
-                session=async_get_clientsession(self.hass),
-            )
-            try:
-                await manager.login()
-            except VeSyncMFARequiredError:
-                return await self._start_mfa(user_input, "reauth")
-            except VeSyncError as e:
-                _LOGGER.error("VeSync login failed: %s", str(e))
-                return self.async_show_form(
-                    step_id="reauth_confirm",
-                    data_schema=DATA_SCHEMA,
-                    description_placeholders={"name": "VeSync"},
-                    errors={"base": "invalid_auth"},
-                )
-
-            await self.async_set_unique_id(manager.account_id)
-            self._abort_if_unique_id_mismatch(reason="wrong_account")
-
-            return self.async_update_reload_and_abort(
-                self._get_reauth_entry(),
-                unique_id=manager.account_id,
-                data={
-                    **{
-                        k: v
-                        for k, v in self._get_reauth_entry().data.items()
-                        if k not in SESSION_KEYS
-                    },
-                    CONF_USERNAME: username,
-                    CONF_PASSWORD: password,
-                },
-            )
-
+        if user_input and (result := await self._async_login(user_input)):
+            return result
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=DATA_SCHEMA,
             description_placeholders={"name": "VeSync"},
-            errors={"base": "invalid_auth"},
+            errors={"base": "invalid_auth"} if user_input else {},
         )
 
     async def async_step_reconfigure(
@@ -172,32 +172,9 @@ class VeSyncFlowHandler(ConfigFlow, domain=DOMAIN):
                 and user_input[CONF_USERNAME] != reconfigure_entry.data[CONF_USERNAME]
             ):
                 return self.async_abort(reason="unique_id_mismatch")
-            try:
-                account_id = await self._async_try_login(
-                    user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
-                )
-            except VeSyncMFARequiredError:
-                return await self._start_mfa(user_input, "reconfigure")
-            if account_id is None:
-                errors["base"] = "invalid_auth"
-            else:
-                await self.async_set_unique_id(account_id)
-                if reconfigure_entry.unique_id:
-                    self._abort_if_unique_id_mismatch()
-                else:
-                    self._abort_if_unique_id_configured()
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry,
-                    unique_id=account_id,
-                    data={
-                        **{
-                            k: v
-                            for k, v in reconfigure_entry.data.items()
-                            if k not in SESSION_KEYS
-                        },
-                        **user_input,
-                    },
-                )
+            if result := await self._async_login(user_input):
+                return result
+            errors["base"] = "invalid_auth"
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -207,81 +184,3 @@ class VeSyncFlowHandler(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
-
-    async def _start_mfa(
-        self, user_input: dict[str, Any], mode: str
-    ) -> ConfigFlowResult:
-        """Keep credentials in memory while prompting for the code."""
-        self._mfa_input = user_input
-        self._mfa_mode = mode
-        return await self.async_step_mfa()
-
-    async def async_step_mfa(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Complete authenticator-code login."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            if not user_input[CONF_OTP_CODE].isdigit():
-                errors[CONF_OTP_CODE] = "invalid_otp"
-            elif (
-                len(user_input[CONF_COUNTRY_CODE]) != 2
-                or not user_input[CONF_COUNTRY_CODE].isascii()
-                or not user_input[CONF_COUNTRY_CODE].isalpha()
-            ):
-                errors[CONF_COUNTRY_CODE] = "invalid_country"
-            else:
-                manager = VeSync(
-                    self._mfa_input[CONF_USERNAME],
-                    self._mfa_input[CONF_PASSWORD],
-                    country_code=user_input[CONF_COUNTRY_CODE].upper(),
-                    time_zone=str(self.hass.config.time_zone),
-                    session=async_get_clientsession(self.hass),
-                )
-                try:
-                    await manager.login_with_otp(user_input[CONF_OTP_CODE])
-                except MFAInvalidCodeError:
-                    errors[CONF_OTP_CODE] = "invalid_otp"
-                except MFARateLimitError:
-                    errors["base"] = "rate_limited"
-                except MFAAccountLockedError:
-                    errors["base"] = "account_locked"
-                except MFAError:
-                    errors["base"] = "mfa_failed"
-                else:
-                    return await self._finish_mfa(manager)
-
-        default_country = self.hass.config.country or "US"
-        schema = probatio.Schema(
-            {
-                probatio.Required(probatio.Secret(CONF_OTP_CODE)): cv.string,
-                probatio.Required(
-                    CONF_COUNTRY_CODE, default=default_country
-                ): cv.string,
-            }
-        )
-        return self.async_show_form(step_id="mfa", data_schema=schema, errors=errors)
-
-    async def _finish_mfa(self, manager: VeSync) -> ConfigFlowResult:
-        """Save the session and finish the original setup flow."""
-        account_id = manager.account_id
-        await self.async_set_unique_id(account_id)
-        data = {**self._mfa_input, **session_data(manager)}
-        self._mfa_input = {}
-        if self._mfa_mode == "reauth":
-            self._abort_if_unique_id_mismatch(reason="wrong_account")
-            entry = self._get_reauth_entry()
-            return self.async_update_reload_and_abort(
-                entry, unique_id=account_id, data={**entry.data, **data}
-            )
-        if self._mfa_mode == "reconfigure":
-            entry = self._get_reconfigure_entry()
-            if entry.unique_id:
-                self._abort_if_unique_id_mismatch()
-            else:
-                self._abort_if_unique_id_configured()
-            return self.async_update_reload_and_abort(
-                entry, unique_id=account_id, data={**entry.data, **data}
-            )
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(title=data[CONF_USERNAME], data=data)

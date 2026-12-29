@@ -2,30 +2,27 @@
   "config": {
     "abort": {
       "already_configured": "VeSync account is already configured",
+      "challenge_expired": "The verification request expired. Start sign-in again.",
+      "unsupported_mfa": "This account did not offer an authenticator app code. Only authenticator app verification is supported.",
+      "verification_failed": "VeSync could not complete verification. Check your account and try again later.",
       "unique_id_mismatch": "The account you are trying to use is different from the one configured",
       "wrong_account": "The account you are trying to re-authenticate is different from the one configured"
     },
     "error": {
-      "account_locked": "VeSync reports that this account is locked",
       "api_response_error": "API response error",
+      "invalid_code": "Enter a valid six-digit code from your authenticator app.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "invalid_country": "Enter a two-letter country code",
-      "invalid_otp": "Invalid or expired authenticator code",
-      "mfa_failed": "Unable to complete two-factor authentication",
-      "rate_limited": "Too many attempts. Try again later.",
       "server_error": "Server error occurred"
     },
     "step": {
       "mfa": {
         "data": {
-          "country_code": "Account country code",
-          "otp_code": "Authenticator code"
+          "code": "Authenticator app code"
         },
         "data_description": {
-          "country_code": "Enter the two-letter country code registered with your VeSync account.",
-          "otp_code": "Enter the current code from your authenticator app."
+          "code": "Enter the six-digit code from your authenticator app for VeSync."
         },
-        "description": "Enter the current code from your authenticator app and the two-letter country code associated with your VeSync account."
+        "title": "Two-factor authentication"
       },
       "reauth_confirm": {
         "data": {
@@ -58,7 +55,7 @@
           "password": "Password associated with your VeSync account",
           "username": "Email address associated with your VeSync account"
         },
-        "description": "Enter the account used in the VeSync app.",
+        "description": "Enter the account used in the vesync app. 2FA is not supported and must be disabled.",
         "title": "Enter username and password"
       }
     }
@@ -171,6 +168,9 @@
           "poor": "Poor"
         }
       },
+      "carbon_filter_life": {
+        "name": "Carbon filter lifetime"
+      },
       "co2": {
         "name": "Carbon dioxide"
       },
@@ -254,8 +254,14 @@
       "filter_life": {
         "name": "Filter lifetime"
       },
+      "filter_remaining_days": {
+        "name": "Filter remaining time"
+      },
       "hepa_filter_life": {
         "name": "HEPA filter lifetime"
+      },
+      "pre_filter_life": {
+        "name": "Pre-filter lifetime"
       },
       "preheat_set_time": {
         "name": "Preheating set time"

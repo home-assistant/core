@@ -10,7 +10,7 @@
   "iot_class": "local_polling",
   "loggers": ["e3dc_ess_modbus", "modbus_connection", "tmodbus"],
   "quality_scale": "platinum",
-  "requirements": ["e3dc-ess-modbus==0.3.0"],
+  "requirements": ["e3dc-ess-modbus==0.4.0"],
   "zeroconf": [
     {
       "properties": {

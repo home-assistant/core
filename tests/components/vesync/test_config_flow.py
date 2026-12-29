@@ -4,20 +4,31 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pyvesync.mfa import MFAInvalidCodeError
+from pyvesync.const import TwoFactorAuthMethod
 from pyvesync.utils.errors import (
+    ResponseInfo,
+    TwoFactorChallenge,
     VeSyncLoginError,
-    VeSyncMFARequiredError,
     VeSyncServerError,
+    VeSyncTwoFactorError,
+    VeSyncTwoFactorRequiredError,
 )
 
 from homeassistant.components.vesync import DOMAIN
+from homeassistant.components.vesync.const import CONF_SESSION
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+
+SESSION = {
+    "token": "TESTTOKEN",
+    "account_id": "TESTACCOUNTID",
+    "country_code": "US",
+    "current_region": "US",
+}
 
 
 async def test_abort_duplicate_unique_id(hass: HomeAssistant, config_entry) -> None:
@@ -126,6 +137,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert mock_entry.data == {
+        CONF_SESSION: {**SESSION, "account_id": "account_id"},
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -247,6 +259,7 @@ async def test_reconfigure_flow(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {
+        CONF_SESSION: SESSION,
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -279,6 +292,7 @@ async def test_reconfigure_flow_invalid_auth(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {
+        CONF_SESSION: SESSION,
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -329,7 +343,11 @@ async def test_reconfigure_flow_unmigrated_entry(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.unique_id == "TESTACCOUNTID"
-    assert entry.data == {CONF_USERNAME: "user", CONF_PASSWORD: "new-password"}
+    assert entry.data == {
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "new-password",
+        CONF_SESSION: SESSION,
+    }
 
 
 async def test_reconfigure_flow_unmigrated_entry_already_configured(
@@ -392,128 +410,149 @@ async def test_reconfigure_flow_unmigrated_entry_wrong_account(
     assert entry.data == {CONF_USERNAME: "user", CONF_PASSWORD: "pass"}
 
 
-async def test_mfa_setup_and_invalid_code(hass: HomeAssistant) -> None:
-    """An MFA account can retry a code and stores the resulting session."""
-    flow = await hass.config_entries.flow.async_init(
+def challenge(
+    method: TwoFactorAuthMethod = TwoFactorAuthMethod.OTP,
+) -> VeSyncTwoFactorRequiredError:
+    """Return a synthetic pending login challenge."""
+    return VeSyncTwoFactorRequiredError(
+        TwoFactorChallenge(
+            biz_token="challenge", methods=(method,), email="user@example.com"
+        )
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize("mode", ["user", "reauth", "reconfigure"])
+async def test_authenticator_login(hass: HomeAssistant, mode: str) -> None:
+    """Complete verification using the original challenge and retain only the session."""
+    if mode == "user":
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+    else:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="TESTACCOUNTID",
+            version=1,
+            minor_version=3,
+            data={CONF_USERNAME: "old", CONF_PASSWORD: "old"},
+        )
+        entry.add_to_hass(hass)
+        result = (
+            await entry.start_reauth_flow(hass)
+            if mode == "reauth"
+            else await entry.start_reconfigure_flow(hass)
+        )
+    credentials = {CONF_USERNAME: "user", CONF_PASSWORD: "pass"}
+    with (
+        patch("pyvesync.VeSync.login", side_effect=challenge()) as login,
+        patch(
+            "pyvesync.VeSync.complete_2fa_login",
+            side_effect=[
+                VeSyncTwoFactorError(
+                    ResponseInfo(
+                        name="TFA_VERIFICATION_CODE_NOT_MATCH",
+                        error_type="2fa",
+                        message="Invalid",
+                    )
+                ),
+                True,
+            ],
+        ) as verify,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], credentials
+        )
+        assert result["step_id"] == "mfa"
+        for code in ("abc123", "123456"):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_CODE: code}
+            )
+            assert result["errors"] == {CONF_CODE: "invalid_code"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CODE: "012 345"}
+        )
+        login.assert_awaited_once()
+        assert verify.await_count == 2
+        verify.assert_awaited_with("012345", method=TwoFactorAuthMethod.OTP)
+    if mode == "user":
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        entry = result["result"]
+    else:
+        assert result["reason"] == f"{mode}_successful"
+    assert entry.data == {**credentials, CONF_SESSION: SESSION}
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("BIZ_TOKEN_EXPIRED", "challenge_expired"),
+        ("ACCOUNT_LOCK", "verification_failed"),
+        ("network", "verification_failed"),
+        ("email", "unsupported_mfa"),
+    ],
+)
+async def test_authenticator_abort(
+    hass: HomeAssistant, failure: str, reason: str
+) -> None:
+    """Stop expired, locked or unsupported challenges without an entry."""
+    result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    with patch(
-        "pyvesync.vesync.VeSync.login",
-        side_effect=VeSyncMFARequiredError("Authenticator code required"),
-    ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
-        )
-    assert flow["step_id"] == "mfa"
-
-    flow = await hass.config_entries.flow.async_configure(
-        flow["flow_id"], {"otp_code": "123456", "country_code": "HUN"}
+    method = (
+        TwoFactorAuthMethod.EMAIL if failure == "email" else TwoFactorAuthMethod.OTP
     )
-    assert flow["errors"] == {"country_code": "invalid_country"}
-
-    with patch(
-        "pyvesync.vesync.VeSync.login_with_otp",
-        side_effect=MFAInvalidCodeError("invalid code"),
-    ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+    error = (
+        VeSyncServerError("offline")
+        if failure == "network"
+        else VeSyncTwoFactorError(
+            ResponseInfo(name=failure, error_type="2fa", message="Rejected")
         )
-    assert flow["errors"] == {"otp_code": "invalid_otp"}
-
-    credentials = {
-        "token": "sample-session",
-        "account_id": "TESTACCOUNTID",
-        "country_code": "HU",
-        "current_region": "EU",
-    }
+    )
     with (
-        patch("pyvesync.vesync.VeSync.login_with_otp") as login_otp,
-        patch(
-            "pyvesync.vesync.VeSync.output_credentials_dict", return_value=credentials
-        ),
-        patch("homeassistant.components.vesync.async_setup_entry", return_value=None),
+        patch("pyvesync.VeSync.login", side_effect=challenge(method)),
+        patch("pyvesync.VeSync.complete_2fa_login", side_effect=error),
     ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "pass"}
         )
-    assert flow["type"] is FlowResultType.CREATE_ENTRY
-    assert flow["data"]["session_token"] == "sample-session"
-    assert "otp_code" not in flow["data"]
-    login_otp.assert_awaited_once_with("123456")
+        if failure != "email":
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_CODE: "123456"}
+            )
+    assert result["reason"] == reason
+    assert not hass.config_entries.async_entries(DOMAIN)
 
 
-@pytest.mark.parametrize("mode", ["reauth", "reconfigure"])
-async def test_mfa_updates_existing_entry(
-    hass: HomeAssistant, config_entry: MockConfigEntry, mode: str
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [("reauth", "wrong_account"), ("reconfigure", "unique_id_mismatch")],
+)
+async def test_authenticator_wrong_account(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mode: str, reason: str
 ) -> None:
-    """Reauthentication and reconfiguration retain the existing entry."""
-    if mode == "reauth":
-        flow = await config_entry.start_reauth_flow(hass)
-    else:
-        flow = await config_entry.start_reconfigure_flow(hass)
-    with patch(
-        "pyvesync.vesync.VeSync.login",
-        side_effect=VeSyncMFARequiredError("Authenticator code required"),
-    ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
-        )
-    assert flow["step_id"] == "mfa"
-    credentials = {
-        "token": "sample-session",
-        "account_id": "TESTACCOUNTID",
-        "country_code": "HU",
-        "current_region": "EU",
-    }
+    """Reject a different account after verification without replacing the session."""
+    original = dict(config_entry.data)
+    result = (
+        await config_entry.start_reauth_flow(hass)
+        if mode == "reauth"
+        else await config_entry.start_reconfigure_flow(hass)
+    )
     with (
-        patch("pyvesync.vesync.VeSync.login_with_otp"),
+        patch("pyvesync.VeSync.login", side_effect=challenge()),
+        patch("pyvesync.VeSync.complete_2fa_login", return_value=True),
         patch(
-            "pyvesync.vesync.VeSync.output_credentials_dict", return_value=credentials
-        ),
-        patch("homeassistant.components.vesync.async_setup_entry", return_value=None),
-    ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
-        )
-        await hass.async_block_till_done()
-    assert flow["type"] is FlowResultType.ABORT
-    assert flow["reason"] == f"{mode}_successful"
-    assert config_entry.unique_id == "TESTACCOUNTID"
-    assert config_entry.data["session_token"] == "sample-session"
-    assert "otp_code" not in config_entry.data
-
-
-async def test_mfa_reauth_rejects_another_account(
-    hass: HomeAssistant, config_entry: MockConfigEntry
-) -> None:
-    """Do not replace an existing entry with a different VeSync account."""
-    flow = await config_entry.start_reauth_flow(hass)
-    with patch(
-        "pyvesync.vesync.VeSync.login",
-        side_effect=VeSyncMFARequiredError("Authenticator code required"),
-    ):
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "example"}
-        )
-    with (
-        patch("pyvesync.vesync.VeSync.login_with_otp"),
-        patch(
-            "pyvesync.vesync.VeSync.account_id", new_callable=PropertyMock
-        ) as account,
-        patch(
-            "pyvesync.vesync.VeSync.output_credentials_dict",
-            return_value={
-                "token": "sample-session",
-                "account_id": "different",
-                "country_code": "HU",
-                "current_region": "EU",
-            },
+            "pyvesync.VeSync.account_id",
+            new_callable=PropertyMock,
+            return_value="other",
         ),
     ):
-        account.return_value = "different"
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"otp_code": "123456", "country_code": "HU"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USERNAME: "other", CONF_PASSWORD: "new"}
         )
-    assert flow["type"] is FlowResultType.ABORT
-    assert flow["reason"] == "wrong_account"
-    assert "session_token" not in config_entry.data
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CODE: "012345"}
+        )
+    assert result["reason"] == reason
+    assert config_entry.data == original

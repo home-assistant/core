@@ -4,9 +4,11 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from copy import deepcopy
 import io
+import logging
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call as mock_call, patch
+import warnings
 
 import probatio
 import pytest
@@ -1828,6 +1830,53 @@ async def test_call_with_sync_func(hass: HomeAssistant, mock_entities) -> None:
     assert test_service_mock.call_count == 1
 
 
+async def test_call_logs_each_failed_entity(
+    hass: HomeAssistant,
+    mock_entities: dict[str, MockEntity],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a call to several entities logs each entity that failed."""
+    mock_entities["light.kitchen"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError("Device did not respond")
+    )
+    mock_entities["light.living_room"].fail_method = AsyncMock(return_value=None)
+    mock_entities["light.bedroom"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError()
+    )
+
+    # The entities are called in set order, so either error can be raised
+    with pytest.raises(HomeAssistantError):
+        await service.entity_service_call(
+            hass,
+            mock_entities,
+            "fail_method",
+            ServiceCall(
+                hass,
+                "test_domain",
+                "test_service",
+                {
+                    "entity_id": [
+                        "light.kitchen",
+                        "light.living_room",
+                        "light.bedroom",
+                    ]
+                },
+            ),
+        )
+
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.kitchen: Device did not respond",
+    ) in caplog.record_tuples
+    assert (
+        "homeassistant.helpers.service",
+        logging.WARNING,
+        "Action failed for light.bedroom: HomeAssistantError",
+    ) in caplog.record_tuples
+    assert "light.living_room" not in caplog.text
+
+
 async def test_call_with_sync_attr(hass: HomeAssistant, mock_entities) -> None:
     """Test invoking sync service calls."""
     mock_method = mock_entities["light.kitchen"].sync_method = Mock(return_value=None)
@@ -2181,6 +2230,50 @@ async def test_call_single_entity_uses_parallel_updates(
     await task
 
     mock_entities_method.assert_called_once_with(entity)
+
+
+@pytest.mark.parametrize(
+    "entity_ids",
+    [
+        pytest.param(["light.kitchen"], id="single"),
+        pytest.param(["light.kitchen", "light.living_room"], id="multiple"),
+    ],
+)
+async def test_call_cancelled_while_waiting_for_parallel_updates(
+    hass: HomeAssistant,
+    mock_entities: dict[str, MockEntity],
+    mock_entities_method: AsyncMock,
+    entity_ids: list[str],
+) -> None:
+    """Test a call cancelled while waiting for a slot leaves no coroutine unawaited."""
+    semaphore = asyncio.Semaphore(1)
+    for entity_id in entity_ids:
+        mock_entities[entity_id].parallel_updates = semaphore
+    await semaphore.acquire()
+
+    task = hass.async_create_task(
+        service.entity_service_call(
+            hass,
+            mock_entities,
+            "test_method",
+            ServiceCall(hass, "test_domain", "test_service", {"entity_id": entity_ids}),
+        )
+    )
+    await asyncio.sleep(0)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        task.cancel()
+        await asyncio.wait([task])
+        # Drop the last reference so unawaited coroutines are finalized in this block
+        del task
+
+    assert [
+        str(warning.message)
+        for warning in caught
+        if "was never awaited" in str(warning.message)
+    ] == []
+    mock_entities_method.assert_not_called()
 
 
 async def test_call_context_user_not_exist(hass: HomeAssistant) -> None:
