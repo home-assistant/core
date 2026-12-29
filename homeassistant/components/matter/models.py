@@ -1,5 +1,6 @@
 """Models used for the Matter integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
@@ -163,3 +164,6 @@ class MatterDiscoverySchema:
     # [optional] the secondary (required) attribute value must NOT have this value
     # for example to filter out empty lists in list sensor values
     secondary_value_is_not: Any = UNSET
+
+    # [optional] predicate that must return True for the endpoint to match
+    endpoint_filter: Callable[[MatterEndpoint], bool] | None = None
