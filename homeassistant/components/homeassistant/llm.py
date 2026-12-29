@@ -845,9 +845,9 @@ class SetExposeNewEntitiesTool(Tool):
     title = "Set expose new entities"
     description = (
         "Set if Home Assistant exposes new entities of common types, like lights "
-        "and switches, to voice assistants. This also changes all entities that "
-        "were never exposed or hidden on purpose, not only new entities, so only "
-        "change it when the user asks for it. Use "
+        "and switches, to voice assistants. This also changes the existing "
+        "entities without a stored exposure setting, not only new entities, so "
+        "only change it when the user asks for it. Use "
         "homeassistant__get_exposed_entities before and after to see what "
         "changes. 'conversation' is Assist. 'cloud.alexa' and "
         "'cloud.google_assistant' are Alexa and Google Assistant through Home "
