@@ -20,7 +20,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.apple_tv.const import DOMAIN
+from homeassistant.components.apple_tv.const import DOMAIN, SIGNAL_GROUP_CHANGED
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     BrowseMedia,
@@ -45,6 +45,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .common import create_conf, mrp_service
@@ -516,6 +517,7 @@ async def test_group_members_without_output_devices(
         side_effect=NotSupportedError
     )
 
+    mock_homepod.audio.listener.outputdevices_update([], [])
     mock_atv.audio.output_devices = [ATV_OUTPUT, HOMEPOD_OUTPUT]
     mock_atv.audio.listener.outputdevices_update([], mock_atv.audio.output_devices)
     await hass.async_block_till_done()
@@ -796,6 +798,59 @@ async def test_group_members_drop_disabled_player(
     assert hass.states.get(ENTITY_ID).attributes[
         MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     ] == [ENTITY_ID]
+
+
+@pytest.mark.usefixtures("grouped")
+async def test_join_disabled_player(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_atv: AsyncMock
+) -> None:
+    """A player whose entity is disabled can't join, though its device is connected."""
+    entity_registry.async_update_entity(
+        HOMEPOD_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.JOIN,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.GROUP_MEMBERS: [HOMEPOD_ENTITY_ID],
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "grouping_unavailable"
+
+
+@pytest.mark.usefixtures("grouped")
+async def test_group_members_drop_unloaded_player(hass: HomeAssistant) -> None:
+    """The leader stops listing a member whose config entry is unloaded."""
+    entry = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, "homepodid")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [ENTITY_ID]
+
+
+async def test_group_update_reaches_only_members(
+    hass: HomeAssistant, mock_atv: AsyncMock, mock_homepod: AsyncMock
+) -> None:
+    """A group change refreshes old and new members, and no other player."""
+    refreshed = MagicMock()
+    async_dispatcher_connect(hass, f"{SIGNAL_GROUP_CHANGED}_homepodid", refreshed)
+
+    await _push_group(hass, mock_atv, mock_homepod, [ATV_OUTPUT], [HOMEPOD_OUTPUT])
+    refreshed.assert_not_called()
+
+    await _push_group(hass, mock_atv, mock_homepod, [ATV_OUTPUT, HOMEPOD_OUTPUT], [])
+    refreshed.assert_called_once()
+
+    await _push_group(hass, mock_atv, mock_homepod, [ATV_OUTPUT], [])
+    assert refreshed.call_count == 2
 
 
 @pytest.mark.usefixtures("grouped")
