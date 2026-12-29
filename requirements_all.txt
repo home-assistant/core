@@ -1312,7 +1312,7 @@ ha-silabs-firmware-client==0.4.0
 ha-xthings-cloud==1.1.0
 
 # homeassistant.components.habitica
-habiticalib==0.4.8
+habiticalib==0.4.9
 
 # homeassistant.components.bluetooth
 habluetooth==10.0.1
