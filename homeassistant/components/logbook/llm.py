@@ -26,8 +26,9 @@ from .helpers import async_determine_event_types, async_filter_entities
 from .processor import EventProcessor
 
 _DEFAULT_TIME_SPAN = timedelta(days=1)
-# Without a filter, the logbook has an entry for each change in the home.
-_MAX_UNFILTERED_SPAN = timedelta(hours=24)
+# Without a filter, the logbook has an entry for each change in the home. A local
+# day has 25 hours when daylight saving time ends.
+_MAX_UNFILTERED_SPAN = timedelta(hours=25)
 _MAX_ENTRIES = 200
 
 
@@ -51,9 +52,10 @@ class GetEventsTool(Tool):
         "proximity entities, and sensors with a unit of measurement, a state "
         "class or a numeric device class. history__get_history gives the "
         "statistics of these sensors, when they are recorded. Without "
-        "entity_ids or device_ids, the time span can be at most 24 hours. "
+        "entity_ids or device_ids, the time span can be at most 25 hours. "
         f"Returns at most {_MAX_ENTRIES} entries. When truncated is set, use the "
-        "'when' of the oldest entry as end_time to get older entries."
+        "'when' of the oldest entry as end_time to get older entries. Also pass "
+        "start_time then, because its default moves with end_time."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
