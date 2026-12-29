@@ -202,11 +202,14 @@ async def test_set_demand_control_unsupported(
 
 
 @pytest.mark.parametrize(
-    "side_effect",
+    ("side_effect", "error"),
     [
-        DaikinCommandRejected("PARAM NG"),
-        ClientError("connection lost"),
-        TimeoutError,
+        (
+            DaikinCommandRejected("PARAM NG"),
+            "Daikin rejected the request: ret=PARAM NG",
+        ),
+        (ClientError("connection lost"), "connection lost"),
+        (TimeoutError, "TimeoutError"),
     ],
 )
 async def test_set_demand_control_failed(
@@ -214,6 +217,7 @@ async def test_set_demand_control_failed(
     device_registry: dr.DeviceRegistry,
     zone_device: ZoneDevice,
     side_effect: Exception,
+    error: str,
 ) -> None:
     """Test the set_demand_control service when the command fails."""
     zone_device.support_demand_control = True
@@ -235,3 +239,4 @@ async def test_set_demand_control_failed(
             blocking=True,
         )
     assert err.value.translation_key == "error_communicating"
+    assert err.value.translation_placeholders == {"error": error}
