@@ -547,6 +547,44 @@ async def test_reconfigure_follow_home_without_the_stations(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_keeps_the_station_list_error(
+    hass: HomeAssistant, mock_foreca_client: MagicMock
+) -> None:
+    """Test a form shown again still tells why the stations are missing."""
+    entry = _entry_with(
+        ConfigSubentryData(
+            data=HELSINKI,
+            subentry_id=SUBENTRY_ID,
+            subentry_type=SUBENTRY_TYPE_LOCATION,
+            title="Helsinki",
+            unique_id="60.1699-24.9384",
+        ),
+        _home_location(),
+    )
+    entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.side_effect = ForecaConnectionError
+
+    result = await entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        CONF_STATION: "stations_unavailable",
+        CONF_TRACK_HOME: "already_tracking_home",
+    }
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "nearest"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.subentries[SUBENTRY_ID].data == HELSINKI
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_follow_home(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

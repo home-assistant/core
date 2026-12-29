@@ -191,6 +191,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
     """Handle adding a location to an existing Foreca entry, and changing one."""
 
     _stations: dict[str, str | None] | None = None
+    _stations_unavailable = False
     _coordinates: tuple[float, float] | None = None
 
     async def async_step_location(
@@ -259,7 +260,6 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 )
         latitude, longitude = self._coordinates
 
-        errors: dict[str, str] = {}
         if self._stations is None:
             client = ForecaApiClient(
                 entry.data[CONF_API_KEY], session=async_get_clientsession(self.hass)
@@ -274,13 +274,14 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 return self.async_abort(reason="invalid_auth")
             except ForecaError:
                 # Following home works without the list.
-                errors[CONF_STATION] = "stations_unavailable"
+                self._stations_unavailable = True
             self._stations = {
                 observation.station: observation.distance
                 for observation in observations
                 if observation.station
             }
 
+        errors: dict[str, str] = {}
         if user_input is not None:
             station = user_input[CONF_STATION]
             if user_input[CONF_TRACK_HOME]:
@@ -320,6 +321,8 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                         unique_id=unique,
                     )
 
+        if self._stations_unavailable:
+            errors = {CONF_STATION: "stations_unavailable"} | errors
         chosen = subentry.data.get(CONF_STATION)
         options = [SelectOptionDict(value=STATION_NEAREST, label="Nearest station")]
         options.extend(
