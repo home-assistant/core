@@ -1,7 +1,9 @@
 """The tests for Z-Wave JS device actions."""
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import probatio
 from probatio import to_field_list
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_get_device_automations
@@ -119,26 +121,55 @@ async def test_get_actions(
     )
 
 
+@pytest.mark.parametrize(
+    ("node_id", "expected_subtypes"),
+    [
+        pytest.param(102, ["Endpoint 0 (All)"], id="meter_cc_below_v6"),
+        pytest.param(
+            39,
+            [
+                "Endpoint 10 (All)",
+                "Endpoint 10 (ELECTRIC)",
+                "Endpoint 7 (All)",
+                "Endpoint 7 (ELECTRIC)",
+                "Endpoint 8 (All)",
+                "Endpoint 8 (ELECTRIC)",
+                "Endpoint 9 (All)",
+                "Endpoint 9 (ELECTRIC)",
+            ],
+            id="meter_cc_v6",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "aeotec_zwa046")
 async def test_get_actions_meter(
     hass: HomeAssistant,
     client: Client,
-    aeon_smart_switch_6: Node,
     integration: ConfigEntry,
     device_registry: dr.DeviceRegistry,
+    node_id: int,
+    expected_subtypes: list[str],
 ) -> None:
-    """Test we get the expected meter actions from a zwave_js node."""
-    node = aeon_smart_switch_6
+    """Test we get the expected meter actions from a zwave_js node.
+
+    A single meter type can only be reset with Meter CC version 6.
+    """
     driver = client.driver
     assert driver
     device = device_registry.async_get_device_by_identifier(
-        get_device_id(driver, node), integration.entry_id
+        identifier=get_device_id(driver=driver, node=driver.controller.nodes[node_id]),
+        config_entry_id=integration.entry_id,
     )
     assert device
     actions = await async_get_device_automations(
         hass, DeviceAutomationType.ACTION, device.id
     )
-    filtered_actions = [action for action in actions if action["type"] == "reset_meter"]
-    assert len(filtered_actions) > 0
+    assert (
+        sorted(
+            action["subtype"] for action in actions if action["type"] == "reset_meter"
+        )
+        == expected_subtypes
+    )
 
 
 async def test_actions(
@@ -485,25 +516,66 @@ async def test_lock_actions(
         assert args[2] == "1234"
 
 
+@pytest.mark.parametrize(
+    ("node_id", "unique_id_suffix", "action_extra", "expected_command"),
+    [
+        pytest.param(
+            102,
+            "102-50-0-value-65537",
+            {},
+            {
+                "command": "node.set_value",
+                "nodeId": 102,
+                "valueId": {"commandClass": 50, "endpoint": 0, "property": "reset"},
+                "value": True,
+            },
+            id="all",
+        ),
+        pytest.param(
+            39,
+            "39-50-9-value-65537",
+            {"meter_type": 1},
+            {
+                "command": "node.set_value",
+                "nodeId": 39,
+                "valueId": {
+                    "commandClass": 50,
+                    "endpoint": 9,
+                    "property": "reset",
+                    "propertyKey": 65537,
+                },
+                "value": True,
+            },
+            id="meter_type",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "aeotec_zwa046")
 async def test_reset_meter_action(
     hass: HomeAssistant,
     client: Client,
-    aeon_smart_switch_6: Node,
-    integration: ConfigEntry,
+    integration: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    node_id: int,
+    unique_id_suffix: str,
+    action_extra: dict[str, int],
+    expected_command: dict[str, Any],
 ) -> None:
     """Test reset_meter action."""
-    node = aeon_smart_switch_6
     driver = client.driver
     assert driver
-    device_id = get_device_id(driver, node)
     device = device_registry.async_get_device_by_identifier(
-        device_id, integration.entry_id
+        identifier=get_device_id(driver=driver, node=driver.controller.nodes[node_id]),
+        config_entry_id=integration.entry_id,
     )
     assert device
-    sensor = entity_registry.async_get("sensor.smart_switch_6_electric_consumed_kwh")
-    assert sensor
+    meter_entity = entity_registry.async_get_entity_id(
+        domain="sensor",
+        platform=DOMAIN,
+        unique_id=f"{driver.controller.home_id}.{unique_id_suffix}",
+    )
+    assert meter_entity
 
     assert await async_setup_component(
         hass,
@@ -519,23 +591,20 @@ async def test_reset_meter_action(
                         "domain": DOMAIN,
                         "type": "reset_meter",
                         "device_id": device.id,
-                        "entity_id": sensor.id,
+                        "entity_id": meter_entity,
+                        **action_extra,
                     },
                 },
             ]
         },
     )
 
-    with patch(
-        "zwave_js_server.model.endpoint.Endpoint.async_invoke_cc_api"
-    ) as mock_call:
-        hass.bus.async_fire("test_event_reset_meter")
-        await hass.async_block_till_done()
-        mock_call.assert_called_once()
-        args = mock_call.call_args_list[0][0]
-        assert len(args) == 2
-        assert args[0] == CommandClass.METER
-        assert args[1] == "reset"
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    hass.bus.async_fire("test_event_reset_meter")
+    await hass.async_block_till_done()
+    assert [call.args[0] for call in client.async_send_command.call_args_list] == [
+        expected_command
+    ]
 
 
 @pytest.mark.parametrize(
@@ -669,16 +738,17 @@ async def test_reset_meter_action_endpoint_child_device(
         },
     )
 
-    with patch(
-        "zwave_js_server.model.endpoint.Endpoint.async_invoke_cc_api"
-    ) as mock_call:
-        hass.bus.async_fire("test_event_reset_meter")
-        await hass.async_block_till_done()
-        mock_call.assert_called_once()
-        args = mock_call.call_args_list[0][0]
-        assert len(args) == 2
-        assert args[0] == CommandClass.METER
-        assert args[1] == "reset"
+    client.async_send_command.return_value = {"result": {"status": 255}}
+    hass.bus.async_fire("test_event_reset_meter")
+    await hass.async_block_till_done()
+    assert [call.args[0] for call in client.async_send_command.call_args_list] == [
+        {
+            "command": "node.set_value",
+            "nodeId": 39,
+            "valueId": {"commandClass": 50, "endpoint": 1, "property": "reset"},
+            "value": True,
+        }
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1136,33 +1206,123 @@ async def test_get_action_capabilities_lock_triggers(
     ]
 
 
+@pytest.mark.parametrize(
+    ("node_id", "entity_id", "action_extra", "expected_fields"),
+    [
+        pytest.param(
+            39,
+            "sensor.home_energy_meter_8_electric_consumption_kwh_9",
+            {},
+            [{"type": "string", "name": "value", "optional": True, "required": False}],
+            id="all",
+        ),
+        pytest.param(
+            39,
+            "sensor.home_energy_meter_8_electric_consumption_kwh_9",
+            {"meter_type": 1},
+            [{"type": "string", "name": "value", "optional": True, "required": False}],
+            id="meter_type",
+        ),
+        pytest.param(
+            39,
+            "sensor.home_energy_meter_8_electric_consumption_kwh_9",
+            {"meter_type": "1"},
+            [{"type": "string", "name": "value", "optional": True, "required": False}],
+            id="meter_type_string",
+        ),
+        pytest.param(
+            39,
+            "sensor.home_energy_meter_8_node_status",
+            {},
+            [{"type": "string", "name": "value", "optional": True, "required": False}],
+            id="value_not_found",
+        ),
+        pytest.param(
+            102,
+            "sensor.smart_switch_6_electric_consumed_kwh",
+            {},
+            [],
+            id="meter_cc_below_v6",
+        ),
+        pytest.param(
+            39,
+            "sensor.home_energy_meter_8_electric_consumption_kwh_9",
+            {"meter_type": 2},
+            [],
+            id="missing_meter_type",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeon_smart_switch_6", "aeotec_zwa046")
 async def test_get_action_capabilities_meter_triggers(
+    hass: HomeAssistant,
+    client: Client,
+    integration: ConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    node_id: int,
+    entity_id: str,
+    action_extra: dict[str, int | str],
+    expected_fields: list[dict[str, str | bool]],
+) -> None:
+    """Test the reset_meter action only offers a target value where it can be used."""
+    driver = client.driver
+    assert driver
+    device = device_registry.async_get_device_by_identifier(
+        identifier=get_device_id(driver=driver, node=driver.controller.nodes[node_id]),
+        config_entry_id=integration.entry_id,
+    )
+    assert device
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+
+    capabilities = await device_action.async_get_action_capabilities(
+        hass,
+        config={
+            "platform": "device",
+            "domain": DOMAIN,
+            "device_id": device.id,
+            "entity_id": entity_entry.id,
+            "type": "reset_meter",
+            **action_extra,
+        },
+    )
+
+    assert (
+        to_field_list(
+            schema=capabilities.get("extra_fields", probatio.Schema({})),
+            custom_serializer=cv.custom_serializer,
+        )
+        == expected_fields
+    )
+
+
+async def test_get_action_capabilities_meter_unknown_entity(
     hass: HomeAssistant,
     client: Client,
     aeon_smart_switch_6: Node,
     integration: ConfigEntry,
     device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test we get the expected action capabilities for meter triggers."""
-    node = aeon_smart_switch_6
+    """Test the reset_meter action keeps the target value for an unknown entity."""
     driver = client.driver
     assert driver
     device = device_registry.async_get_device_by_identifier(
-        get_device_id(driver, node), integration.entry_id
+        identifier=get_device_id(driver=driver, node=aeon_smart_switch_6),
+        config_entry_id=integration.entry_id,
     )
     assert device
+
     capabilities = await device_action.async_get_action_capabilities(
         hass,
-        {
+        config={
             "platform": "device",
             "domain": DOMAIN,
             "device_id": device.id,
-            "entity_id": "123456789",  # The entity is not checked
+            "entity_id": "123456789",
             "type": "reset_meter",
         },
     )
-    assert capabilities and "extra_fields" in capabilities
 
     assert to_field_list(
         capabilities["extra_fields"], custom_serializer=cv.custom_serializer
