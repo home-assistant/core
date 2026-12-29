@@ -15,10 +15,10 @@ from homeassistant.components.media_player import (
     MediaPlayerService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_IDLE,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -104,7 +104,7 @@ async def test_async_media_caps(
     await setup_integration(hass, config_entry)
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         AFSAPIMediaPlayer._BASE_SUPPORTED_FEATURES
         | MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE

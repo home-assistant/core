@@ -23,7 +23,7 @@ async def test_paired_sensor_via_device_id(
     freezer: FrozenDateTimeFactory,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
-    setup_guardian: None,  # relies on config_entry fixture
+    setup_guardian: None,
 ) -> None:
     """Test that a paired sensor is linked to the valve controller via via_device_id."""
     # Advance time so the sensor pair dump coordinator refreshes and discovers the

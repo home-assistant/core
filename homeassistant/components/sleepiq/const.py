@@ -2,13 +2,11 @@
 
 from homeassistant.const import PRESSURE
 
-DATA_SLEEPIQ = "data_sleepiq"
 DOMAIN = "sleepiq"
 
 ACTUATOR = "actuator"
 CORE_CLIMATE_TIMER = "core_climate_timer"
 CORE_CLIMATE = "core_climate"
-BED = "bed"
 FIRMNESS = "firmness"
 FAVORITE_FIRMNESS = "favorite_firmness"
 ICON_EMPTY = "mdi:bed-empty"
@@ -23,6 +21,10 @@ SLEEP_DURATION = "sleep_duration"
 HEART_RATE = "heart_rate"
 RESPIRATORY_RATE = "respiratory_rate"
 HRV = "hrv"
+RESTFUL = "restful"
+RESTLESS = "restless"
+OUT_OF_BED = "out_of_bed"
+FALL_ASLEEP = "fall_asleep"
 BEDTIME = "bedtime"
 WAKE_TIME = "wake_time"
 ENTITY_TYPES = {
@@ -42,13 +44,13 @@ ENTITY_TYPES = {
     HEART_RATE: "Heart Rate Average",
     RESPIRATORY_RATE: "Respiratory Rate Average",
     HRV: "Heart Rate Variability",
+    RESTFUL: "Restful Sleep",
+    RESTLESS: "Restless Sleep",
+    OUT_OF_BED: "Time Out of Bed",
+    FALL_ASLEEP: "Time to Fall Asleep",
     BEDTIME: "Bedtime",
     WAKE_TIME: "Wake Time",
 }
 
 LEFT = "left"
 RIGHT = "right"
-SIDES = [LEFT, RIGHT]
-
-SLEEPIQ_DATA = "sleepiq_data"
-SLEEPIQ_STATUS_COORDINATOR = "sleepiq_status"

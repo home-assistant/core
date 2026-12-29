@@ -14,6 +14,8 @@ from .entity import BondEntity
 from .models import BondData
 from .utils import BondDevice
 
+PARALLEL_UPDATES = 0
+
 # The api requires a step size even though it does not
 # seem to matter what is is as the underlying device is likely
 # getting an increase/decrease signal only

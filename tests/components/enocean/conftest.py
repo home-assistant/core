@@ -12,7 +12,7 @@ from homeassistant.components.enocean.const import DOMAIN
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 
-from . import TelegramReceiver
+from . import GATEWAY_VERSION_INFO, TelegramReceiver
 
 ENTRY_CONFIG: Final[dict[str, str]] = {
     CONF_DEVICE: "/dev/ttyUSB0",
@@ -30,12 +30,20 @@ def mock_config_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_gateway() -> Generator[Mock]:
-    """Return a mocked EnOcean gateway."""
+def mock_gateway_class() -> Generator[Mock]:
+    """Return the mocked EnOcean gateway class."""
     with patch(
         "homeassistant.components.enocean.Gateway", autospec=True
     ) as gateway_class:
-        yield gateway_class.return_value
+        # as an ESP3 module reports itself after the gateway has started
+        gateway_class.return_value.version_info = GATEWAY_VERSION_INFO
+        yield gateway_class
+
+
+@pytest.fixture
+def mock_gateway(mock_gateway_class: Mock) -> Mock:
+    """Return a mocked EnOcean gateway."""
+    return mock_gateway_class.return_value
 
 
 @pytest.fixture

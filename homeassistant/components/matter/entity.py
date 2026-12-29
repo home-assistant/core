@@ -383,12 +383,12 @@ class MatterEntity(Entity):
 
     @callback
     def _feature_removed(self, feature_map: int | None) -> bool:
-        """Return if the FeatureMap no longer has the feature this entity needs."""
+        """Return if the FeatureMap no longer has all the features this entity needs."""
         featuremap_contains = self._entity_info.discovery_schema.featuremap_contains
         return (
             feature_map is not None
             and featuremap_contains is not None
-            and not bool(feature_map & featuremap_contains)
+            and (feature_map & featuremap_contains) != featuremap_contains
         )
 
     @callback
@@ -465,12 +465,19 @@ class MatterEntity(Entity):
     async def send_device_command(
         self,
         command: ClusterCommand,
+        *,
+        endpoint: MatterEndpoint | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Send device command on the primary attribute's endpoint."""
+        """Send device command on the given endpoint (defaults to the primary endpoint).
+
+        `endpoint` is only needed for entities composed of multiple endpoints,
+        e.g. a Closure entity commanding one of its ClosurePanel children.
+        """
+        target_endpoint = endpoint or self._endpoint
         return await self.matter_client.send_device_command(
-            node_id=self._endpoint.node.node_id,
-            endpoint_id=self._endpoint.endpoint_id,
+            node_id=target_endpoint.node.node_id,
+            endpoint_id=target_endpoint.endpoint_id,
             command=command,
             **kwargs,
         )

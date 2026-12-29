@@ -1,8 +1,16 @@
 """Support for vacuum cleaner robots (botvacs)."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.util.hass_dict import HassKey
 
@@ -10,19 +18,6 @@ if TYPE_CHECKING:
     from .entity import StateVacuumEntity
 
 DOMAIN: Final = "vacuum"
-
-ATTR_FAN_SPEED: Final = "fan_speed"
-ATTR_PARAMS: Final = "params"
-
-SERVICE_CLEAN_AREA: Final = "clean_area"
-SERVICE_CLEAN_SPOT: Final = "clean_spot"
-SERVICE_LOCATE: Final = "locate"
-SERVICE_PAUSE: Final = "pause"
-SERVICE_RETURN_TO_BASE: Final = "return_to_base"
-SERVICE_SEND_COMMAND: Final = "send_command"
-SERVICE_SET_FAN_SPEED: Final = "set_fan_speed"
-SERVICE_START: Final = "start"
-SERVICE_STOP: Final = "stop"
 
 DATA_COMPONENT: HassKey[EntityComponent[StateVacuumEntity]] = HassKey(DOMAIN)
 
@@ -92,3 +87,38 @@ class VacuumServiceArgument(StrEnum):
     COMMAND = "command"
     FAN_SPEED = "fan_speed"
     PARAMS = "params"
+
+
+_DEPRECATED_ATTR_FAN_SPEED = DeprecatedConstant(
+    VacuumServiceArgument.FAN_SPEED,
+    "VacuumServiceArgument.FAN_SPEED or VacuumEntityStateAttribute.FAN_SPEED",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_PARAMS = DeprecatedConstantEnum(
+    VacuumServiceArgument.PARAMS, "2028.2.0"
+)
+_DEPRECATED_SERVICE_CLEAN_AREA = DeprecatedConstantEnum(
+    VacuumService.CLEAN_AREA, "2028.2.0"
+)
+_DEPRECATED_SERVICE_CLEAN_SPOT = DeprecatedConstantEnum(
+    VacuumService.CLEAN_SPOT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_LOCATE = DeprecatedConstantEnum(VacuumService.LOCATE, "2028.2.0")
+_DEPRECATED_SERVICE_PAUSE = DeprecatedConstantEnum(VacuumService.PAUSE, "2028.2.0")
+_DEPRECATED_SERVICE_RETURN_TO_BASE = DeprecatedConstantEnum(
+    VacuumService.RETURN_TO_BASE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SEND_COMMAND = DeprecatedConstantEnum(
+    VacuumService.SEND_COMMAND, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_FAN_SPEED = DeprecatedConstantEnum(
+    VacuumService.SET_FAN_SPEED, "2028.2.0"
+)
+_DEPRECATED_SERVICE_START = DeprecatedConstantEnum(VacuumService.START, "2028.2.0")
+_DEPRECATED_SERVICE_STOP = DeprecatedConstantEnum(VacuumService.STOP, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

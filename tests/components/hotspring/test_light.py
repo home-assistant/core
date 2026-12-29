@@ -15,8 +15,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -52,7 +52,7 @@ async def test_turn_on_default(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "off"
-    assert state.attributes.get(ATTR_BRIGHTNESS) is None
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) is None
 
     def _set_light_brightness(zone: int, brightness: int) -> None:
         device_fixture.light_zones[1].intensity = brightness
@@ -71,7 +71,7 @@ async def test_turn_on_default(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "on"
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 255
 
 
 async def test_turn_on_with_brightness(
@@ -102,7 +102,7 @@ async def test_turn_on_with_brightness(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "on"
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 153
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 153
 
 
 async def test_turn_on_with_rgb_color_when_off(

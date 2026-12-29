@@ -7,15 +7,12 @@ from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixtur
 from simplipy.system.v3 import SystemV3
 
 from homeassistant.components.simplisafe.const import DOMAIN
-from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
+from homeassistant.const import CONF_CODE, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
 
 from .common import REFRESH_TOKEN, USER_ID, USERNAME
 
-CODE = "12345"
-PASSWORD = "password"
 SYSTEM_ID = 12345
 
 
@@ -54,15 +51,6 @@ def config_fixture() -> dict[str, str]:
     }
 
 
-@pytest.fixture(name="credentials_config")
-def credentials_config_fixture() -> dict[str, str]:
-    """Define a username/password config."""
-    return {
-        CONF_USERNAME: USERNAME,
-        CONF_PASSWORD: PASSWORD,
-    }
-
-
 @pytest.fixture(name="data_latest_event", scope="package")
 def data_latest_event_fixture() -> JsonObjectType:
     """Define latest event data."""
@@ -86,14 +74,6 @@ def data_subscription_fixture() -> JsonObjectType:
     """Define subscription data."""
     data = load_json_object_fixture("subscription_data.json", "simplisafe")
     return {SYSTEM_ID: data}  # type: ignore[return-value]
-
-
-@pytest.fixture(name="reauth_config")
-def reauth_config_fixture() -> dict[str, str]:
-    """Define a reauth config."""
-    return {
-        CONF_PASSWORD: PASSWORD,
-    }
 
 
 @pytest.fixture(name="patch_simplisafe_api")
@@ -126,19 +106,11 @@ def patch_simplisafe_api_fixture(api: Mock, websocket: Mock):
 
 @pytest.fixture(name="setup_simplisafe")
 async def setup_simplisafe_fixture(
-    hass: HomeAssistant, api: Mock, config: dict[str, str], patch_simplisafe_api
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_simplisafe_api: None
 ) -> None:
-    """Define a fixture to set up SimpliSafe for config flow tests."""
-    assert await async_setup_component(hass, DOMAIN, config)
+    """Define a fixture to set up SimpliSafe."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-
-
-@pytest.fixture(name="sms_config")
-def sms_config_fixture() -> dict[str, str]:
-    """Define a SMS-based two-factor authentication config."""
-    return {
-        CONF_CODE: CODE,
-    }
 
 
 @pytest.fixture(name="system_v3")

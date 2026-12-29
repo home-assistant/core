@@ -1,0 +1,374 @@
+# serializer version: 1
+# name: test_media_player[media_player.jellyfin_device-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('jellyfin', 'DEVICE-UUID')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 6443535>,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: '/api/media_player_proxy/media_player.jellyfin_device?token=mock_token&cache=e325128dcd2d60fb',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN-DEVICE',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: True,
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 'EPISODE-UUID',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.TVSHOW: 'tvshow'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 60,
+      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: 3,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 10,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: datetime.datetime(2019, 8, 24, 14, 15, 22, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'SERIES',
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'EPISODE',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 6443535>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.0,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'paused',
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_five-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device_five',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'JELLYFIN-DEVICE-FIVE',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'JELLYFIN-DEVICE-FIVE',
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 6443527>,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID-FIVE',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_five-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: '/api/media_player_proxy/media_player.jellyfin_device_five?token=mock_token&cache=088943b86ea7dbde',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN-DEVICE-FIVE',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 'VIDEO-UUID-FIVE',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.TVSHOW: 'tvshow'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 60,
+      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 10,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: datetime.datetime(2021, 5, 21, 6, 9, 6, 919000, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'TEST SERIES',
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'TEST VIDEO',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 6443527>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.5,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device_five',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_four-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device_four',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'JELLYFIN DEVICE FOUR',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'JELLYFIN DEVICE FOUR',
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 6443535>,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID-FOUR',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_four-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: '/api/media_player_proxy/media_player.jellyfin_device_four?token=mock_token&cache=7f15194cd71877c7',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN DEVICE FOUR',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
+      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST: 'media_album_artist'>: 'Album Artist',
+      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME: 'media_album_name'>: 'ALBUM',
+      <MediaPlayerEntityStateAttribute.MEDIA_ARTIST: 'media_artist'>: 'Contributing Artist',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 'MUSIC-UUID',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.MUSIC: 'music'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 73,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 22,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: datetime.datetime(2022, 10, 19, 3, 20, 18, 97316, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'MUSIC FILE',
+      <MediaPlayerEntityStateAttribute.MEDIA_TRACK: 'media_track'>: 1,
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 6443535>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 1.0,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device_four',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_six-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device_six',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'JELLYFIN-DEVICE-SIX',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'JELLYFIN-DEVICE-SIX',
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 6443527>,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID-SIX',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_six-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: '/api/media_player_proxy/media_player.jellyfin_device_six?token=mock_token&cache=8197deb49023db8d',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN-DEVICE-SIX',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 'VIDEO-UUID-SIX',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.TVSHOW: 'tvshow'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 60,
+      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 10,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: datetime.datetime(2021, 5, 21, 6, 9, 6, 919000, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'TEST SERIES',
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'TEST VIDEO',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 6443527>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.5,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device_six',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_three-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device_three',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'JELLYFIN-DEVICE-THREE',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'JELLYFIN-DEVICE-THREE',
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID-THREE',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_three-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN-DEVICE-THREE',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: True,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 0,
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 0>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.0,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device_three',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'idle',
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_two-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('jellyfin', 'DEVICE-UUID-TWO')]>,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.jellyfin_device_two',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'jellyfin',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 6443535>,
+    'translation_key': None,
+    'unique_id': 'SERVER-UUID-SESSION-UUID-TWO',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_media_player[media_player.jellyfin_device_two-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: '/api/media_player_proxy/media_player.jellyfin_device_two?token=mock_token&cache=e325128dcd2d60fb',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'JELLYFIN-DEVICE-TWO',
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 'EPISODE-UUID',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.MOVIE: 'movie'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 200,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 23,
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: datetime.datetime(2019, 8, 24, 14, 15, 22, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'MOVIE',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 6443535>,
+      <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.55,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.jellyfin_device_two',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---

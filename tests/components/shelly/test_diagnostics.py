@@ -1,7 +1,7 @@
 """Tests for Shelly diagnostics platform."""
 
 from copy import deepcopy
-from unittest.mock import ANY, Mock, PropertyMock
+from unittest.mock import ANY, AsyncMock, Mock, PropertyMock
 
 from aioshelly.ble.const import BLE_SCAN_RESULT_EVENT
 from aioshelly.const import MODEL_25
@@ -17,9 +17,10 @@ from homeassistant.components.shelly.const import (
     BLEScannerMode,
 )
 from homeassistant.components.shelly.diagnostics import TO_REDACT
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from . import init_integration, inject_rpc_device_event
+from . import init_integration, inject_rpc_device_event, mutate_rpc_device_status
 from .conftest import MOCK_STATUS_COAP
 
 RELAY_BLOCK_ID = 0
@@ -107,8 +108,10 @@ async def test_rpc_config_entry_diagnostics(
         return_value=DeviceConnectionError()
     )
 
-    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
-    assert result == {
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, entry, include_issues=True
+    )
+    assert result["data"] == {
         "entry": entry_dict | {"discovery_keys": {}},
         "bluetooth": {
             "scanner": {
@@ -194,6 +197,29 @@ async def test_rpc_config_entry_diagnostics(
         },
         "last_error": "DeviceConnectionError()",
     }
+    assert result["issues"] == [
+        {
+            "breaks_in_ha_version": None,
+            "config_entry_id": entry.entry_id,
+            "config_subentry_id": None,
+            "created": ANY,
+            "data": {"entry_id": entry.entry_id},
+            "dismissed_version": None,
+            "domain": DOMAIN,
+            "is_fixable": True,
+            "is_persistent": True,
+            "issue_domain": None,
+            "issue_id": f"ble_scanner_firmware_unsupported_{entry.unique_id}",
+            "learn_more_url": None,
+            "severity": "warning",
+            "translation_key": "ble_scanner_firmware_unsupported",
+            "translation_placeholders": {
+                "device_name": "Test name",
+                "firmware": "1.0.0",
+                "ip_address": "10.10.10.10",
+            },
+        }
+    ]
 
 
 @pytest.mark.parametrize(
@@ -239,3 +265,62 @@ async def test_rpc_config_entry_diagnostics_no_ws(
     result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert result["device_settings"]["ws_outbound"] == "not supported"
+
+
+async def test_rpc_config_entry_diagnostics_redacts_wifi(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test diagnostics redact the SSID and the BSSID of the access point."""
+    mutate_rpc_device_status(monkeypatch, mock_rpc_device, "wifi", "ssid", "Home")
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:ff"
+    )
+
+    entry = await init_integration(hass, 2)
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result["device_status"]["wifi"] == {
+        "rssi": -63,
+        "ssid": REDACTED,
+        "bssid": REDACTED,
+    }
+
+
+@pytest.mark.parametrize("gen", [1, 2])
+async def test_config_entry_diagnostics_setup_retry(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_block_device: Mock,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    gen: int,
+) -> None:
+    """Test config entry diagnostics when the device is not initialized."""
+    monkeypatch.setattr(
+        mock_block_device, "initialize", AsyncMock(side_effect=DeviceConnectionError)
+    )
+    monkeypatch.setattr(
+        mock_rpc_device, "initialize", AsyncMock(side_effect=DeviceConnectionError)
+    )
+    entry = await init_integration(hass, gen)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    entry_dict = entry.as_dict()
+    entry_dict["data"].update(
+        {key: REDACTED for key in TO_REDACT if key in entry_dict["data"]}
+    )
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result == {
+        "entry": entry_dict | {"discovery_keys": {}},
+        "bluetooth": "not initialized",
+        "device_info": "not initialized",
+        "device_settings": "not initialized",
+        "device_status": "not initialized",
+        "last_error": "not initialized",
+    }

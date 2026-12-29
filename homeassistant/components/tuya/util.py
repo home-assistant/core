@@ -1,7 +1,6 @@
 """Utility methods for the Tuya integration."""
 
-from tuya_device_handlers import TUYA_QUIRKS_REGISTRY
-from tuya_sharing import CustomerDevice
+from tuya_device_handlers.device import TuyaDevice
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.exceptions import ServiceValidationError
@@ -16,7 +15,7 @@ _TEMP_UNIT_CONVERT_MAPPING = {
 
 
 def get_temperature_unit(
-    device: CustomerDevice, dpcode_uom: str | None
+    device: TuyaDevice, dpcode_uom: str | None
 ) -> UnitOfTemperature | None:
     """Convert the DPCode unit of measurement to a temperature unit."""
     if not dpcode_uom:
@@ -30,7 +29,7 @@ def get_temperature_unit(
     return None
 
 
-def get_device_temp_unit_convert(device: CustomerDevice) -> UnitOfTemperature | None:
+def get_device_temp_unit_convert(device: TuyaDevice) -> UnitOfTemperature | None:
     """Return the temperature unit from TEMP_UNIT_CONVERT, or None if unrecognised."""
     if temp_unit_convert := device.status.get(DPCode.TEMP_UNIT_CONVERT):
         return _TEMP_UNIT_CONVERT_MAPPING.get(temp_unit_convert)
@@ -41,7 +40,7 @@ class ActionDPCodeNotFoundError(ServiceValidationError):
     """Custom exception for action DP code not found errors."""
 
     def __init__(
-        self, device: CustomerDevice, expected: str | tuple[str, ...] | None
+        self, device: TuyaDevice, expected: str | tuple[str, ...] | None
     ) -> None:
         """Initialize the error with device and expected DP codes."""
         if expected is None:
@@ -63,15 +62,13 @@ class ActionDPCodeNotFoundError(ServiceValidationError):
         )
 
 
-def get_device_info(device: CustomerDevice) -> DeviceInfo:
+def get_device_info(device: TuyaDevice) -> DeviceInfo:
     """Get device info."""
     manufacturer = "Tuya"
-    model: str | None = device.product_name
+    model: str | None = device.sdk_device.product_name
     model_id: str | None = device.product_id
 
-    if (
-        quirk := TUYA_QUIRKS_REGISTRY.get_quirk_for_device(device)
-    ) and quirk.manufacturer:
+    if (quirk := device.quirk) and quirk.manufacturer:
         # If the manufacturer is not set, we cannot trust the model/model_id
         manufacturer = quirk.manufacturer
         model = quirk.model
@@ -80,7 +77,17 @@ def get_device_info(device: CustomerDevice) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, device.id)},
         manufacturer=manufacturer,
-        name=device.name,
+        name=device.sdk_device.name,
         model=model,
         model_id=model_id,
+    )
+
+
+def has_multiple_switch_channels(device: TuyaDevice, channels: int) -> bool:
+    """Return if the device reports more than one indexed switch channel."""
+    return (
+        sum(
+            f"switch_{index}" in device.status_range for index in range(1, channels + 1)
+        )
+        > 1
     )

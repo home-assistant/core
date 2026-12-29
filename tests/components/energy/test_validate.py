@@ -6,7 +6,7 @@ import pytest
 
 from homeassistant.components.energy import validate
 from homeassistant.components.energy.data import EnergyManager
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.json import JSON_DUMP
 
@@ -26,10 +26,9 @@ async def setup_energy_for_validation(
 async def test_validation_empty_config(hass: HomeAssistant) -> None:
     """Test validating an empty config."""
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -77,27 +76,34 @@ async def test_validation(
 
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_import",
                     "stat_energy_to": "sensor.battery_export",
                 },
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from_solar": "sensor.battery_from_solar",
                     "stat_energy_to_home": "sensor.battery_to_home",
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
-            "device_consumption": [{"stat_consumption": "sensor.device_cons"}],
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.device_cons"}
+            ],
         }
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[], [], []],
-        "device_consumption": [[]],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [[], [], []],
+        "devices": [[]],
+        "fixed_costs": [],
     }
 
 
@@ -106,11 +112,15 @@ async def test_validation_device_consumption_entity_missing(
 ) -> None:
     """Test validating missing entity for device."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.not_exist"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.not_exist"}
+            ]
+        }
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -124,8 +134,7 @@ async def test_validation_device_consumption_entity_missing(
                 },
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -134,11 +143,15 @@ async def test_validation_device_consumption_stat_missing(
 ) -> None:
     """Test validating missing statistic for device with non entity stats."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "external:not_exist"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "external:not_exist"}
+            ]
+        }
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -147,8 +160,7 @@ async def test_validation_device_consumption_stat_missing(
                 }
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -157,13 +169,17 @@ async def test_validation_device_consumption_entity_unavailable(
 ) -> None:
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.unavailable"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.unavailable"}
+            ]
+        }
     )
     hass.states.async_set("sensor.unavailable", "unavailable", {})
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_unavailable",
@@ -172,8 +188,7 @@ async def test_validation_device_consumption_entity_unavailable(
                 }
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -182,13 +197,17 @@ async def test_validation_device_consumption_entity_non_numeric(
 ) -> None:
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.non_numeric"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.non_numeric"}
+            ]
+        }
     )
     hass.states.async_set("sensor.non_numeric", "123,123.10")
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_state_non_numeric",
@@ -197,8 +216,7 @@ async def test_validation_device_consumption_entity_non_numeric(
                 },
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -207,7 +225,14 @@ async def test_validation_device_consumption_entity_unexpected_unit(
 ) -> None:
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.unexpected_unit"}]}
+        {
+            "devices": [
+                {
+                    "resource": "electricity",
+                    "stat_consumption": "sensor.unexpected_unit",
+                }
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.unexpected_unit",
@@ -220,8 +245,8 @@ async def test_validation_device_consumption_entity_unexpected_unit(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_unexpected_unit_energy",
@@ -230,8 +255,7 @@ async def test_validation_device_consumption_entity_unexpected_unit(
                 }
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -241,12 +265,16 @@ async def test_validation_device_consumption_recorder_not_tracked(
     """Test validating device based on untracked entity."""
     mock_is_entity_recorded["sensor.not_recorded"] = False
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.not_recorded"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.not_recorded"}
+            ]
+        }
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "recorder_untracked",
@@ -255,8 +283,7 @@ async def test_validation_device_consumption_recorder_not_tracked(
                 }
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -265,7 +292,11 @@ async def test_validation_device_consumption_no_last_reset(
 ) -> None:
     """Test validating device based on untracked entity."""
     await mock_energy_manager.async_update(
-        {"device_consumption": [{"stat_consumption": "sensor.no_last_reset"}]}
+        {
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.no_last_reset"}
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.no_last_reset",
@@ -278,8 +309,8 @@ async def test_validation_device_consumption_no_last_reset(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_state_class_measurement_no_last_reset",
@@ -288,8 +319,7 @@ async def test_validation_device_consumption_no_last_reset(
                 }
             ]
         ],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -299,8 +329,12 @@ async def test_validation_solar(
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"}
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                }
             ]
         }
     )
@@ -315,7 +349,7 @@ async def test_validation_solar(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_energy",
@@ -324,9 +358,8 @@ async def test_validation_solar(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -356,7 +389,15 @@ async def test_validation_home(
 ) -> None:
     """Test validating the whole-home meter unit."""
     await mock_energy_manager.async_update(
-        {"energy_sources": [{"type": "home", "stat_energy_to": "sensor.home_energy"}]}
+        {
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_energy",
+                }
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.home_energy",
@@ -369,10 +410,9 @@ async def test_validation_home(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [issues],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [issues],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -382,9 +422,10 @@ async def test_validation_battery(
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_import",
                     "stat_energy_to": "sensor.battery_export",
                 }
@@ -411,7 +452,7 @@ async def test_validation_battery(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_energy",
@@ -423,14 +464,14 @@ async def test_validation_battery(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
 BATTERY_DIRECTIONS = {
-    "type": "battery",
+    "resource": "electricity",
+    "type": "storage",
     "stat_energy_from_grid": "sensor.battery_from_grid",
     "stat_energy_from_solar": "sensor.battery_from_solar",
     "stat_energy_to_home": "sensor.battery_to_home",
@@ -445,15 +486,20 @@ async def test_validation_battery_directions(
     """Test validating the energy statistics of a battery measured per direction."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 BATTERY_DIRECTIONS,
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ]
         }
     )
@@ -478,7 +524,7 @@ async def test_validation_battery_directions(
     )
 
     result = (await validate.async_validate(hass)).as_dict()
-    assert result["energy_sources"][0] == [
+    assert result["sources"][0] == [
         {
             "type": "entity_unexpected_unit_energy",
             "affected_entities": {("sensor.battery_to_grid", "beers")},
@@ -515,12 +561,17 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": None,
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
             [
                 {
@@ -534,7 +585,8 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": None,
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
@@ -557,12 +609,17 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
             [],
             id="all_sources",
@@ -577,7 +634,7 @@ async def test_validation_battery_directions_without_source(
 ) -> None:
     """Test a battery direction without its source type is a warning."""
     await mock_energy_manager.async_update(
-        {"energy_sources": [BATTERY_DIRECTIONS, *other_sources]}
+        {"sources": [BATTERY_DIRECTIONS, *other_sources]}
     )
     for key in (
         "battery_from_grid",
@@ -596,7 +653,7 @@ async def test_validation_battery_directions_without_source(
         )
 
     result = (await validate.async_validate(hass)).as_dict()
-    assert result["energy_sources"][0] == issues
+    assert result["sources"][0] == issues
 
 
 async def test_validation_grid(
@@ -609,9 +666,10 @@ async def test_validation_grid(
     mock_get_metadata["sensor.grid_compensation_1"] = None
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "sensor.grid_cost_1",
@@ -644,7 +702,7 @@ async def test_validation_grid(
     JSON_DUMP(result)
 
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_energy",
@@ -680,9 +738,8 @@ async def test_validation_grid(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -694,9 +751,10 @@ async def test_validation_grid_external_cost_compensation(
     mock_get_metadata["external:grid_compensation_1"] = None
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "external:grid_cost_1",
@@ -725,7 +783,7 @@ async def test_validation_grid_external_cost_compensation(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_energy",
@@ -745,9 +803,8 @@ async def test_validation_grid_external_cost_compensation(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -781,9 +838,10 @@ async def test_validation_grid_price_not_exist(
     )
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "entity_energy_price": "sensor.grid_price_1",
@@ -795,7 +853,7 @@ async def test_validation_grid_price_not_exist(
     await hass.async_block_till_done()
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_not_defined",
@@ -812,9 +870,8 @@ async def test_validation_grid_price_not_exist(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -850,9 +907,10 @@ async def test_validation_grid_auto_cost_entity_errors(
     )
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "flow_from": [
                         {
                             "stat_energy_from": "sensor.grid_consumption_1",
@@ -874,10 +932,9 @@ async def test_validation_grid_auto_cost_entity_errors(
     await hass.async_block_till_done()
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [[]],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -924,9 +981,10 @@ async def test_validation_grid_price_errors(
     )
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "entity_energy_price": "sensor.grid_price_1",
                 }
@@ -936,12 +994,11 @@ async def test_validation_grid_price_errors(
     await hass.async_block_till_done()
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [expected],
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -953,29 +1010,34 @@ async def test_validation_gas(
     mock_is_entity_recorded["sensor.gas_compensation_1"] = False
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_1",
                     "stat_cost": "sensor.gas_cost_1",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_2",
                     "stat_cost": "sensor.gas_cost_2",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_3",
                     "stat_cost": "sensor.gas_cost_2",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_4",
                     "entity_energy_price": "sensor.gas_price_1",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_3",
                     "entity_energy_price": "sensor.gas_price_2",
                 },
@@ -1032,7 +1094,7 @@ async def test_validation_gas(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_gas",
@@ -1076,9 +1138,8 @@ async def test_validation_gas(
                 },
             ],
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1146,9 +1207,10 @@ async def test_validation_gas_price_unit_mismatch(
     """Test validating a gas price unit that does not match the usage unit."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_cost": None,
                     "entity_energy_price": "sensor.gas_price",
@@ -1171,10 +1233,9 @@ async def test_validation_gas_price_unit_mismatch(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [expected_issues],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [expected_issues],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1185,9 +1246,10 @@ async def test_validation_gas_price_not_exist(
     """Test validating gas when the price entity does not exist."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_cost": None,
                     "entity_energy_price": "sensor.gas_price",
@@ -1207,7 +1269,7 @@ async def test_validation_gas_price_not_exist(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_not_defined",
@@ -1216,9 +1278,8 @@ async def test_validation_gas_price_not_exist(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1228,9 +1289,10 @@ async def test_validation_gas_no_costs_tracking(
     """Test validating gas with sensors without cost tracking."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_1",
                     "stat_cost": None,
                     "entity_energy_price": None,
@@ -1250,10 +1312,9 @@ async def test_validation_gas_no_costs_tracking(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [[]],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1263,9 +1324,10 @@ async def test_validation_grid_no_costs_tracking(
     """Test validating grid with sensors for energy without cost tracking."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "flow_from": [
                         {
                             "stat_energy_from": "sensor.grid_energy",
@@ -1298,10 +1360,9 @@ async def test_validation_grid_no_costs_tracking(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [[]],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1313,29 +1374,34 @@ async def test_validation_water(
     mock_is_entity_recorded["sensor.water_compensation_1"] = False
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_1",
                     "stat_cost": "sensor.water_cost_1",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_2",
                     "stat_cost": "sensor.water_cost_2",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_3",
                     "stat_cost": "sensor.water_cost_2",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_4",
                     "entity_energy_price": "sensor.water_price_1",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_3",
                     "entity_energy_price": "sensor.water_price_2",
                 },
@@ -1392,7 +1458,7 @@ async def test_validation_water(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_water",
@@ -1433,9 +1499,111 @@ async def test_validation_water(
                 },
             ],
         ],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "devices": [],
+        "fixed_costs": [],
+    }
+
+
+async def test_validation_heat(
+    hass: HomeAssistant, mock_energy_manager, mock_is_entity_recorded, mock_get_metadata
+) -> None:
+    """Test validating heat with sensors for energy and cost."""
+    mock_is_entity_recorded["sensor.heat_cost_1"] = False
+    await mock_energy_manager.async_update(
+        {
+            "sources": [
+                {
+                    "resource": "heat",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.heat_consumption_1",
+                    "stat_cost": "sensor.heat_cost_1",
+                },
+                {
+                    "resource": "heat",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.heat_consumption_2",
+                    "entity_energy_price": "sensor.heat_price_1",
+                },
+                {
+                    "resource": "heat",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.heat_consumption_3",
+                    "entity_energy_price": "sensor.heat_price_bad",
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "sensor.heat_consumption_1",
+        "10.10",
+        {
+            "device_class": "energy",
+            "unit_of_measurement": "beers",
+            "state_class": "total_increasing",
+        },
+    )
+    hass.states.async_set(
+        "sensor.heat_consumption_2",
+        "10.10",
+        {
+            "device_class": "energy",
+            "unit_of_measurement": "kWh",
+            "state_class": "total_increasing",
+        },
+    )
+    hass.states.async_set(
+        "sensor.heat_price_1",
+        "0.12",
+        {"unit_of_measurement": "EUR/kWh", "state_class": "measurement"},
+    )
+    hass.states.async_set(
+        "sensor.heat_consumption_3",
+        "10.10",
+        {
+            "device_class": "energy",
+            "unit_of_measurement": "kWh",
+            "state_class": "total_increasing",
+        },
+    )
+    hass.states.async_set(
+        "sensor.heat_price_bad",
+        "0.12",
+        {"unit_of_measurement": "EUR/m³", "state_class": "measurement"},
+    )
+
+    assert (await validate.async_validate(hass)).as_dict() == {
+        "sources": [
+            [
+                {
+                    "type": "entity_unexpected_unit_energy",
+                    "affected_entities": {("sensor.heat_consumption_1", "beers")},
+                    "translation_placeholders": {"energy_units": ENERGY_UNITS_STRING},
+                },
+                {
+                    "type": "recorder_untracked",
+                    "affected_entities": {("sensor.heat_cost_1", None)},
+                    "translation_placeholders": None,
+                },
+                {
+                    "type": "entity_not_defined",
+                    "affected_entities": {("sensor.heat_cost_1", None)},
+                    "translation_placeholders": None,
+                },
+            ],
+            [],
+            [
+                {
+                    "type": "entity_unexpected_unit_energy_price",
+                    "affected_entities": {("sensor.heat_price_bad", "EUR/m³")},
+                    "translation_placeholders": {
+                        "price_units": ENERGY_PRICE_UNITS_STRING
+                    },
+                },
+            ],
+        ],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1445,9 +1613,10 @@ async def test_validation_water_no_costs_tracking(
     """Test validating water with sensors without cost tracking."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_1",
                     "stat_cost": None,
                     "entity_energy_price": None,
@@ -1467,10 +1636,9 @@ async def test_validation_water_no_costs_tracking(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [],
+        "sources": [[]],
+        "devices": [],
+        "fixed_costs": [],
     }
 
 
@@ -1479,13 +1647,11 @@ async def test_validation_device_consumption_water_entity_missing(
 ) -> None:
     """Test validating missing entity for water device."""
     await mock_energy_manager.async_update(
-        {"device_consumption_water": [{"stat_consumption": "sensor.not_exist"}]}
+        {"devices": [{"resource": "water", "stat_consumption": "sensor.not_exist"}]}
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -1499,6 +1665,7 @@ async def test_validation_device_consumption_water_entity_missing(
                 },
             ]
         ],
+        "fixed_costs": [],
     }
 
 
@@ -1507,7 +1674,11 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
 ) -> None:
     """Test validating water device with unexpected unit."""
     await mock_energy_manager.async_update(
-        {"device_consumption_water": [{"stat_consumption": "sensor.unexpected_unit"}]}
+        {
+            "devices": [
+                {"resource": "water", "stat_consumption": "sensor.unexpected_unit"}
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.unexpected_unit",
@@ -1520,10 +1691,8 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_unexpected_unit_water",
@@ -1534,6 +1703,7 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
                 }
             ]
         ],
+        "fixed_costs": [],
     }
 
 
@@ -1543,10 +1713,10 @@ async def test_validation_device_consumption_water_valid_units(
     """Test validating water device with valid water units."""
     await mock_energy_manager.async_update(
         {
-            "device_consumption_water": [
-                {"stat_consumption": "sensor.water_m3"},
-                {"stat_consumption": "sensor.water_l"},
-                {"stat_consumption": "sensor.water_gal"},
+            "devices": [
+                {"resource": "water", "stat_consumption": "sensor.water_m3"},
+                {"resource": "water", "stat_consumption": "sensor.water_l"},
+                {"resource": "water", "stat_consumption": "sensor.water_gal"},
             ]
         }
     )
@@ -1579,10 +1749,9 @@ async def test_validation_device_consumption_water_valid_units(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [[], [], []],
+        "sources": [],
+        "devices": [[], [], []],
+        "fixed_costs": [],
     }
 
 
@@ -1592,14 +1761,12 @@ async def test_validation_device_consumption_water_recorder_not_tracked(
     """Test validating water device based on untracked entity."""
     mock_is_entity_recorded["sensor.not_recorded"] = False
     await mock_energy_manager.async_update(
-        {"device_consumption_water": [{"stat_consumption": "sensor.not_recorded"}]}
+        {"devices": [{"resource": "water", "stat_consumption": "sensor.not_recorded"}]}
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [],
-        "device_consumption_water": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "recorder_untracked",
@@ -1608,6 +1775,7 @@ async def test_validation_device_consumption_water_recorder_not_tracked(
                 }
             ]
         ],
+        "fixed_costs": [],
     }
 
 
@@ -1616,12 +1784,11 @@ async def test_validation_device_consumption_gas_entity_missing(
 ) -> None:
     """Test validating missing entity for gas device."""
     await mock_energy_manager.async_update(
-        {"device_consumption_gas": [{"stat_consumption": "sensor.not_exist"}]}
+        {"devices": [{"resource": "gas", "stat_consumption": "sensor.not_exist"}]}
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -1635,7 +1802,7 @@ async def test_validation_device_consumption_gas_entity_missing(
                 },
             ]
         ],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -1644,7 +1811,7 @@ async def test_validation_device_consumption_gas_entity_unexpected_unit(
 ) -> None:
     """Test validating gas device with unexpected unit."""
     await mock_energy_manager.async_update(
-        {"device_consumption_gas": [{"stat_consumption": "sensor.unexpected_unit"}]}
+        {"devices": [{"resource": "gas", "stat_consumption": "sensor.unexpected_unit"}]}
     )
     hass.states.async_set(
         "sensor.unexpected_unit",
@@ -1657,9 +1824,8 @@ async def test_validation_device_consumption_gas_entity_unexpected_unit(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "entity_unexpected_unit_gas",
@@ -1671,7 +1837,7 @@ async def test_validation_device_consumption_gas_entity_unexpected_unit(
                 }
             ]
         ],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
 
 
@@ -1681,10 +1847,10 @@ async def test_validation_device_consumption_gas_valid_units(
     """Test validating gas devices with volume and energy units."""
     await mock_energy_manager.async_update(
         {
-            "device_consumption_gas": [
-                {"stat_consumption": "sensor.gas_m3"},
-                {"stat_consumption": "sensor.gas_l"},
-                {"stat_consumption": "sensor.gas_kwh"},
+            "devices": [
+                {"resource": "gas", "stat_consumption": "sensor.gas_m3"},
+                {"resource": "gas", "stat_consumption": "sensor.gas_l"},
+                {"resource": "gas", "stat_consumption": "sensor.gas_kwh"},
             ]
         }
     )
@@ -1704,10 +1870,9 @@ async def test_validation_device_consumption_gas_valid_units(
         )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [[], [], []],
-        "device_consumption_water": [],
+        "sources": [],
+        "devices": [[], [], []],
+        "fixed_costs": [],
     }
 
 
@@ -1717,13 +1882,12 @@ async def test_validation_device_consumption_gas_recorder_not_tracked(
     """Test validating gas device based on untracked entity."""
     mock_is_entity_recorded["sensor.not_recorded"] = False
     await mock_energy_manager.async_update(
-        {"device_consumption_gas": [{"stat_consumption": "sensor.not_recorded"}]}
+        {"devices": [{"resource": "gas", "stat_consumption": "sensor.not_recorded"}]}
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [],
-        "device_consumption": [],
-        "device_consumption_gas": [
+        "sources": [],
+        "devices": [
             [
                 {
                     "type": "recorder_untracked",
@@ -1732,5 +1896,248 @@ async def test_validation_device_consumption_gas_recorder_not_tracked(
                 }
             ]
         ],
-        "device_consumption_water": [],
+        "fixed_costs": [],
     }
+
+
+async def test_validation_device_consumption_heat(
+    hass: HomeAssistant, mock_energy_manager, mock_get_metadata
+) -> None:
+    """Test validating heat devices measure energy, with an optional power rate."""
+    await mock_energy_manager.async_update(
+        {
+            "devices": [
+                {
+                    "resource": "heat",
+                    "stat_consumption": "sensor.heat_kwh",
+                    "stat_rate": "sensor.heat_w",
+                },
+                {"resource": "heat", "stat_consumption": "sensor.heat_m3"},
+                {
+                    "resource": "heat",
+                    "stat_consumption": "sensor.heat_gj",
+                    "stat_rate": "sensor.heat_flow",
+                },
+                {
+                    "resource": "heat",
+                    "stat_consumption": "sensor.heat_l",
+                    "stat_rate": "sensor.heat_l_min",
+                },
+            ]
+        }
+    )
+    for entity_id, device_class, unit, state_class in (
+        ("sensor.heat_kwh", "energy", "kWh", "total_increasing"),
+        ("sensor.heat_w", "power", "W", "measurement"),
+        ("sensor.heat_m3", "gas", "m³", "total_increasing"),
+        ("sensor.heat_gj", "energy", "GJ", "total_increasing"),
+        ("sensor.heat_flow", "volume_flow_rate", "m³/h", "measurement"),
+        ("sensor.heat_l", "energy", "L", "total_increasing"),
+        ("sensor.heat_l_min", "power", "L/min", "measurement"),
+    ):
+        hass.states.async_set(
+            entity_id,
+            "10.10",
+            {
+                "device_class": device_class,
+                "unit_of_measurement": unit,
+                "state_class": state_class,
+            },
+        )
+
+    assert (await validate.async_validate(hass)).as_dict()["devices"] == [
+        [],
+        [
+            {
+                "type": "entity_unexpected_device_class",
+                "affected_entities": {("sensor.heat_m3", "gas")},
+                "translation_placeholders": None,
+            },
+        ],
+        [
+            {
+                "type": "entity_unexpected_device_class",
+                "affected_entities": {("sensor.heat_flow", "volume_flow_rate")},
+                "translation_placeholders": None,
+            },
+        ],
+        [
+            {
+                "type": "entity_unexpected_unit_energy",
+                "affected_entities": {("sensor.heat_l", "L")},
+                "translation_placeholders": {"energy_units": ENERGY_UNITS_STRING},
+            },
+            {
+                "type": "entity_unexpected_unit_power",
+                "affected_entities": {("sensor.heat_l_min", "L/min")},
+                "translation_placeholders": {"power_units": ", ".join(UnitOfPower)},
+            },
+        ],
+    ]
+
+
+@pytest.mark.parametrize("unit", ["EUR", "EUR/day"])
+async def test_validation_fixed_cost(
+    hass: HomeAssistant, mock_energy_manager: EnergyManager, unit: str
+) -> None:
+    """Test validating fixed costs with a number and an entity amount."""
+    hass.states.async_set(
+        "sensor.standing_charge", "0.62", {"unit_of_measurement": unit}
+    )
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "number",
+                    "resource": "electricity",
+                    "name": "Network fee",
+                    "number_amount": 5.99,
+                    "entity_amount": None,
+                    "period": "month",
+                },
+                {
+                    "id": "entity",
+                    "resource": "gas",
+                    "name": "Standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.standing_charge",
+                    "period": "day",
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [[], []]
+
+
+@pytest.mark.parametrize(
+    ("state", "unit", "expected"),
+    [
+        pytest.param(
+            None,
+            None,
+            {
+                "type": "entity_not_defined",
+                "affected_entities": {("sensor.standing_charge", None)},
+                "translation_placeholders": None,
+            },
+            id="missing",
+        ),
+        pytest.param(
+            "unavailable",
+            "EUR",
+            {
+                "type": "entity_state_non_numeric",
+                "affected_entities": {("sensor.standing_charge", "unavailable")},
+                "translation_placeholders": None,
+            },
+            id="unavailable",
+        ),
+        pytest.param(
+            "nan",
+            "EUR",
+            {
+                "type": "entity_state_non_numeric",
+                "affected_entities": {("sensor.standing_charge", "nan")},
+                "translation_placeholders": None,
+            },
+            id="not_a_number",
+        ),
+        pytest.param(
+            "0.62",
+            "EUR/month",
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", "EUR/month")},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="unit_of_another_period",
+        ),
+        pytest.param(
+            "0.62",
+            "kEUR/day",
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", "kEUR/day")},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="unit_ending_with_the_currency",
+        ),
+        pytest.param(
+            "0.62",
+            None,
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", None)},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="no_unit",
+        ),
+    ],
+)
+async def test_validation_fixed_cost_entity_errors(
+    hass: HomeAssistant,
+    mock_energy_manager: EnergyManager,
+    state: str | None,
+    unit: str | None,
+    expected: dict[str, Any],
+) -> None:
+    """Test validating the amount entity of a fixed cost."""
+    if state is not None:
+        hass.states.async_set(
+            "sensor.standing_charge", state, {"unit_of_measurement": unit}
+        )
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "entity",
+                    "resource": "electricity",
+                    "name": "Standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.standing_charge",
+                    "period": "day",
+                }
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [
+        [expected]
+    ]
+
+
+async def test_validation_fixed_cost_sensor_not_recorded(
+    hass: HomeAssistant,
+    mock_energy_manager: EnergyManager,
+    mock_is_entity_recorded: dict[str, bool],
+) -> None:
+    """Test validating a fixed cost sensor that is not recorded."""
+    mock_is_entity_recorded["sensor.network_fee_fixed_cost"] = False
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "number",
+                    "resource": "electricity",
+                    "name": "Network fee",
+                    "number_amount": 5.99,
+                    "entity_amount": None,
+                    "period": "month",
+                }
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [
+        [
+            {
+                "type": "recorder_untracked",
+                "affected_entities": {("sensor.network_fee_fixed_cost", None)},
+                "translation_placeholders": None,
+            }
+        ]
+    ]

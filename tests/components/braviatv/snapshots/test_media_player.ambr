@@ -14,7 +14,7 @@
         'media_content_id': 'apps',
         'media_content_type': 'apps',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/braviatv/logo.png',
         'title': 'Applications',
       }),
       dict({
@@ -26,7 +26,7 @@
         'media_content_id': 'channels',
         'media_content_type': 'channels',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/braviatv/logo.png',
         'title': 'Channels',
       }),
     ]),
@@ -89,7 +89,7 @@
     'media_content_type': 'apps',
     'not_shown': 0,
     'search_media_classes': None,
-    'thumbnail': None,
+    'thumbnail': '/api/brands/integration/braviatv/logo.png',
     'title': 'Applications',
   })
 # ---
@@ -142,7 +142,7 @@
     'media_content_type': 'channels',
     'not_shown': 0,
     'search_media_classes': None,
-    'thumbnail': None,
+    'thumbnail': '/api/brands/integration/braviatv/logo.png',
     'title': 'Channels',
   })
 # ---

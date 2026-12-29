@@ -13,19 +13,12 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     FAN_OFF,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -36,13 +29,7 @@ from homeassistant.components.saunum.const import (
     OPT_PRESET_NAME_TYPE_2,
     OPT_PRESET_NAME_TYPE_3,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -69,20 +56,20 @@ async def test_entities(
     ("service", "service_data", "client_method", "expected_args"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "async_start_session",
             (),
         ),
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
             "async_stop_session",
             (),
         ),
         (
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 85},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 85},
             "async_set_target_temperature",
             (85,),
         ),
@@ -101,7 +88,7 @@ async def test_climate_service_calls(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.saunum_leil", **service_data},
+        {TargetKey.ENTITY_ID: "climate.saunum_leil", **service_data},
         blocking=True,
     )
 
@@ -165,7 +152,10 @@ async def test_hvac_actions(
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes.get(ATTR_HVAC_ACTION) == expected_hvac_action
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
+        == expected_hvac_action
+    )
 
 
 @pytest.mark.parametrize(
@@ -203,8 +193,14 @@ async def test_temperature_attributes(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_CURRENT_TEMPERATURE) == expected_current
-    assert state.attributes.get(ATTR_TEMPERATURE) == expected_target
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE)
+        == expected_current
+    )
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
+        == expected_target
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -239,22 +235,22 @@ async def test_entity_unavailable_on_update_failure(
     ("service", "service_data", "mock_method", "side_effect", "translation_key"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "async_start_session",
             SaunumException("Communication error"),
             "set_hvac_mode_failed",
         ),
         (
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 85},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 85},
             "async_set_target_temperature",
             SaunumException("Communication error"),
             "set_temperature_failed",
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "type_2"},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "type_2"},
             "async_set_sauna_type",
             SaunumException("Communication error"),
             "set_preset_failed",
@@ -280,7 +276,7 @@ async def test_service_error_handling(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -364,7 +360,7 @@ async def test_fan_mode_attributes(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_FAN_MODE) == fan_mode
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) == fan_mode
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -443,7 +439,9 @@ async def test_preset_mode_attributes_default_names(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == expected_preset
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == expected_preset
+    )
 
 
 async def test_preset_mode_attributes_custom_names(
@@ -472,7 +470,9 @@ async def test_preset_mode_attributes_custom_names(
 
     state = hass.states.get("climate.saunum_leil")
     assert state is not None
-    assert state.attributes.get(ATTR_PRESET_MODE) == "Turkish Bath"
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == "Turkish Bath"
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
