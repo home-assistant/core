@@ -1119,6 +1119,50 @@ async def test_migrate_to_identical_unique_id(
     assert state.state == STATE_ON
 
 
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_migrate_skips_when_new_unique_id_already_exists(
+    hass: HomeAssistant,
+    fc_class_mock: MagicMock,
+    entity_registry: EntityRegistry,
+) -> None:
+    """Test switch migration skips without crashing if the target unique ID exists."""
+    fc_class_mock.return_value.override_services(
+        wifi_services_with_ssids("Main WiFi", "Guest")
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    # Pre-register both an old SSID-based entity and an entity already holding the new ID.
+    old_unique_id = f"{MOCK_SERIAL_NUMBER}-{slugify('Wi-Fi Guest')}"
+    new_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest"
+
+    old_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=old_unique_id,
+        config_entry=entry,
+        disabled_by=None,
+    )
+    existing_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=new_unique_id,
+        config_entry=entry,
+        disabled_by=None,
+    )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (old_entry := entity_registry.async_get(old_entity.entity_id))
+    assert old_entry.unique_id == old_unique_id
+    assert (existing_entry := entity_registry.async_get(existing_entity.entity_id))
+    assert existing_entry.unique_id == new_unique_id
+    assert (state := hass.states.get(existing_entity.entity_id))
+    assert state.state == STATE_ON
+
+
 @pytest.mark.parametrize(
     ("wifi_index", "wifi_count", "expected_name"),
     [
