@@ -204,7 +204,8 @@ _CONFIG_VERSION = probatio.Required(
 _CONFIG_DESCRIPTION = (
     "The complete configuration as a JSON object encoded as a string. "
     "Use name, optional icon and metadata, and entities mapping entity IDs to "
-    "states or objects with state and attributes."
+    "states or to objects with the state and its attributes side by side, like "
+    '{"state": "on", "brightness": 128}.'
 )
 
 
