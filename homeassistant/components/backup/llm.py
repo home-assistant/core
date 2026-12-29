@@ -7,6 +7,7 @@ import probatio
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -216,6 +217,51 @@ class GetConfigTool(Tool):
         )
 
 
+class CreateBackupTool(Tool):
+    """LLM Tool to create a backup with the automatic backup settings."""
+
+    name = "backup__create_backup"
+    title = "Create backup"
+    description = (
+        "Start a backup with the settings of automatic backups. It holds and "
+        "stores what backup__get_config gives in 'automatic_backup'. The backup "
+        "runs in the background and can take several minutes: backup__get_config "
+        "gives the state while it runs, and backup__get_backups lists it when it "
+        "is done. After the backup, the retention settings can delete older "
+        "backups. Only use this when the user asks for a backup."
+    )
+    # Backups can be uploaded to remote locations, like cloud storage
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=True
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Start a backup with the automatic backup settings."""
+        manager = hass.data[DATA_MANAGER]
+        create_backup = manager.config.data.create_backup
+        if not create_backup.agent_ids:
+            raise HomeAssistantError(
+                "No location is selected for automatic backups. The user must "
+                "select one in the backup settings first."
+            )
+        new_backup = await manager.async_initiate_backup(
+            agent_ids=create_backup.agent_ids,
+            include_addons=create_backup.include_addons,
+            include_all_addons=create_backup.include_all_addons,
+            include_database=create_backup.include_database,
+            include_folders=create_backup.include_folders,
+            include_homeassistant=True,
+            name=create_backup.name,
+            password=create_backup.password,
+            with_automatic_settings=True,
+        )
+        return ToolResult(data={"backup_job_id": new_backup.backup_job_id})
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -224,4 +270,4 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[GetBackupsTool(), GetConfigTool()])
+    return LLMTools(tools=[GetBackupsTool(), GetConfigTool(), CreateBackupTool()])

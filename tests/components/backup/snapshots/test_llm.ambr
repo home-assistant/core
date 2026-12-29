@@ -214,6 +214,22 @@
 # ---
 # name: test_tool_exposure_and_schema
   dict({
+    'backup__create_backup': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'description': "Start a backup with the settings of automatic backups. It holds and stores what backup__get_config gives in 'automatic_backup'. The backup runs in the background and can take several minutes: backup__get_config gives the state while it runs, and backup__get_backups lists it when it is done. After the backup, the retention settings can delete older backups. Only use this when the user asks for a backup.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+        }),
+        'type': 'object',
+      }),
+      'title': 'Create backup',
+    }),
     'backup__get_backups': dict({
       'annotations': dict({
         'destructive': False,
