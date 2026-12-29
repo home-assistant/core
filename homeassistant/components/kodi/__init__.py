@@ -24,7 +24,6 @@ from .issue import (
     async_create_entry_disabled_issue,
     async_create_no_entry_issue,
     async_get_yaml_notify_configs,
-    async_get_yaml_notify_entry,
 )
 from .services import async_setup_services
 
@@ -37,13 +36,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
     yaml_configs = async_get_yaml_notify_configs(config)
     hass.data[DATA_YAML_NOTIFY] = yaml_configs
+    entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     for yaml_config in yaml_configs:
-        entry = async_get_yaml_notify_entry(hass, yaml_config)
-        if entry is None:
+        matching = [entry for entry in entries if yaml_config.matches(entry.data)]
+        if not matching:
             async_create_no_entry_issue(hass, yaml_config)
-        # An enabled entry creates the issue when its notify entity is set up
-        elif entry.disabled_by:
-            async_create_entry_disabled_issue(hass, yaml_config, entry.title)
+        # Enabled entries create their issue when their notify entity is set up
+        elif all(entry.disabled_by for entry in matching):
+            async_create_entry_disabled_issue(hass, yaml_config, matching[0].title)
     return True
 
 
