@@ -363,7 +363,7 @@ class UnifiEntityLoader:
         networks = self.hub.api.networks
         # A failed fetch leaves the list empty, which would make every network
         # look unlisted
-        if not networks.values():
+        if not self._data_coordinators[id(networks)].fetched:
             return
 
         entity_registry = er.async_get(self.hub.hass)

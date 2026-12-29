@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
@@ -29,7 +30,7 @@ from homeassistant.components.unifi.coordinator import (
     IDLE_POLL_INTERVAL,
     WEBSOCKET_FALLBACK_INTERVAL,
 )
-from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
+from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONTENT_TYPE_JSON,
@@ -1486,36 +1487,75 @@ async def test_network_internet_access_switch_disabled_by_default(
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
+def _add_network_internet_access_switch(
+    entity_registry: er.EntityRegistry, config_entry: MockConfigEntry, network_id: str
+) -> str:
+    """Register the saved switch of a network and return its entity ID."""
+    return entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        f"network_internet_access-{network_id}",
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    ).entity_id
+
+
 @pytest.mark.parametrize(
-    ("network_payload", "unlisted_pruned"),
+    ("network_payload", "children_listed"),
     [
-        pytest.param([NETWORK_CHILDREN], True, id="loaded"),
-        # After a failed fetch every network would look unlisted
-        pytest.param([], False, id="nothing_loaded"),
+        pytest.param([NETWORK_CHILDREN], True, id="other_network_listed"),
+        pytest.param([], False, id="no_network_listed"),
     ],
 )
 async def test_network_internet_access_switch_of_deleted_network_pruned(
     entity_registry: er.EntityRegistry,
     config_entry: MockConfigEntry,
     config_entry_factory: ConfigEntryFactoryType,
-    unlisted_pruned: bool,
+    children_listed: bool,
 ) -> None:
     """Remove the saved switch of a network deleted while not loaded."""
-    listed, unlisted = (
-        entity_registry.async_get_or_create(
-            SWITCH_DOMAIN,
-            DOMAIN,
-            f"network_internet_access-{network_id}",
-            config_entry=config_entry,
-            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
-        )
+    children, deleted = (
+        _add_network_internet_access_switch(entity_registry, config_entry, network_id)
         for network_id in (NETWORK_CHILDREN["_id"], "65dc3620486f464c9f07a095")
     )
 
     await config_entry_factory()
 
-    assert entity_registry.async_get(listed.entity_id) is not None
-    assert (entity_registry.async_get(unlisted.entity_id) is None) is unlisted_pruned
+    assert (entity_registry.async_get(children) is not None) is children_listed
+    assert entity_registry.async_get(deleted) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        # The coordinator does not count a rejected first fetch as a failed update
+        pytest.param(HTTPStatus.FORBIDDEN, id="rejected"),
+        pytest.param(HTTPStatus.BAD_GATEWAY, id="unreachable"),
+    ],
+)
+async def test_network_internet_access_switch_kept_after_failed_fetch(
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+    config_entry_factory: ConfigEntryFactoryType,
+    status: HTTPStatus,
+) -> None:
+    """Keep the saved switches when the networks could not be fetched."""
+    entity_id = _add_network_internet_access_switch(
+        entity_registry, config_entry, NETWORK_CHILDREN["_id"]
+    )
+    # The first mock registered for a URL answers it
+    networks_url = (
+        f"https://{config_entry.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry.data[CONF_SITE_ID]}/rest/networkconf"
+    )
+    aioclient_mock.get(networks_url, status=status)
+
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert any(str(call[1]) == networks_url for call in aioclient_mock.mock_calls)
+    assert entity_registry.async_get(entity_id) is not None
 
 
 @pytest.mark.parametrize(
