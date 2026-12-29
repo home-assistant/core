@@ -838,6 +838,57 @@ class ExposeEntitiesTool(Tool):
         )
 
 
+class SetExposeNewEntitiesTool(Tool):
+    """Tool for setting if the assistants expose new entities."""
+
+    name = "homeassistant__set_expose_new_entities"
+    title = "Set expose new entities"
+    description = (
+        "Set if Home Assistant exposes new entities of common types, like lights "
+        "and switches, to voice assistants. This also changes the existing "
+        "entities without a stored exposure setting, not only new entities, so "
+        "only change it when the user asks for it. Use "
+        "homeassistant__get_exposed_entities before and after to see what "
+        "changes. 'conversation' is Assist. 'cloud.alexa' and "
+        "'cloud.google_assistant' are Alexa and Google Assistant through Home "
+        "Assistant Link. Returns the assistants that changed."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=True
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("assistants"): probatio.All(
+                [probatio.In(KNOWN_ASSISTANTS)], probatio.Length(min=1)
+            ),
+            probatio.Required(
+                "expose_new",
+                description=(
+                    "True to expose new entities, false to stop exposing them."
+                ),
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Set if the assistants expose new entities."""
+        args = self.parameters(tool_input.tool_args)
+        expose_new: bool = args["expose_new"]
+        exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+        changed_assistants: set[str] = set()
+        for assistant in args["assistants"]:
+            if exposed_entities.async_get_expose_new_entities(assistant) != expose_new:
+                changed_assistants.add(assistant)
+                exposed_entities.async_set_expose_new_entities(assistant, expose_new)
+        return ToolResult(
+            data={"changed_assistants": list[JsonValueType](sorted(changed_assistants))}
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -851,6 +902,7 @@ def async_get_tools(
                 CallActionTool(),
                 GetExposedEntitiesTool(),
                 ExposeEntitiesTool(),
+                SetExposeNewEntitiesTool(),
             ]
         )
 
