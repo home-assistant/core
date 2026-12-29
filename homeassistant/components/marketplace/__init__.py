@@ -332,8 +332,8 @@ async def async_unload_entry(
     """Unload the Marketplace, once the installs that run are done."""
     marketplace = config_entry.runtime_data
 
-    # An install can be waiting for one of these, and a forge can take long to answer
-    await marketplace.async_stop_forge_refreshes()
+    # An install can be waiting for one of these, and an answer can take long
+    await marketplace.async_stop_refreshes()
 
     # An install writes on its own, a new setup would restore its backup under it.
     # It also adds entities, and an uninstall has more to store once it is done

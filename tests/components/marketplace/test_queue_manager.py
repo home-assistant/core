@@ -44,6 +44,56 @@ async def test_queue_manager_already_running() -> None:
         await queue_manager.execute()
 
 
+async def test_stop_during_execution() -> None:
+    """Test stopping ends what runs, starts nothing more and leaves the caller."""
+    queue_manager = QueueManager()
+    started = asyncio.Event()
+    waiting = AsyncMock()
+    order: list[str] = []
+
+    async def stalled_task() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("stopped")
+
+    async def process() -> None:
+        while queue_manager.has_pending_tasks:
+            await queue_manager.execute(1)
+        order.append("carried on")
+
+    queue_manager.add(stalled_task())
+    queue_manager.add(waiting())
+    processing = asyncio.create_task(process())
+    await started.wait()
+
+    async with asyncio.timeout(5):
+        await queue_manager.async_stop()
+        await processing
+
+    assert order == ["stopped", "carried on"]
+    waiting.assert_not_awaited()
+    assert not queue_manager.running
+    assert not queue_manager.has_pending_tasks
+
+
+async def test_stop_before_the_first_step() -> None:
+    """Test stopping a task that was scheduled and did not run yet."""
+    queue_manager = QueueManager()
+    task = AsyncMock()
+    queue_manager.add(task())
+    execution = asyncio.create_task(queue_manager.execute())
+    await asyncio.sleep(0)
+    assert queue_manager.running
+
+    await queue_manager.async_stop()
+    await execution
+
+    task.assert_not_awaited()
+    assert not queue_manager.running
+
+
 async def test_clear_during_execution() -> None:
     """Test clearing the queue while it runs, like an unload does, finishes cleanly."""
     queue_manager = QueueManager()

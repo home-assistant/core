@@ -1490,8 +1490,13 @@ class MarketplaceManager:
         self.forge_refreshes.add(run)
         run.add_done_callback(self.forge_refreshes.discard)
 
-    async def async_stop_forge_refreshes(self) -> None:
-        """Stop the checks for updates on forges, the next interval starts one again."""
+    async def async_stop_refreshes(self) -> None:
+        """Stop the checks for updates, the next interval starts them again.
+
+        Only the checks: what processes the queue can also be the startup
+        tasks, or be removing a critical repository.
+        """
+        await self.queue.async_stop()
         refreshes = list(self.forge_refreshes)
         for run in refreshes:
             run.cancel()
