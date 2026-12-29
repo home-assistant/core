@@ -1,6 +1,7 @@
 """Configure iCloud tests."""
 
 from collections.abc import Awaitable, Callable, Generator, Iterator
+import threading
 from typing import Any
 from unittest.mock import patch
 
@@ -75,6 +76,7 @@ class MockDevicesContainer:
         self.user_info = USER_INFO if userinfo is None else userinfo
         self.devices: list[Any] = devices if devices is not None else []
         self.refresh_calls: list[bool] = []
+        self.stop_event = threading.Event()
 
     def add(self, status: dict[str, Any]) -> MockAppleDevice:
         """Add a device reporting the given status payload."""
@@ -253,6 +255,13 @@ def mock_icloud_service(
         service_instance.requires_2fa = False
         service_instance.devices = MockDevicesContainer(USER_INFO, icloud_devices)
         service_instance.account.refresh_storage.return_value = AccountStorage(STORAGE)
+        # pyicloud keeps the manager it has built here.
+        service_instance._devices = service_instance.devices
+        service_instance.stop_monitoring.side_effect = lambda: (
+            service_instance._devices.stop_event.set()
+            if service_instance._devices is not None
+            else None
+        )
 
         service_mock.return_value = service_instance
         yield service_mock

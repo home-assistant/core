@@ -85,6 +85,7 @@ from .const import (
     DEVICE_WIPE_IN_PROGRESS,
     DEVICE_WIPED_TIMESTAMP,
     DOMAIN,
+    FIND_MY_KEEP_ALIVE_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -240,6 +241,12 @@ def _cannot_connect(err: Exception) -> ConfigEntryNotReady:
     )
 
 
+def stop_find_my_monitor(api: PyiCloudService) -> None:
+    """Stop the Find My keep-alive thread pyicloud started for a service."""
+    # stop_monitoring() never builds the Find My manager or makes a request.
+    api.stop_monitoring()
+
+
 class IcloudAccount:
     """Representation of an iCloud account."""
 
@@ -281,6 +288,13 @@ class IcloudAccount:
         self._config_entry = config_entry
 
         self._unsub_fetch: CALLBACK_TYPE | None = None
+        # Set once the entry is unloaded, so a poll still running by then
+        # cannot leave a session or a timer behind.
+        self._closed = False
+        # Held while the timer is armed or torn down, so close() cannot slip in
+        # between a poll's closed check and the timer it registers. Only taken in
+        # the executor: arming the timer waits on the event loop.
+        self._fetch_lock = threading.Lock()
         self.listeners: list[CALLBACK_TYPE] = []
 
         # Built in async_setup_entry, before the platforms are forwarded.
@@ -326,7 +340,7 @@ class IcloudAccount:
             self._icloud_dir.path,
             with_family=self._with_family,
             authenticate=authenticate,
-            refresh_interval=None,
+            refresh_interval=self._find_my_refresh_interval(),
         )
 
     def _setup(self) -> None:
@@ -404,6 +418,10 @@ class IcloudAccount:
         with self._setup_recovery_lock:
             if rejected is not None and self.api is not rejected:
                 return False
+            if rejected is not None:
+                # Its keep-alive thread would otherwise keep polling with the
+                # session iCloud just rejected, next to the replacement's.
+                stop_find_my_monitor(rejected)
 
             try:
                 replacement = self._create_service(authenticate=False)
@@ -412,7 +430,7 @@ class IcloudAccount:
                 # caller decide whether setup should be retried.
                 return False
             except PyiCloudException as login_err:
-                self.api = None
+                self._discard_api()
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -429,7 +447,7 @@ class IcloudAccount:
                     self.api = replacement
                     self._handle_auth_required(two_factor=True, keep_session=True)
                 else:
-                    self.api = None
+                    self._discard_api()
                     self._handle_auth_required(two_factor=False, keep_session=False)
                 return True
 
@@ -546,7 +564,7 @@ class IcloudAccount:
         if not keep_session:
             # Without a session the reauth flow goes to the password form,
             # which starts a fresh login and re-issues any challenge.
-            self.api = None
+            self._discard_api()
 
         if two_factor and keep_session:
             _LOGGER.warning(
@@ -864,6 +882,36 @@ class IcloudAccount:
             self._max_interval,
         )
 
+    def _find_my_refresh_interval(self) -> float | None:
+        """Return how often pyicloud's Find My keep-alive runs, None for never.
+
+        The keep-alive refreshes Find My on its own thread, which is polling the
+        user turned off. It follows the preference as it was when the service
+        was built, so changing it takes effect on the next reload.
+        """
+        if self._config_entry.pref_disable_polling:
+            return None
+        return FIND_MY_KEEP_ALIVE_INTERVAL
+
+    def close(self) -> None:
+        """Stop polling and pyicloud's Find My keep-alive thread, in the executor.
+
+        A poll already running can still log in after this. It finds the
+        account closed when it schedules its next fetch and stops the session
+        it created then.
+        """
+        with self._fetch_lock:
+            self._closed = True
+            self.cancel_fetch()
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
+
+    def _discard_api(self) -> None:
+        """Drop the current service and stop its Find My keep-alive thread."""
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
+            self.api = None
+
     def cancel_fetch(self) -> None:
         """Cancel the scheduled fetch timer."""
         if self._unsub_fetch is not None:
@@ -871,13 +919,20 @@ class IcloudAccount:
             self._unsub_fetch = None
 
     def _schedule_next_fetch(self) -> None:
-        self.cancel_fetch()
-        if not self._config_entry.pref_disable_polling:
-            self._unsub_fetch = track_point_in_utc_time(
-                self.hass,
-                self.keep_alive,
-                utcnow() + timedelta(minutes=self._fetch_interval),
-            )
+        with self._fetch_lock:
+            self.cancel_fetch()
+            if not self._closed:
+                if not self._config_entry.pref_disable_polling:
+                    self._unsub_fetch = track_point_in_utc_time(
+                        self.hass,
+                        self.keep_alive,
+                        utcnow() + timedelta(minutes=self._fetch_interval),
+                    )
+                return
+        # Every poll ends here, so this catches the one that was in flight when
+        # close() ran: it may have created its session after that.
+        if self.api is not None:
+            stop_find_my_monitor(self.api)
 
     def _reauth_pending(self) -> bool:
         """Return whether the user is already being asked to log in again.
@@ -995,7 +1050,7 @@ class IcloudAccount:
                 # after logging in but before reading the account's owner and
                 # family names, and those are only filled in by a full setup.
                 _LOGGER.exception("Error setting up iCloud account, will retry")
-                self.api = None
+                self._discard_api()
 
         if self.api is None:
             # Still no session. Try again at the longest interval rather than
