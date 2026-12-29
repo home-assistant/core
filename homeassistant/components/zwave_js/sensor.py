@@ -126,7 +126,7 @@ from .models import (
 
 PARALLEL_UPDATES = 0
 
-OPTION_PREVIOUS_UNIT = "previous_unit_of_measurement"
+OPTION_HAD_DEVICE_CLASS = "had_device_class"
 
 
 def convert_nested_attr(
@@ -439,13 +439,13 @@ class NewZWaveNumericSensor(NewZWaveSensor):
 
     @override
     async def async_prepare_to_add_to_hass(self) -> None:
-        """Keep the unit while the scale has no device class."""
-        self._async_update_previous_unit()
+        """Reset a unit that comes from a scale without a device class."""
+        self._async_reset_temporary_unit()
         await super().async_prepare_to_add_to_hass()
 
     @callback
-    def _async_update_previous_unit(self) -> None:
-        """Store or restore the unit the entity had with a device class."""
+    def _async_reset_temporary_unit(self) -> None:
+        """Clear the registry entry unit when the entity regains its device class."""
         registry = er.async_get(self.hass)
         if TYPE_CHECKING:
             assert self.unique_id is not None
@@ -457,30 +457,20 @@ class NewZWaveNumericSensor(NewZWaveSensor):
             return
         registry_entry = registry.entities[entity_id]
 
-        # The sensor platform only preserves the registry entry unit for sensors
-        # with a device class, so store the unit before it is overwritten.
+        # Adding this entity overwrites the original device class in the registry
+        # entry, so remember that the entity had one.
         if self.device_class is None:
-            if (
-                registry_entry.original_device_class is not None
-                and registry_entry.unit_of_measurement is not None
-            ):
+            if registry_entry.original_device_class is not None:
                 registry.async_update_entity_options(
-                    entity_id,
-                    DOMAIN,
-                    {OPTION_PREVIOUS_UNIT: registry_entry.unit_of_measurement},
+                    entity_id, DOMAIN, {OPTION_HAD_DEVICE_CLASS: True}
                 )
             return
 
-        if (options := registry_entry.options.get(DOMAIN)) is None:
+        if OPTION_HAD_DEVICE_CLASS not in registry_entry.options.get(DOMAIN, {}):
             return
-        # The sensor platform converts to the registry entry unit, so this must run
-        # before the sensor platform compares that unit with the native unit.
-        # Without a registry entry unit, the sensor platform must pick the unit,
-        # because the unit system can have changed.
-        if registry_entry.unit_of_measurement is not None:
-            registry.async_update_entity(
-                entity_id, unit_of_measurement=options[OPTION_PREVIOUS_UNIT]
-            )
+        # The sensor platform converts to the registry entry unit, so clear the unit
+        # before the sensor platform compares it with the native unit.
+        registry.async_update_entity(entity_id, unit_of_measurement=None)
         registry.async_update_entity_options(entity_id, DOMAIN, None)
 
     def _get_scale_type(self) -> IntEnum | None:
