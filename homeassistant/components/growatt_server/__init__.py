@@ -23,7 +23,8 @@ Error handling pattern for reauth:
   → raise ConfigEntryAuthFailed
 - V1 API: catch GrowattV1ApiError with error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE
   → raise ConfigEntryAuthFailed
-- Rate limit → ConfigEntryNotReady (setup) or UpdateFailed (coordinator)
+- Transient network/HTTP/JSON errors and rate limits → ConfigEntryNotReady (setup)
+  or UpdateFailed (coordinator)
 - All other errors → ConfigEntryError (setup) or UpdateFailed (coordinator)
 """
 
@@ -252,7 +253,7 @@ def _login_classic_api(
     try:
         login_response = api.login(username, password)
     except (RequestException, JSONDecodeError) as ex:
-        raise ConfigEntryError(
+        raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="communication_error",
             translation_placeholders={"error": str(ex)},
@@ -289,6 +290,12 @@ def get_device_list_v1(
     plant_id = config[CONF_PLANT_ID]
     try:
         devices_dict = api.device_list(plant_id)
+    except (RequestException, JSONDecodeError) as e:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="communication_error",
+            translation_placeholders={"error": str(e)},
+        ) from e
     except growattServer.GrowattV1ApiError as e:
         if e.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
             raise ConfigEntryAuthFailed(
@@ -380,7 +387,7 @@ async def async_setup_entry(
         try:
             devices = await hass.async_add_executor_job(api.device_list, plant_id)
         except (RequestException, JSONDecodeError) as ex:
-            raise ConfigEntryError(
+            raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
                 translation_placeholders={"error": str(ex)},
