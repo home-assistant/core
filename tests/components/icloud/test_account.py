@@ -2369,6 +2369,70 @@ async def _reload_during_cancelled_reauth(
 
 
 @pytest.mark.usefixtures("mock_icloud_service")
+@pytest.mark.parametrize("cancel_duplicate", [False, True])
+async def test_overlapping_reauth_submissions(
+    hass: HomeAssistant, cancel_duplicate: bool
+) -> None:
+    """A duplicate password submission must leave the first code usable."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+    ):
+        entry = await _set_up_entry(hass)
+    [flow] = _reauth_flows(hass)
+    started = threading.Event()
+    release = threading.Event()
+    api = MagicMock(
+        requires_2fa=True,
+        requires_2sa=False,
+        two_factor_delivery_method="trusted_device",
+    )
+
+    def sign_in(*args: Any, **kwargs: Any) -> MagicMock:
+        started.set()
+        assert release.wait(10)
+        return api
+
+    configure = hass.config_entries.flow.async_configure
+    flow_id = flow["flow_id"]
+    with (
+        patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            side_effect=sign_in,
+        ) as login,
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        first = hass.async_create_task(configure(flow_id, {CONF_PASSWORD: PASSWORD}))
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            duplicate = hass.async_create_task(
+                configure(flow_id, {CONF_PASSWORD: PASSWORD}), eager_start=True
+            )
+            assert not duplicate.done()
+            if cancel_duplicate:
+                duplicate.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await duplicate
+        finally:
+            release.set()
+        assert (await first)["step_id"] == CONF_VERIFICATION_CODE
+        if not cancel_duplicate:
+            assert (await duplicate)["step_id"] == CONF_VERIFICATION_CODE
+        reload_entry.assert_not_called()
+
+        def accept_code(code: str) -> bool:
+            api.requires_2fa = False
+            return True
+
+        api.validate_2fa_code.side_effect = accept_code
+        result = await configure(flow_id, {CONF_VERIFICATION_CODE: "123456"})
+        assert result["reason"] == "reauth_successful"
+        login.assert_called_once()
+        api.validate_2fa_code.assert_called_once_with("123456")
+        reload_entry.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
 async def test_reload_waits_for_password_login(hass: HomeAssistant) -> None:
     """The constructor can still write the account's session after cancellation."""
     with patch(

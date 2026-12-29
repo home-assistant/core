@@ -1,5 +1,6 @@
 """Config flow to configure the iCloud integration."""
 
+import asyncio
 from collections.abc import Callable, Mapping
 from functools import partial
 import logging
@@ -32,6 +33,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.storage import Store
+from homeassistant.util.async_ import wait_shared_future
 
 from .account import (
     IcloudAccount,
@@ -88,6 +90,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         self.api = None
         self._session_entry: IcloudConfigEntry | None = None
         self._reauth_account: IcloudAccount | None = None
+        self._reauth_task: asyncio.Task[ConfigFlowResult] | None = None
         self._account_locked = False
         self._username = None
         self._password = None
@@ -178,9 +181,6 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             login = await self._async_session_job(
                 self._login_without_stored_session, storage_path
             )
-            if form := self._reset_stale_challenge():
-                return form
-            self.api, challenged = login
         except PyiCloudFailedLoginException as retry_error:
             _LOGGER.error("Error logging into iCloud service: %s", retry_error)
             self.api = None
@@ -205,10 +205,12 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             self.api = None
             error_key = "cannot_connect" if is_server_error(retry_error) else "unknown"
             return self._show_setup_form(user_input, {"base": error_key}, step_id)
-
-        # A login that ended in a challenge rather than a failure leaves a
-        # session that is what the code has to go through.
-        self._forced_2fa = self._forced_2fa or challenged
+        else:
+            if form := self._reset_stale_challenge():
+                return form
+            if login is not None:
+                self.api, challenged = login
+                self._forced_2fa = self._forced_2fa or challenged
         return None
 
     def _login_without_stored_session(
@@ -339,6 +341,46 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         return None
 
+    async def _async_login(
+        self, user_input: dict[str, Any] | None, step_id: str
+    ) -> ConfigFlowResult | None:
+        """Sign in and keep any session established while the login was queued."""
+        self._session_entry = None
+        login_job = partial(
+            PyiCloudService,
+            self._username,
+            self._password,
+            Store(self.hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN).path,
+            with_family=self._with_family,
+            refresh_interval=None,
+            accept_terms=self._accept_terms,
+        )
+        try:
+            api = await self._async_session_job(login_job)
+        except PyiCloudAcceptTermsException as error:
+            return await self._async_terms_required(error)
+        except (
+            PyiCloudFailedLoginException,
+            PyiCloudConnectionException,
+            HTTPError,
+        ) as error:
+            return self._simple_login_error_form(error, user_input, step_id)
+        except (
+            PyiCloud2FARequiredException,
+            PyiCloudAuthRequiredException,
+            PyiCloudAPIResponseException,
+        ) as error:
+            form = self._login_error_form(error, user_input, step_id)
+            if form is not None:
+                return form
+            return await self._retry_without_stored_session(error, user_input, step_id)
+        else:
+            if form := self._reset_stale_challenge():
+                return form
+            if api is not None:
+                self.api = api
+        return None
+
     async def _validate_and_create_entry(self, user_input, step_id):
         """Check if config is valid and create entry if so."""
 
@@ -377,45 +419,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(self._username)
             self._abort_if_unique_id_configured()
 
-        if self.api is None:
-            self._session_entry = None
-            try:
-                self.api = await self._async_session_job(
-                    partial(
-                        PyiCloudService,
-                        self._username,
-                        self._password,
-                        Store(
-                            self.hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
-                        ).path,
-                        with_family=self._with_family,
-                        refresh_interval=None,
-                        accept_terms=self._accept_terms,
-                    )
-                )
-                if form := self._reset_stale_challenge():
-                    return form
-            except PyiCloudAcceptTermsException as error:
-                return await self._async_terms_required(error)
-            except (
-                PyiCloudFailedLoginException,
-                PyiCloudConnectionException,
-                HTTPError,
-            ) as error:
-                return self._simple_login_error_form(error, user_input, step_id)
-            except (
-                PyiCloud2FARequiredException,
-                PyiCloudAuthRequiredException,
-                PyiCloudAPIResponseException,
-            ) as error:
-                form = self._login_error_form(error, user_input, step_id)
-                if form is not None:
-                    return form
-                result = await self._retry_without_stored_session(
-                    error, user_input, step_id
-                )
-                if result is not None:
-                    return result
+        if self.api is None and (form := await self._async_login(user_input, step_id)):
+            return form
 
         if form := await self._async_verification_step():
             return form
@@ -598,7 +603,18 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             return self._show_setup_form(
                 errors={CONF_PASSWORD: "invalid_auth"}, step_id="reauth_confirm"
             )
-        return await self._validate_and_create_entry(user_input, "reauth_confirm")
+
+        # A second submission must not replace the first login's credentials
+        # or the session waiting for its verification code.
+        if self._reauth_task is not None:
+            return await wait_shared_future(self._reauth_task)
+        self._reauth_task = self.hass.async_create_task(
+            self._validate_and_create_entry(user_input, "reauth_confirm")
+        )
+        try:
+            return await self._reauth_task
+        finally:
+            self._reauth_task = None
 
     def _session_is_current(self) -> bool:
         """Check account ownership even when the flow created a fresh session."""
