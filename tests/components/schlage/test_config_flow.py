@@ -27,6 +27,15 @@ _AUTH_ERROR_CASES = [
 ]
 
 
+def _logged_exception(caplog: pytest.LogCaptureFixture) -> bool:
+    """Return whether the Schlage logger recorded an exception traceback."""
+    return any(
+        record.exc_info is not None
+        for record in caplog.records
+        if record.name == "homeassistant.components.schlage"
+    )
+
+
 def _bluetooth_discovery(address: str = "AA:BB:CC:DD:EE:FF") -> BluetoothServiceInfo:
     """Return an advertisement as sent by a Schlage Encode."""
     return BluetoothServiceInfo(
@@ -132,7 +141,7 @@ async def test_form_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
-    assert ("Unknown error" in caplog.text) is expect_log
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -178,7 +187,7 @@ async def test_form_user_id_cannot_connect(
         )
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {"base": "cannot_connect"}
-        assert "Unknown error" not in caplog.text
+        assert not _logged_exception(caplog)
 
         auth.fail_user_id = False
         result = await hass.config_entries.flow.async_configure(
@@ -237,7 +246,7 @@ async def test_reconfigure_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
-    assert ("Unknown error" in caplog.text) is expect_log
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -330,7 +339,7 @@ async def test_reauth_errors(
     mock_pyschlage_auth.authenticate.assert_called_once_with()
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": error}
-    assert ("Unknown error" in caplog.text) is expect_log
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
