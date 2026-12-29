@@ -7,6 +7,7 @@ from typing import cast
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.issue_registry import async_refresh_issues
+from homeassistant.helpers.script import is_same_config
 from homeassistant.helpers.typing import ConfigType
 
 from .config import ScriptConfig, ValidationStatus
@@ -97,7 +98,9 @@ async def async_process_config(
     def script_matches_config(
         script: BaseScriptEntity, config: ScriptEntityConfig
     ) -> bool:
-        return script.unique_id == config.key and script.raw_config == config.raw_config
+        return script.unique_id == config.key and is_same_config(
+            script.raw_config, config.raw_config
+        )
 
     def find_matches(
         scripts: list[BaseScriptEntity],

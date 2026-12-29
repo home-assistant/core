@@ -1731,6 +1731,20 @@ class _QueuedScriptRun(_ScriptRun):
         super()._finish()
 
 
+def is_same_config(old: Any, new: Any) -> bool:
+    """Return if two raw configs are the same, including the order of dict keys.
+
+    Script variables are rendered in order, so reordering them is a change.
+    """
+    if isinstance(old, dict) and isinstance(new, dict):
+        return list(old) == list(new) and all(
+            is_same_config(value, new[key]) for key, value in old.items()
+        )
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(map(is_same_config, old, new, strict=True))
+    return bool(old == new)
+
+
 @callback
 def _schedule_stop_scripts_after_shutdown(hass: HomeAssistant) -> None:
     """Stop running Script objects started after shutdown."""

@@ -1168,6 +1168,44 @@ async def test_reload_unchanged_script(
         assert len(calls) == 2
 
 
+async def test_reload_script_with_reordered_variables(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Test a script is reloaded when only the order of its variables changes."""
+
+    def _config(variables: dict[str, Any]) -> dict[str, Any]:
+        return {
+            script.DOMAIN: {
+                "test": {
+                    "variables": variables,
+                    "sequence": [
+                        {"action": "test.script", "data": {"value": "{{ second }}"}}
+                    ],
+                }
+            }
+        }
+
+    first = {"first": 1}
+    second = {"second": "{{ first | default('undefined') }}"}
+    assert await async_setup_component(
+        hass, script.DOMAIN, _config({**second, **first})
+    )
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": "undefined"}
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_config({**first, **second}),
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    await hass.services.async_call(DOMAIN, "test", blocking=True)
+    assert calls[-1].data == {"value": 1}
+
+
 async def test_service_descriptions(hass: HomeAssistant) -> None:
     """Test that service descriptions are loaded and reloaded correctly."""
     # Test 1: has "description" but no "fields"

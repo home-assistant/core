@@ -1726,6 +1726,48 @@ async def test_reload_unchanged_automation(
         assert len(calls) == 2
 
 
+@pytest.mark.parametrize("service_data", [{}, {CONF_ID: "sun"}])
+async def test_reload_automation_with_reordered_variables(
+    hass: HomeAssistant, calls: list[ServiceCall], service_data: dict[str, Any]
+) -> None:
+    """Test an automation is reloaded when only the order of its variables changes."""
+
+    def _config(variables: dict[str, Any]) -> dict[str, Any]:
+        return {
+            automation.DOMAIN: {
+                "id": "sun",
+                "alias": "hello",
+                "triggers": {"platform": "event", "event_type": "test_event"},
+                "actions": [
+                    {"variables": variables},
+                    {"action": "test.automation", "data": {"value": "{{ second }}"}},
+                ],
+            }
+        }
+
+    first = {"first": 1}
+    second = {"second": "{{ first | default('undefined') }}"}
+    assert await async_setup_component(
+        hass, automation.DOMAIN, _config({**second, **first})
+    )
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert calls[-1].data == {"value": "undefined"}
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_config({**first, **second}),
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, service_data, blocking=True
+        )
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert calls[-1].data == {"value": 1}
+
+
 @pytest.mark.parametrize("extra_config", [{}, {"id": "sun"}])
 async def test_reload_automation_when_blueprint_changes(
     hass: HomeAssistant, calls: list[ServiceCall], extra_config: dict[str, str]
