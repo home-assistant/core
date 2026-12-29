@@ -1022,7 +1022,7 @@ energyzero==5.1.1
 enocean-async==0.22.0
 
 # homeassistant.components.entur_public_transport
-enturclient==0.2.4
+enturclient==0.3.0
 
 # homeassistant.components.environment_canada
 env-canada==0.20.8
