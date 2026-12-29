@@ -22,6 +22,7 @@ from pyportainer import (
     PortainerEventListenerResult,
     PortainerTimeoutError,
 )
+from pyportainer.exceptions import PortainerNotFoundError
 from pyportainer.models.docker import (
     DockerContainer,
     DockerContainerStats,
@@ -44,11 +45,12 @@ import homeassistant.helpers.device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
+    UpdateFailed,
     UpdateFailedUnreachable,
 )
 from homeassistant.util import dt as dt_util
 
-from .const import CONTAINER_STATE_ACTIONS, DEFAULT_NAME, DOMAIN
+from .const import CONTAINER_STATE_ACTIONS, DEFAULT_NAME, DOCKER_ENDPOINT_TYPES, DOMAIN
 from .util import sanitize_container_name
 
 type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
@@ -264,13 +266,14 @@ class PortainerCoordinator(
             tuple[int, str], tuple[float, LocalImageInformation]
         ] = {}
         self._image_status_cache: dict[
-            tuple[int, str], tuple[float, PortainerImageUpdateStatus]
+            tuple[int, str], tuple[float, PortainerImageUpdateStatus | None]
         ] = {}
         self._event_listeners: dict[int, PortainerEventListener] = {}
         self._event_listeners_enabled = False
         self._container_ids_by_endpoint: dict[int, dict[str, str]] = {}
-        # Last successful fetch per endpoint, kept across timed-out polls
+        # Last successful fetch per endpoint, kept across failed polls
         self._last_endpoint_data: dict[int, PortainerCoordinatorData] = {}
+        self._unavailable_endpoints: set[int] = set()
 
     @override
     async def update_data(self) -> dict[int, PortainerCoordinatorData]:
@@ -301,10 +304,11 @@ class PortainerCoordinator(
             endpoint
             for endpoint in endpoints
             if str(endpoint.id) in subentry_endpoint_ids
+            and endpoint.type in DOCKER_ENDPOINT_TYPES
         ]
 
         mapped_endpoints: dict[int, PortainerCoordinatorData] = {}
-        timed_out_endpoints: set[int] = set()
+        unavailable_endpoints: set[int] = set()
         for endpoint in endpoints:
             if endpoint.status == EndpointStatus.DOWN:
                 _LOGGER.debug(
@@ -312,6 +316,13 @@ class PortainerCoordinator(
                     endpoint.name,
                     endpoint.id,
                 )
+                if endpoint.id not in self._unavailable_endpoints:
+                    _LOGGER.info(
+                        "Endpoint %s (ID: %d) is unavailable: status is down",
+                        endpoint.name,
+                        endpoint.id,
+                    )
+                unavailable_endpoints.add(endpoint.id)
                 continue
 
             try:
@@ -469,21 +480,39 @@ class PortainerCoordinator(
                     volumes=volume_map,
                     stacks=stack_map,
                 )
-            except PortainerTimeoutError:
-                _LOGGER.warning(
-                    "Timed out fetching data for endpoint: %s (ID: %d). Skipping data fetch",
-                    endpoint.name,
-                    endpoint.id,
-                )
-                timed_out_endpoints.add(endpoint.id)
+            except PortainerAuthenticationError:
+                raise
+            except PortainerError as err:
+                if endpoint.id not in self._unavailable_endpoints:
+                    _LOGGER.info(
+                        "Endpoint %s (ID: %d) is unavailable: %s",
+                        endpoint.name,
+                        endpoint.id,
+                        err,
+                    )
+                unavailable_endpoints.add(endpoint.id)
                 continue
+
+        for endpoint_id in self._unavailable_endpoints & mapped_endpoints.keys():
+            _LOGGER.info(
+                "Endpoint %s (ID: %d) is available again",
+                mapped_endpoints[endpoint_id].name,
+                endpoint_id,
+            )
+        self._unavailable_endpoints = unavailable_endpoints
+        # Retry the setup instead of loading without entities that keep polling
+        if unavailable_endpoints and not mapped_endpoints:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="endpoints_unavailable",
+            )
 
         self._last_endpoint_data = {
             endpoint_id: data
             for endpoint_id, data in self._last_endpoint_data.items()
-            if endpoint_id in timed_out_endpoints
+            if endpoint_id in unavailable_endpoints
         } | mapped_endpoints
-        self._async_add_remove_endpoints(mapped_endpoints, timed_out_endpoints)
+        self._async_add_remove_endpoints(mapped_endpoints, unavailable_endpoints)
         self._async_sync_event_listeners(mapped_endpoints)
 
         return mapped_endpoints
@@ -544,15 +573,15 @@ class PortainerCoordinator(
     def _async_add_remove_endpoints(
         self,
         mapped_endpoints: dict[int, PortainerCoordinatorData],
-        timed_out_endpoints: set[int],
+        unavailable_endpoints: set[int],
     ) -> None:
         """Add new endpoints, remove non-existing endpoints.
 
-        Timed-out endpoints keep their known entities, so they aren't added
+        Unavailable endpoints keep their known entities, so they aren't added
         again once the endpoint answers.
         """
         current_endpoints = {endpoint.id for endpoint in mapped_endpoints.values()}
-        self.known_endpoints &= current_endpoints | timed_out_endpoints
+        self.known_endpoints &= current_endpoints | unavailable_endpoints
         new_endpoints = current_endpoints - self.known_endpoints
 
         # The stack ID is part of the key because it is part of the stack device
@@ -566,7 +595,7 @@ class PortainerCoordinator(
         self.known_stacks = {
             stack
             for stack in self.known_stacks
-            if stack in current_stacks or stack[0] in timed_out_endpoints
+            if stack in current_stacks or stack[0] in unavailable_endpoints
         }
         new_stacks = current_stacks - self.known_stacks
 
@@ -597,7 +626,7 @@ class PortainerCoordinator(
         self.known_containers = {
             container
             for container in self.known_containers
-            if container in current_containers or container[0] in timed_out_endpoints
+            if container in current_containers or container[0] in unavailable_endpoints
         }
         new_containers = current_containers - self.known_containers
         if new_containers:
@@ -623,7 +652,7 @@ class PortainerCoordinator(
         self.known_volumes = {
             volume
             for volume in self.known_volumes
-            if volume in current_volumes or volume[0] in timed_out_endpoints
+            if volume in current_volumes or volume[0] in unavailable_endpoints
         }
         new_volumes = current_volumes - self.known_volumes
         if new_volumes:
@@ -671,7 +700,12 @@ class PortainerCoordinator(
                 )
                 return local_image
 
-        local_image = await self.portainer.get_image(endpoint_id, image)
+        try:
+            local_image = await self.portainer.get_image(endpoint_id, image)
+        except PortainerNotFoundError:
+            # A container can outlive its image; not cached, so the next poll retries
+            _LOGGER.debug("Image %s not found on endpoint %d", image, endpoint_id)
+            return LocalImageInformation(id=image)
         self._image_cache[(endpoint_id, image)] = (
             time.monotonic(),
             local_image,
@@ -714,7 +748,8 @@ class PortainerCoordinator(
                 endpoint_id,
                 err,
             )
-            return None
+            # Cache the failure too, so it is retried with the watcher, not every poll
+            image_status = None
 
         self._image_status_cache[cache_key] = (time.time(), image_status)
         return image_status

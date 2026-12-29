@@ -79,12 +79,6 @@ def load_jwt_fixture() -> str:
     return load_fixture("jwt", DOMAIN).strip("\n")
 
 
-@pytest.fixture(name="legacy_jwt")
-def load_legacy_jwt_fixture() -> str:
-    """Load legacy JWT fixture data."""
-    return load_fixture("legacy_jwt", DOMAIN).strip("\n")
-
-
 @pytest.fixture(name="reauth_jwt")
 def load_reauth_jwt_fixture() -> str:
     """Load reauth JWT fixture data."""

@@ -6,12 +6,13 @@ from typing import Any, override
 from aiohue.v2 import HueBridgeV2
 from aiohue.v2.controllers.events import EventType
 from aiohue.v2.controllers.scenes import ScenesController
+from aiohue.v2.models.resource import ResourceTypes
 from aiohue.v2.models.room import Room
 from aiohue.v2.models.scene import Scene as HueScene, ScenePut as HueScenePut
 from aiohue.v2.models.smart_scene import SmartScene as HueSmartScene, SmartSceneState
 from aiohue.v2.models.zone import Zone
 
-from homeassistant.components.scene import ATTR_TRANSITION, Scene as SceneEntity
+from homeassistant.components.scene import Scene as SceneEntity, SceneServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -43,6 +44,10 @@ async def async_setup_entry(
         event_type: EventType, resource: HueScene | HueSmartScene
     ) -> None:
         """Add entity from Hue resource."""
+        # the bridge also allows scenes for e.g. the whole home, which have no device
+        if resource.group.rtype not in (ResourceTypes.ROOM, ResourceTypes.ZONE):
+            return
+
         if (group := api.scenes.get_group(resource.id)) is None:
             LOGGER.warning(
                 "Skipping Hue scene %s: group %s could not be resolved",
@@ -140,7 +145,9 @@ class HueSceneEntity(HueSceneEntityBase):
     @override
     async def async_activate(self, **kwargs: Any) -> None:
         """Activate Hue scene."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
+        transition = normalize_hue_transition(
+            kwargs.get(SceneServiceArgument.TRANSITION)
+        )
         # the options below are advanced only
         # as we're not allowed to override the default scene turn_on service
         # we've implemented a `activate_scene` entity service

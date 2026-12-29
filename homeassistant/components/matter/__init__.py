@@ -96,6 +96,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> 
     if entry.version == 1 and entry.minor_version < 2:
         _async_migrate_eve_temperature_offset(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.version == 1 and entry.minor_version < 3:
+        _async_migrate_eve_trv_child_lock(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> None:
@@ -146,7 +149,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
     async_delete_issue(hass, DOMAIN, "server_version_version_too_old")
     async_delete_issue(hass, DOMAIN, "server_version_version_too_new")
 
-    await _async_check_ipv6_enabled(hass)
+    await _async_check_ipv6_enabled(hass, entry)
 
     ble_proxy: MatterBleProxy | None = None
 
@@ -288,6 +291,23 @@ def _async_migrate_eve_temperature_offset(
         )
 
 
+@callback
+def _async_migrate_eve_trv_child_lock(
+    hass: HomeAssistant, entry: MatterConfigEntry
+) -> None:
+    """Rename the EveTrvChildLock key in unique IDs to ThermostatKeypadLockout."""
+    attr = clusters.ThermostatUserInterfaceConfiguration.Attributes.KeypadLockout
+    old_suffix = f"-EveTrvChildLock-{attr.cluster_id}-{attr.attribute_id}"
+    new_suffix = f"-ThermostatKeypadLockout-{attr.cluster_id}-{attr.attribute_id}"
+    entity_registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if reg_entry.unique_id.endswith(old_suffix):
+            entity_registry.async_update_entity(
+                reg_entry.entity_id,
+                new_unique_id=reg_entry.unique_id.removesuffix(old_suffix) + new_suffix,
+            )
+
+
 def _derive_ble_proxy_url(matter_ws_url: str) -> str | None:
     """Derive the `/ble` endpoint URL by swapping the trailing `/ws` path segment.
 
@@ -306,7 +326,9 @@ def _derive_ble_proxy_url(matter_ws_url: str) -> str | None:
     return str(parsed.with_path(new_path))
 
 
-async def _async_check_ipv6_enabled(hass: HomeAssistant) -> None:
+async def _async_check_ipv6_enabled(
+    hass: HomeAssistant, entry: MatterConfigEntry
+) -> None:
     """Raise a repair issue when IPv6 is disabled in Supervisor network settings.
 
     Matter relies on IPv6 to communicate with devices. On Supervised/HAOS
@@ -346,6 +368,7 @@ async def _async_check_ipv6_enabled(hass: HomeAssistant) -> None:
         hass,
         DOMAIN,
         "ipv6_disabled",
+        config_entry_id=entry.entry_id,
         is_fixable=False,
         severity=IssueSeverity.WARNING,
         translation_key="ipv6_disabled",
@@ -447,9 +470,9 @@ async def async_remove_config_entry_device(
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove a config entry from a device."""
-    if not isinstance(device_entry, dr.DeviceEntry):
-        # This integration does not create child devices.
-        return False
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        # Only an orphaned child device, whose endpoint is gone, can be removed.
+        return get_node_from_device_entry(hass, device_entry) is None
     node = get_node_from_device_entry(hass, device_entry)
 
     if node is None:

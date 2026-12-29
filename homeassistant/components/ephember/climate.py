@@ -9,6 +9,7 @@ import probatio
 from pyephember2.pyephember2 import (
     ZoneMode,
     boiler_state,
+    zone_boost_hours,
     zone_current_temperature,
     zone_is_hotwater,
     zone_mode,
@@ -18,21 +19,21 @@ from pyephember2.pyephember2 import (
 
 from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
+    PRESET_BOOST,
+    PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-    UnitOfTemperature,
-)
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfTemperature
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -41,7 +42,7 @@ from homeassistant.helpers.issue_registry import IssueSeverity, async_create_iss
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import EphEmberConfigEntry
-from .const import DOMAIN
+from .const import DOMAIN, signal_zone_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ async def async_setup_entry(
     """Set up a climate entity for each zone."""
     data = entry.runtime_data
     async_add_entities(
-        EphEmberThermostat(data.ember, zone)
+        EphEmberThermostat(data.ember, zone, entry.entry_id)
         for home in data.homes
         for zone in home["zones"]
     )
@@ -150,11 +151,13 @@ class EphEmberThermostat(ClimateEntity):
     """Representation of a EphEmber thermostat."""
 
     _attr_hvac_modes = OPERATION_LIST
+    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
-    def __init__(self, ember, zone) -> None:
+    def __init__(self, ember, zone, entry_id: str) -> None:
         """Initialize the thermostat."""
         self._ember = ember
+        self._entry_id = entry_id
         self._zone_name = zone_name(zone)
         self._zone = zone
         self._attr_unique_id = zone["zoneid"]
@@ -166,12 +169,14 @@ class EphEmberThermostat(ClimateEntity):
 
         if self._hot_water:
             self._attr_target_temperature_step = None
+            self._attr_supported_features = ClimateEntityFeature.PRESET_MODE
         else:
             self._attr_target_temperature_step = 0.5
             self._attr_supported_features = (
                 ClimateEntityFeature.TURN_OFF
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TARGET_TEMPERATURE
+                | ClimateEntityFeature.PRESET_MODE
             )
 
     @property
@@ -185,6 +190,30 @@ class EphEmberThermostat(ClimateEntity):
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return zone_target_temperature(self._zone)
+
+    @property
+    @override
+    def preset_mode(self) -> str:
+        """Return boost while a boost is on, however it was started."""
+        # None when a zone doesn't report its boost point
+        if zone_boost_hours(self._zone):
+            return PRESET_BOOST
+        return PRESET_NONE
+
+    @override
+    def set_preset_mode(self, preset_mode: str) -> None:
+        """Start a one-hour boost at the zone's boost temperature, or end it."""
+        zoneid = self._zone["zoneid"]
+        if preset_mode == PRESET_BOOST:
+            confirmed = self._ember.activate_zone_boost(zoneid, num_hours=1)
+        else:
+            confirmed = self._ember.deactivate_zone_boost(zoneid)
+        if confirmed is False:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="boost_not_confirmed",
+                translation_placeholders={"zone": self._zone_name},
+            )
 
     @property
     @override
@@ -214,7 +243,7 @@ class EphEmberThermostat(ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         if self._hot_water:
@@ -246,6 +275,25 @@ class EphEmberThermostat(ClimateEntity):
             return zone_target_temperature(self._zone)
 
         return 35.0
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Listen for live updates of this zone."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                signal_zone_update(self._entry_id, self._zone["zoneid"]),
+                self._async_zone_updated,
+            )
+        )
+
+    @callback
+    def _async_zone_updated(self, zone: dict[str, Any]) -> None:
+        """Show a live update from the EPH Ember cloud."""
+        self._zone = zone
+        self._attr_available = True
+        self.async_write_ha_state()
 
     def update(self) -> None:
         """Get the latest data."""

@@ -38,8 +38,10 @@ from homeassistant.components.cover import (
 from homeassistant.components.fan import (
     FanEntityFeature,
     FanEntityStateAttribute,
+    FanService,
     FanServiceArgument,
 )
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.humidifier import (
     HumidifierEntityStateAttribute,
@@ -60,14 +62,12 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Event, EventStateChangedData, State
 from homeassistant.helpers.event import async_track_state_change_event
@@ -79,6 +79,15 @@ from .config import Config
 
 _LOGGER = logging.getLogger(__name__)
 _OFF_STATES: dict[str, str] = {cover.DOMAIN: STATE_CLOSED}
+
+# Keyed by the domain called, which isn't always the entity domain
+_TURN_ON_SERVICES: dict[str, str] = {
+    climate.DOMAIN: ClimateService.TURN_ON,
+    core.DOMAIN: HomeAssistantService.TURN_ON,
+    fan.DOMAIN: FanService.TURN_ON,
+    humidifier.DOMAIN: HumidifierService.TURN_ON,
+    media_player.DOMAIN: MediaPlayerService.TURN_ON,
+}
 
 # How long to wait for a state change to happen
 STATE_CHANGE_WAIT_TIMEOUT = 5.0
@@ -463,7 +472,9 @@ class HueOneLightChangeView(HomeAssistantView):
                 # Convert 0-254 to 0-100
                 level = (parsed[STATE_BRIGHTNESS] / HUE_API_STATE_BRI_MAX) * 100
                 parsed[STATE_BRIGHTNESS] = round(level)
-                parsed[STATE_ON] = True
+                parsed[STATE_ON] = (
+                    entity.domain != cover.DOMAIN or parsed[STATE_BRIGHTNESS] > 0
+                )
 
         # Choose general HA domain
         domain = core.DOMAIN
@@ -472,10 +483,14 @@ class HueOneLightChangeView(HomeAssistantView):
         turn_on_needed = False
 
         # Convert the resulting "on" status into the service we need to call
-        service: str | None = SERVICE_TURN_ON if parsed[STATE_ON] else SERVICE_TURN_OFF
+        service: str | None = (
+            HomeAssistantService.TURN_ON
+            if parsed[STATE_ON]
+            else HomeAssistantService.TURN_OFF
+        )
 
         # Construct what we need to send to the service
-        data: dict[str, Any] = {ATTR_ENTITY_ID: entity_id}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
 
         # If the requested entity is a light, set the brightness, hue,
         # saturation and color temp
@@ -576,7 +591,7 @@ class HueOneLightChangeView(HomeAssistantView):
         # If the requested entity is a cover, convert to open_cover/close_cover
         elif entity.domain == cover.DOMAIN:
             domain = entity.domain
-            if service == SERVICE_TURN_ON:
+            if parsed[STATE_ON]:
                 service = CoverService.OPEN
             else:
                 service = CoverService.CLOSE
@@ -596,19 +611,20 @@ class HueOneLightChangeView(HomeAssistantView):
             and parsed[STATE_BRIGHTNESS] is not None
         ):
             domain = entity.domain
+            service = FanService.TURN_ON if parsed[STATE_ON] else FanService.TURN_OFF
             # Convert 0-100 to a fan speed
             data[FanServiceArgument.PERCENTAGE] = parsed[STATE_BRIGHTNESS]
 
         # Map the off command to on
         if entity.domain in config.off_maps_to_on_domains:
-            service = SERVICE_TURN_ON
+            service = _TURN_ON_SERVICES[domain]
 
         # Separate call to turn on needed
         if turn_on_needed:
             await hass.services.async_call(
                 core.DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: entity_id},
+                HomeAssistantService.TURN_ON,
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=False,
             )
 
@@ -620,8 +636,16 @@ class HueOneLightChangeView(HomeAssistantView):
             if state_will_change:
                 # Wait for the state to change.
                 await wait_for_state_change_or_timeout(
-                    hass, entity_id, STATE_CACHED_TIMEOUT
+                    hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
+
+        # Cover positions and fan speeds use percentages internally, but Hue
+        # responses and the state cache must retain the original brightness scale.
+        if (
+            entity.domain in (cover.DOMAIN, fan.DOMAIN)
+            and parsed[STATE_BRIGHTNESS] is not None
+        ):
+            parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
 
         # Create success responses for all received keys
         json_response = [
@@ -668,11 +692,14 @@ def get_entity_state_dict(config: Config, entity: State) -> dict[str, Any]:
             # Handle the case where the entity is listed
             # in config.off_maps_to_on_domains.
             cached_state = entry_state
-        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and entry_state[
-            STATE_ON
-        ] == _hass_to_hue_state(entity):
-            # We only want to use the cache if the actual state of the entity
-            # is in sync so that it can be detected as an error by Alexa.
+        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and (
+            entry_state[STATE_ON] == _hass_to_hue_state(entity)
+            or (
+                entity.domain == cover.DOMAIN and entity.state in ("opening", "closing")
+            )
+        ):
+            # Use the requested state while a cover is moving; otherwise
+            # require the actual on/off state to match the cached state.
             cached_state = entry_state
         else:
             # Remove the now stale cached entry.
@@ -862,7 +889,7 @@ def state_to_json(config: Config, state: State) -> dict[str, Any]:
         retval["modelid"] = "HASS123"
         json_state.update({HUE_API_STATE_BRI: state_dict[STATE_BRIGHTNESS]})
     elif not config.lights_all_dimmable:
-        # On/Off light (ZigBee Device ID: 0x0000)
+        # On/Off light (Zigbee Device ID: 0x0000)
         # Supports groups, scenes and on/off control
         retval["type"] = "On/Off light"
         retval["productname"] = "On/Off light"
@@ -952,7 +979,7 @@ async def wait_for_state_change_or_timeout(
     unsub = async_track_state_change_event(hass, [entity_id], _async_event_changed)
 
     try:
-        async with asyncio.timeout(STATE_CHANGE_WAIT_TIMEOUT):
+        async with asyncio.timeout(timeout):
             await ev.wait()
     except TimeoutError:
         pass

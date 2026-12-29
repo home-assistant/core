@@ -1,42 +1,57 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
+from collections import defaultdict
+import copy
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
+from zwave_js_server.model.value import MetaDataType
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
     BinarySensorDeviceClass,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.cover import CoverDeviceClass
-from homeassistant.components.light import ATTR_SUPPORTED_COLOR_MODES, ColorMode
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverDeviceClass
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
+from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
 )
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.zwave_js.binary_sensor import (
+    ZWaveNotificationBinarySensor,
+)
+from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
     FirmwareVersionRange,
     ZWaveDiscoverySchema,
     ZWaveValueDiscoverySchema,
+    async_discover_single_value,
     check_value,
 )
 from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
+    STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -93,7 +108,7 @@ async def test_zvidar_state(hass: HomeAssistant, client, zvidar, integration) ->
 
     state = hass.states.get("cover.window_blind_controller")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHADE
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHADE
 
 
 async def test_simon_io_700_roller_blind(
@@ -111,7 +126,10 @@ async def test_simon_io_700_roller_blind(
 
     state = hass.states.get("cover.simon_io_700_roller_blind")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == CoverDeviceClass.SHUTTER
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == CoverDeviceClass.SHUTTER
+    )
 
 
 async def test_ge_12730(hass: HomeAssistant, client, ge_12730, integration) -> None:
@@ -165,17 +183,34 @@ async def test_leviton_vrf01(
     assert not hass.states.get("light.fan")
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "entity_id"),
+    [
+        (1, "switch.in_wall_dual_relay_switch"),
+        (2, "switch.in_wall_dual_relay_switch_2"),
+    ],
+)
 async def test_vision_security_zl7432(
-    hass: HomeAssistant, client, vision_security_zl7432, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    vision_security_zl7432: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    entity_id: str,
 ) -> None:
     """Test Vision Security ZL7432 is caught by the device specific discovery."""
-    for entity_id in (
-        "switch.in_wall_dual_relay_switch",
-        "switch.in_wall_dual_relay_switch_2",
-    ):
-        state = hass.states.get(entity_id)
-        assert state
-        assert state.attributes["assumed_state"]
+    unique_id = (
+        f"{client.driver.controller.home_id}.{vision_security_zl7432.node_id}"
+        f"-{CommandClass.SWITCH_BINARY}-{endpoint}-currentValue"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 async def test_lock_popp_electric_strike_lock_control(
@@ -205,6 +240,110 @@ async def test_fortrez_ssa3_siren(
 ) -> None:
     """Test Fortrezz SSA3 siren gets discovered correctly."""
     assert hass.states.get("select.siren_and_strobe_alarm") is not None
+
+
+@pytest.mark.parametrize(
+    ("node_state_fixture", "platform_domain"),
+    [
+        pytest.param("jasco_14314_state", FAN_DOMAIN, id="fan_value_mapping"),
+        pytest.param("fortrezz_ssa3_siren_state", SELECT_DOMAIN, id="siren_select"),
+    ],
+)
+async def test_device_specific_schema_wins_over_generic_cover(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    node_state_fixture: str,
+    platform_domain: str,
+) -> None:
+    """Test device specific fans and selects with a motor control device class."""
+    node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
+    node_state["deviceClass"]["specific"] = {"key": 7, "label": "Motor Control Class C"}
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique_id = (
+        f"{client.driver.controller.home_id}.{node.node_id}-"
+        f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
+
+
+@pytest.mark.parametrize(
+    (
+        "node_state_fixture",
+        "endpoint_device_class",
+        "platform_domain",
+        "losing_domain",
+    ),
+    [
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            COVER_DOMAIN,
+            FAN_DOMAIN,
+            id="generic_cover_over_generic_fan",
+        ),
+        pytest.param(
+            "fortrezz_ssa3_siren_state",
+            {"specific": {"key": 8, "label": "Fan Switch"}},
+            SELECT_DOMAIN,
+            FAN_DOMAIN,
+            id="siren_select_over_generic_fan",
+        ),
+        pytest.param(
+            "chain_actuator_zws12_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            COVER_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_cover_over_valve_control",
+        ),
+        pytest.param(
+            "fan_generic_state",
+            {"generic": {"key": 8, "label": "Thermostat"}},
+            FAN_DOMAIN,
+            NUMBER_DOMAIN,
+            id="generic_fan_over_valve_control",
+        ),
+    ],
+)
+async def test_schema_wins_over_generic_schema(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    node_state_fixture: str,
+    endpoint_device_class: dict[str, Any],
+    platform_domain: str,
+    losing_domain: str,
+) -> None:
+    """Test values that also match a generic schema by the endpoint device class."""
+    node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
+    node_state["endpoints"][0]["deviceClass"] = {
+        **node_state["deviceClass"],
+        **endpoint_device_class,
+    }
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique_id = (
+        f"{client.driver.controller.home_id}.{node.node_id}-"
+        f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(losing_domain, DOMAIN, unique_id)
 
 
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
@@ -240,6 +379,10 @@ async def test_merten_507801(
 
     state = hass.states.get("cover.connect_roller_shutter")
     assert state
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    )
 
 
 async def test_shelly_001p10_suppressed_endpoint(
@@ -335,6 +478,8 @@ async def test_zooz_zen72(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
+    assert state.attributes["min"] == 0
+    assert state.attributes["max"] == 255
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -357,6 +502,28 @@ async def test_zooz_zen72(
     assert args["value"] == 5
 
     client.async_send_command.reset_mock()
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": switch_zooz_zen72.node_id,
+            "args": {
+                "commandClassName": "Indicator",
+                "commandClass": 135,
+                "endpoint": 0,
+                "property": "value",
+                "newValue": 5,
+                "prevValue": 0,
+                "propertyName": "value",
+            },
+        },
+    )
+    switch_zooz_zen72.receive_event(event)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "5.0"
 
     entity_id = "button.z_wave_plus_700_series_dimmer_switch_identify"
     entity_entry = entity_registry.async_get(entity_id)
@@ -382,9 +549,7 @@ async def test_zooz_zen72(
     assert args["value"] is True
 
 
-@pytest.mark.parametrize(
-    "platforms", [[Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]]
-)
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.SWITCH]])
 async def test_indicator_test(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -398,19 +563,15 @@ async def test_indicator_test(
     This test covers indicators that we don't already have device fixtures for.
     """
     binary_sensor_entity_id = "binary_sensor.this_is_a_fake_device_binary_sensor"
-    sensor_entity_id = "sensor.this_is_a_fake_device_sensor"
     switch_entity_id = "switch.this_is_a_fake_device_switch"
 
-    for entity_id in (
-        binary_sensor_entity_id,
-        sensor_entity_id,
-    ):
-        entity_entry = entity_registry.async_get(entity_id)
-        assert entity_entry
-        assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
-        assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None  # disabled by default
-        entity_registry.async_update_entity(entity_id, disabled_by=None)
+    entity_id = binary_sensor_entity_id
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(entity_id) is None  # disabled by default
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
 
     entity_id = switch_entity_id
     entity_entry = entity_registry.async_get(entity_id)
@@ -431,11 +592,6 @@ async def test_indicator_test(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-
-    entity_id = sensor_entity_id
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "0.0"
 
     entity_id = switch_entity_id
     state = hass.states.get(entity_id)
@@ -544,7 +700,7 @@ async def test_aeotec_smart_switch_7(
     """Test Smart Switch 7 discovery."""
     state = hass.states.get("light.smart_switch_7")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.HS,
     ]
 
@@ -556,6 +712,328 @@ async def test_aeotec_smart_switch_7(
     entity_entry = entity_registry.async_get(state.entity_id)
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.CONFIG
+
+
+@pytest.mark.parametrize(
+    ("value_id", "expected_infos"),
+    [
+        pytest.param(
+            "9-113-0-System-Hardware status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BUTTON, ZWaveNotificationIdleButton),
+            ],
+            id="binary_sensor_value",
+        ),
+        pytest.param(
+            "9-113-0-Power Management-Mains status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.SENSOR, NewZWaveNotificationSensor),
+            ],
+            id="one_state",
+        ),
+    ],
+)
+async def test_notification_value_sensor_discovery(
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+    value_id: str,
+    expected_infos: list[tuple[Platform, type]],
+) -> None:
+    """Test a notification value exposed as binary sensors isn't a sensor."""
+    node = aeotec_smart_switch_7_notification_sensors
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), integration.entry_id
+    )
+    assert device
+
+    discovery_infos = async_discover_single_value(
+        value=node.values[value_id],
+        device=device,
+        discovered_value_ids=defaultdict(set),
+    )
+
+    assert [
+        (info.platform, info.entity_class) for info in discovery_infos
+    ] == expected_infos
+
+
+@pytest.fixture(name="config_parameter_node")
+def config_parameter_node_fixture(
+    client: MagicMock, hank_binary_switch_state: dict[str, Any], metadata: MetaDataType
+) -> Node:
+    """Mock a node with a configuration parameter with the given metadata."""
+    state = copy.deepcopy(hank_binary_switch_state)
+    state["values"].append(
+        {
+            "commandClass": CommandClass.CONFIGURATION,
+            "commandClassName": "Configuration",
+            "endpoint": 0,
+            "property": 200,
+            "propertyName": "Test parameter",
+            "metadata": {"type": "number", **metadata},
+            "value": 1,
+        }
+    )
+    node = Node(client, state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("metadata", "entity_id", "expected_category", "expected_state"),
+    [
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            "select.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
+            "Low",
+            id="writeable_enumerated",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "number.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
+            "1.0",
+            id="writeable_range",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "states": {"0": "Disabled"},
+                "allowManualEntry": True,
+            },
+            "number.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
+            "1.0",
+            id="writeable_manual_entry",
+        ),
+        pytest.param(
+            {"readable": True, "writeable": True, "min": 0, "max": 1},
+            "switch.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.CONFIG,
+            STATE_ON,
+            id="writeable_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "Low",
+            id="read_only_enumerated",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_range",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": True,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_manual_entry",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 0,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="read_only_undefined",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "writeable": False,
+                "min": 0,
+                "max": 1,
+            },
+            "binary_sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            STATE_ON,
+            id="read_only_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": False,
+            },
+            "sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            "1",
+            id="range_without_writeable",
+        ),
+        pytest.param(
+            {
+                "readable": True,
+                "min": 0,
+                "max": 1,
+            },
+            "binary_sensor.smart_plug_with_two_usb_ports_test_parameter",
+            EntityCategory.DIAGNOSTIC,
+            STATE_ON,
+            id="boolean_without_writeable",
+        ),
+    ],
+)
+async def test_config_parameter_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    expected_category: EntityCategory,
+    expected_state: str,
+) -> None:
+    """Test the entity created for a configuration parameter."""
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.unique_id == (
+        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
+    )
+    assert entry.entity_category is expected_category
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param(
+            {"readable": True, "writeable": True, "min": 0, "max": 0},
+            id="writeable_undefined",
+        ),
+        pytest.param(
+            {"readable": False, "writeable": True, "min": 0, "max": 1},
+            id="write_only_boolean",
+        ),
+        pytest.param(
+            {
+                "readable": False,
+                "writeable": True,
+                "min": 0,
+                "max": 99,
+                "allowManualEntry": True,
+            },
+            id="write_only_manual_entry",
+        ),
+        pytest.param(
+            {
+                "readable": False,
+                "writeable": True,
+                "min": 0,
+                "max": 2,
+                "states": {"0": "Off", "1": "Low", "2": "High"},
+                "allowManualEntry": False,
+            },
+            id="write_only_enumerated",
+        ),
+        pytest.param(
+            {"readable": False, "writeable": False, "min": 0, "max": 1},
+            id="inaccessible_boolean",
+        ),
+        pytest.param(
+            {"readable": False, "writeable": False, "min": 0, "max": 99},
+            id="inaccessible_range",
+        ),
+    ],
+)
+async def test_config_parameter_no_entity(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test configuration parameters that must not get an entity."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{config_parameter_node.node_id}-112-0-200"
+    )
+    assert not entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, unique_id
+    )
+    assert not entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SELECT, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{"readable": True, "writeable": False, "min": 0, "max": 99, "unit": "mV"}],
+)
+async def test_config_parameter_sensor_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config_parameter_node: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the unit of a read-only configuration parameter sensor."""
+    entity_id = "sensor.smart_plug_with_two_usb_ports_test_parameter"
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "mV"
 
 
 async def test_nabu_casa_zwa2(
@@ -571,7 +1049,9 @@ async def test_nabu_casa_zwa2(
     entry = entity_registry.async_get(state.entity_id)
     assert entry, "Entity for the LED indicator not found"
 
-    assert entry.capabilities.get(ATTR_SUPPORTED_COLOR_MODES) == [
+    assert entry.capabilities.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [
         ColorMode.ONOFF,
     ], "The LED indicator should be an ON/OFF light"
 
@@ -681,7 +1161,9 @@ async def test_nabu_casa_zwa2_legacy(
     entry = entity_registry.async_get(state.entity_id)
     assert entry, "Entity for the LED indicator not found"
 
-    assert entry.capabilities.get(ATTR_SUPPORTED_COLOR_MODES) == [
+    assert entry.capabilities.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [
         ColorMode.HS,
     ], "The LED indicator should be a color light"
 
@@ -770,10 +1252,14 @@ async def test_fibaro_fgms001_v2_8_motion_discovery(
     assert len(motion_entries) == 1
     motion_entry = motion_entries[0]
     assert motion_entry.disabled_by is None
+    assert motion_entry.entity_id == "binary_sensor.motion_sensor"
 
     state = hass.states.get(motion_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.MOTION
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.MOTION
+    )
 
     assert not [entry for entry in entries if entry.domain == Platform.LIGHT]

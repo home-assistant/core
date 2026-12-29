@@ -577,7 +577,7 @@ async def test_install_already_installed_version(
 ) -> None:
     """Test installing the version that is already there."""
     with pytest.raises(
-        HomeAssistantError,
+        ServiceValidationError,
         match=re.escape(
             f"Version 1.0.0 of {REPOSITORY_INTEGRATION} is already installed"
         ),
@@ -679,6 +679,37 @@ async def test_install_version_without_a_manifest(
         )
 
     assert exc_info.value.translation_key == "version_without_repository_manifest"
+
+
+async def test_install_version_with_an_unreadable_manifest(
+    hass: HomeAssistant,
+    integration_update_entity: str,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test a hacs.json that can not be downloaded is not reported as missing."""
+    url = f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/3.0.0/hacs.json"
+    response_mocker.add(
+        url, mocked_response(url, status=HTTPStatus.SERVICE_UNAVAILABLE), keep=True
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {
+                TargetKey.ENTITY_ID: integration_update_entity,
+                UpdateServiceArgument.VERSION: "3.0.0",
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "version_repository_manifest_status"
+    assert exc_info.value.translation_placeholders == {
+        "repository": REPOSITORY_INTEGRATION,
+        "version": "3.0.0",
+        "url": url,
+        "status": "503",
+    }
 
 
 async def test_install_version_requiring_a_newer_core(
@@ -793,7 +824,7 @@ async def test_release_notes(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == snapshot
+    assert response["result"]["release_notes"] == snapshot
 
 
 async def test_release_notes_while_pending_restart(
@@ -813,7 +844,7 @@ async def test_release_notes_while_pending_restart(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] is None
+    assert response["result"]["release_notes"] is None
 
 
 @pytest.mark.parametrize("github_token", [None])
@@ -850,8 +881,8 @@ async def test_install_needs_accepted_warning(
     assert CONF_WARNING_ACCEPTED not in marketplace.configuration.config_entry.data
 
     with pytest.raises(
-        HomeAssistantError,
-        match="Open the Marketplace and read the warning first",
+        ServiceValidationError,
+        match="Go to Settings > Marketplace to review and accept the warning",
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
@@ -894,8 +925,8 @@ async def test_install_needs_warning_accepted_by_caller(
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
 
     with pytest.raises(
-        HomeAssistantError,
-        match="Open the Marketplace and read the warning first",
+        ServiceValidationError,
+        match="Go to Settings > Marketplace to review and accept the warning",
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
@@ -1015,7 +1046,7 @@ async def test_release_notes_rate_limited_without_github(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == ""
+    assert response["result"]["release_notes"] == ""
     assert not marketplace.system.disabled
 
 
@@ -1055,8 +1086,8 @@ async def test_release_notes_stop_at_the_version_on_offer(
     )
     response = await client.receive_json()
 
-    assert "What 2.0.0 brings" in response["result"]
-    assert "3.0.0" not in response["result"]
+    assert "What 2.0.0 brings" in response["result"]["release_notes"]
+    assert "3.0.0" not in response["result"]["release_notes"]
     assert repository.data.last_version == "2.0.0"
 
 

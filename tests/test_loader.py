@@ -2188,6 +2188,7 @@ async def test_async_get_platforms_loads_loop_if_already_in_sys_modules(
     modules_without_switch = {
         k: v for k, v in sys.modules.items() if k not in switch_module_name
     }
+    load_platforms_spy = MagicMock(wraps=integration._load_platforms)
     with (
         patch.dict(
             "sys.modules",
@@ -2195,8 +2196,16 @@ async def test_async_get_platforms_loads_loop_if_already_in_sys_modules(
             clear=True,
         ),
         patch("homeassistant.loader.importlib.import_module", import_module),
+        patch.object(integration, "_load_platforms", load_platforms_spy),
     ):
         modules = await integration.async_get_platforms(["button", "switch", "light"])
+
+    # Only the platforms assigned to each path may be imported there; importing
+    # the full list in the event loop triggers blocking import warnings.
+    assert [call.args[0] for call in load_platforms_spy.call_args_list] == [
+        ["switch"],
+        ["light"],
+    ]
 
     # The button module is already in the cache so nothing happens
     # The switch module is loaded in the executor since its not in the cache

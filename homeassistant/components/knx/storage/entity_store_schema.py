@@ -3,16 +3,19 @@
 from collections.abc import Hashable
 from dataclasses import dataclass
 from enum import StrEnum, unique
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 import probatio
 from probatio import Key
 from xknx.dpt import DPTBase, DPTBinary, DPTNumeric
 from xknx.exceptions import ConversionError
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.climate import HVACMode
+from homeassistant.components.cover import CoverDeviceClass
 from homeassistant.components.number import NumberMode
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.text import TextMode
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -32,7 +35,7 @@ from ..const import (
     FanZeroMode,
     SelectConf,
 )
-from ..dpt import get_supported_dpts, raw_payload_length
+from ..dpt import get_sensor_enum_dpts, get_supported_dpts, raw_payload_length
 from ..validation import (
     entity_category_supported,
     parse_entity_category,
@@ -40,16 +43,18 @@ from ..validation import (
     validate_sensor_attributes,
 )
 from . import dpa
-from .const import CONF_DATA, CONF_ENTITY, CONF_GA_SEND
+from .const import CONF_AREA, CONF_DATA, CONF_ENTITY, CONF_GA_SEND
 from .knx_selector import (
     AllSerializeFirst,
     GroupAddressConfig,
+    KNXAreaSelector,
     KnxPayload,
     KnxPayloadSelector,
     KNXSectionFlat,
     KnxSelectOptionsSelector,
     PayloadValue,
     RawPayload,
+    RegistryAreaOption,
     SelectOption,
     SyncStateSelector,
     ga,
@@ -274,6 +279,15 @@ class CoverKnxConfig:
         ),
     ] = None
     invert_angle: Annotated[bool, selector.BooleanSelector()] = False
+    open_tilt_position: Annotated[
+        int,
+        selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0, max=100, step=1, unit_of_measurement="%"
+            )
+        ),
+        probatio.Coerce(int),
+    ] = 100
     section_travel_time: Annotated[None, Key(remove=True), KNXSectionFlat()] = None
     travelling_time_up: Annotated[
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR
@@ -995,7 +1009,16 @@ class ClimateTargetTemperature:
     """Target temperature set directly."""
 
     ga_temperature_target: Annotated[
-        GroupAddressConfig, ga(write_required=True, valid_dpt="9.001")
+        GroupAddressConfig,
+        ga(
+            write_required=True,
+            valid_dpt="9.001",
+            dpa_write=[dpa.FB398.TEMP_ROOM_SETP_USER_ABS],
+            dpa_state=[
+                dpa.FB399.TEMP_ROOM_SETP_ACT,
+                dpa.FB398.TEMP_ROOM_SETP_USER_ABS_EFF,
+            ],
+        ),
     ]
     min_temp: Annotated[
         float,
@@ -1059,10 +1082,18 @@ class ClimateKnxConfig:
     """UI configuration of a KNX climate entity."""
 
     ga_temperature_current: Annotated[
-        GroupAddressConfig, ga(write=False, state_required=True, valid_dpt="9.001")
+        GroupAddressConfig,
+        ga(
+            write=False,
+            state_required=True,
+            valid_dpt="9.001",
+            # the room temperature input of a controller carries the same value
+            dpa_state=[dpa.FB321.TEMP_ROOM, dpa.FB399.TEMP_ROOM],
+        ),
     ]
     ga_humidity_current: Annotated[
-        GroupAddressConfig | None, ga(write=False, valid_dpt="9.007")
+        GroupAddressConfig | None,
+        ga(write=False, valid_dpt="9.007", dpa_state=[dpa.FB337.HUM_REL_ROOM]),
     ] = None
     target_temperature: Annotated[
         ClimateTargetTemperature | ClimateSetpointShift,
@@ -1079,14 +1110,27 @@ class ClimateKnxConfig:
         None
     )
     ga_valve: Annotated[
-        GroupAddressConfig | None, ga(write=False, valid_dpt="5.001")
+        GroupAddressConfig | None,
+        ga(
+            write=False,
+            valid_dpt="5.001",
+            dpa_state=[
+                dpa.FB399.ACT_TARGET_POS_HEAT_STAGE_A,
+                dpa.FB399.ACT_TARGET_POS_COOL_STAGE_A,
+            ],
+        ),
     ] = None
     section_operation_mode: Annotated[
         None, Key(remove=True), KNXSectionFlat(collapsible=True)
     ] = None
-    ga_operation_mode: Annotated[GroupAddressConfig | None, ga(valid_dpt="20.102")] = (
-        None
-    )
+    ga_operation_mode: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            valid_dpt="20.102",
+            dpa_write=[dpa.FB398.HVAC_MODE_USER],
+            dpa_state=[dpa.FB399.HVAC_MODE_ACT, dpa.FB398.HVAC_MODE_EFF],
+        ),
+    ] = None
     ignore_auto_mode: Annotated[bool, selector.BooleanSelector()] = False
     section_operation_mode_individual: Annotated[
         None, Key(remove=True), KNXSectionFlat(collapsible=True)
@@ -1106,7 +1150,14 @@ class ClimateKnxConfig:
     section_heat_cool: Annotated[
         None, Key(remove=True), KNXSectionFlat(collapsible=True)
     ] = None
-    ga_heat_cool: Annotated[GroupAddressConfig | None, ga(valid_dpt="1.100")] = None
+    ga_heat_cool: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            valid_dpt="1.100",
+            dpa_write=[dpa.FB399.CHANGE_OVER_STATUS],
+            dpa_state=[dpa.FB399.HEAT_COOL_MODE_ACT],
+        ),
+    ] = None
     section_on_off: Annotated[
         None, Key(remove=True), KNXSectionFlat(collapsible=True)
     ] = None
@@ -1115,9 +1166,14 @@ class ClimateKnxConfig:
     section_controller_mode: Annotated[
         None, Key(remove=True), KNXSectionFlat(collapsible=True)
     ] = None
-    ga_controller_mode: Annotated[GroupAddressConfig | None, ga(valid_dpt="20.105")] = (
-        None
-    )
+    ga_controller_mode: Annotated[
+        GroupAddressConfig | None,
+        ga(
+            valid_dpt="20.105",
+            dpa_write=[dpa.FB399.CONTR_MODE],
+            dpa_state=[dpa.FB399.CONTR_MODE_ACT],
+        ),
+    ] = None
     ga_controller_status: Annotated[GroupAddressConfig | None, ga(write=False)] = None
     default_controller_mode: Annotated[
         str,
@@ -1133,7 +1189,12 @@ class ClimateKnxConfig:
         None
     )
     ga_fan_speed: Annotated[
-        GroupAddressConfig | None, ga(dpt=ConfClimateFanSpeedMode)
+        GroupAddressConfig | None,
+        ga(
+            dpt=ConfClimateFanSpeedMode,
+            dpa_write=[dpa.FB399.FAN_SPEED_USER, dpa.FB399.FAN_STEP_USER],
+            dpa_state=[dpa.FB399.ACT_TARGET_FAN_SPEED],
+        ),
     ] = None
     fan_max_step: Annotated[
         int,
@@ -1171,6 +1232,7 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
+            valid_dpt=get_sensor_enum_dpts(),
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,
@@ -1242,15 +1304,19 @@ class SensorKnxConfig:
 def _sensor_attribute_sub_validator(config: SensorKnxConfig) -> SensorKnxConfig:
     """Validate state_class, device_class and unit compatibility."""
     assert config.ga_sensor.dpt is not None  # required by the selector
-    if config.device_class == SensorDeviceClass.ENUM:
-        # KNX sensors can not be configured with the options an enum sensor needs
+    dpt_info = get_supported_dpts()[config.ga_sensor.dpt]
+    if (
+        config.device_class == SensorDeviceClass.ENUM
+        and dpt_info["sensor_device_class"] is not SensorDeviceClass.ENUM
+    ):
+        # options of an enum sensor are only provided by enum DPTs
         raise probatio.Invalid(
-            "Device class 'enum' is not supported for KNX sensors",
+            "Device class 'enum' is only supported for enum DPTs",
             path=[CONF_DEVICE_CLASS],
             translation_key="sensor_enum_device_class_unsupported",
         )
     validate_sensor_attributes(
-        get_supported_dpts()[config.ga_sensor.dpt],
+        dpt_info,
         state_class=config.state_class,
         device_class=config.device_class,
         unit_of_measurement=config.unit_of_measurement,
@@ -1388,4 +1454,36 @@ CREATE_ENTITY_BASE_SCHEMA: VolDictType = {
 UPDATE_ENTITY_BASE_SCHEMA = {
     probatio.Required(CONF_ENTITY_ID): str,
     **CREATE_ENTITY_BASE_SCHEMA,
+}
+
+
+class EntityRegistryOptions(TypedDict, total=False):
+    """Applied once to the registry entry of a new entity, not kept in the store."""
+
+    area: RegistryAreaOption
+    # only for platforms in REGISTRY_DEVICE_CLASSES
+    device_class: str
+
+
+REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
+    Platform.BINARY_SENSOR: BinarySensorDeviceClass,
+    Platform.COVER: CoverDeviceClass,
+    Platform.SWITCH: SwitchDeviceClass,
+}
+
+
+def _registry_options_schema(platform: Platform) -> probatio.Schema:
+    schema: VolDictType = {probatio.Optional(CONF_AREA): KNXAreaSelector()}
+    if device_class := REGISTRY_DEVICE_CLASSES.get(platform):
+        schema[probatio.Optional(CONF_DEVICE_CLASS)] = probatio.All(
+            selector.DeviceClassSelector(
+                selector.DeviceClassSelectorConfig(domain=platform)
+            ),
+            probatio.Coerce(device_class),
+        )
+    return probatio.Schema(schema)
+
+
+REGISTRY_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema] = {
+    platform: _registry_options_schema(platform) for platform in KNX_SCHEMA_FOR_PLATFORM
 }

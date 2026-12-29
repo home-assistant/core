@@ -15,7 +15,6 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .common import MockConfigEntry, async_check_entity_translations, setup_platform
 from .device_mocks import FRONT_DOOR_DEVICE_ID
@@ -116,7 +115,7 @@ async def test_history_sensor(
     mock_config_entry.add_to_hass(hass)
 
     with patch("homeassistant.components.ring.PLATFORMS", [Platform.SENSOR]):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     entity_id = f"sensor.{device_name}_{sensor_name}"
     sensor_state = hass.states.get(entity_id)
@@ -162,7 +161,7 @@ async def test_last_recording_sensor_handles_non_ready_history(
     )
 
     with patch("homeassistant.components.ring.PLATFORMS", [Platform.SENSOR]):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     sensor_state = hass.states.get("sensor.front_door_last_recording")
     assert sensor_state is not None

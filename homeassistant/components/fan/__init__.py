@@ -1,39 +1,39 @@
 """Provides functionality to interact with fans."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
+    _DEPRECATED_ATTR_DIRECTION as _DEPRECATED_ATTR_DIRECTION,
+    _DEPRECATED_ATTR_OSCILLATING as _DEPRECATED_ATTR_OSCILLATING,
+    _DEPRECATED_ATTR_PERCENTAGE as _DEPRECATED_ATTR_PERCENTAGE,
+    _DEPRECATED_ATTR_PERCENTAGE_STEP as _DEPRECATED_ATTR_PERCENTAGE_STEP,
+    _DEPRECATED_ATTR_PRESET_MODE as _DEPRECATED_ATTR_PRESET_MODE,
+    _DEPRECATED_ATTR_PRESET_MODES as _DEPRECATED_ATTR_PRESET_MODES,
+    _DEPRECATED_SERVICE_DECREASE_SPEED as _DEPRECATED_SERVICE_DECREASE_SPEED,
+    _DEPRECATED_SERVICE_INCREASE_SPEED as _DEPRECATED_SERVICE_INCREASE_SPEED,
+    _DEPRECATED_SERVICE_OSCILLATE as _DEPRECATED_SERVICE_OSCILLATE,
+    _DEPRECATED_SERVICE_SET_DIRECTION as _DEPRECATED_SERVICE_SET_DIRECTION,
+    _DEPRECATED_SERVICE_SET_PERCENTAGE as _DEPRECATED_SERVICE_SET_PERCENTAGE,
+    _DEPRECATED_SERVICE_SET_PRESET_MODE as _DEPRECATED_SERVICE_SET_PRESET_MODE,
     DATA_COMPONENT,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN,
-    SERVICE_DECREASE_SPEED,
-    SERVICE_INCREASE_SPEED,
-    SERVICE_OSCILLATE,
-    SERVICE_SET_DIRECTION,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
     FanEntityCapabilityAttribute,
     FanEntityFeature,
     FanEntityStateAttribute,
@@ -42,6 +42,10 @@ from .const import (
 )
 from .entity import FanEntity, FanEntityDescription, NotValidPresetModeError
 from .services import async_setup_services
+
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(FanService.TOGGLE, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(FanService.TURN_OFF, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(FanService.TURN_ON, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,3 +124,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

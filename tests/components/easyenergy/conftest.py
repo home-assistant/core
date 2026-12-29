@@ -26,6 +26,7 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         title="energy",
         domain=DOMAIN,
+        entry_id="01J0EASYENERGYENTRYID00000",
         data={},
         unique_id="unique_thingy",
     )

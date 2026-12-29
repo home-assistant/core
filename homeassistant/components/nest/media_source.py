@@ -89,7 +89,9 @@ async def async_get_media_event_store(
     await hass.async_add_executor_job(
         _prepare_media_cache_dir, media_path, legacy_media_path
     )
-    store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY, private=True)
+    store = Store[dict[str, Any]](
+        hass, STORAGE_VERSION, STORAGE_KEY, private=True, owner=DOMAIN
+    )
     return NestEventMediaStore(hass, config_entry, subscriber, store, str(media_path))
 
 
@@ -608,7 +610,8 @@ def _browse_clip_preview(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        # Media pickers filter on MIME types, such as image/*.
+        media_content_type=EventImageType.CLIP_PREVIEW.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=", ".join(types),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),
@@ -630,7 +633,7 @@ def _browse_image_event(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        media_content_type=EventImageType.IMAGE.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=MEDIA_SOURCE_EVENT_TITLE_MAP.get(event.event_type, "Event"),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),

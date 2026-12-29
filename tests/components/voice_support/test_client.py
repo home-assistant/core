@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
-import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -31,6 +30,7 @@ from .common import (
     rejected,
     speech_ended,
     speech_started,
+    speech_waiting,
 )
 from .conftest import HOST, INFO, INFO_URL, PORT
 
@@ -259,6 +259,51 @@ async def test_start_run_unreachable(
             },
             id="endpoint",
         ),
+        pytest.param(
+            AudioRunRequest(
+                satellite_id="assist_satellite.kitchen",
+                wake_word_phrase="okay nabu",
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": "assist_satellite.kitchen",
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_without_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="okay nabu",
+                wake_word_audio_ms=0,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_with_empty_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="hey jarvis",
+                wake_word_audio_ms=500,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 500,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_after_unknown_wake_word",
+        ),
     ],
 )
 @pytest.mark.usefixtures("app_info")
@@ -411,6 +456,38 @@ async def test_run_verdict_after_the_audio_ended(hass: HomeAssistant) -> None:
     assert await _drain(run) == WAKE
 
 
+async def test_run_closes_during_audio_end(hass: HomeAssistant) -> None:
+    """Test the app can close before the final send returns."""
+    websocket = FakeWebsocket()
+    release = asyncio.Event()
+
+    async def send_end(data: dict[str, Any]) -> None:
+        assert data == {"type": "audio-end"}
+        websocket.go_away()
+        await release.wait()
+
+    with patch.object(websocket, "send_json", send_end):
+        run = _run(hass, websocket, _audio(WAKE, COMMAND))
+        assert await run.async_wake_word() is None
+        assert not run.listening
+        assert not run.interrupted
+        release.set()
+        assert await _drain(run) == WAKE + COMMAND
+
+
+async def test_run_audio_end_send_fails(hass: HomeAssistant) -> None:
+    """Test a failed end marker leaves the complete recording available."""
+    websocket = FakeWebsocket()
+    with patch.object(
+        websocket, "send_json", side_effect=aiohttp.ClientConnectionError
+    ):
+        run = _run(hass, websocket, _audio(WAKE, COMMAND))
+        assert await run.async_wake_word() is None
+        assert not run.listening
+        assert not run.interrupted
+        assert await _drain(run) == WAKE + COMMAND
+
+
 async def test_run_final_event_timeout(hass: HomeAssistant) -> None:
     """Test a missing final app event does not prevent audio completion."""
     websocket = FakeWebsocket()
@@ -477,7 +554,6 @@ async def test_run_app_breaks_off(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test an app whose answers cannot be read any more is given up on."""
-    caplog.set_level(logging.DEBUG)
     websocket = FakeWebsocket([(0, aiohttp.ClientConnectionError("gone"))])
     run = _run(hass, websocket, _audio(WAKE, COMMAND))
 
@@ -638,7 +714,6 @@ async def test_run_answers(
     logged: str,
 ) -> None:
     """Test what each of the app's messages leaves in the run."""
-    caplog.set_level(logging.DEBUG)
     websocket = FakeWebsocket([(0, answer)])
     run = _run(hass, websocket, _audio())
     await asyncio.sleep(0)
@@ -646,8 +721,67 @@ async def test_run_answers(
     assert run.wake_word == wake_word
     assert run.speech_started_ms == speech_started_ms
     assert run.speech_ended_ms == speech_ended_ms
+    assert run.speech_waiting_ms is None
     assert logged in caplog.text
     assert run.listening
+
+
+@pytest.mark.parametrize(
+    ("answer", "speech_waiting_ms", "logged"),
+    [
+        pytest.param(speech_waiting(700), 700, "", id="waiting"),
+        pytest.param(
+            {"type": "stt-vad-waiting"},
+            None,
+            "said something odd",
+            id="missing_timestamp",
+        ),
+        pytest.param(
+            {"type": "stt-vad-waiting", "timestamp": "700"},
+            None,
+            "said something odd",
+            id="timestamp_not_a_number",
+        ),
+        pytest.param(speech_waiting(-1), None, "said something odd", id="negative"),
+    ],
+)
+async def test_run_hears_nobody_has_spoken(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    answer: Answer,
+    speech_waiting_ms: int | None,
+    logged: str,
+) -> None:
+    """Test the app saying nobody has spoken since the wake word."""
+    websocket = FakeWebsocket([(0, accepted(30)), (0, answer)])
+    run = _run(hass, websocket, _audio())
+    await asyncio.sleep(0)
+
+    assert run.speech_waiting_ms == speech_waiting_ms
+    assert logged in caplog.text
+    # It decides nothing else: the run goes on
+    assert run.wake_word == WakeWordAccepted(30)
+    assert run.speech_started_ms is None
+    assert run.speech_ended_ms is None
+    assert run.listening
+
+
+async def test_run_says_at_once_that_nobody_has_spoken(hass: HomeAssistant) -> None:
+    """Test a listener hears the app say nobody has spoken, with no audio read."""
+    websocket = FakeWebsocket([(0, accepted(30))])
+    run = _run(hass, websocket, _audio())
+    heard: list[int | None] = []
+    remove = run.async_on_speech_waiting(lambda: heard.append(run.speech_waiting_ms))
+
+    websocket.queue_answer(speech_waiting(700))
+    await asyncio.sleep(0)
+    assert heard == [700]
+
+    remove()
+    websocket.queue_answer(speech_waiting(900))
+    await asyncio.sleep(0)
+    assert heard == [700]
+    assert run.speech_waiting_ms == 900
 
 
 @pytest.mark.parametrize(
