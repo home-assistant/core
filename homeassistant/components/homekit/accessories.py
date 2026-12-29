@@ -126,6 +126,7 @@ from .const import (
     SERV_ACCESSORY_INFO,
     SERV_BATTERY_SERVICE,
     SIGNAL_RELOAD_ENTITIES,
+    SIGNAL_STATUS_CHANGED,
     TYPE_AIR_PURIFIER,
     TYPE_FAN,
     TYPE_FAUCET,
@@ -973,12 +974,14 @@ class HomeDriver(AccessoryDriver):  # type: ignore[misc]
         success = super().pair(client_username_bytes, client_public, client_permissions)
         if success:
             async_dismiss_setup_message(self.hass, self.entry_id)
+            async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self.entry_id)
         return cast(bool, success)
 
     @pyhap_callback  # type: ignore[untyped-decorator]
     def unpair(self, client_uuid: UUID) -> None:
         """Override super function to show setup message if unpaired."""
         super().unpair(client_uuid)
+        async_dispatcher_send(self.hass, SIGNAL_STATUS_CHANGED, self.entry_id)
 
         if self.state.paired:
             return

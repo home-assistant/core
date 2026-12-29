@@ -11,7 +11,6 @@ from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
-from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.target import (
     TargetSelection,
@@ -20,7 +19,7 @@ from homeassistant.helpers.target import (
 from homeassistant.util.async_ import create_eager_task
 
 from .const import DOMAIN, STATUS_RUNNING
-from .util import async_all_homekit_instances, async_update_entries_from_yaml
+from .util import async_all_homekit_instances
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,12 +99,8 @@ async def _async_handle_homekit_unpair(service: ServiceCall) -> None:
 
 
 async def _handle_homekit_reload(service: ServiceCall) -> None:
-    """Handle start HomeKit service call."""
+    """Reload every bridge and accessory."""
     hass = service.hass
-    config = await async_integration_yaml_config(hass, DOMAIN)
-    if not config or DOMAIN not in config:
-        return
-    async_update_entries_from_yaml(hass, config, start_import_flow=False)
     await asyncio.gather(
         *(
             create_eager_task(hass.config_entries.async_reload(entry.entry_id))
