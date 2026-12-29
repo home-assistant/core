@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from aioshelly.block_device import COAP
 from aioshelly.common import ConnectionOptions
 from aioshelly.const import (
+    BLU_TRV_IDENTIFIER,
     DEFAULT_HTTPS_PORT,
     MODEL_2PM_G3,
     MODEL_BLU_GATEWAY_G3,
@@ -1463,7 +1464,7 @@ async def test_blu_trv_all_handled_by_other_gateway(
     assert not [
         entity
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-        if entity.domain == UPDATE_DOMAIN and "blutrv" in entity.unique_id
+        if entity.domain == UPDATE_DOMAIN and BLU_TRV_IDENTIFIER in entity.unique_id
     ]
     assert hass.states.get("climate.test_name") is not None
 
