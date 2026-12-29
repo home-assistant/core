@@ -38,11 +38,14 @@ type DiscovergyConfigEntry = ConfigEntry[list[DiscovergyUpdateCoordinator]]
 _INITIAL_BACKFILL = timedelta(days=365)
 # Longest interval the API accepts for one_hour readings
 _MAX_FETCH_WINDOW = timedelta(days=93)
+# Stored hours imported again on every refresh, so readings the API publishes
+# after newer ones replace the gap they left
+_REIMPORT_HOURS = 48
 
 
 @dataclass(kw_only=True)
 class _CounterState:
-    """Last imported hour of a counter."""
+    """Hour of a counter the import continues after."""
 
     statistic_id: str
     last_start: datetime | None
@@ -50,13 +53,15 @@ class _CounterState:
     total: float
 
 
-def _get_last_statistics(
+def _get_import_baselines(
     hass: HomeAssistant, statistic_ids: list[str]
 ) -> dict[str, list[StatisticsRow]]:
-    """Return the last statistic row of each statistic id."""
+    """Return the newest statistic rows of each statistic id, newest first."""
     last_stats: dict[str, list[StatisticsRow]] = {}
     for statistic_id in statistic_ids:
-        last_stats |= get_last_statistics(hass, 1, statistic_id, True, {"state", "sum"})
+        last_stats |= get_last_statistics(
+            hass, _REIMPORT_HOURS + 1, statistic_id, True, {"state", "sum"}
+        )
     return last_stats
 
 
@@ -147,7 +152,7 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
         # Read only after the recorder has committed the previous import
         await recorder.async_block_till_done()
         last_stats = await recorder.async_add_executor_job(
-            _get_last_statistics, self.hass, statistic_ids
+            _get_import_baselines, self.hass, statistic_ids
         )
 
         states: dict[str, _CounterState] = {}
@@ -155,7 +160,8 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
             self._descriptions, statistic_ids, strict=True
         ):
             if rows := last_stats.get(statistic_id):
-                row = rows[0]
+                # The hours after the oldest row are imported again
+                row = rows[-1]
                 if TYPE_CHECKING:
                     assert row["sum"] is not None
                 states[description.key] = _CounterState(
@@ -204,35 +210,27 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
         self, states: Collection[_CounterState], now: datetime
     ) -> datetime:
         """Return the time of the oldest hourly reading still needed."""
-        if (
-            newest := max(
-                (state.last_start for state in states if state.last_start is not None),
-                default=None,
-            )
-        ) is not None:
-            # Counters without statistics use the reading that closed the newest
-            # imported hour of the meter as baseline
-            baseline = newest + timedelta(hours=1)
-        else:
-            baseline = (
-                now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
-            )
-            if (
-                first_measurement := self.meter.additional.get("firstMeasurementTime")
-            ) is not None:
-                baseline = max(
-                    baseline,
-                    dt_util.utc_from_timestamp(first_measurement / 1000).replace(
-                        minute=0, second=0, microsecond=0
-                    ),
-                )
-        # The statistic of an hour needs the reading at the end of that hour
-        return min(
-            baseline
-            if state.last_start is None
-            else state.last_start + timedelta(hours=2)
+        # The statistic of an hour needs the reading at the end of that hour.
+        # Counters without statistics use the first reading fetched as baseline.
+        if starts := [
+            state.last_start + timedelta(hours=2)
             for state in states
+            if state.last_start is not None
+        ]:
+            return min(starts)
+        first_import = (
+            now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
         )
+        if (
+            first_measurement := self.meter.additional.get("firstMeasurementTime")
+        ) is not None:
+            first_import = max(
+                first_import,
+                dt_util.utc_from_timestamp(first_measurement / 1000).replace(
+                    minute=0, second=0, microsecond=0
+                ),
+            )
+        return first_import
 
     def _add_statistics(
         self,

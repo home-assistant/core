@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
+from itertools import pairwise
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -37,6 +38,8 @@ VOLUME = "discovergy:def456_volume"
 STATISTIC_IDS = {ENERGY, ENERGY_OUT, VOLUME}
 NOW = datetime(2026, 12, 3, 14, 45, tzinfo=dt_util.UTC)
 COUNTER_START = datetime(2025, 1, 1, tzinfo=dt_util.UTC)
+# Fetch start after setup: the 48 stored hours up to 13:00 are imported again
+REIMPORT_START = datetime(2026, 12, 1, 15, tzinfo=dt_util.UTC)
 # Raw counter increase per hour: 1 kWh, 0.5 kWh and 0.125 m³
 HOURLY_INCREASE = {
     "energy": 10_000_000_000,
@@ -265,7 +268,7 @@ async def test_hourly_import(
     assert discovergy.meter_readings.call_count == 0
 
     await _next_poll(hass, freezer, timedelta(minutes=30))
-    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
+    assert _fetch_starts(discovergy) == [REIMPORT_START]
     assert discovergy.meter_readings.call_count == 2
 
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
@@ -288,7 +291,7 @@ async def test_resume_after_restart(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await _wait_import(hass)
 
-    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
+    assert _fetch_starts(discovergy) == [REIMPORT_START]
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
 
 
@@ -319,7 +322,7 @@ async def test_import_with_disabled_sensors(
 
     await _next_poll(hass, freezer, timedelta(hours=1))
 
-    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
+    assert _fetch_starts(discovergy) == [REIMPORT_START]
     assert discovergy.meter_last_reading.call_count == 0
 
 
@@ -340,6 +343,32 @@ async def test_missing_hours(
     await _next_poll(hass, freezer, timedelta(hours=3))
 
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
+
+
+async def test_late_readings(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_api: FakeMeterApi,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test readings published after newer ones move the gap to their hours."""
+    await _setup(hass, config_entry)
+    fake_api.missing_hours = {
+        datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC),
+        datetime(2026, 12, 3, 16, tzinfo=dt_util.UTC),
+    }
+    await _next_poll(hass, freezer, timedelta(hours=3))
+
+    fake_api.missing_hours = set()
+    await _next_poll(hass, freezer, timedelta(hours=1))
+
+    rows = (await _statistics(hass, datetime(2026, 12, 3, 13, tzinfo=dt_util.UTC)))[
+        ENERGY
+    ]
+    assert [
+        (dt_util.utc_from_timestamp(row["start"]).hour, row["sum"] - previous["sum"])
+        for previous, row in pairwise(rows)
+    ] == [(14, 1.0), (15, 1.0), (16, 1.0), (17, 1.0)]
 
 
 async def test_counter_correction(
@@ -375,19 +404,22 @@ async def test_counter_reported_later(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await _wait_import(hass)
 
-    # The counter does not restart the backfill after a restart, only the last
-    # imported hour is fetched again
-    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 14, tzinfo=dt_util.UTC)]
+    # The counter does not restart the backfill after a restart
+    assert _fetch_starts(discovergy) == [REIMPORT_START]
     stats = await _statistics(hass, NOW - timedelta(hours=2))
     assert set(stats) == {ENERGY, VOLUME}
 
     fake_api.keys = set(HOURLY_INCREASE)
     await _next_poll(hass, freezer, timedelta(hours=1))
 
-    stats = await _statistics(hass, NOW - timedelta(hours=2))
-    assert [(row["start"], row["sum"]) for row in stats[ENERGY_OUT]] == [
-        (datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC).timestamp(), 0.5)
-    ]
+    # The first reading of the re-imported hours is the baseline of the counter
+    rows = (await _statistics(hass, NOW - timedelta(days=3)))[ENERGY_OUT]
+    assert (rows[0]["start"], rows[-1]["start"], rows[-1]["sum"], len(rows)) == (
+        datetime(2026, 12, 1, 16, tzinfo=dt_util.UTC).timestamp(),
+        datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC).timestamp(),
+        24.0,
+        48,
+    )
 
 
 @pytest.mark.parametrize(
