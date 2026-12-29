@@ -343,6 +343,68 @@ async def test_yaml_notify_linked_to_entry_by_other_spelling(
     assert hass.states.get("notify.living_room")
 
 
+@pytest.mark.parametrize(
+    ("entries", "title"),
+    [
+        pytest.param(
+            [("KODI.local.", None), ("kodi.local", None)], "Kodi 1", id="same_spelling"
+        ),
+        pytest.param(
+            [("KODI.local.", None), ("Kodi.local", None)], "Kodi 0", id="other_spelling"
+        ),
+        pytest.param(
+            [("kodi.local", None), ("kodi.local", None)], "Kodi 0", id="same_host"
+        ),
+        pytest.param(
+            [("kodi.local", ConfigEntryDisabler.USER), ("KODI.local.", None)],
+            "Kodi 1",
+            id="same_spelling_disabled",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+async def test_yaml_notify_several_matching_entries(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    entries: list[tuple[str, ConfigEntryDisabler | None]],
+    title: str,
+) -> None:
+    """Test the issue keeps pointing to one entry when several entries match."""
+    config_entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=f"Kodi {index}",
+            unique_id=f"kodi_{index}",
+            data={**mock_config_entry.data, CONF_HOST: host},
+            disabled_by=disabled_by,
+        )
+        for index, (host, disabled_by) in enumerate(entries)
+    ]
+    for config_entry in config_entries:
+        config_entry.add_to_hass(hass)
+
+    await setup_yaml_notify(hass, [{**YAML_NOTIFY, "host": "kodi.local"}])
+
+    for config_entry in config_entries:
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+        issue = issue_registry.async_get_issue(
+            DOMAIN, "deprecated_yaml_notify_living_room"
+        )
+        assert issue
+        assert issue.translation_key == "deprecated_yaml_notify_entity"
+        assert issue.translation_placeholders == {
+            "action": "notify.living_room",
+            "entity_id": "notify.living_room",
+            "title": title,
+        }
+
+    # Only the entity of that entry is named after the YAML
+    assert hass.states.get("notify.living_room")
+    assert not hass.states.get("notify.living_room_2")
+
+
 @pytest.mark.usefixtures("mock_connection", "mock_kodi")
 async def test_yaml_notify_several_platforms_one_entry(
     hass: HomeAssistant,

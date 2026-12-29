@@ -40,6 +40,7 @@ from .issue import (
     YAML_NOTIFY_SCHEMA,
     YamlNotifyConfig,
     async_create_notify_entity_issue,
+    async_get_yaml_notify_entry,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ async def async_setup_entry(
     if yaml_configs := [
         yaml_config
         for yaml_config in hass.data.get(DATA_YAML_NOTIFY, [])
-        if yaml_config.matches(entry.data)
+        if async_get_yaml_notify_entry(hass, yaml_config) is entry
     ]:
         _async_link_yaml_notify(hass, entry, uid, yaml_configs)
 

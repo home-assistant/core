@@ -27,7 +27,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
-from .connection import host_key
+from .connection import KodiConfigEntry, host_key
 from .const import DEFAULT_PORT, DOMAIN
 
 BREAKS_IN_HA_VERSION = "2027.7.0"
@@ -100,6 +100,25 @@ def async_get_yaml_notify_configs(config: ConfigType) -> list[YamlNotifyConfig]:
             )
         )
     return yaml_configs
+
+
+@callback
+def async_get_yaml_notify_entry(
+    hass: HomeAssistant, yaml_config: YamlNotifyConfig
+) -> KodiConfigEntry | None:
+    """Return the matching entry, preferring an enabled one and then the same host."""
+    return min(
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+            if yaml_config.matches(entry.data)
+        ),
+        key=lambda entry: (
+            entry.disabled_by is not None,
+            entry.data[CONF_HOST] != yaml_config.host,
+        ),
+        default=None,
+    )
 
 
 @callback
