@@ -54,10 +54,12 @@ def host_key(host: str, port: int) -> str:
     url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
     # yarl raises IndexError for some malformed hosts
     try:
-        key = URL(f"http://{url_host}:{port}/").raw_host
+        url = URL(f"http://{url_host}:{port}/")
+        key = url.raw_host
     except IndexError, ValueError:
-        key = None
-    if key is None:
+        return host
+    # A path, query or fragment in the host swallows the port
+    if key is None or url.raw_path_qs != "/" or url.raw_fragment:
         return host
     return key if ":" in key else key.rstrip(".")
 
