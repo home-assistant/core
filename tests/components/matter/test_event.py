@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .common import (
     set_node_attribute_and_notify,
+    setup_integration_with_node_fixture,
     snapshot_matter_entities,
     trigger_subscription_callback,
 )
@@ -334,10 +335,19 @@ async def test_momentary_switch_without_release(
 @pytest.mark.parametrize("node_fixture", ["mock_latching_switch"])
 async def test_latching_switch_node(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test event entity for a latching switch node."""
+    """Test a latching switch keeps the legacy event entity as its only one."""
+    # the entity is not deprecated here, so it is enabled and not renamed
+    assert [
+        (entry.entity_id, entry.disabled_by, entry.original_name)
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == [("event.mock_latching_switch_button", None, "Button")]
+    entry = entity_registry.async_get("event.mock_latching_switch_button")
+    assert entry.unique_id.endswith("-GenericSwitch-59-1")
     state = hass.states.get("event.mock_latching_switch_button")
     assert state
     assert state.state == "unknown"
@@ -350,6 +360,64 @@ async def test_latching_switch_node(
     state = hass.states.get("event.mock_latching_switch_button")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "switch_latched"
     assert state.attributes["newPosition"] == 1
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_generic_switch"])
+@pytest.mark.parametrize("attributes", [{"1/59/65532": 0}])
+@pytest.mark.usefixtures("matter_node")
+async def test_switch_without_features(entity_registry: er.EntityRegistry) -> None:
+    """Test the legacy event entity is not deprecated without a replacement."""
+    assert [
+        (entry.entity_id, entry.disabled_by, entry.original_name)
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == [("event.mock_generic_switch_button", None, "Button")]
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "unique_id", "expected_name", "expected_new_entity_ids"),
+    [
+        pytest.param(
+            "mock_generic_switch",
+            "00000000000004D2-0000000000000013-MatterNodeDevice-1-GenericSwitch-59-1",
+            "Button (deprecated)",
+            ["event.mock_generic_switch_button"],
+            id="momentary",
+        ),
+        pytest.param(
+            "mock_latching_switch",
+            "00000000000004D2-000000000000016E-MatterNodeDevice-1-GenericSwitch-59-1",
+            "Button",
+            [],
+            id="latching",
+        ),
+    ],
+)
+async def test_upgrade_existing_event_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    node_fixture: str,
+    unique_id: str,
+    expected_name: str,
+    expected_new_entity_ids: list[str],
+) -> None:
+    """Test an event entity from before the standard button event entity is kept."""
+    entity_registry.async_get_or_create(
+        Platform.EVENT, "matter", unique_id, suggested_object_id="existing"
+    )
+    await setup_integration_with_node_fixture(hass, node_fixture, matter_client)
+
+    entry = entity_registry.async_get("event.existing")
+    assert entry.unique_id == unique_id
+    assert entry.disabled_by is None
+    assert entry.original_name == expected_name
+    assert hass.states.get("event.existing")
+    assert [
+        entity_id
+        for entity_id in hass.states.async_entity_ids("event")
+        if entity_id != "event.existing"
+    ] == expected_new_entity_ids
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_action_switch"])

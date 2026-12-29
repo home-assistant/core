@@ -50,9 +50,8 @@ ROTARY_SWITCH_TAG = SemanticTag(
     label="rotary",
 )
 
-# Matter-specific event types of the standard button event entity
+# Matter-specific event type of the standard button event entity
 EVENT_TYPE_INITIAL_PRESS = "initial_press"
-EVENT_TYPE_SWITCH_LATCHED = "switch_latched"
 
 
 async def async_setup_entry(
@@ -125,27 +124,23 @@ class MatterButtonEventEntity(MatterEventEntityBase):
         feature_map = int(
             self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
         )
-        if feature_map & SwitchFeature.kLatchingSwitch:
-            # a latching switch only supports the switch_latched event
-            event_types.append(EVENT_TYPE_SWITCH_LATCHED)
-        elif feature_map & SwitchFeature.kMomentarySwitch:
-            action_switch = bool(feature_map & SwitchFeature.kActionSwitch)
-            if not action_switch:
-                # InitialPress is sent when the button goes down
-                event_types.append(ButtonEventType.PRESS_START)
-            if feature_map & SwitchFeature.kMomentarySwitchRelease:
-                event_types.append(ButtonEventType.PRESS_END)
-            if feature_map & SwitchFeature.kMomentarySwitchLongPress:
-                event_types.append(ButtonEventType.LONG_PRESS_START)
-                event_types.append(ButtonEventType.LONG_PRESS_END)
-            if feature_map & SwitchFeature.kMomentarySwitchMultiPress:
-                event_types.append(ButtonEventType.SINGLE_PRESS)
-                event_types.append(ButtonEventType.MULTI_PRESS)
-            if action_switch:
-                # an action switch sends InitialPress only once per
-                # multi-press sequence, so it is not a press_start
-                # and is passed on as a Matter-specific event type
-                event_types.append(EVENT_TYPE_INITIAL_PRESS)
+        action_switch = bool(feature_map & SwitchFeature.kActionSwitch)
+        if not action_switch:
+            # InitialPress is sent when the button goes down
+            event_types.append(ButtonEventType.PRESS_START)
+        if feature_map & SwitchFeature.kMomentarySwitchRelease:
+            event_types.append(ButtonEventType.PRESS_END)
+        if feature_map & SwitchFeature.kMomentarySwitchLongPress:
+            event_types.append(ButtonEventType.LONG_PRESS_START)
+            event_types.append(ButtonEventType.LONG_PRESS_END)
+        if feature_map & SwitchFeature.kMomentarySwitchMultiPress:
+            event_types.append(ButtonEventType.SINGLE_PRESS)
+            event_types.append(ButtonEventType.MULTI_PRESS)
+        if action_switch:
+            # an action switch sends InitialPress only once per
+            # multi-press sequence, so it is not a press_start
+            # and is passed on as a Matter-specific event type
+            event_types.append(EVENT_TYPE_INITIAL_PRESS)
 
         self._attr_event_types = event_types
 
@@ -158,8 +153,6 @@ class MatterButtonEventEntity(MatterEventEntityBase):
         event_data = dict(data.data or {})
         event_type: str | None
         match data.event_id:
-            case clusters.Switch.Events.SwitchLatched.event_id:
-                event_type = EVENT_TYPE_SWITCH_LATCHED
             case clusters.Switch.Events.InitialPress.event_id:
                 event_type = ButtonEventType.PRESS_START
                 if ButtonEventType.PRESS_START not in self.event_types:
@@ -188,8 +181,7 @@ class MatterButtonEventEntity(MatterEventEntityBase):
                 event_type = None
 
         if event_type is None or event_type not in self.event_types:
-            # this should not happen, but guard for bad things
-            # some remotes send events that they do not report as supported (sigh...)
+            # Some remotes emit events not advertised by their feature map.
             return
 
         self._trigger_event(event_type, event_data)
@@ -199,22 +191,27 @@ class MatterButtonEventEntity(MatterEventEntityBase):
 class MatterEventEntity(MatterEventEntityBase):
     """Legacy Matter Event entity, replaced by MatterButtonEventEntity.
 
-    Deprecated and disabled by default in HA 2027.1, remove in 2027.7.
-    Rotary endpoints don't get the replacement, so it stays enabled
-    there until a dedicated rotary event entity replaces it.
+    Deprecated and disabled by default in HA 2027.1, remove in 2027.7,
+    except where it has no replacement, so it stays enabled there:
+    - rotary endpoints, until a dedicated rotary event entity replaces it
+    - latching switches, as no standard button event type fits them
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
         super().__init__(*args, **kwargs)
-        if ROTARY_SWITCH_TAG.on_endpoint(self._endpoint):
+        feature_map = int(
+            self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
+        )
+        if (
+            not feature_map & SwitchFeature.kMomentarySwitch
+            or ROTARY_SWITCH_TAG.on_endpoint(self._endpoint)
+        ):
+            # not covered by MatterButtonEventEntity
             self._attr_translation_key = "button"
             self._attr_entity_registry_enabled_default = True
         # fill the event types based on the features the switch supports
         event_types: list[str] = []
-        feature_map = int(
-            self.get_matter_attribute_value(clusters.Switch.Attributes.FeatureMap)
-        )
         if feature_map & SwitchFeature.kLatchingSwitch:
             # a latching switch only supports switch_latched event
             event_types.append("switch_latched")
@@ -309,6 +306,8 @@ DISCOVERY_SCHEMAS = [
         # a Matter 1.5 doorbell may also list its Generic Switch subset
         not_device_type=(device_types.Doorbell,),
         absent_semantic_tags=(ROTARY_SWITCH_TAG,),
+        # a latching switch isn't pressed, so the button event types don't fit
+        featuremap_contains=SwitchFeature.kMomentarySwitch,
         optional_attributes=(
             clusters.Switch.Attributes.NumberOfPositions,
             clusters.FixedLabel.Attributes.LabelList,
@@ -322,7 +321,7 @@ DISCOVERY_SCHEMAS = [
             device_class=EventDeviceClass.BUTTON,
             translation_key="button_deprecated",
             # Deprecated and disabled by default in HA 2027.1, remove in 2027.7,
-            # except on rotary endpoints (see MatterEventEntity)
+            # except where it has no replacement (see MatterEventEntity)
             entity_registry_enabled_default=False,
         ),
         entity_class=MatterEventEntity,

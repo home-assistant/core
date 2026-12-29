@@ -3965,7 +3965,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'button',
-    'unique_id': '00000000000004D2-000000000000016E-MatterNodeDevice-1-GenericSwitchButton-59-1',
+    'unique_id': '00000000000004D2-000000000000016E-MatterNodeDevice-1-GenericSwitch-59-1',
     'unit_of_measurement': None,
   })
 # ---
