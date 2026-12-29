@@ -428,8 +428,6 @@ DISCOVERY_SCHEMAS = [
         required_attributes=(clusters.OnOff.Attributes.OnOff,),
         device_type=(
             device_types.AirPurifier,
-            device_types.BasicVideoPlayer,
-            device_types.CastingVideoPlayer,
             device_types.CookSurface,
             device_types.Cooktop,
             device_types.Dishwasher,
@@ -443,6 +441,19 @@ DISCOVERY_SCHEMAS = [
             device_types.RoboticVacuumCleaner,
             device_types.RoomAirConditioner,
         ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterSwitchEntityDescription(
+            key="MatterPowerToggle",
+            device_class=SwitchDeviceClass.SWITCH,
+            translation_key="power",
+        ),
+        entity_class=MatterSwitch,
+        required_attributes=(clusters.OnOff.Attributes.OnOff,),
+        # Video players with Media Playback get a media player instead
+        absent_attributes=(clusters.MediaPlayback.Attributes.CurrentState,),
+        device_type=(device_types.BasicVideoPlayer, device_types.CastingVideoPlayer),
     ),
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
