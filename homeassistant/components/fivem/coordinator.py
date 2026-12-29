@@ -58,7 +58,7 @@ class FiveMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the FiveM server."""
         info = await self._fivem.get_info_raw()
         self.server = info["server"]
-        self.version = info["version"]
+        self.version = str(info["version"])
         self.game_name = info["vars"]["gamename"]
 
     @override
