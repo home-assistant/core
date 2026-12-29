@@ -232,10 +232,10 @@ async def test_get_clientsession_cookie_policy_cache_and_cleanup(
 ) -> None:
     """Cache separate sessions per cookie policy and close both on shutdown."""
     ordinary_session = client.async_get_clientsession(hass)
-    cookie_free_session = client.async_get_clientsession(hass, cookies=False)
+    cookie_free_session = client.async_get_clientsession(hass, use_cookies=False)
 
     assert cookie_free_session is not ordinary_session
-    assert client.async_get_clientsession(hass, cookies=False) is cookie_free_session
+    assert client.async_get_clientsession(hass, use_cookies=False) is cookie_free_session
     assert client.async_get_clientsession(hass) is ordinary_session
     assert isinstance(cookie_free_session.cookie_jar, aiohttp.DummyCookieJar)
     assert not isinstance(ordinary_session.cookie_jar, aiohttp.DummyCookieJar)

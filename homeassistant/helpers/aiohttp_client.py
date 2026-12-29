@@ -229,13 +229,16 @@ def async_get_clientsession(
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
     *,
-    cookies: bool = True,
+    use_cookies: bool = True,
 ) -> aiohttp.ClientSession:
-    """Return a shared aiohttp ClientSession, optionally disabling cookie storage.
+    """Return a shared aiohttp ClientSession.
+
+    With use_cookies=False, the session sends no stored cookies and ignores
+    Set-Cookie responses. Explicit per-request cookies or Cookie headers still work.
 
     This method must be run in the event loop.
     """
-    session_key = (*_make_key(verify_ssl, family, ssl_cipher), cookies)
+    session_key = (*_make_key(verify_ssl, family, ssl_cipher), use_cookies)
     sessions = hass.data.setdefault(DATA_CLIENTSESSION, {})
 
     if session_key not in sessions:
@@ -245,7 +248,7 @@ def async_get_clientsession(
             auto_cleanup_method=_async_register_default_clientsession_shutdown,
             family=family,
             ssl_cipher=ssl_cipher,
-            cookie_jar=None if cookies else aiohttp.DummyCookieJar(),
+            cookie_jar=None if use_cookies else aiohttp.DummyCookieJar(),
         )
         sessions[session_key] = session
     else:
@@ -440,7 +443,7 @@ def _make_key(
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
 ) -> tuple[bool, socket.AddressFamily, ssl_util.SSLCipherList]:
-    """Make a key for connector or session pool."""
+    """Return the connector key and the shared part of the session key."""
     return (verify_ssl, family, ssl_cipher)
 
 
