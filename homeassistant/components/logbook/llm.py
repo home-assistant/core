@@ -55,9 +55,10 @@ class GetEventsTool(Tool):
         "tell what caused an entry: context_user is the user, context_name and "
         "context_source the automation or script and its trigger, context_domain "
         "and context_service the action, and context_entity_id and context_state "
-        "the change of another entity. The logbook skips sensors with a unit of "
-        "measurement or a state class. history__get_history gives their "
-        "statistics, when they are recorded. Without "
+        "the change of another entity. The logbook skips counters, images, "
+        "proximity entities, and sensors with a unit of measurement or a state "
+        "class. history__get_history gives the statistics of these sensors, when "
+        "they are recorded. Without "
         "entity_ids or device_ids, the time span can be at most 24 hours. "
         f"Returns at most {_MAX_ENTRIES} entries. When truncated is set, use the "
         "'when' of the oldest entry as end_time to get older entries."
@@ -139,9 +140,10 @@ class GetEventsTool(Tool):
         if entity_ids and not (entity_ids := async_filter_entities(hass, entity_ids)):
             if not device_ids:
                 return _error(
-                    "The logbook skips sensors with a unit of measurement or a state "
-                    "class. history__get_history gives their statistics, when they "
-                    "are recorded."
+                    "The logbook does not record the changes of these entities. It "
+                    "skips counters, images, proximity entities, and sensors with a "
+                    "unit of measurement or a state class. history__get_history "
+                    "gives the statistics of these sensors, when they are recorded."
                 )
         entity_ids = entity_ids or None
 

@@ -19,6 +19,12 @@ from homeassistant.setup import async_setup_component
 
 TOOL_NAME = "logbook__get_events"
 LIGHT = "light.kitchen"
+NOT_RECORDED = (
+    "The logbook does not record the changes of these entities. It skips counters, "
+    "images, proximity entities, and sensors with a unit of measurement or a state "
+    "class. history__get_history gives the statistics of these sensors, when they "
+    "are recorded."
+)
 UNKNOWN_USER_ID = "0123456789abcdef0123456789abcdef"
 
 
@@ -278,9 +284,13 @@ async def test_get_events_of_device_without_logbook_entities(
         ),
         pytest.param(
             {"entity_ids": ["sensor.power"]},
-            "The logbook skips sensors with a unit of measurement or a state class. "
-            "history__get_history gives their statistics, when they are recorded.",
+            NOT_RECORDED,
             id="continuous_sensor",
+        ),
+        pytest.param(
+            {"entity_ids": ["counter.visits"]},
+            NOT_RECORDED,
+            id="counter",
         ),
     ],
 )
