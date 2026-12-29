@@ -99,7 +99,9 @@ async def marketplace_repository_info(
     if not repository.updated_info:
         try:
             async with repository.refresh_lock:
-                await repository.update_repository(ignore_issues=True, force=True)
+                # Another client can have fetched it during the wait
+                if not repository.updated_info:
+                    await repository.update_repository(ignore_issues=True, force=True)
         except GitHubAnonymousRateLimitError:
             # Show what is known, the next visit tries again
             repository.logger.debug("%s Rate limited", repository.string)

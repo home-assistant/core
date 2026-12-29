@@ -191,6 +191,21 @@ def _is_release_asset(asset: Any) -> bool:
     )
 
 
+def _tree_listing_size(tree: list[GitHubGitTreeEntryModel]) -> int:
+    """Return about how much git writes to list the tree, as Gitea counts it.
+
+    A line is `mode type sha size<tab>path`, and git writes a byte that is not
+    ASCII as four characters.
+    """
+    size = 0
+    for entry in tree:
+        path = entry.path or ""
+        size += len("100644 blob  1234567\t\n") + len(entry.sha or "") + len(path)
+        if not path.isascii():
+            size += 4 * len(path.encode()) - len(path)
+    return size
+
+
 def _path_below(path: str, directory: str | None) -> str | None:
     """Return the path relative to the directory, None when it is not below it."""
     if not (directory := (directory or "").strip("/")):
@@ -238,9 +253,11 @@ def _check_archive_size(archive: zipfile.ZipFile) -> None:
 
 # A forge answers a large tree a page at a time
 FORGE_TREE_PAGE_SIZE = 1000
-# Gitea cuts a tree off at 7 MB, and Forgejo calls even the last page truncated, so
-# the two look the same. This few files stay below that, with paths of 300 characters
 FORGE_TREE_MAX_PAGES = 20
+# Gitea cuts a tree off once git listed 7 MiB of it, and Forgejo calls even the last
+# page of a whole tree truncated, so the two look the same. A tree is only taken as
+# whole well below that size.
+FORGE_TREE_MAX_LISTING = 6 * 1024 * 1024
 
 
 class FileInformation:
@@ -1840,6 +1857,11 @@ class Repository:
                 },
             )
             if page > FORGE_TREE_MAX_PAGES and response.data.tree:
+                break
+            if (
+                not response.data.tree
+                and _tree_listing_size(tree) > FORGE_TREE_MAX_LISTING
+            ):
                 break
             tree.extend(response.data.tree)
             if not response.data.truncated:

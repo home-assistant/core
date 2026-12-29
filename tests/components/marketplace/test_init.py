@@ -232,6 +232,40 @@ async def test_unload_waits_for_a_running_install(
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_unload_stops_a_refresh_an_install_waits_for(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a stalled refresh does not keep the entry from unloading."""
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    refreshing = asyncio.Event()
+
+    async def refresh(**_: Any) -> None:
+        refreshing.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch.object(repository, "update_repository", refresh),
+        patch.object(repository, "_async_install_repository") as install,
+    ):
+        marketplace._async_track_run(
+            marketplace._async_update_forge_repositories([repository]), "refresh"
+        )
+        await refreshing.wait()
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        assert repository.installing
+        install.assert_not_called()
+
+        async with asyncio.timeout(5):
+            assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        # Asked for by the user, it still ran before the unload was done
+        assert installing.done()
+        install.assert_called_once()
+
+
 async def test_unload_stops_the_startup_tasks(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

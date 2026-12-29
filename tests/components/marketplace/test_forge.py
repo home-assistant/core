@@ -11,6 +11,7 @@ from aiogithubapi import (
     GitHubNotModifiedException,
     GitHubRatelimitException,
 )
+from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 import pytest
 from yarl import URL
 
@@ -46,6 +47,10 @@ from homeassistant.components.marketplace.utils.url import (
 
 from . import mocked_response
 from .conftest import MarketplaceResponses
+
+TREE_A, TREE_B, TREE_C = (
+    GitHubGitTreeEntryModel({"path": path, "sha": "0" * 40}) for path in "abc"
+)
 
 
 @pytest.mark.parametrize(
@@ -457,12 +462,12 @@ async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> N
     """A forge answers a large tree a page at a time, every page is read."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
     pages = [
-        MagicMock(data=MagicMock(tree=["a", "b"], truncated=True)),
-        MagicMock(data=MagicMock(tree=["c"], truncated=False)),
+        MagicMock(data=MagicMock(tree=[TREE_A, TREE_B], truncated=True)),
+        MagicMock(data=MagicMock(tree=[TREE_C], truncated=False)),
     ]
     get_tree = AsyncMock(side_effect=pages)
     with patch.object(mock_repository.api.repos.git, "get_tree", get_tree):
-        assert await mock_repository.get_tree("main") == ["a", "b", "c"]
+        assert await mock_repository.get_tree("main") == [TREE_A, TREE_B, TREE_C]
     assert [c.kwargs["params"]["page"] for c in get_tree.await_args_list] == ["1", "2"]
 
 
@@ -473,20 +478,20 @@ async def test_forge_tree_ends_at_an_empty_page(mock_repository: Repository) -> 
     """
     mock_repository.data.full_name = "codeberg.org/owner/repo"
     pages = [
-        MagicMock(data=MagicMock(tree=["a", "b"], truncated=True)),
-        MagicMock(data=MagicMock(tree=["c"], truncated=True)),
+        MagicMock(data=MagicMock(tree=[TREE_A, TREE_B], truncated=True)),
+        MagicMock(data=MagicMock(tree=[TREE_C], truncated=True)),
         MagicMock(data=MagicMock(tree=[], truncated=False)),
     ]
     with patch.object(
         mock_repository.api.repos.git, "get_tree", AsyncMock(side_effect=pages)
     ):
-        assert await mock_repository.get_tree("main") == ["a", "b", "c"]
+        assert await mock_repository.get_tree("main") == [TREE_A, TREE_B, TREE_C]
 
 
 async def test_forge_tree_too_large(mock_repository: Repository) -> None:
     """A tree that could have been cut off is refused, not installed in part."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    page = MagicMock(data=MagicMock(tree=["a"], truncated=True))
+    page = MagicMock(data=MagicMock(tree=[TREE_A], truncated=True))
     get_tree = AsyncMock(return_value=page)
     with (
         patch.object(mock_repository.api.repos.git, "get_tree", get_tree),
@@ -497,17 +502,38 @@ async def test_forge_tree_too_large(mock_repository: Repository) -> None:
     assert get_tree.await_count == 21
 
 
+async def test_forge_tree_cut_off_by_its_size(mock_repository: Repository) -> None:
+    """Gitea cuts a tree off at 7 MiB, an empty page follows it all the same.
+
+    The paths are long enough to reach that within the pages allowed.
+    """
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    entry = GitHubGitTreeEntryModel({"path": "a" * 398, "sha": "0" * 40})
+    cut_off = [MagicMock(data=MagicMock(tree=[entry] * 1000, truncated=True))] * 16
+    end = MagicMock(data=MagicMock(tree=[], truncated=False))
+    with (
+        patch.object(
+            mock_repository.api.repos.git,
+            "get_tree",
+            AsyncMock(side_effect=[*cut_off, end]),
+        ),
+        pytest.raises(MarketplaceError) as raised,
+    ):
+        await mock_repository.get_tree("main")
+    assert raised.value.translation_key == "forge_tree_too_large"
+
+
 async def test_forge_tree_as_large_as_allowed(mock_repository: Repository) -> None:
     """A tree that fills every page allowed is complete, an empty page tells so."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    page = MagicMock(data=MagicMock(tree=["a"], truncated=True))
+    page = MagicMock(data=MagicMock(tree=[TREE_A], truncated=True))
     end = MagicMock(data=MagicMock(tree=[], truncated=False))
     with patch.object(
         mock_repository.api.repos.git,
         "get_tree",
         AsyncMock(side_effect=[page] * 20 + [end]),
     ):
-        assert await mock_repository.get_tree("main") == ["a"] * 20
+        assert await mock_repository.get_tree("main") == [TREE_A] * 20
 
 
 async def test_forge_download_stays_on_the_forge(
