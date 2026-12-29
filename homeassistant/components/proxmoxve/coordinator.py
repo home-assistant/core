@@ -300,17 +300,23 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             for name, resources in node_resources.items()
             if resources.network_rate_error is not None
         }
+        network_rate_fetched = {
+            name
+            for name, resources in node_resources.items()
+            if resources.network_rate_read and resources.network_rate_error is None
+        }
         _log_failed_nodes(
             "network rate",
             self.failed_network_rate_nodes,
             network_rate_failed,
-            {
-                name
-                for name, resources in node_resources.items()
-                if resources.network_rate_read and resources.network_rate_error is None
-            },
+            network_rate_fetched,
         )
-        self.failed_network_rate_nodes = set(network_rate_failed)
+        # A node that was not read this time, say because it went offline, stays
+        # marked until a read works again or it leaves the cluster
+        self.failed_network_rate_nodes = (
+            (self.failed_network_rate_nodes - network_rate_fetched)
+            & {node.node for node in cluster_resources.nodes}
+        ) | network_rate_failed.keys()
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
         for node in cluster_resources.nodes:

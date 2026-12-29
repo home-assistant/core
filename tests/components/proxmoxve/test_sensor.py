@@ -1,5 +1,6 @@
 """Tests for the Proxmox VE sensor platform."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 from aioproxmox.exceptions import ProxmoxAPIError
@@ -181,7 +182,7 @@ async def test_node_network_rate_not_read_while_disabled(
                 entity_id, disabled_by=er.RegistryEntryDisabler.USER
             )
         rrddata.reset_mock()
-        # Past the reload a disabled entity causes, and the next refresh
+        # Disabling removes the entities; the next regular refresh follows
         freezer.tick(STATUS_UPDATE_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -270,6 +271,20 @@ async def test_node_network_rate_fetch_failure(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert caplog.text.count("Failed to fetch the network rate of node pve1") == 1
 
+    # Offline for a refresh, so its RRD is not read, then back with a working read
+    online = mock_proxmox_client.cluster_resources.resources
+    mock_proxmox_client.cluster_resources.resources = [
+        replace(resource, status=OperationalStatus.OFFLINE)
+        if resource.id == "node/pve1"
+        else resource
+        for resource in online
+    ]
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "works again" not in caplog.text
+
+    mock_proxmox_client.cluster_resources.resources = online
     mock_proxmox_client._node_mock.rrddata.side_effect = None
     freezer.tick(STATUS_UPDATE_INTERVAL)
     async_fire_time_changed(hass)
