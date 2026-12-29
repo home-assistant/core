@@ -101,7 +101,12 @@ class DwdWeatherWarningsSensor(
             return []
 
         now = dt_util.utcnow()
-        return [warning for warning in warnings if warning[API_ATTR_WARNING_END] > now]
+        return [
+            warning
+            for warning in warnings
+            if warning[API_ATTR_WARNING_END] is None
+            or warning[API_ATTR_WARNING_END] > now
+        ]
 
     @property
     @override

@@ -9,6 +9,6 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["evohomeasync", "evohomeasync2"],
-  "requirements": ["evohome-async==3.4.0"],
+  "requirements": ["evohome-async==3.5.2"],
   "single_config_entry": true
 }
