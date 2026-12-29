@@ -36,18 +36,35 @@ async def test_covers(
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
 
     for entity_id, openfunc, closefunc in (
-        ("cover.test_vent_windows", "vent_windows", "close_windows"),
-        ("cover.test_charge_port_door", "open_unlock_charge_port", "close_charge_port"),
-        ("cover.test_frunk", "open_front_trunk", False),
-        ("cover.test_trunk", "open_close_rear_trunk", "open_close_rear_trunk"),
-        ("cover.test_sunroof", "vent_sunroof", "close_sunroof"),
+        (
+            "cover.test_vent_windows",
+            "homeassistant.components.tessie.cover.vent_windows",
+            "homeassistant.components.tessie.cover.close_windows",
+        ),
+        (
+            "cover.test_charge_port_door",
+            "homeassistant.components.tessie.cover.open_unlock_charge_port",
+            "homeassistant.components.tessie.cover.close_charge_port",
+        ),
+        (
+            "cover.test_frunk",
+            "tesla_fleet_api.tessie.Vehicle.open_front_trunk",
+            None,
+        ),
+        (
+            "cover.test_trunk",
+            "tesla_fleet_api.tessie.Vehicle.open_rear_trunk",
+            "tesla_fleet_api.tessie.Vehicle.close_rear_trunk",
+        ),
+        (
+            "cover.test_sunroof",
+            "homeassistant.components.tessie.cover.vent_sunroof",
+            "homeassistant.components.tessie.cover.close_sunroof",
+        ),
     ):
         # Test open windows
         if openfunc:
-            with patch(
-                f"homeassistant.components.tessie.cover.{openfunc}",
-                return_value=TEST_RESPONSE,
-            ) as mock_open:
+            with patch(openfunc, return_value=TEST_RESPONSE) as mock_open:
                 await hass.services.async_call(
                     COVER_DOMAIN,
                     CoverService.OPEN,
@@ -59,10 +76,7 @@ async def test_covers(
 
         # Test close windows
         if closefunc:
-            with patch(
-                f"homeassistant.components.tessie.cover.{closefunc}",
-                return_value=TEST_RESPONSE,
-            ) as mock_close:
+            with patch(closefunc, return_value=TEST_RESPONSE) as mock_close:
                 await hass.services.async_call(
                     COVER_DOMAIN,
                     CoverService.CLOSE,

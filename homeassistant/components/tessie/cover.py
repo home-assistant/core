@@ -7,8 +7,6 @@ from tessie_api import (
     close_charge_port,
     close_sunroof,
     close_windows,
-    open_close_rear_trunk,
-    open_front_trunk,
     open_unlock_charge_port,
     vent_sunroof,
     vent_windows,
@@ -153,7 +151,7 @@ class TessieFrontTrunkEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open front trunk."""
-        await self.run(open_front_trunk)
+        await self.run(self.api.open_front_trunk())
         self.set((self.key, TessieCoverStates.OPEN))
 
 
@@ -176,16 +174,14 @@ class TessieRearTrunkEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open rear trunk."""
-        if self.is_closed:
-            await self.run(open_close_rear_trunk)
-            self.set((self.key, TessieCoverStates.OPEN))
+        await self.run(self.api.open_rear_trunk())
+        self.set((self.key, TessieCoverStates.OPEN))
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close rear trunk."""
-        if not self.is_closed:
-            await self.run(open_close_rear_trunk)
-            self.set((self.key, TessieCoverStates.CLOSED))
+        await self.run(self.api.close_rear_trunk())
+        self.set((self.key, TessieCoverStates.CLOSED))
 
 
 class TessieSunroofEntity(TessieEntity, CoverEntity):
