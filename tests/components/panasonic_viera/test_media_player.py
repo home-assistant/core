@@ -170,18 +170,17 @@ async def test_media_player_volume_set(
     mock_remote.set_volume.assert_called_once_with(25)
 
 
+_SOURCE_FAILURES = [
+    pytest.param(SOAPError("Input did not change"), id="soap"),
+    pytest.param(HTTPError(None, 500, None, None, None), id="http"),
+    pytest.param(URLError("No response"), id="url"),
+    pytest.param(RemoteDisconnected(), id="disconnect"),
+    pytest.param(EncryptionRequired(), id="encryption"),
+]
+
+
 @pytest.mark.usefixtures("init_integration")
-@pytest.mark.parametrize(
-    "failure",
-    [
-        SOAPError("Input did not change"),
-        HTTPError(None, 500, None, None, None),
-        URLError("No response"),
-        RemoteDisconnected(),
-        EncryptionRequired(),
-    ],
-    ids=["soap", "http", "url", "disconnect", "encryption"],
-)
+@pytest.mark.parametrize("failure", _SOURCE_FAILURES)
 async def test_select_source_failure(
     hass: HomeAssistant, mock_remote: Mock, failure: Exception
 ) -> None:
@@ -295,12 +294,13 @@ async def test_unknown_source(hass: HomeAssistant, mock_remote: Mock) -> None:
 
 
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("failure", _SOURCE_FAILURES)
 async def test_turn_off_after_failed_source(
-    hass: HomeAssistant, mock_remote: Mock
+    hass: HomeAssistant, mock_remote: Mock, failure: Exception
 ) -> None:
     """A failed input must not suppress the next real power request."""
-    mock_remote.set_input.side_effect = SOAPError()
-    with pytest.raises(HomeAssistantError, match="command"):
+    mock_remote.set_input.side_effect = failure
+    with pytest.raises(HomeAssistantError, match="command|encrypted"):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.SELECT_SOURCE,
