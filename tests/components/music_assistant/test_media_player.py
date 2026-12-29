@@ -4,18 +4,20 @@ import asyncio
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
+from music_assistant_client import MusicAssistantClient
 from music_assistant_client.exceptions import InvalidServerVersion
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
 from music_assistant_models.enums import (
     EventType,
+    ImageType,
     MediaType,
     PlayerFeature,
     QueueOption,
 )
 from music_assistant_models.errors import UserNotFoundError
-from music_assistant_models.media_items import SearchResults, Track
+from music_assistant_models.media_items import MediaItemImage, SearchResults, Track
 from music_assistant_models.player import PlayerMedia, PlayerSource
 import probatio
 import pytest
@@ -2688,6 +2690,106 @@ async def test_concurrent_browse_thumbnails(
         "/api/media_player_proxy/media_player.test_player_1/browse_media/music/unknown"
     )
     assert response.status == 404
+
+
+@patch(
+    "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
+)
+@pytest.mark.parametrize(
+    (
+        "schema_version",
+        "proxy_id",
+        "expected_path",
+        "upstream_status",
+        "expected_status",
+        "expected_body",
+    ),
+    [
+        pytest.param(
+            31,
+            "a" * 64,
+            f"/imageproxy/{'a' * 64}?size=0",
+            200,
+            200,
+            b"cover",
+            id="image-id",
+        ),
+        pytest.param(
+            30,
+            None,
+            "/imageproxy?path=Album%2520Art/cover.jpg&provider=filesystem&size=0",
+            200,
+            200,
+            b"cover",
+            id="legacy-path",
+        ),
+        pytest.param(
+            31,
+            None,
+            "/imageproxy?path=Album%2520Art/cover.jpg&provider=filesystem&size=0",
+            400,
+            404,
+            b"",
+            id="missing-image-id-legacy-path-rejected",
+        ),
+    ],
+)
+async def test_browse_artwork_url_formats(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    schema_version: int,
+    proxy_id: str | None,
+    expected_path: str,
+    upstream_status: int,
+    expected_status: int,
+    expected_body: bytes,
+) -> None:
+    """Preserve the client's artwork path and query on the configured endpoint."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.server_info.schema_version = schema_version
+    music_assistant_client.server_info.base_url = "https://advertised.example.org/ma"
+    music_assistant_client.server_url = "http://ma.local:8095/music/ws"
+    image = MediaItemImage(
+        type=ImageType.THUMB,
+        path="Album Art/cover.jpg",
+        provider="filesystem",
+        proxy_id=proxy_id,
+    )
+    music_assistant_client.get_media_item_image_url.return_value = (
+        MusicAssistantClient.get_image_url(music_assistant_client, image)
+    )
+    music_assistant_client.music.get_library_tracks.return_value = (
+        create_library_tracks_from_fixture()[:1]
+    )
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player_1",
+            "media_content_type": DOMAIN,
+            "media_content_id": "tracks",
+        }
+    )
+    msg = await ws.receive_json()
+    assert msg["success"]
+    thumbnail = msg["result"]["children"][0]["thumbnail"]
+    assert thumbnail.startswith("/api/media_player_proxy/")
+
+    expected_url = f"http://ma.local:8095/music{expected_path}"
+    aioclient_mock.get(
+        expected_url,
+        status=upstream_status,
+        content=b"cover",
+        headers={"Content-Type": "image/png"},
+    )
+    client = await hass_client()
+    response = await client.get(thumbnail)
+    assert str(aioclient_mock.mock_calls[-1][1]) == expected_url
+    assert response.status == expected_status
+    assert await response.read() == expected_body
 
 
 @patch(
