@@ -548,7 +548,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "lutron",
     "lutron_caseta",
     "lw12wifi",
-    "lyric",
     "madvr",
     "mailbox",
     "mailgun",
