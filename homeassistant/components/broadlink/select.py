@@ -9,12 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import (
-    BROADLINK_DATA,
-    DAY_ID_TO_NAME,
-    RF_LEARN_OPTIONS,
-    RF_LEARN_SWEEP,
-)
+from .const import BROADLINK_DATA, DAY_ID_TO_NAME, RF_LEARN_OPTIONS, RF_LEARN_SWEEP
 from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
 
