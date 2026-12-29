@@ -1,13 +1,11 @@
 """Matter climate platform."""
 
-from asyncio import Lock
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
-from chip.clusters.Types import Nullable, NullValue
 from matter_server.client.models import device_types
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
 
@@ -27,13 +25,12 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import DOMAIN, TEMPERATURE_SCALING_FACTOR
+from .const import TEMPERATURE_SCALING_FACTOR
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry, write_error_status
+from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
 from .thermostat_helpers import (
     GetThermostatSchedulesResult,
@@ -322,7 +319,6 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._matter_presets = []
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
-        self._setpoint_hold_lock = Lock()
         super().__init__(*args, **kwargs)
 
     @override
@@ -458,52 +454,6 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         await self.send_device_command(
             clusters.Thermostat.Commands.SetActiveScheduleRequest(scheduleHandle=handle)
         )
-
-    async def async_set_thermostat_setpoint_hold(
-        self, *, enabled: bool, duration: int | None = None
-    ) -> None:
-        """Hold or release the thermostat's current setpoint."""
-        attributes = clusters.Thermostat.Attributes
-        if not self._endpoint.has_attribute(None, attributes.TemperatureSetpointHold):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="thermostat_setpoint_hold_not_supported",
-            )
-        async with self._setpoint_hold_lock:
-            if enabled:
-                if self._endpoint.has_attribute(
-                    None, attributes.TemperatureSetpointHoldDuration
-                ):
-                    # An untimed hold must clear any duration left by a previous hold.
-                    await self._async_write_hold_attribute(
-                        attributes.TemperatureSetpointHoldDuration,
-                        duration if duration is not None else NullValue,
-                    )
-                elif duration is not None:
-                    raise ServiceValidationError(
-                        translation_domain=DOMAIN,
-                        translation_key="thermostat_setpoint_hold_duration_not_supported",
-                    )
-
-            hold = clusters.Thermostat.Enums.TemperatureSetpointHoldEnum
-            await self._async_write_hold_attribute(
-                attributes.TemperatureSetpointHold,
-                hold.kSetpointHoldOn if enabled else hold.kSetpointHoldOff,
-            )
-
-    async def _async_write_hold_attribute(
-        self,
-        attribute: type[clusters.ClusterAttributeDescriptor],
-        value: int | Nullable,
-    ) -> None:
-        """Check the thermostat accepted the write before continuing."""
-        result = await self.write_attribute(value=value, matter_attribute=attribute)
-        if status := write_error_status(result):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="thermostat_setpoint_hold_failed",
-                translation_placeholders={"status": str(status)},
-            )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

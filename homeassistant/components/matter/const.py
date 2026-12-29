@@ -56,7 +56,6 @@ class MatterService(StrEnum):
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
     SET_THERMOSTAT_ACTIVE_SCHEDULE = "set_thermostat_active_schedule"
-    SET_THERMOSTAT_SETPOINT_HOLD = "set_thermostat_setpoint_hold"
     SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
     SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
     WATER_HEATER_BOOST = "water_heater_boost"
@@ -87,7 +86,6 @@ class MatterServiceArgument(StrEnum):
     OPERATING_MODE = "operating_mode"
     SCHEDULE_HANDLE = "schedule_handle"
     SCHEDULE_NAME = "schedule_name"
-    ENABLED = "enabled"
 
 
 # --- Lock domain constants ---

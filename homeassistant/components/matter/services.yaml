@@ -346,25 +346,6 @@ set_thermostat_active_schedule:
       selector:
         text:
 
-set_thermostat_setpoint_hold:
-  target:
-    entity:
-      domain: climate
-      integration: matter
-  fields:
-    enabled:
-      selector:
-        boolean:
-      required: true
-    duration:
-      selector:
-        number:
-          min: 1
-          max: 1440
-          step: 1
-          unit_of_measurement: min
-          mode: box
-
 set_week_day_schedule:
   target:
     entity:
