@@ -5,6 +5,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
+from weakref import ReferenceType
 
 from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
@@ -22,8 +23,17 @@ class LinkedTemplateEntity:
 
     add_entities: AddEntitiesCallback
     create_entity: Callable[[], AbstractTemplateEntity]
-    entity: AbstractTemplateEntity
+    entity: ReferenceType[AbstractTemplateEntity]
     removed: bool = False
+
+    async def async_wait_for_removal(self) -> None:
+        """Join an ongoing removal, skipping aborted adds."""
+        if (
+            self.removed
+            and (entity := self.entity()) is not None
+            and entity.platform is not None
+        ):
+            await entity.async_remove()
 
 
 type LinkedEntities = dict[tuple[str, str], LinkedTemplateEntity]

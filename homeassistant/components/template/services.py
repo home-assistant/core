@@ -36,7 +36,11 @@ async def _async_reload_config(call: ServiceCall) -> None:
 
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
     if linked := hass.data.get(DATA_LINKED_ENTITIES):
+        previous = list(linked.values())
         linked.clear()
+        # Removing entities have already left the platform's entity map.
+        for tracked in previous:
+            await tracked.async_wait_for_removal()
     await async_reload_integration_platforms(hass, DOMAIN, PLATFORMS)
 
     if DOMAIN in conf:

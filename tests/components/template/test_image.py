@@ -1,7 +1,7 @@
 """The tests for the Template image platform."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from io import BytesIO
@@ -36,7 +36,10 @@ from homeassistant.components.input_text import (
     InputTextServiceArgument,
 )
 from homeassistant.components.template import DOMAIN, image as template_image
-from homeassistant.components.template.const import TemplateService
+from homeassistant.components.template.const import (
+    DATA_LINKED_ENTITIES,
+    TemplateService,
+)
 from homeassistant.components.template.image import DEFAULT_NAME, ImageExtraStoredData
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -49,6 +52,7 @@ from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.core_config import Config
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.reload import async_reload_integration_platforms
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import json_loads_object
@@ -67,33 +71,34 @@ from .conftest import (
 _DEFAULT = sentinel("_DEFAULT")
 
 
-async def test_yaml_device_enable_during_cache_save(
+@pytest.fixture
+async def pending_image_removal(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Restore a linked image only after its previous cache save finishes."""
+) -> AsyncGenerator[tuple[str, asyncio.Event, dict]]:
+    """Re-enable a linked image while its previous cache save is pending."""
     owner = MockConfigEntry()
     owner.add_to_hass(hass)
     device = device_registry.async_get_or_create(
         config_entry_id=owner.entry_id, identifiers={("test", "camera")}
     )
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {
-            "template": {
-                "image": {
-                    "name": "Linked",
-                    "unique_id": "linked_image",
-                    "device_id": device.id,
-                    "url": "https://example.com/image.png",
-                }
+    config = {
+        "template": {
+            "image": {
+                "name": "Linked",
+                "unique_id": "linked_image",
+                "device_id": device.id,
+                "url": "https://example.com/image.png",
             }
-        },
-    )
+        }
+    }
+    assert await setup.async_setup_component(hass, DOMAIN, config)
     await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        image.DOMAIN, DOMAIN, "linked_image"
+    )
+    assert entity_id is not None
     started = asyncio.Event()
     finish = asyncio.Event()
 
@@ -112,16 +117,63 @@ async def test_yaml_device_enable_during_cache_save(
         await started.wait()
         device_registry.async_update_device(device.id, disabled_by=None)
         await asyncio.sleep(0)
-        finish.set()
-        await hass.async_block_till_done()
+        try:
+            yield entity_id, finish, config
+        finally:
+            finish.set()
 
-    entity_id = entity_registry.async_get_entity_id(
-        image.DOMAIN, DOMAIN, "linked_image"
+
+async def test_yaml_device_enable_during_cache_save(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    pending_image_removal: tuple[str, asyncio.Event, dict],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Restore an image renamed during removal."""
+    entity_id, finish, _ = pending_image_removal
+    renamed = entity_registry.async_update_entity(
+        entity_id, new_entity_id="image.renamed"
     )
-    assert entity_id is not None
-    entry = entity_registry.async_get(entity_id)
+    finish.set()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id) is None
+    entry = entity_registry.async_get(renamed.entity_id)
     assert entry is not None
+    assert entry.id == renamed.id
     assert not entry.disabled
+    state = hass.states.get(renamed.entity_id)
+    assert state is not None
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
+    assert "Entity id already exists" not in caplog.text
+
+
+async def test_yaml_image_reload_during_cache_save(
+    hass: HomeAssistant,
+    pending_image_removal: tuple[str, asyncio.Event, dict],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reload waits for the old image to release its state."""
+    entity_id, finish, config = pending_image_removal
+    with (
+        patch("homeassistant.config.async_hass_config_yaml", return_value=config),
+        patch(
+            "homeassistant.components.template.services.async_reload_integration_platforms",
+            wraps=async_reload_integration_platforms,
+        ) as reload_platforms,
+    ):
+        reload_task = hass.async_create_task(
+            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True),
+            eager_start=True,
+        )
+        async with asyncio.timeout(5):
+            while hass.data[DATA_LINKED_ENTITIES]:
+                await asyncio.sleep(0)
+        reload_platforms.assert_not_called()
+        finish.set()
+        await reload_task
+        reload_platforms.assert_awaited_once()
+        await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
     assert not state.attributes.get(EntityStateAttribute.RESTORED)

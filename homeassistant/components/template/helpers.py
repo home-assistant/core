@@ -5,6 +5,7 @@ from collections.abc import Callable, Coroutine
 from functools import partial
 import logging
 from typing import Any
+from weakref import ref
 
 import probatio
 from probatio.humanize import humanize_error
@@ -147,9 +148,9 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
         key = (entry.domain, entry.unique_id)
         if (tracked := linked.get(key)) is None or not tracked.removed:
             return
-        if tracked.entity.platform is not None:
-            await tracked.entity.async_remove()
-        entry = er.async_get(hass).async_get(data["entity_id"])
+        await tracked.async_wait_for_removal()
+        # The entity may have been renamed during teardown.
+        entry = er.async_get(hass).async_get(entry.id)
         if linked.get(key) is not tracked or entry is None or entry.disabled:
             return
         entity = tracked.create_entity()
@@ -173,7 +174,9 @@ def _async_track_linked_entity(
     """Track teardown before accepting a new restoration attempt."""
     if (previous := linked.get(key)) is not None and not previous.removed:
         return
-    tracked = linked[key] = LinkedTemplateEntity(add_entities, create_entity, entity)
+    tracked = linked[key] = LinkedTemplateEntity(
+        add_entities, create_entity, ref(entity)
+    )
 
     @callback
     def mark_removed() -> None:
