@@ -586,7 +586,8 @@ class IcloudAccount:
 
     def update_devices(self, locate: bool = True) -> None:
         """Update iCloud devices."""
-        if self.api is None:
+        service = self.api
+        if service is None:
             return
         _LOGGER.debug("Updating devices")
 
@@ -730,7 +731,8 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
-        self.available = self.api is not None
+        if self.api is service:
+            self.available = True
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
