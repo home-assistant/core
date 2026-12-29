@@ -1,5 +1,6 @@
 """API for Volvo bound to Home Assistant OAuth."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 from http import HTTPStatus
 import logging
@@ -23,12 +24,25 @@ from homeassistant.helpers.redact import async_redact_data
 
 from .const import DATA_REFRESH_FORBIDDEN
 
-# Volvo sometimes rejects a valid refresh token with 403 Forbidden for a short
-# while. Only ask for reauthentication when it keeps doing so.
-TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=10)
+# Volvo sometimes rejects a valid refresh token with 403 Forbidden for a while.
+# Retry with a doubling delay and only ask for reauthentication when the next
+# retry would fall outside the grace period.
+TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY = timedelta(minutes=2)
+TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=65)
 
 _LOGGER = logging.getLogger(__name__)
 _TO_REDACT = ["access_token", "id_token", "refresh_token"]
+
+
+@dataclass
+class ForbiddenRefresh:
+    """A refresh token Volvo keeps rejecting with 403 Forbidden."""
+
+    refresh_token: str
+    first_forbidden: float
+    next_attempt: float
+    retry_delay: float
+    error: OAuth2TokenRequestReauthError
 
 
 class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
@@ -43,7 +57,7 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
         """Initialize the wrapper."""
         self._implementation = implementation
         self._entry_id = entry_id
-        self._forbidden_since = hass.data.setdefault(DATA_REFRESH_FORBIDDEN, {})
+        self._forbidden = hass.data.setdefault(DATA_REFRESH_FORBIDDEN, {})
 
     @property
     @override
@@ -65,7 +79,16 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
 
     @override
     async def _async_refresh_token(self, token: dict) -> dict:
-        """Refresh a token, treating a recent 403 as a transient error."""
+        """Refresh a token, retrying a 403 with backoff before asking to reauth."""
+        refresh_token = token["refresh_token"]
+        forbidden = self._forbidden.get(self._entry_id)
+
+        if forbidden is not None and forbidden.refresh_token != refresh_token:
+            forbidden = None
+
+        if forbidden is not None and time.time() < forbidden.next_attempt:
+            raise self._transient_error(forbidden.error)
+
         try:
             new_token = await self._implementation.async_refresh_token(token)
         except OAuth2TokenRequestReauthError as err:
@@ -73,29 +96,51 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
                 raise
 
             now = time.time()
-            refresh_token = token["refresh_token"]
-            forbidden = self._forbidden_since.get(self._entry_id)
-            if forbidden is None or forbidden[0] != refresh_token:
-                forbidden = (refresh_token, now)
-                self._forbidden_since[self._entry_id] = forbidden
 
-            if now - forbidden[1] >= TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds():
+            if forbidden is None:
+                forbidden = ForbiddenRefresh(
+                    refresh_token=refresh_token,
+                    first_forbidden=now,
+                    next_attempt=now,
+                    retry_delay=TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY.total_seconds(),
+                    error=err,
+                )
+                self._forbidden[self._entry_id] = forbidden
+            else:
+                forbidden.retry_delay *= 2
+
+            forbidden.error = err
+            forbidden.next_attempt = now + forbidden.retry_delay
+
+            if (
+                forbidden.next_attempt - forbidden.first_forbidden
+                > TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds()
+            ):
                 raise
 
-            _LOGGER.debug("Token refresh forbidden, retrying on the next update")
-            # pylint: disable-next=home-assistant-exception-not-translated
-            raise OAuth2TokenRequestTransientError(
-                request_info=err.request_info,
-                history=err.history,
-                status=err.status,
-                message=err.message,
-                headers=err.headers,
-                domain=self.service_domain,
-            ) from err
+            _LOGGER.debug(
+                "Token refresh forbidden, retrying in %s seconds",
+                forbidden.retry_delay,
+            )
+            raise self._transient_error(err) from err
 
-        self._forbidden_since.pop(self._entry_id, None)
+        self._forbidden.pop(self._entry_id, None)
         _LOGGER.debug("Token refreshed: %s", async_redact_data(new_token, _TO_REDACT))
+
         return new_token
+
+    def _transient_error(
+        self, err: OAuth2TokenRequestReauthError
+    ) -> OAuth2TokenRequestTransientError:
+        # pylint: disable-next=home-assistant-exception-not-translated
+        return OAuth2TokenRequestTransientError(
+            request_info=err.request_info,
+            history=err.history,
+            status=err.status,
+            message=err.message,
+            headers=err.headers,
+            domain=self.service_domain,
+        )
 
 
 class VolvoAuth(AccessTokenManager):

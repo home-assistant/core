@@ -149,6 +149,38 @@ async def test_token_refresh_forbidden_retries_setup(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+@pytest.mark.usefixtures("mock_api")
+async def test_token_refresh_forbidden_new_token_skips_backoff(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test a new refresh token is tried right away, ignoring the backoff."""
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_TOKEN: {
+                **mock_config_entry.data[CONF_TOKEN],
+                "refresh_token": "new-refresh-token",
+            },
+        },
+    )
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, json=SERVER_TOKEN_RESPONSE)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
 async def test_remove_entry_clears_forbidden_refresh(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

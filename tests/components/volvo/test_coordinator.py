@@ -20,7 +20,6 @@ from volvocarsapi.models import (
     VolvoCarsValueField,
 )
 
-from homeassistant.components.volvo.api import TOKEN_REFRESH_FORBIDDEN_GRACE
 from homeassistant.components.volvo.const import DOMAIN
 from homeassistant.components.volvo.coordinator import (
     FAST_INTERVAL,
@@ -446,38 +445,49 @@ async def test_token_refresh_forbidden_is_retried(
     mock_config_entry: MockConfigEntry,
     setup_integration: Callable[[], Awaitable[bool]],
 ) -> None:
-    """Test a forbidden token refresh is retried until the grace period ends."""
+    """Test a forbidden token refresh is retried with backoff until the grace ends."""
     assert await setup_integration()
 
-    async def _tick(interval: timedelta, **response: Any) -> None:
+    async def _tick(minutes: int, **response: Any) -> None:
         aioclient_mock.clear_requests()
         aioclient_mock.post(VOLVOID_SERVER.token_url, **response)
-        freezer.tick(interval)
+        freezer.tick(timedelta(minutes=minutes))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     forbidden = {"status": HTTPStatus.FORBIDDEN}
-    await _tick(timedelta(minutes=FAST_INTERVAL), **forbidden)
+    await _tick(FAST_INTERVAL, **forbidden)
 
     # One refresh attempt for the whole update, not one per API call
     assert aioclient_mock.call_count == 1
     assert hass.states.get(FAST_ENTITY_ID).state == STATE_UNAVAILABLE
     assert not hass.config_entries.flow.async_progress()
 
-    # Still within the grace period, counted from the first forbidden refresh
-    await _tick(TOKEN_REFRESH_FORBIDDEN_GRACE / 2, **forbidden)
-    assert not hass.config_entries.flow.async_progress()
+    # No refresh attempt before the first retry delay has passed
+    await _tick(1, **forbidden)
+    assert aioclient_mock.call_count == 0
+    assert hass.states.get(FAST_ENTITY_ID).state == STATE_UNAVAILABLE
 
-    # A successful refresh resets the grace period
-    await _tick(TOKEN_REFRESH_FORBIDDEN_GRACE / 2, json=SERVER_TOKEN_RESPONSE)
+    await _tick(1, **forbidden)
+    assert aioclient_mock.call_count == 1
+
+    # A successful refresh resets the backoff
+    await _tick(4, json=SERVER_TOKEN_RESPONSE)
+    assert aioclient_mock.call_count == 1
     assert hass.states.get(FAST_ENTITY_ID).state == STATE_OFF
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    await _tick(timedelta(minutes=FAST_INTERVAL), **forbidden)
+    await _tick(FAST_INTERVAL, **forbidden)
     assert hass.states.get(FAST_ENTITY_ID).state == STATE_UNAVAILABLE
-    assert not hass.config_entries.flow.async_progress()
 
-    await _tick(TOKEN_REFRESH_FORBIDDEN_GRACE, **forbidden)
+    # Each retry doubles the delay, until the next one falls outside the grace
+    for minutes in (2, 4, 8, 16):
+        await _tick(minutes, **forbidden)
+        assert aioclient_mock.call_count == 1
+        assert not hass.config_entries.flow.async_progress()
+
+    await _tick(32, **forbidden)
+    assert aioclient_mock.call_count == 1
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
