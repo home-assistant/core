@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
-    set_node_attribute,
+    set_node_attribute_and_notify,
     snapshot_matter_entities,
     trigger_subscription_callback,
 )
@@ -102,9 +102,14 @@ async def test_generic_switch_node(
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "long_press_end"
     # event types are recomputed when the feature map changes,
     # here multi press support is added (featuremap 30)
-    set_node_attribute(matter_node, 1, 59, 65532, 30)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/59/65532", 30)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=59,
+        attribute_id=65532,
+        value=30,
     )
     state = hass.states.get("event.mock_generic_switch_button")
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
