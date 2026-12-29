@@ -41,7 +41,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.components.script import scripts_with_entity
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -56,7 +56,6 @@ from homeassistant.helpers.typing import Undefined
 from .const import CONFIG_PARAMETER_READABLE_VALUE_SCHEMA, DOMAIN
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import (
-    get_device_id,
     get_opening_state_notification_value,
     get_unique_id,
     is_opening_state_notification_value,
@@ -659,25 +658,12 @@ class ZWaveOpeningStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     @override
     async def _async_remove_and_rediscover(self, value: ZwaveValue) -> None:
         """Trigger re-discovery while preserving the main Opening state entity."""
-        assert self.device_entry is not None
-        controller_events = (
-            self.config_entry.runtime_data.driver_events.controller_events
-        )
-
         # Unlike the base implementation, keep this entity in place so its
         # registry entry and user customizations survive metadata rediscovery.
-        # discovered_value_ids is keyed by the node device id, not the child device id.
-        node_device_id = dr.async_get_device_id_by_identifier(
-            self.hass,
-            get_device_id(self.driver, self.info.node),
-            config_entry_id=self.config_entry.entry_id,
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
         )
-        controller_events.discovered_value_ids[node_device_id].discard(value.value_id)
-        node_events = controller_events.node_events
-        value_updates_disc_info = node_events.value_updates_disc_info[
-            value.node.node_id
-        ]
-        node_events.async_on_value_added(value_updates_disc_info, value)
+        node_events.async_rediscover_value(value)
 
     @property
     @override
