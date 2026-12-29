@@ -402,6 +402,11 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
     ) -> ConfigFlowResult:
         """Recommended migration strategy: automatically migrate everything."""
 
+        # Without a backup there is nothing to migrate automatically, so let the user
+        # choose how to set up the new adapter
+        if not self._radio_mgr.backups:
+            return await self.async_step_choose_formation_strategy()
+
         # Assume the most recent backup is the correct one
         self._radio_mgr.chosen_backup = self._radio_mgr.backups[0]
         return await self.async_step_maybe_reset_old_radio()
