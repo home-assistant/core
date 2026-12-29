@@ -792,7 +792,7 @@ class ExposeEntitiesTool(Tool):
         "changed."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=True
+        read_only=False, destructive=True, idempotent=True, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(

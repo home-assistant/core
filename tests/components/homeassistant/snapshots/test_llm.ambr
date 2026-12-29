@@ -27,7 +27,7 @@
 # name: test_exposed_entities_tools_schema[homeassistant__expose_entities]
   dict({
     'annotations': dict({
-      'destructive': False,
+      'destructive': True,
       'idempotent': True,
       'open_world': True,
       'read_only': False,
