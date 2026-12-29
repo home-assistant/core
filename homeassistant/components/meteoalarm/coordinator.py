@@ -15,7 +15,7 @@ from homeassistant.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
@@ -37,6 +37,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(minutes=5)
+# Slightly shorter than the interval, as a scheduled update can run a bit early
+MIN_FETCH_INTERVAL = SCAN_INTERVAL - timedelta(seconds=10)
 
 type MeteoAlarmConfigEntry = ConfigEntry[MeteoAlarmCoordinator]
 
@@ -117,11 +119,17 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             update_interval=SCAN_INTERVAL,
         )
         self.api = api
-        self._last_update = dt_util.utcnow()
+        self._last_fetch: datetime | None = None
 
     @override
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        """Fetch every alert, most severe first."""
+        """Fetch every alert, most severe first, unless the data is recent."""
+        if (
+            self.last_update_success
+            and self._last_fetch is not None
+            and dt_util.utcnow() - self._last_fetch < MIN_FETCH_INTERVAL
+        ):
+            return self.data
         try:
             if CONF_LATITUDE in self.config_entry.data:
                 await self._async_refresh_geocodes()
@@ -142,24 +150,8 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             and not self.config_entry.data.get(CONF_PROVINCE_CONFIRMED, False)
         ):
             self._async_raise_partial_province_issue()
+        self._last_fetch = dt_util.utcnow()
         return alerts
-
-    async def async_refresh_if_stale(self) -> None:
-        """Update if the last try is older than the update interval.
-
-        Without enabled entities, the coordinator doesn't update on its own.
-        """
-        # Checked under the lock, to use the result of an update in progress
-        async with self._debounced_refresh.async_lock():
-            if dt_util.utcnow() - self._last_update > SCAN_INTERVAL:
-                await self._async_refresh()
-
-    @callback
-    @override
-    def _async_refresh_finished(self) -> None:
-        """Remember when the last update finished, whether or not it failed."""
-        super()._async_refresh_finished()
-        self._last_update = dt_util.utcnow()
 
     def current_alerts(self) -> list[dict[str, Any]]:
         """Return the alerts that haven't expired yet, most severe first."""

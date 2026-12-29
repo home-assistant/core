@@ -15,7 +15,7 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.meteoalarm.const import DOMAIN
 from homeassistant.components.meteoalarm.coordinator import SCAN_INTERVAL
 from homeassistant.components.meteoalarm.services import MeteoAlarmService
-from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -234,6 +234,49 @@ async def test_get_warnings_while_unreachable(
     assert await _get_warnings(hass, mock_config_entry.entry_id) == {
         "warnings": [ALERT]
     }
+
+
+async def test_get_warnings_retries_after_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a call fetches again after a failed update, however recent."""
+    api = mock_meteoalert.return_value
+    await _setup(hass, mock_config_entry)
+
+    api.async_get_alerts.side_effect = ServerError("500")
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("binary_sensor.test_province").state == STATE_UNAVAILABLE
+
+    api.async_get_alerts.side_effect = None
+    api.async_get_alerts.return_value = [RAIN_ALERT]
+
+    assert await _get_warnings(hass, mock_config_entry.entry_id) == {
+        "warnings": [RAIN_ALERT]
+    }
+    assert hass.states.get("binary_sensor.test_province").state == STATE_ON
+
+
+async def test_scheduled_update_slightly_early(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a scheduled update still fetches when it runs a bit early."""
+    api = mock_meteoalert.return_value
+    await _setup(hass, mock_config_entry)
+    api.async_get_alerts.reset_mock()
+
+    freezer.tick(SCAN_INTERVAL - timedelta(seconds=1))
+    async_fire_time_changed(hass, fire_all=True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    api.async_get_alerts.assert_called_once()
 
 
 async def test_get_warnings_unknown(

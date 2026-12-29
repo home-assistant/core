@@ -40,7 +40,7 @@ async def _async_get_warnings(call: ServiceCall) -> ServiceResponse:
         call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
     coordinator = entry.runtime_data
-    await coordinator.async_refresh_if_stale()
+    await coordinator.async_refresh()
     warnings = coordinator.current_alerts()
     if not warnings and not coordinator.last_update_success:
         raise HomeAssistantError(
