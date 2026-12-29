@@ -1395,8 +1395,8 @@ class ListUsersTool(Tool):
     title = "List users"
     description = (
         "List the users of Home Assistant, sorted by name, with the 'id' that "
-        "other tools need as user ID. 'username' is missing for a user that "
-        "cannot log in with a password. An inactive user cannot log in. A "
+        "other tools need as user ID. 'username' is the login name of a user of "
+        "the Home Assistant auth provider. An inactive user cannot log in. A "
         "local-only user can only log in from the local network. Users that "
         "Home Assistant made for itself are not listed."
     )
