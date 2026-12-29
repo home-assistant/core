@@ -43,7 +43,7 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_REDIRECTS = 5
 
 # Stay on when there is no total timeout, so a stalled server still fails
-_CONNECT_TIMEOUT = 10.0
+_CONNECT_TIMEOUT = 30.0
 _READ_TIMEOUT = 30.0
 _CHUNK_SIZE = 64 * 1024
 _PATH_SEPARATORS = re.compile(r"[/\\]")
