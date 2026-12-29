@@ -189,11 +189,21 @@ class SetLogLevelTool(Tool):
                 data={"error": f"Integration {name} not found"}, error=True
             )
         settings = hass.data[DATA_LOGGER].settings
+        stored = settings.async_get_settings()
         # A second notset would also turn off the level from configuration.yaml
-        if args["level"] == "notset" and (
-            _integration_setting(settings.async_get_settings(), name) is None
-        ):
+        if args["level"] == "notset" and _integration_setting(stored, name) is None:
             return ToolResult(data={"level": _level_name(integration.pkg_path)})
+        # The settings are stored by name, so this would replace the module setting
+        if name in stored and _integration_setting(stored, name) is None:
+            return ToolResult(
+                data={
+                    "error": (
+                        f"A log level is stored for the {name} module, which has the "
+                        "same name. Setting the integration would replace it."
+                    )
+                },
+                error=True,
+            )
 
         await settings.async_update(
             hass,

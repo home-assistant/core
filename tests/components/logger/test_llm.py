@@ -44,6 +44,7 @@ def restore_logger_levels() -> Generator[None]:
             "homeassistant.components",
             "homeassistant.components.sun",
             "homeassistant.components.test",
+            "sun",
         )
     ]
     levels = [logger.level for logger in loggers]
@@ -197,6 +198,31 @@ async def test_notset_keeps_module_setting(
     assert hass.data[DATA_LOGGER].settings.async_get_settings() == {
         "sun": module_setting
     }
+
+
+@pytest.mark.usefixtures("setup_logger")
+async def test_set_keeps_module_setting(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test a level is not set when it would replace a module setting."""
+    module_setting = LoggerSetting(level="INFO", persistence="none", type="module")
+    await hass.data[DATA_LOGGER].settings.async_update(hass, "sun", module_setting)
+
+    result = await _call(
+        hass, llm_context, SetLogLevelTool(), {"integration": "sun", "level": "debug"}
+    )
+
+    assert result.error
+    assert result.data == {
+        "error": (
+            "A log level is stored for the sun module, which has the same name. "
+            "Setting the integration would replace it."
+        )
+    }
+    assert hass.data[DATA_LOGGER].settings.async_get_settings() == {
+        "sun": module_setting
+    }
+    assert logging.getLogger("homeassistant.components.sun").level == logging.ERROR
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
