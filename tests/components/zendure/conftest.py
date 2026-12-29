@@ -58,6 +58,7 @@ def mock_zendure(mock_read: AsyncMock) -> Generator[MagicMock]:
     """Return a mocked Zendure client shared by setup and the config flow."""
     client = create_autospec(ZendureClient, instance=True)
     client.async_refresh = mock_read
+    client.async_set.return_value = build_snapshot()
     client.__aenter__.return_value = client
     # Autospec returns a truthy mock, which would swallow exceptions raised
     # inside "async with".
