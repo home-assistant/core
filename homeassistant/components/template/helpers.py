@@ -34,6 +34,7 @@ from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
     async_create_platform_config_not_supported_issue,
+    async_get_current_platform,
     async_get_platforms,
 )
 from homeassistant.helpers.script import async_validate_actions_config
@@ -131,8 +132,10 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
     def can_restore(entry: er.RegistryEntry) -> bool:
         """Include links being replaced by an ongoing YAML reload."""
         key = (entry.domain, entry.unique_id)
+        setup = hass.data.get(DATA_RELOADING_LINKS)
         return entry.config_entry_id is None and (
-            key in linked or key in hass.data.get(DATA_RELOADING_LINKS, ())
+            key in linked
+            or (setup is not None and (key in setup.pending or key in setup.validating))
         )
 
     hass.data.setdefault(er.DATA_LIVE_RESTORE, {})[DOMAIN] = can_restore
@@ -331,35 +334,66 @@ async def async_setup_template_platform(
             trigger_entity_cls, hass, discovery_info["coordinator"]
         )
 
-    entities: list[AbstractTemplateEntity] = []
-    for entity_config in discovery_info["entities"]:
-        if not await validate_actions_and_conditions_config(
-            hass, entity_config, script_options
-        ):
-            continue
-
-        create_entity: Callable[[], AbstractTemplateEntity]
-        if create_trigger_entity is not None:
-            create_entity = partial(create_trigger_entity, entity_config)
-        else:
-            unique_id = entity_config.get(CONF_UNIQUE_ID)
-            if unique_id and (prefix := discovery_info["unique_id"]):
-                unique_id = f"{prefix}-{unique_id}"
-            create_entity = partial(state_entity_cls, hass, entity_config, unique_id)
-
-        entity = create_entity()
-        if CONF_DEVICE_ID in entity_config and entity.unique_id is not None:
-            _async_track_linked_entity(
-                _async_linked_entities(hass),
-                (domain, entity.unique_id),
-                async_add_entities,
-                create_entity,
-                entity,
+    setup = hass.data.get(DATA_RELOADING_LINKS)
+    if discovery_info.get("template_setup") is not setup:
+        return
+    # A platform timeout can leave shielded validation running after reload.
+    replacing: set[tuple[str, str]] = set()
+    if setup and setup.pending:
+        prefix = (
+            discovery_info["coordinator"].unique_id
+            if "coordinator" in discovery_info
+            else discovery_info["unique_id"]
+        )
+        replacing = setup.pending.intersection(
+            (domain, f"{prefix}-{uid}" if prefix else uid)
+            for item in discovery_info["entities"]
+            if (uid := item.get(CONF_UNIQUE_ID))
+        )
+        setup.validating.update(replacing)
+    try:
+        entities: list[AbstractTemplateEntity] = []
+        for entity_config in discovery_info["entities"]:
+            valid = await validate_actions_and_conditions_config(
+                hass, entity_config, script_options
             )
-        entities.append(entity)
+            if setup is not hass.data.get(DATA_RELOADING_LINKS):
+                return
+            if not valid:
+                continue
 
-    if entities:
-        async_add_entities(entities)
+            create_entity: Callable[[], AbstractTemplateEntity]
+            if create_trigger_entity is not None:
+                create_entity = partial(create_trigger_entity, entity_config)
+            else:
+                unique_id = entity_config.get(CONF_UNIQUE_ID)
+                if unique_id and (prefix := discovery_info["unique_id"]):
+                    unique_id = f"{prefix}-{unique_id}"
+                create_entity = partial(
+                    state_entity_cls, hass, entity_config, unique_id
+                )
+
+            entity = create_entity()
+            if CONF_DEVICE_ID in entity_config and entity.unique_id is not None:
+                _async_track_linked_entity(
+                    _async_linked_entities(hass),
+                    (domain, entity.unique_id),
+                    async_add_entities,
+                    create_entity,
+                    entity,
+                )
+            entities.append(entity)
+
+        if entities:
+            if replacing:
+                # Later sections on a loaded platform do not wait for scheduled adds.
+                await async_get_current_platform().async_add_entities(entities)
+            else:
+                async_add_entities(entities)
+    finally:
+        if setup:
+            setup.validating.difference_update(replacing)
+            setup.pending.difference_update(replacing)
 
 
 async def async_setup_template_entry(

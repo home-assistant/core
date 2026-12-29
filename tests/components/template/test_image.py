@@ -252,6 +252,71 @@ async def test_yaml_image_disable_during_restore(
     assert "Entity id already exists" not in caplog.text
 
 
+async def test_unlink_image_in_second_section(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the replacement pending while another image restores its cache."""
+    target = {
+        "name": "Camera",
+        "unique_id": "camera",
+        "url": "https://example.com/image.png",
+    }
+    assert await setup.async_setup_component(
+        hass, DOMAIN, {"template": {"image": {**target, "device_id": "missing"}}}
+    )
+    await hass.async_block_till_done()
+    entity_id = "image.camera"
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    config = {
+        "template": [
+            {"image": {"name": "First", "url": "https://example.com/first.png"}},
+            {
+                "image": [
+                    {
+                        "name": "Slow",
+                        "unique_id": "slow",
+                        "url": "https://example.com/slow.png",
+                    },
+                    target,
+                ]
+            },
+        ]
+    }
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def restore(entity: template_image.AbstractTemplateImage) -> None:
+        if entity.unique_id == "slow":
+            started.set()
+            await finish.wait()
+
+    with (
+        patch("homeassistant.config.async_hass_config_yaml", return_value=config),
+        patch.object(
+            template_image.AbstractTemplateImage,
+            "async_restore_last_state",
+            autospec=True,
+            side_effect=restore,
+        ),
+    ):
+        task = hass.async_create_task(
+            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+        )
+        async with asyncio.timeout(5):
+            await started.wait()
+        entry = entity_registry.async_update_entity(entity_id, disabled_by=None)
+        finish.set()
+        assert er.async_can_restore_entity(hass, entry)
+        await task
+        await hass.async_block_till_done()
+    assert hass.states.get(entity_id) is not None
+    assert not er.async_can_restore_entity(hass, entry)
+
+
 _TEST_IMAGE = "image.template_image"
 _URL_INPUT_TEXT = "input_text.url"
 _URL_TEMPLATE = (

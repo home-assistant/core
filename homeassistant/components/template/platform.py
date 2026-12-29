@@ -15,10 +15,10 @@ async def async_load_template_platform(
     config: ConfigType,
 ) -> None:
     """Wait for replacement setup on platforms with pending YAML links."""
-    pending = hass.data.get(DATA_RELOADING_LINKS)
+    setup = info["template_setup"] = hass.data.get(DATA_RELOADING_LINKS)
     if (
-        pending
-        and any(platform == domain for platform, _ in pending)
+        setup
+        and any(platform == domain for platform, _ in setup.pending)
         and (component := hass.data[DATA_INSTANCES].get(domain)) is not None
     ):
         # Discovery only dispatches setup, so it cannot signal when validation ends.

@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
 from weakref import ReferenceType
@@ -34,9 +34,17 @@ class LinkedTemplateEntity:
 
 type LinkedEntities = dict[tuple[str, str], LinkedTemplateEntity]
 DATA_LINKED_ENTITIES: HassKey[LinkedEntities] = HassKey("template_linked_entities")
-DATA_RELOADING_LINKS: HassKey[set[tuple[str, str]]] = HassKey(
-    "template_reloading_links"
-)
+
+
+@dataclass
+class TemplateSetup:
+    """Track replacements belonging to one YAML configuration."""
+
+    pending: set[tuple[str, str]] = field(default_factory=set)
+    validating: set[tuple[str, str]] = field(default_factory=set)
+
+
+DATA_RELOADING_LINKS: HassKey[TemplateSetup] = HassKey("template_reloading_links")
 
 CONF_ADDITIONAL_OPTIONS = "additional_options"
 CONF_ATTRIBUTE_TEMPLATES = "attribute_templates"

@@ -2035,6 +2035,54 @@ async def test_yaml_reload_after_cleanup_error(
     assert hass.states.is_state("binary_sensor.second", STATE_OFF)
 
 
+async def test_reload_during_second_validation(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An obsolete platform batch cannot add entities after reload."""
+    first = {
+        "name": "Ready",
+        "unique_id": "ready",
+        "device_id": "missing",
+        "state": "{{ false }}",
+    }
+    second = {"name": "Old", "unique_id": "old", "state": "{{ true }}"}
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def validate(_: HomeAssistant, definition: dict, options: Any) -> bool:
+        if definition["unique_id"] == "old":
+            started.set()
+            await finish.wait()
+        return True
+
+    with (
+        patch(
+            "homeassistant.config.async_hass_config_yaml",
+            return_value={
+                "template": {"binary_sensor": {**first, "state": "{{ true }}"}}
+            },
+        ),
+        patch(
+            "homeassistant.components.template.helpers.validate_actions_and_conditions_config",
+            side_effect=validate,
+        ),
+    ):
+        assert await setup.async_setup_component(
+            hass, template.DOMAIN, {"template": {"binary_sensor": [first, second]}}
+        )
+        async with asyncio.timeout(5):
+            await started.wait()
+        try:
+            await hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+        finally:
+            finish.set()
+        await hass.async_block_till_done()
+    assert hass.states.is_state("binary_sensor.ready", STATE_ON)
+    assert hass.states.get("binary_sensor.old") is None
+    assert "Entity id already exists" not in caplog.text
+
+
 async def test_yaml_unlink_during_validation(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

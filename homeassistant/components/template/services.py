@@ -17,6 +17,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     TemplateService,
+    TemplateSetup,
 )
 from .helpers import async_get_blueprints, process_config
 from .repairs import async_update_deprecated_template_options_issues
@@ -47,6 +48,7 @@ async def _async_reload_config(call: ServiceCall) -> None:
         return
 
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
+    setup = hass.data[DATA_RELOADING_LINKS] = TemplateSetup()
     if linked := hass.data.get(DATA_LINKED_ENTITIES):
         pending: set[tuple[str, str]] = set()
         for section in conf.get(DOMAIN, ()):
@@ -57,7 +59,7 @@ async def _async_reload_config(call: ServiceCall) -> None:
                         pending.add(
                             (domain, f"{prefix}-{unique_id}" if prefix else unique_id)
                         )
-        hass.data[DATA_RELOADING_LINKS] = pending.intersection(linked)
+        setup.pending = pending.intersection(linked)
         previous = linked.copy()
         linked.clear()
         # Include entities already removed from the platform's entity map.
@@ -87,6 +89,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             try:
                 await _async_reload_config(call)
             finally:
-                hass.data.pop(DATA_RELOADING_LINKS, None)
+                if setup := hass.data.get(DATA_RELOADING_LINKS):
+                    setup.pending.clear()
 
     async_register_admin_service(hass, DOMAIN, TemplateService.RELOAD, async_reload)
