@@ -41,7 +41,10 @@ from .models import (
     ZwaveDiscoveryInfo,
     ZWaveValueDiscoverySchema,
 )
-from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
+from .number import (
+    DISCOVERY_SCHEMAS as NUMBER_SCHEMAS,
+    GENERIC_DISCOVERY_SCHEMAS as NUMBER_GENERIC_SCHEMAS,
+)
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
@@ -74,7 +77,11 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BUTTON: BUTTON_SCHEMAS,
 }
 # Generic schemas that must be tried after all the schemas above.
-NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [*FAN_GENERIC_SCHEMAS]
+# The generic fan must win over the thermostat valve control number.
+NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    *FAN_GENERIC_SCHEMAS,
+    *NUMBER_GENERIC_SCHEMAS,
+]
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
 
@@ -131,14 +138,6 @@ class ZWaveDiscoverySchema:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # number platform
-    # valve control for thermostats
-    ZWaveDiscoverySchema(
-        platform=Platform.NUMBER,
-        hint="Valve control",
-        device_class_generic={"Thermostat"},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
     # Handle the different combinations of Binary Switch,
     # Multilevel Switch and Color Switch
     # to create switches (see switch.py) and/or (colored) lights. The goal is to:
