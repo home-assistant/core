@@ -33,7 +33,6 @@ blueprint:
 # If motion is detected within the delay,
 # we restart the script.
 mode: restart
-max_exceeded: silent
 
 triggers:
   trigger: state
