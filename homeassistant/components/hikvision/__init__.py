@@ -24,6 +24,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
+from .coordinator import HikvisionReachabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class HikvisionData:
     """Data class for Hikvision runtime data."""
 
     camera: HikCamera
+    reachability: HikvisionReachabilityCoordinator
     device_id: str
     device_name: str
     device_type: str
@@ -85,6 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     entry.runtime_data = HikvisionData(
         camera=camera,
+        reachability=HikvisionReachabilityCoordinator(hass, entry, camera),
         device_id=device_id,
         device_name=device_name,
         device_type=device_type,
@@ -147,6 +150,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     await hass.async_add_executor_job(camera.start_stream)
 
     async def _async_stop_stream(event: Event) -> None:
+        # A dropped stream may have queued a check of the device
+        await entry.runtime_data.reachability.async_shutdown()
         await hass.async_add_executor_job(camera.disconnect)
 
     # pyHik's stream thread is non-daemonic and publishes straight into hass, so

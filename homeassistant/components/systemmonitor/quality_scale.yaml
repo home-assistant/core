@@ -40,13 +40,9 @@ rules:
   docs-installation-parameters:
     status: exempt
     comment: Integration has no installation parameters.
-  entity-unavailable:
-    status: todo
-    comment: A fan speed sensor fails when the fan is removed.
+  entity-unavailable: done
   integration-owner: done
-  log-when-unavailable:
-    status: todo
-    comment: Disk errors are logged on every update.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt
@@ -82,8 +78,8 @@ rules:
     status: exempt
     comment: Integration does not raise any exceptions.
   icon-translations:
-    status: todo
-    comment: Some entities set the processor icon at runtime.
+    status: exempt
+    comment: The processor sensors and the process binary sensors show a 32-bit or 64-bit processor icon, which is only known at runtime. All other icons use icon translations.
   reconfiguration-flow:
     status: exempt
     comment: Integration has no configuration to change.

@@ -2,17 +2,12 @@
 
 from collections.abc import Generator
 from dataclasses import dataclass
-from typing import cast
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
-from zwave_js_server.model.value import (
-    ConfigurationValue,
-    ConfigurationValueType,
-    Value as ZwaveValue,
-)
+from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import callback
@@ -27,14 +22,14 @@ from .const import (
     LOGGER,
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
-    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
-from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
+from .fan import (
+    DISCOVERY_SCHEMAS as FAN_SCHEMAS,
+    GENERIC_DISCOVERY_SCHEMAS as FAN_GENERIC_SCHEMAS,
+)
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
 from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
@@ -46,7 +41,10 @@ from .models import (
     ZwaveDiscoveryInfo,
     ZWaveValueDiscoverySchema,
 )
-from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
+from .number import (
+    DISCOVERY_SCHEMAS as NUMBER_SCHEMAS,
+    GENERIC_DISCOVERY_SCHEMAS as NUMBER_GENERIC_SCHEMAS,
+)
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
@@ -56,12 +54,15 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
 # so the current lock mode select also discovers the value, but the select
 # schema consumes it.
+# COVER must come after FAN and SELECT: their device specific Multilevel Switch CC
+# schemas must win over the generic cover schema.
+# LIGHT must come before SWITCH: the ZWA-2 on/off LED light must consume its
+# Binary Switch CC value before the generic Binary Switch CC switch schema.
 # BUTTON must come last: notification schemas without allow_multi and the event
 # schema consume values that must not get a Notification CC idle button.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
-    Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
@@ -69,11 +70,18 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
+    Platform.COVER: COVER_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
     Platform.SIREN: SIREN_SCHEMAS,
     Platform.SWITCH: SWITCH_SCHEMAS,
     Platform.BUTTON: BUTTON_SCHEMAS,
 }
+# Generic schemas that must be tried after all the schemas above.
+# The generic fan must win over the thermostat valve control number.
+NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    *FAN_GENERIC_SCHEMAS,
+    *NUMBER_GENERIC_SCHEMAS,
+]
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
 
@@ -130,43 +138,9 @@ class ZWaveDiscoverySchema:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # cover
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="multilevel_switch",
-        device_class_generic={"Multilevel Switch"},
-        device_class_specific={
-            "Motor Control Class A",
-            "Motor Control Class B",
-            "Motor Control Class C",
-            "Multiposition Motor",
-        },
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-            WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
-    # fan
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="fan",
-        device_class_generic={"Multilevel Switch"},
-        device_class_specific={"Fan Switch"},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
-    ),
-    # number platform
-    # valve control for thermostats
-    ZWaveDiscoverySchema(
-        platform=Platform.NUMBER,
-        hint="Valve control",
-        device_class_generic={"Thermostat"},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
     # Handle the different combinations of Binary Switch,
     # Multilevel Switch and Color Switch
-    # to create switches and/or (colored) lights. The goal is to:
+    # to create switches (see switch.py) and/or (colored) lights. The goal is to:
     # - couple Color Switch CC with Multilevel Switch CC if possible
     # - couple Color Switch CC with Binary Switch CC as the first fallback
     # - use Color Switch CC standalone as the last fallback
@@ -177,16 +151,6 @@ DISCOVERY_SCHEMAS = [
         platform=Platform.LIGHT,
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
-    # Binary Switch CC when Multilevel Switch and Color Switch CC exist ->
-    # On/Off switch, assign color to light entity instead
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
     # Binary Switch CC and Color Switch CC ->
     # Colored light that uses Binary Switch CC for turning on/off.
     ZWaveDiscoverySchema(
@@ -194,12 +158,6 @@ DISCOVERY_SCHEMAS = [
         hint="color_onoff",
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         required_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
-    ),
-    # Binary Switch CC without Color Switch CC -> On/Off switch
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        absent_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
     ),
     # Colored light (legacy device) that can only be controlled through Color Switch CC.
     ZWaveDiscoverySchema(
@@ -224,6 +182,37 @@ DISCOVERY_SCHEMAS = [
 ]
 
 
+# Temporary workaround for new schemas
+ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...] = (
+    *(
+        new_schema
+        for _schemas in NEW_DISCOVERY_SCHEMAS.values()
+        for new_schema in _schemas
+    ),
+    *NEW_GENERIC_DISCOVERY_SCHEMAS,
+    *DISCOVERY_SCHEMAS,
+)
+
+_SCHEMAS_BY_COMMAND_CLASS: dict[
+    int, tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...]
+] = {}
+
+
+@callback
+def _async_schemas_for_command_class(
+    command_class: int,
+) -> tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...]:
+    """Return the schemas that can match a value of the given command class."""
+    if (schemas := _SCHEMAS_BY_COMMAND_CLASS.get(command_class)) is None:
+        schemas = _SCHEMAS_BY_COMMAND_CLASS[command_class] = tuple(
+            schema
+            for schema in ALL_DISCOVERY_SCHEMAS
+            if (schema_command_class := schema.primary_value.command_class) is None
+            or command_class in schema_command_class
+        )
+    return schemas
+
+
 @callback
 def async_discover_node_values(
     node: ZwaveNode, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
@@ -240,19 +229,12 @@ def async_discover_single_value(
     value: ZwaveValue, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
 ) -> Generator[ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo]:
     """Run discovery on a single ZWave value and return matching schema info."""
-    # Temporary workaround for new schemas
-    schemas: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...] = (
-        *(
-            new_schema
-            for _schemas in NEW_DISCOVERY_SCHEMAS.values()
-            for new_schema in _schemas
-        ),
-        *DISCOVERY_SCHEMAS,
-    )
+    value_id = value.value_id
+    device_discovered_value_ids = discovered_value_ids[device.id]
 
-    for schema in schemas:
+    for schema in _async_schemas_for_command_class(value.command_class):
         # abort if attribute(s) already discovered
-        if value.value_id in discovered_value_ids[device.id]:
+        if value_id in device_discovered_value_ids:
             continue
 
         # check manufacturer_id, product_id, product_type
@@ -362,6 +344,14 @@ def async_discover_single_value(
         if not check_value(value, schema.primary_value):
             continue
 
+        # check primary value filter
+        if (
+            isinstance(schema, NewZWaveDiscoverySchema)
+            and schema.primary_value_filter is not None
+            and not schema.primary_value_filter(value)
+        ):
+            continue
+
         # check additional required values
         if schema.required_values is not None and not all(
             any(
@@ -438,82 +428,10 @@ def async_discover_single_value(
 
         # prevent re-discovery of the (primary) value if not allowed
         if not schema.allow_multi:
-            discovered_value_ids[device.id].add(value.value_id)
+            device_discovered_value_ids.add(value_id)
 
     # prevent re-discovery of the (primary) value after all schemas have been checked
-    discovered_value_ids[device.id].add(value.value_id)
-
-    if value.command_class == CommandClass.CONFIGURATION:
-        yield from async_discover_single_configuration_value(
-            cast(ConfigurationValue, value)
-        )
-
-
-@callback
-def async_discover_single_configuration_value(
-    value: ConfigurationValue,
-) -> Generator[ZwaveDiscoveryInfo]:
-    """Run discovery on single Z-Wave configuration value and return schema matches."""
-    if value.metadata.writeable and value.metadata.readable:
-        if value.configuration_value_type == ConfigurationValueType.ENUMERATED:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.SELECT,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-        elif value.configuration_value_type in (
-            ConfigurationValueType.RANGE,
-            ConfigurationValueType.MANUAL_ENTRY,
-        ):
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.NUMBER,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-        elif value.configuration_value_type == ConfigurationValueType.BOOLEAN:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.SWITCH,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-    elif not value.metadata.writeable and value.metadata.readable:
-        if value.configuration_value_type == ConfigurationValueType.BOOLEAN:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.BINARY_SENSOR,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
-        else:
-            yield ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=False,
-                platform=Platform.SENSOR,
-                platform_hint="config_parameter",
-                platform_data=None,
-                additional_value_ids_to_watch=set(),
-                entity_registry_enabled_default=False,
-            )
+    device_discovered_value_ids.add(value_id)
 
 
 @callback

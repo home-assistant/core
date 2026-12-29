@@ -13,6 +13,7 @@ import httpx2
 from mcp.types import (
     CallToolResult,
     ErrorData,
+    ImageContent,
     Implementation,
     InitializeResult,
     ListToolsResult,
@@ -739,6 +740,37 @@ async def test_llm_tool_annotations(
                 error=True,
             ),
             id="error",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[
+                    TextContent(type="text", text='{"birth_month": "February"}'),
+                    ImageContent(type="image", data="aW1hZ2U=", mimeType="image/png"),
+                ],
+                structuredContent={"birth_month": "February"},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [
+                        {"text": '{"birth_month": "February"}', "type": "text"},
+                        {"data": "aW1hZ2U=", "mimeType": "image/png", "type": "image"},
+                    ]
+                }
+            ),
+            id="structured_content_dropped_when_content_present",
+        ),
+        pytest.param(
+            CallToolResult(
+                content=[],
+                structuredContent={"birth_month": "February"},
+            ),
+            llm.ToolResult(
+                data={
+                    "content": [],
+                    "structuredContent": {"birth_month": "February"},
+                }
+            ),
+            id="structured_content_kept_when_content_empty",
         ),
     ],
 )
