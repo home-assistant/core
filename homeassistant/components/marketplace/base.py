@@ -459,6 +459,7 @@ class MarketplaceManager:
         self.unreachable_feeds: set[str] = set()
         self.recurring_tasks: list[Callable[[], None]] = []
         self.recurring_runs: set[asyncio.Task[None]] = set()
+        self.forge_refreshes: set[asyncio.Task[None]] = set()
         self.startup_task: asyncio.Task[None] | None = None
         self.repositories = Repositories()
         self.status = MarketplaceStatus()
@@ -1479,6 +1480,23 @@ class MarketplaceManager:
 
         await self.data.async_write()
 
+    @callback
+    def async_refresh_forge_repositories(self, repositories: list[Repository]) -> None:
+        """Check repositories on forges for updates in the background."""
+        run = self._async_track_run(
+            self._async_update_forge_repositories(repositories),
+            "marketplace update forge repositories",
+        )
+        self.forge_refreshes.add(run)
+        run.add_done_callback(self.forge_refreshes.discard)
+
+    async def async_stop_forge_refreshes(self) -> None:
+        """Stop the checks for updates on forges, the next interval starts one again."""
+        refreshes = list(self.forge_refreshes)
+        for run in refreshes:
+            run.cancel()
+        await asyncio.gather(*refreshes, return_exceptions=True)
+
     async def _async_update_forge_repositories(
         self, repositories: list[Repository]
     ) -> None:
@@ -1622,10 +1640,7 @@ class MarketplaceManager:
             and not self.repositories.is_default(repository.data.id)
         ]
         if forge := [r for r in custom if r.forge_host is not None]:
-            self._async_track_run(
-                self._async_update_forge_repositories(forge),
-                "marketplace update forge repositories",
-            )
+            self.async_refresh_forge_repositories(forge)
         if self.system.disabled or not self.github_connected:
             return
         LOGGER.info(

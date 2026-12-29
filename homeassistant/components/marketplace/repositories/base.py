@@ -191,18 +191,27 @@ def _is_release_asset(asset: Any) -> bool:
     )
 
 
+# What git escapes in a path: these with a backslash, any other control character
+# and every byte that is not ASCII as a backslash and three digits
+_GIT_BACKSLASHED = re.compile(rb'["\\\x07-\x0d]')
+_GIT_OCTAL = re.compile(rb"[\x00-\x06\x0e-\x1f\x7f-\xff]")
+
+
 def _tree_listing_size(tree: list[GitHubGitTreeEntryModel]) -> int:
     """Return about how much git writes to list the tree, as Gitea counts it.
 
-    A line is `mode type sha size<tab>path`, and git writes a byte that is not
-    ASCII as four characters.
+    A line is `mode type sha size<tab>path`, the path in quotes when something
+    in it is escaped.
     """
     size = 0
     for entry in tree:
-        path = entry.path or ""
+        path = (entry.path or "").encode(errors="surrogatepass")
         size += len("100644 blob  1234567\t\n") + len(entry.sha or "") + len(path)
-        if not path.isascii():
-            size += 4 * len(path.encode()) - len(path)
+        escapes = len(_GIT_BACKSLASHED.findall(path)) + 3 * len(
+            _GIT_OCTAL.findall(path)
+        )
+        if escapes:
+            size += escapes + len('""')
     return size
 
 
@@ -1772,7 +1781,8 @@ class Repository:
             ) from exception
         except GitHubRatelimitException as exception:
             raise ForgeRateLimitError(host) from exception
-        except GitHubException as exception:
+        except Exception as exception:
+            # The API client can fail on an odd answer with an error of its own
             raise self._forge_error(exception) from exception
 
         raw = response.data

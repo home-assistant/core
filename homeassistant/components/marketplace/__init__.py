@@ -332,7 +332,14 @@ async def async_unload_entry(
     """Unload the Marketplace, once the installs that run are done."""
     marketplace = config_entry.runtime_data
 
-    # Nothing stops before this, a failed unload leaves the Marketplace running
+    # An install can be waiting for one of these, and a forge can take long to answer
+    await marketplace.async_stop_forge_refreshes()
+
+    # An install writes on its own, a new setup would restore its backup under it.
+    # It also adds entities, and an uninstall has more to store once it is done
+    await marketplace.async_wait_for_installs()
+
+    # Nothing else stops before this, a failed unload leaves the Marketplace running
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
     # Cancelled first, the startup tasks add the recurring ones
@@ -348,10 +355,6 @@ async def async_unload_entry(
     for run in list(marketplace.recurring_runs):
         run.cancel()
     await asyncio.gather(*marketplace.recurring_runs, return_exceptions=True)
-
-    # An install writes on its own, a new setup would restore its backup under it.
-    # Waited for last: it can be waiting itself for a refresh that was stopped above
-    await marketplace.async_wait_for_installs()
 
     # Queued work belongs to this setup, the next one queues its own
     marketplace.queue.clear()

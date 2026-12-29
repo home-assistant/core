@@ -232,6 +232,58 @@ async def test_unload_waits_for_a_running_install(
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_unload_lets_installs_finish_before_the_platforms(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an install ends while the platforms can still add its entities.
+
+    The background work goes on until then too, it can be removing a critical
+    repository and has that to store.
+    """
+    await setup_integration(hass, mock_config_entry)
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    release = asyncio.Event()
+    order: list[str] = []
+
+    async def install(ref: str | None) -> None:
+        await release.wait()
+        order.append("installed")
+
+    async def background() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("background stopped")
+
+    unload_platforms = hass.config_entries.async_unload_platforms
+
+    async def unload(*args: Any) -> bool:
+        order.append("platforms unloaded")
+        return await unload_platforms(*args)
+
+    marketplace._async_track_run(background(), "background")
+    with (
+        patch.object(repository, "_async_install_repository", install),
+        patch.object(hass.config_entries, "async_unload_platforms", unload),
+    ):
+        installing = hass.async_create_task(repository.async_install_repository())
+        await asyncio.sleep(0)
+        unloading = hass.async_create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert order == []
+
+        release.set()
+        await installing
+        assert await unloading
+
+    assert order == ["installed", "platforms unloaded", "background stopped"]
+
+
 async def test_unload_stops_a_refresh_an_install_waits_for(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -250,9 +302,7 @@ async def test_unload_stops_a_refresh_an_install_waits_for(
         patch.object(repository, "update_repository", refresh),
         patch.object(repository, "_async_install_repository") as install,
     ):
-        marketplace._async_track_run(
-            marketplace._async_update_forge_repositories([repository]), "refresh"
-        )
+        marketplace.async_refresh_forge_repositories([repository])
         await refreshing.wait()
         installing = hass.async_create_task(repository.async_install_repository())
         await asyncio.sleep(0)

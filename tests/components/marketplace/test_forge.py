@@ -3,6 +3,7 @@
 import asyncio
 import copy
 from http import HTTPStatus
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -237,6 +238,50 @@ async def test_forge_error_page_is_a_failed_call(
             is None
         )
     assert "Unexpected error calling the API of codeberg.org" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param({"side_effect": TimeoutError}, id="no answer"),
+        pytest.param(
+            {
+                "return_value": MagicMock(
+                    status=HTTPStatus.BAD_GATEWAY,
+                    headers={"Content-Type": "text/html"},
+                    text=AsyncMock(return_value="<html>502 Bad Gateway</html>"),
+                )
+            },
+            id="error page",
+        ),
+        pytest.param(
+            {
+                "return_value": MagicMock(
+                    status=HTTPStatus.OK,
+                    headers={"Content-Type": "application/json"},
+                    json=AsyncMock(return_value={"message": 5}),
+                )
+            },
+            id="odd answer",
+        ),
+    ],
+)
+async def test_forge_outage_is_told_once(
+    marketplace: MarketplaceManager,
+    caplog: pytest.LogCaptureFixture,
+    answer: dict[str, Any],
+) -> None:
+    """A forge that is down makes the repository unreachable, and is logged once."""
+    caplog.set_level(logging.INFO)
+    repository = IntegrationRepository(marketplace, "codeberg.org/owner/repo")
+    with patch.object(marketplace.session, "request", AsyncMock(**answer)) as request:
+        await repository.update_repository(ignore_issues=True)
+        await repository.update_repository(ignore_issues=True)
+    assert repository.unreachable
+    # The refresh stops at the first call that fails
+    assert request.await_count == 2
+    assert caplog.text.count("can not be reached on codeberg.org") == 1
+    assert "Traceback" not in caplog.text
 
 
 async def test_forge_api_stays_on_the_forge(
@@ -502,13 +547,26 @@ async def test_forge_tree_too_large(mock_repository: Repository) -> None:
     assert get_tree.await_count == 21
 
 
-async def test_forge_tree_cut_off_by_its_size(mock_repository: Repository) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("a" * 398, id="long"),
+        pytest.param('"' * 199, id="quotes"),
+        pytest.param("\\" * 199, id="backslashes"),
+        pytest.param("\x01" * 100, id="control characters"),
+        pytest.param("é" * 50, id="not ascii"),
+    ],
+)
+async def test_forge_tree_cut_off_by_its_size(
+    mock_repository: Repository, path: str
+) -> None:
     """Gitea cuts a tree off at 7 MiB, an empty page follows it all the same.
 
-    The paths are long enough to reach that within the pages allowed.
+    The paths are long enough to reach that within the pages allowed, as git
+    writes them: with what it escapes.
     """
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    entry = GitHubGitTreeEntryModel({"path": "a" * 398, "sha": "0" * 40})
+    entry = GitHubGitTreeEntryModel({"path": path, "sha": "0" * 40})
     cut_off = [MagicMock(data=MagicMock(tree=[entry] * 1000, truncated=True))] * 16
     end = MagicMock(data=MagicMock(tree=[], truncated=False))
     with (
@@ -521,6 +579,22 @@ async def test_forge_tree_cut_off_by_its_size(mock_repository: Repository) -> No
     ):
         await mock_repository.get_tree("main")
     assert raised.value.translation_key == "forge_tree_too_large"
+
+
+async def test_forge_tree_with_an_accent_in_a_folder(
+    mock_repository: Repository,
+) -> None:
+    """One character that is not ASCII does not make a whole tree too large."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    entry = GitHubGitTreeEntryModel({"path": f"é/{'a' * 198}", "sha": "0" * 40})
+    page = MagicMock(data=MagicMock(tree=[entry] * 1000, truncated=True))
+    end = MagicMock(data=MagicMock(tree=[], truncated=False))
+    with patch.object(
+        mock_repository.api.repos.git,
+        "get_tree",
+        AsyncMock(side_effect=[page] * 10 + [end]),
+    ):
+        assert len(await mock_repository.get_tree("main")) == 10_000
 
 
 async def test_forge_tree_as_large_as_allowed(mock_repository: Repository) -> None:
