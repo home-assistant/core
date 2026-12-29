@@ -36,6 +36,12 @@ DEFAULT_BACKUP_TIME = dt.time(4, 45)
 # all backups running at the same time.
 BACKUP_START_TIME_JITTER = 60 * 60
 
+# Backups older than the retention days are deleted daily, the first time soon
+# after loading, as Home Assistant may be restarted before it has run for a day.
+# The delay gives the backup agents time to set up.
+RETENTION_DAYS_INTERVAL = timedelta(days=1)
+RETENTION_DAYS_DELAY_AFTER_LOAD = timedelta(minutes=15)
+
 
 class StoredBackupConfig(TypedDict):
     """Represent the stored backup config."""
@@ -178,7 +184,7 @@ class BackupConfig:
     def load(self, stored_config: StoredBackupConfig) -> None:
         """Load config."""
         self.data = BackupConfigData.from_dict(stored_config)
-        self.data.retention.apply(self._manager)
+        self.data.retention.apply(self._manager, delay=RETENTION_DAYS_DELAY_AFTER_LOAD)
         self.data.schedule.apply(self._manager)
 
     @callback
@@ -336,7 +342,9 @@ class BaseRetentionConfig:
 class RetentionConfig(BaseRetentionConfig):
     """Represent the backup retention configuration."""
 
-    def apply(self, manager: BackupManager) -> None:
+    def apply(
+        self, manager: BackupManager, *, delay: timedelta = RETENTION_DAYS_INTERVAL
+    ) -> None:
         """Apply backup retention configuration."""
         agents_retention = {
             agent_id: agent_config.retention
@@ -348,10 +356,11 @@ class RetentionConfig(BaseRetentionConfig):
             for agent_retention in agents_retention.values()
         ):
             LOGGER.debug(
-                "Scheduling next automatic delete of backups older than %s in 1 day",
+                "Scheduling next automatic delete of backups older than %s in %s",
                 self.days,
+                delay,
             )
-            self._schedule_next(manager)
+            self._schedule_next(manager, delay)
         else:
             LOGGER.debug("Unscheduling next automatic delete")
             self._unschedule_next(manager)
@@ -360,13 +369,14 @@ class RetentionConfig(BaseRetentionConfig):
     def _schedule_next(
         self,
         manager: BackupManager,
+        delay: timedelta,
     ) -> None:
-        """Schedule the next delete after days."""
+        """Schedule the next delete of backups older than the retention days."""
         self._unschedule_next(manager)
 
         async def _delete_backups(now: datetime) -> None:
             """Delete backups older than days."""
-            self._schedule_next(manager)
+            self._schedule_next(manager, RETENTION_DAYS_INTERVAL)
 
             def _delete_filter(
                 backups: dict[str, ManagerBackup],
@@ -458,12 +468,12 @@ class RetentionConfig(BaseRetentionConfig):
             )
 
         manager.remove_next_delete_event = async_call_later(
-            manager.hass, timedelta(days=1), _delete_backups
+            manager.hass, delay, _delete_backups
         )
 
     @callback
     def _unschedule_next(self, manager: BackupManager) -> None:
-        """Unschedule the next delete after days."""
+        """Unschedule the next delete of backups older than the retention days."""
         if (remove_next_event := manager.remove_next_delete_event) is not None:
             remove_next_event()
             manager.remove_next_delete_event = None
