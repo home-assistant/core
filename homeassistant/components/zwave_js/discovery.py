@@ -219,10 +219,9 @@ def async_discover_node_values(
     node: ZwaveNode, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
 ) -> Generator[ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo]:
     """Run discovery on ZWave node and return matching (primary) values."""
-    device_discovered_value_ids = discovered_value_ids[device.id]
     for value in node.values.values():
         # We don't need to rediscover an already processed value_id
-        if value.value_id not in device_discovered_value_ids:
+        if value.value_id not in discovered_value_ids[device.id]:
             yield from async_discover_single_value(value, device, discovered_value_ids)
 
 
