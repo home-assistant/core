@@ -348,6 +348,16 @@ async def test_combined_off_reason(
     await hass.async_block_till_done()
 
     service_info = VICTRON_DC_DC_CONVERTER_COMBINED_OFF_REASON_SERVICE_INFO
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{service_info.address}-off_reason",
+    )
+    assert entity_id is not None
+    restored_state = hass.states.get(entity_id)
+    assert restored_state is not None
+    assert "engine_shutdown_and_no_input_power" in restored_state.attributes["options"]
+
     for idx in range(REAUTH_AFTER_FAILURES + 1):
         inject_bluetooth_service_info(
             hass,
@@ -366,12 +376,6 @@ async def test_combined_off_reason(
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert len(flows) == 0
 
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor",
-        DOMAIN,
-        f"{service_info.address}-off_reason",
-    )
-    assert entity_id is not None
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "engine_shutdown_and_no_input_power"
