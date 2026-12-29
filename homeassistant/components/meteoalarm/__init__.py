@@ -48,7 +48,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
             await coordinator.async_update_geocodes()
         except (ServerError, UnexpectedError) as err:
             raise ConfigEntryNotReady(
-                f"Error fetching the MeteoAlarm areas: {err}"
+                translation_domain=DOMAIN,
+                translation_key="fetch_areas_failed",
+                translation_placeholders={"error": str(err)},
             ) from err
 
     await coordinator.async_config_entry_first_refresh()
