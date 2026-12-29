@@ -491,31 +491,59 @@ async def test_reconfigure_station_without_a_distance(
     ]
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_aborts_with_a_rejected_key(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test the flow ends when the API rejects the key."""
+    mock_config_entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.side_effect = ForecaAuthError
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_auth"
+    assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
+
+
 @pytest.mark.parametrize(
-    ("exception", "reason"),
-    [
-        (ForecaAuthError, "invalid_auth"),
-        (ForecaProductUnavailableError, "invalid_auth"),
-        (ForecaConnectionError, "cannot_connect"),
-    ],
+    "location_data", [{**HELSINKI, CONF_STATION: "Helsinki Malmi"}]
+)
+@pytest.mark.parametrize(
+    "exception", [ForecaConnectionError, ForecaProductUnavailableError]
 )
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_reconfigure_aborts_without_the_stations(
+async def test_reconfigure_follow_home_without_the_stations(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_foreca_client: MagicMock,
     exception: type[Exception],
-    reason: str,
 ) -> None:
-    """Test the flow ends when the stations cannot be fetched."""
+    """Test a location can follow home when the stations cannot be fetched."""
     mock_config_entry.add_to_hass(hass)
     mock_foreca_client.observations_latest.side_effect = exception
 
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
 
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_STATION: "stations_unavailable"}
+    assert _station_field(result) == (
+        "Helsinki Malmi",
+        [
+            {"value": "nearest", "label": "Nearest station"},
+            {"value": "Helsinki Malmi", "label": "Helsinki Malmi"},
+        ],
+    )
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
+    )
+
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == reason
-    assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.subentries[SUBENTRY_ID].data == {CONF_TRACK_HOME: True}
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

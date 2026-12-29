@@ -11,6 +11,7 @@ from pyforeca import (
     ForecaError,
     ForecaProductUnavailableError,
     Location,
+    Observation,
     format_location,
 )
 
@@ -258,26 +259,28 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 )
         latitude, longitude = self._coordinates
 
+        errors: dict[str, str] = {}
         if self._stations is None:
             client = ForecaApiClient(
                 entry.data[CONF_API_KEY], session=async_get_clientsession(self.hass)
             )
+            observations: list[Observation] = []
             try:
                 observations = await client.observations_latest(
                     format_location(lon=longitude, lat=latitude),
                     stations=STATION_CHOICES,
                 )
-            except ForecaAuthError, ForecaProductUnavailableError:
+            except ForecaAuthError:
                 return self.async_abort(reason="invalid_auth")
             except ForecaError:
-                return self.async_abort(reason="cannot_connect")
+                # Following home works without the list.
+                errors[CONF_STATION] = "stations_unavailable"
             self._stations = {
                 observation.station: observation.distance
                 for observation in observations
                 if observation.station
             }
 
-        errors: dict[str, str] = {}
         if user_input is not None:
             station = user_input[CONF_STATION]
             if user_input[CONF_TRACK_HOME]:

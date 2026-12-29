@@ -34,7 +34,6 @@
     "location": {
       "abort": {
         "already_configured": "[%key:common::config_flow::abort::already_configured_location%]",
-        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
       },
       "entry_type": "Location",
@@ -43,6 +42,7 @@
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "station_with_track_home": "A location that follows the home location always uses the nearest station",
+        "stations_unavailable": "The nearby stations could not be loaded. To choose another station, close this form and try again.",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
       "initiate_flow": {
