@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DEFAULT_CHANNEL, DOMAIN
-from .dataset_store import async_add_dataset, async_get_dataset
+from .dataset_store import async_add_dataset, async_get_store
 
 
 class BorderRouterFeature(IntFlag):
@@ -155,6 +155,17 @@ async def _async_set_active_dataset(
     await border_router.async_set_active_dataset_tlvs(dataset)
 
 
+async def _async_get_preferred_border_agent(
+    border_router: ThreadBorderRouter,
+) -> tuple[str | None, str | None]:
+    """Return a border router's border agent ID and extended address for the store."""
+    # The store keeps no border agent ID without an extended address
+    if (extended_address := await border_router.async_get_extended_address()) is None:
+        return None, None
+    border_agent_id = await border_router.async_get_border_agent_id()
+    return border_agent_id.hex(), extended_address.hex()
+
+
 async def async_create_network(
     hass: HomeAssistant,
     domain: str,
@@ -174,7 +185,16 @@ async def async_create_network(
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
         )
-    await async_add_dataset(hass, domain, dataset_tlvs.hex())
+    border_agent_id, extended_address = await _async_get_preferred_border_agent(
+        border_router
+    )
+    await async_add_dataset(
+        hass,
+        domain,
+        dataset_tlvs.hex(),
+        preferred_border_agent_id=border_agent_id,
+        preferred_extended_address=extended_address,
+    )
 
 
 async def async_set_network(
@@ -188,11 +208,34 @@ async def async_set_network(
 
     A border router which is part of a network has to be reset.
     """
-    if (dataset_tlvs := await async_get_dataset(hass, dataset_id)) is None:
+    store = await async_get_store(hass)
+    if (entry := store.async_get(dataset_id)) is None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="unknown_dataset"
         )
-    await _async_set_active_dataset(border_router, bytes.fromhex(dataset_tlvs), reset)
+    # A router can't run a network with less, and a reset can't be undone
+    if not entry.dataset.keys() >= {
+        MeshcopTLVType.CHANNEL,
+        MeshcopTLVType.NETWORKKEY,
+        MeshcopTLVType.PANID,
+    }:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="invalid_dataset"
+        )
+    old_border_agent_id = (await border_router.async_get_border_agent_id()).hex()
+    await _async_set_active_dataset(border_router, bytes.fromhex(entry.tlv), reset)
+
+    # A reset gives the router a new identity, which the store can't match to the old
+    border_agent_id, extended_address = await _async_get_preferred_border_agent(
+        border_router
+    )
+    if extended_address and (
+        entry.preferred_extended_address is None
+        or entry.preferred_border_agent_id == old_border_agent_id
+    ):
+        store.async_set_preferred_border_agent(
+            dataset_id, border_agent_id, extended_address
+        )
 
 
 async def async_change_channel(

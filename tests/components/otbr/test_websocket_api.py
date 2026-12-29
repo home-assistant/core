@@ -200,7 +200,12 @@ async def test_create_network(
     ]
     # Read after the reset and again after writing the dataset
     assert len(get_active_dataset_tlvs_mock.mock_calls) == 2
-    mock_add.assert_called_once_with(otbr.DOMAIN, DATASET_CH16.hex(), None, None)
+    mock_add.assert_called_once_with(
+        otbr.DOMAIN,
+        DATASET_CH16.hex(),
+        TEST_BORDER_AGENT_ID.hex(),
+        TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    )
 
 
 async def test_create_network_no_entry(
@@ -264,7 +269,8 @@ async def test_create_network_fails_2(
         patch(
             "python_otbr_api.OTBR.set_active_dataset_tlvs",
             side_effect=python_otbr_api.OTBRError,
-        ),
+        ) as set_active_dataset_tlvs_mock,
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch("python_otbr_api.OTBR.factory_reset"),
         patch(
             "python_otbr_api.OTBR.get_extended_address",
@@ -281,6 +287,7 @@ async def test_create_network_fails_2(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "create_network_failed"
+    set_active_dataset_tlvs_mock.assert_called_once()
 
 
 async def test_create_network_fails_3(
@@ -293,11 +300,12 @@ async def test_create_network_fails_3(
     with (
         patch(
             "python_otbr_api.OTBR.set_enabled",
-            side_effect=[None, python_otbr_api.OTBRError],
-        ),
+            side_effect=[None, None, python_otbr_api.OTBRError],
+        ) as set_enabled_mock,
         patch(
             "python_otbr_api.OTBR.set_active_dataset_tlvs",
         ),
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch(
             "python_otbr_api.OTBR.factory_reset",
         ),
@@ -316,6 +324,7 @@ async def test_create_network_fails_3(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "create_network_failed"
+    assert len(set_enabled_mock.mock_calls) == 3
 
 
 async def test_create_network_fails_4(
@@ -327,10 +336,12 @@ async def test_create_network_fails_4(
     """Test create network."""
     with (
         patch("python_otbr_api.OTBR.set_enabled"),
-        patch("python_otbr_api.OTBR.set_active_dataset_tlvs"),
+        patch(
+            "python_otbr_api.OTBR.set_active_dataset_tlvs"
+        ) as set_active_dataset_tlvs_mock,
         patch(
             "python_otbr_api.OTBR.get_active_dataset_tlvs",
-            side_effect=python_otbr_api.OTBRError,
+            side_effect=[None, python_otbr_api.OTBRError],
         ),
         patch(
             "python_otbr_api.OTBR.factory_reset",
@@ -350,6 +361,7 @@ async def test_create_network_fails_4(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "create_network_failed"
+    set_active_dataset_tlvs_mock.assert_called_once()
 
 
 async def test_create_network_fails_5(
