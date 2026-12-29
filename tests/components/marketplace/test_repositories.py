@@ -2684,13 +2684,32 @@ async def test_restart_requested_by_the_updated_integration(
 ) -> None:
     """Test the restart is asked for in the name of the integration."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    with patch(
-        "homeassistant.components.marketplace.repositories.integration"
-        ".async_get_loaded_integration"
-    ):
+    with patch.object(repository, "reload_custom_components", return_value={"example"}):
         await repository.async_install_repository(ref="1.0.0")
-        await repository.async_install_repository(ref="2.0.0")
+        # The first install must not be what asks for the restart
+        assert not system_state.async_get(hass).home_assistant_restart_required
 
+        with patch(
+            "homeassistant.components.marketplace.repositories.integration"
+            ".async_get_loaded_integration"
+        ):
+            await repository.async_install_repository(ref="2.0.0")
+
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
+
+
+async def test_failed_scan_asks_for_a_restart(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test the restart status and notice agree when the new code is not found."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with (
+        patch.object(repository, "reload_custom_components", side_effect=OSError),
+        pytest.raises(MarketplaceError),
+    ):
+        await repository.async_install_repository()
+
+    assert repository.pending_restart
     assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
 
 

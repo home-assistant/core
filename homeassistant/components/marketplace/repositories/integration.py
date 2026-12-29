@@ -192,15 +192,17 @@ class IntegrationRepository(Repository):
     async def async_post_installation(self) -> None:
         """Run post installation steps."""
         self.pending_restart = True
-        found = await self.reload_custom_components()
-        if self.data.config_flow:
-            # Code new to this run is found like any other integration, code
-            # the loader already knows keeps running until a restart.
-            self.pending_restart = (
-                self._known_to_the_loader() or self.data.domain not in found
-            )
-
-        self._async_request_restart()
+        try:
+            found = await self.reload_custom_components()
+            if self.data.config_flow:
+                # Code new to this run is found like any other integration, code
+                # the loader already knows keeps running until a restart.
+                self.pending_restart = (
+                    self._known_to_the_loader() or self.data.domain not in found
+                )
+        finally:
+            # A failed scan did not find the new code either
+            self._async_request_restart()
 
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""
