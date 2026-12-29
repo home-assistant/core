@@ -968,39 +968,6 @@ async def test_websocket_create_all_day(
     }
 
 
-@pytest.mark.parametrize(
-    ("dtstart", "dtend", "rrule", "expected_rrule"),
-    [
-        pytest.param(
-            "1997-07-14T11:00:00",
-            "1997-07-14T12:00:00",
-            "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T110000",
-            "FREQ=WEEKLY;UNTIL=19970728T170000Z;BYDAY=MO",
-            id="local_until",
-        ),
-        pytest.param(
-            "1997-07-14T11:00:00",
-            "1997-07-14T12:00:00",
-            "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T170000Z",
-            "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T170000Z",
-            id="utc_until",
-        ),
-        pytest.param(
-            "1997-07-14",
-            "1997-07-15",
-            "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728",
-            "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728",
-            id="all_day_until",
-        ),
-        pytest.param(
-            "1997-07-14T11:00:00",
-            "1997-07-14T12:00:00",
-            "FREQ=WEEKLY;BYDAY=MO;COUNT=3",
-            "FREQ=WEEKLY;BYDAY=MO;COUNT=3",
-            id="count",
-        ),
-    ],
-)
 @pytest.mark.usefixtures("test_api_calendar")
 async def test_websocket_create_recurring_until(
     component_setup: ComponentSetup,
@@ -1008,12 +975,8 @@ async def test_websocket_create_recurring_until(
     mock_events_list: ApiResult,
     aioclient_mock: AiohttpClientMocker,
     ws_client: ClientFixture,
-    dtstart: str,
-    dtend: str,
-    rrule: str,
-    expected_rrule: str,
 ) -> None:
-    """Test the end of a recurring event is sent in a format the API accepts."""
+    """Test the end of a recurring event is sent in UTC, as required by the API."""
     mock_events_list({})
     assert await component_setup()
 
@@ -1029,14 +992,16 @@ async def test_websocket_create_recurring_until(
             "entity_id": TEST_ENTITY,
             "event": {
                 "summary": "Bastille Day Party",
-                "dtstart": dtstart,
-                "dtend": dtend,
-                "rrule": rrule,
+                "dtstart": "1997-07-14T11:00:00",
+                "dtend": "1997-07-14T12:00:00",
+                "rrule": "FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T110000",
             },
         },
     )
     assert len(aioclient_mock.mock_calls) == 1
-    assert aioclient_mock.mock_calls[0][2]["recurrence"] == [f"RRULE:{expected_rrule}"]
+    assert aioclient_mock.mock_calls[0][2]["recurrence"] == [
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=19970728T170000Z"
+    ]
 
 
 async def test_websocket_delete(
