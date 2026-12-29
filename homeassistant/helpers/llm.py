@@ -464,6 +464,7 @@ class IntentTool(Tool):
         title: str | None = None,
         integration: str | None = None,
         annotations: ToolAnnotations = ToolAnnotations(),
+        allow_unknown_arguments: bool = False,
     ) -> None:
         """Init the class."""
         self.name = name
@@ -489,12 +490,15 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
-        self.argument_names = set()
-        for key in slot_schema:
-            if isinstance(key, probatio.Any):
-                self.argument_names.update(key.validators)
-            else:
-                self.argument_names.add(str(key))
+        if not allow_unknown_arguments:
+            self.argument_names = set()
+            for key in slot_schema:
+                if isinstance(key, probatio.Marker):
+                    key = key.schema
+                if isinstance(key, probatio.Any):
+                    self.argument_names.update(key.validators)
+                else:
+                    self.argument_names.add(str(key))
         if extra_slots:
             self.extra_slots = extra_slots
 

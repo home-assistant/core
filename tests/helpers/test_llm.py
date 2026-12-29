@@ -641,6 +641,36 @@ async def test_intent_tool_rejects_unknown_arguments(
     mock_intent_handle.assert_not_called()
 
 
+async def test_intent_tool_accepts_marker_wrapped_alternatives(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an intent tool accepts each name of a required set of alternatives."""
+
+    class MyIntentHandler(intent.IntentHandler):
+        intent_type = "test_intent"
+        slot_schema = {
+            probatio.Required(probatio.Any("hours", "minutes")): cv.positive_int,
+        }
+
+    tool = llm.IntentTool("test_intent", MyIntentHandler(), integration="test")
+
+    with patch(
+        "homeassistant.helpers.intent.async_handle",
+        return_value=intent.IntentResponse("*"),
+    ) as mock_intent_handle:
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"minutes": 5}), llm_context
+        )
+
+    assert mock_intent_handle.await_args.kwargs["slots"] == {"minutes": {"value": 5}}
+
+    with pytest.raises(
+        probatio.Invalid,
+        match=r"^Unknown arguments: days\. Valid arguments: hours, minutes$",
+    ):
+        await tool.async_call(hass, llm.ToolInput(tool.name, {"days": 1}), llm_context)
+
+
 async def test_intent_tool_without_slot_schema_passes_arguments(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
