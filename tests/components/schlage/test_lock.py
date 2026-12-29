@@ -618,18 +618,77 @@ async def test_get_codes_service_schedule_time_values(
     }
 
 
+@pytest.mark.parametrize(
+    ("time_zone", "start", "end", "expected_start", "expected_end"),
+    [
+        pytest.param(
+            "UTC",
+            _TEMPORARY_START,
+            _TEMPORARY_END,
+            "2025-01-01T08:00:00+00:00",
+            "2025-01-01T18:00:00+00:00",
+            id="utc",
+        ),
+        pytest.param(
+            "America/New_York",
+            _TEMPORARY_START,
+            _TEMPORARY_END,
+            "2025-01-01T08:00:00-05:00",
+            "2025-01-01T18:00:00-05:00",
+            id="est",
+        ),
+        pytest.param(
+            "America/New_York",
+            datetime(2026, 9, 1, 8, 0, 0),
+            datetime(2026, 9, 1, 18, 0, 0),
+            "2026-09-01T08:00:00-04:00",
+            "2026-09-01T18:00:00-04:00",
+            id="edt",
+        ),
+        pytest.param(
+            "America/New_York",
+            datetime(2026, 3, 7, 15, 0, 0),
+            datetime(2026, 3, 9, 11, 0, 0),
+            "2026-03-07T15:00:00-05:00",
+            "2026-03-09T11:00:00-04:00",
+            id="straddling_spring_forward",
+        ),
+        pytest.param(
+            "America/New_York",
+            datetime(2026, 11, 1, 1, 30, 0),
+            datetime(2026, 11, 1, 12, 0, 0),
+            "2026-11-01T01:30:00-04:00",
+            "2026-11-01T12:00:00-05:00",
+            id="dst_fall_back_fold",
+        ),
+        pytest.param(
+            "America/New_York",
+            datetime(2026, 3, 8, 2, 30, 0),
+            datetime(2026, 3, 8, 18, 0, 0),
+            "2026-03-08T02:30:00",
+            "2026-03-08T18:00:00",
+            id="nonexistent_dst_gap_fallback",
+        ),
+    ],
+)
 async def test_get_codes_service_temporary_schedule(
     hass: HomeAssistant,
     mock_lock: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
+    time_zone: str,
+    start: datetime,
+    end: datetime,
+    expected_start: str,
+    expected_end: str,
 ) -> None:
     """Test get_codes serializes a temporary schedule through the public action."""
+    await hass.config.async_set_time_zone(time_zone)
     mock_lock.access_codes = {
         "1": AccessCode(
             name="temp_user",
             code="1234",
             access_code_id="ac_001",
-            schedule=TemporarySchedule(start=_TEMPORARY_START, end=_TEMPORARY_END),
+            schedule=TemporarySchedule(start=start, end=end),
         )
     }
 
@@ -652,8 +711,8 @@ async def test_get_codes_service_temporary_schedule(
                 "access_code_id": "ac_001",
                 "schedule": {
                     "type": "temporary",
-                    "start_datetime": "2025-01-01T08:00:00",
-                    "end_datetime": "2025-01-01T18:00:00",
+                    "start_datetime": expected_start,
+                    "end_datetime": expected_end,
                 },
             }
         }
@@ -1097,19 +1156,66 @@ async def test_add_code_service_invalid_datetime(
     assert exc_info.value.translation_key == translation_key
 
 
+@pytest.mark.parametrize(
+    ("start_input", "end_input", "expected_start", "expected_end"),
+    [
+        pytest.param(
+            "2026-01-15T08:00:00",
+            "2026-01-15T18:00:00",
+            datetime(2026, 1, 15, 8, 0, 0),
+            datetime(2026, 1, 15, 18, 0, 0),
+            id="naive_est",
+        ),
+        pytest.param(
+            "2026-09-01T08:00:00",
+            "2026-09-01T18:00:00",
+            datetime(2026, 9, 1, 8, 0, 0),
+            datetime(2026, 9, 1, 18, 0, 0),
+            id="naive_edt",
+        ),
+        pytest.param(
+            "2026-01-15T13:00:00+00:00",
+            "2026-01-15T23:00:00+00:00",
+            datetime(2026, 1, 15, 8, 0, 0),
+            datetime(2026, 1, 15, 18, 0, 0),
+            id="utc_est",
+        ),
+        pytest.param(
+            "2026-09-01T12:00:00+00:00",
+            "2026-09-01T22:00:00+00:00",
+            datetime(2026, 9, 1, 8, 0, 0),
+            datetime(2026, 9, 1, 18, 0, 0),
+            id="utc_edt",
+        ),
+        pytest.param(
+            "2026-03-07T20:00:00+00:00",
+            "2026-03-09T15:00:00+00:00",
+            datetime(2026, 3, 7, 15, 0, 0),
+            datetime(2026, 3, 9, 11, 0, 0),
+            id="utc_straddling_spring_forward",
+        ),
+        pytest.param(
+            "2026-11-01T04:30:00+00:00",
+            "2026-11-01T07:30:00+00:00",
+            datetime(2026, 11, 1, 0, 30, 0),
+            datetime(2026, 11, 1, 2, 30, 0),
+            id="utc_straddling_fall_back",
+        ),
+    ],
+)
 async def test_add_code_service_temporary_pin_non_utc_timezone(
     hass: HomeAssistant,
     mock_lock: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
+    start_input: str,
+    end_input: str,
+    expected_start: datetime,
+    expected_end: datetime,
 ) -> None:
-    """Test add_code service converts aware datetimes to lock-local time."""
+    """Test add_code service converts datetimes to lock-local time."""
     await hass.config.async_set_time_zone("America/New_York")
     mock_lock.access_codes = {}
     mock_lock.add_access_code = Mock()
-
-    # September 2026 is EDT (UTC-4), so 12:00 UTC is 08:00 local and 22:00 UTC is 18:00 local.
-    start_utc = datetime(2026, 9, 1, 12, 0, 0, tzinfo=UTC)
-    end_utc = datetime(2026, 9, 1, 22, 0, 0, tzinfo=UTC)
 
     await hass.services.async_call(
         DOMAIN,
@@ -1118,8 +1224,8 @@ async def test_add_code_service_temporary_pin_non_utc_timezone(
             "entity_id": "lock.vault_door",
             "name": "temp_user",
             "code": "1234",
-            "start_datetime": start_utc.isoformat(),
-            "end_datetime": end_utc.isoformat(),
+            "start_datetime": start_input,
+            "end_datetime": end_input,
         },
         blocking=True,
     )
@@ -1128,21 +1234,44 @@ async def test_add_code_service_temporary_pin_non_utc_timezone(
     mock_lock.add_access_code.assert_called_once()
     call_args = mock_lock.add_access_code.call_args[0][0]
     assert isinstance(call_args.schedule, TemporarySchedule)
-    assert call_args.schedule.start == datetime(2026, 9, 1, 8, 0, 0)
-    assert call_args.schedule.end == datetime(2026, 9, 1, 18, 0, 0)
+    assert call_args.schedule.start == expected_start
+    assert call_args.schedule.end == expected_end
 
 
-async def test_add_code_service_temporary_pin_ambiguous_dst(
+@pytest.mark.parametrize(
+    ("start_input", "end_input"),
+    [
+        pytest.param(
+            datetime(2026, 11, 1, 5, 30, 0, tzinfo=UTC).isoformat(),
+            datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC).isoformat(),
+            id="utc_ambiguous_fall_back",
+        ),
+        pytest.param(
+            "2026-11-01T01:30:00",
+            "2026-11-01T12:00:00",
+            id="naive_ambiguous_fall_back",
+        ),
+        pytest.param(
+            "2026-03-08T02:30:00",
+            "2026-03-08T18:00:00",
+            id="naive_nonexistent_spring_forward",
+        ),
+        pytest.param(
+            "2026-03-08T02:30:00",
+            "2026-03-08T03:15:00",
+            id="naive_nonexistent_spring_forward_before_end",
+        ),
+    ],
+)
+async def test_add_code_service_temporary_pin_invalid_dst(
     hass: HomeAssistant,
     mock_lock: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
+    start_input: str,
+    end_input: str,
 ) -> None:
-    """Test add_code service rejects datetimes during an ambiguous DST fall-back."""
+    """Test add_code service rejects ambiguous or nonexistent DST transition times."""
     await hass.config.async_set_time_zone("America/New_York")
-
-    # 2026-11-01 05:30:00 UTC is 01:30 EDT (first 1 AM hour before 2 AM fall-back).
-    start_utc = datetime(2026, 11, 1, 5, 30, 0, tzinfo=UTC)
-    end_utc = datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC)
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
@@ -1152,8 +1281,8 @@ async def test_add_code_service_temporary_pin_ambiguous_dst(
                 "entity_id": "lock.vault_door",
                 "name": "temp_user",
                 "code": "1234",
-                "start_datetime": start_utc.isoformat(),
-                "end_datetime": end_utc.isoformat(),
+                "start_datetime": start_input,
+                "end_datetime": end_input,
             },
             blocking=True,
         )
