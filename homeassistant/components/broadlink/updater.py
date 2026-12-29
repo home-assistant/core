@@ -266,6 +266,19 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
         )
         await self.coordinator.async_request_refresh()
 
+    async def async_auto_sync_time(self, _: Any = None) -> None:
+        """Set the device clock to the local time, logging a failure."""
+        try:
+            await self.async_sync_time()
+        except (BroadlinkException, OSError) as err:
+            _LOGGER.debug(
+                "Failed to set the time on %s (%s at %s): %s",
+                self.device.name,
+                self.device.api.model,
+                self.device.api.host[0],
+                err,
+            )
+
 
 class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):
     """Manages updates for LIFAair."""

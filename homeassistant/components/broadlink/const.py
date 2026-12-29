@@ -58,6 +58,8 @@ DOMAINS_AND_TYPES = {
 }
 DEVICE_TYPES = set.union(*DOMAINS_AND_TYPES.values())
 
+CONF_AUTO_SYNC_TIME = "auto_sync_time"
+
 DEFAULT_PORT = 80
 DEFAULT_TIMEOUT = 5
 
