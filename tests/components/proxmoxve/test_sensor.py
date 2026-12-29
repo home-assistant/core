@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
+    NodeRRDData,
+    NodeRRDRow,
     NodeStorageResource,
     NodeStorageResources,
     OperationalStatus,
@@ -135,6 +137,29 @@ async def test_sensors_according_to_permissions(
 
     assert "sensor.pve1_status" in {e.entity_id for e in entries}
     assert "sensor.pve1_cpu" not in {e.entity_id for e in entries}
+    assert "sensor.pve1_network_input_rate" not in {e.entity_id for e in entries}
+    # Without Sys.Audit on the node, its rrddata is not read at all
+    mock_proxmox_client._node_mock.rrddata.assert_not_awaited()
+
+
+async def test_node_network_rate_without_rrd_rows(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the node network rate is unknown when Proxmox has no rate yet."""
+    mock_proxmox_client._node_mock.rrddata.return_value = NodeRRDData(
+        rows=[NodeRRDRow(time=1798484400, cpu=0.09)]
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNKNOWN
 
 
 async def test_sensors_for_offline_node(

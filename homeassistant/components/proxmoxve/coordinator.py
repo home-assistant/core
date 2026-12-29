@@ -88,6 +88,8 @@ class NodeResources:
     containers: list[ContainerResource]
     storages: list[NodeStorageResource]
     backups: list[NodeTask]
+    network_in: float | None = None
+    network_out: float | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -99,6 +101,9 @@ class ProxmoxNodeData:
     containers: dict[int, ContainerResource] = field(default_factory=dict)
     storages: dict[str, NodeStorageResource] = field(default_factory=dict)
     backups: list[NodeTask] = field(default_factory=list)
+    # Bytes per second over the node's physical interfaces
+    network_in: float | None = None
+    network_out: float | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -298,6 +303,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 },
                 storages={s.storage: s for s in resources.storages},
                 backups=resources.backups,
+                network_in=resources.network_in,
+                network_out=resources.network_out,
             )
 
         previous_guest_nodes = self.guest_nodes
@@ -409,12 +416,27 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         storages = storage_resources.storages
         node_tasks = await node_endpoint.tasks(typefilter="vzdump", limit=1)
         backups = node_tasks.tasks
+        network_in: float | None = None
+        network_out: float | None = None
+        if self.permissions.has_node_permission(node.node, ProxmoxPermission.SYSAUDIT):
+            rrd_rows = (await node_endpoint.rrddata()).rows
+            # The newest row can miss values, like the minute a node started in
+            network_in = next(
+                (row.netin for row in reversed(rrd_rows) if row.netin is not None),
+                None,
+            )
+            network_out = next(
+                (row.netout for row in reversed(rrd_rows) if row.netout is not None),
+                None,
+            )
 
         return NodeResources(
             vms=vms,
             containers=containers,
             storages=storages,
             backups=backups,
+            network_in=network_in,
+            network_out=network_out,
         )
 
     def _async_add_remove_nodes(self, data: dict[str, ProxmoxNodeData]) -> None:
