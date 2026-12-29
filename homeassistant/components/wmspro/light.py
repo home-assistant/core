@@ -1,6 +1,5 @@
 """Support for lights connected with WMS WebControl pro."""
 
-from datetime import timedelta
 from typing import Any, override
 
 from wmspro.const import (
@@ -17,7 +16,6 @@ from . import WebControlProConfigEntry
 from .const import BRIGHTNESS_SCALE
 from .entity import WebControlProGenericEntity
 
-SCAN_INTERVAL = timedelta(seconds=15)
 PARALLEL_UPDATES = 1
 
 
@@ -27,14 +25,14 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WMS based lights from a config entry."""
-    hub = config_entry.runtime_data
+    coordinator = config_entry.runtime_data
 
     entities: list[WebControlProGenericEntity] = []
-    for dest in hub.dests.values():
+    for dest in coordinator.hub.dests.values():
         if dest.hasAction(ACTION_DESC.LightDimming):
-            entities.append(WebControlProDimmer(hass, config_entry.entry_id, dest))
+            entities.append(WebControlProDimmer(hass, coordinator, dest))
         elif dest.hasAction(ACTION_DESC.LightSwitch):
-            entities.append(WebControlProLight(hass, config_entry.entry_id, dest))
+            entities.append(WebControlProLight(hass, coordinator, dest))
 
     async_add_entities(entities)
 
@@ -60,6 +58,7 @@ class WebControlProLight(WebControlProGenericEntity, LightEntity):
         await action(
             onOffState=True, responseType=WMS_WebControl_pro_API_responseType.Detailed
         )
+        self._schedule_on_off_refresh(True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -67,6 +66,13 @@ class WebControlProLight(WebControlProGenericEntity, LightEntity):
         action = self._dest.action(ACTION_DESC.LightSwitch)
         await action(
             onOffState=False, responseType=WMS_WebControl_pro_API_responseType.Detailed
+        )
+        self._schedule_on_off_refresh(False)
+
+    def _schedule_on_off_refresh(self, target: bool) -> None:
+        """Follow an on/off command until its state is reflected."""
+        self.coordinator.async_schedule_destination_refresh(
+            self._dest, lambda: self.is_on == target, max_reads=2
         )
 
 
@@ -91,9 +97,11 @@ class WebControlProDimmer(WebControlProLight):
             return
 
         action = self._dest.action(ACTION_DESC.LightDimming)
+        target = kwargs[LightServiceArgument.BRIGHTNESS]
         await action(
-            percentage=brightness_to_value(
-                BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
-            ),
+            percentage=brightness_to_value(BRIGHTNESS_SCALE, target),
             responseType=WMS_WebControl_pro_API_responseType.Detailed,
+        )
+        self.coordinator.async_schedule_destination_refresh(
+            self._dest, lambda: self.brightness == target, max_reads=2
         )

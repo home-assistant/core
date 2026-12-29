@@ -1,20 +1,18 @@
 """Support for range-options of slat-cover connected with WMS WebControl pro."""
 
 from collections.abc import Callable
-from datetime import timedelta
 from typing import override
 
 from wmspro.const import WMS_WebControl_pro_API_actionDescription as ACTION_DESC
 
 from homeassistant.components.number import NumberEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WebControlProConfigEntry
 from .entity import WebControlProGenericEntity
 
-SCAN_INTERVAL = timedelta(seconds=15)
 PARALLEL_UPDATES = 1
 
 
@@ -24,25 +22,17 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WMS based slat rotation number entities from a config entry."""
-    hub = config_entry.runtime_data
+    coordinator = config_entry.runtime_data
 
     entities: list[WebControlProGenericEntity] = []
-    for dest in hub.dests.values():
+    for dest in coordinator.hub.dests.values():
         if dest.hasAction(ACTION_DESC.SlatRotate):
-            entities.append(
-                WebControlProSlatRangeMin(hass, config_entry.entry_id, dest)
-            )
-            entities.append(
-                WebControlProSlatRangeMax(hass, config_entry.entry_id, dest)
-            )
-            entities.append(
-                WebControlProSlatRotationRaw(hass, config_entry.entry_id, dest)
-            )
+            entities.append(WebControlProSlatRangeMin(hass, coordinator, dest))
+            entities.append(WebControlProSlatRangeMax(hass, coordinator, dest))
+            entities.append(WebControlProSlatRotationRaw(hass, coordinator, dest))
             if not dest.hasAction(ACTION_DESC.SlatDrive):
                 # Only add the numeric slat rotation entity if no cover entity exists
-                entities.append(
-                    WebControlProSlatRotation(hass, config_entry.entry_id, dest)
-                )
+                entities.append(WebControlProSlatRotation(hass, coordinator, dest))
 
     async_add_entities(entities)
 
@@ -56,17 +46,17 @@ class WebControlProSlatRange(WebControlProGenericEntity, NumberEntity):
     _value_func: Callable[[float, float], float]
 
     @override
-    async def async_update(self) -> None:
-        """Update the entity and learn current rotation."""
-        await super().async_update()
-
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Learn the current rotation range."""
         # Learn min/max rotation if different from action limits
         action = self._dest.action(ACTION_DESC.SlatRotate)
         rotation = action["rotation"]
         if rotation and action.wms__minValue < rotation < action.wms__maxValue:
-            await self.async_set_native_value(
-                self._value_func(self.native_value, rotation)
-            )
+            value = self._value_func(self.native_value, rotation)
+            if value not in (self.native_value, action[self._value_name]):
+                action[self._value_name] = value
+        super()._handle_coordinator_update()
 
     @property
     @override
@@ -102,7 +92,8 @@ class WebControlProSlatRange(WebControlProGenericEntity, NumberEntity):
         action = self._dest.action(ACTION_DESC.SlatRotate)
         # Push the new min/max rotation to the hub as custom overwrite via the action items
         action[self._value_name] = value
-        # The library will take care of the update and persistence on the next poll refresh
+        await self.coordinator.async_refresh_destination(self._dest)
+        self.coordinator.async_update_listeners()
 
 
 class WebControlProSlatRangeMin(WebControlProSlatRange):
@@ -157,6 +148,12 @@ class WebControlProSlatRotation(WebControlProGenericEntity, NumberEntity):
         """Update the current value."""
         action = self._dest.action(ACTION_DESC.SlatRotate)
         await action(rotation=value)
+        self.coordinator.async_schedule_destination_refresh(
+            self._dest,
+            lambda: (
+                self.native_value is not None and abs(self.native_value - value) <= 1
+            ),
+        )
 
 
 class WebControlProSlatRotationRaw(WebControlProSlatRotation):

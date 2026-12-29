@@ -16,6 +16,7 @@ from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import DOMAIN, MANUFACTURER
+from .coordinator import WebControlProCoordinator
 from .services import async_setup_services
 
 PLATFORMS: list[Platform] = [
@@ -27,7 +28,7 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
-type WebControlProConfigEntry = ConfigEntry[WebControlPro]
+type WebControlProConfigEntry = ConfigEntry[WebControlProCoordinator]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -60,7 +61,8 @@ async def async_setup_entry(
     except aiohttp.ClientError as err:
         raise ConfigEntryNotReady(f"Error while connecting to {host}") from err
 
-    entry.runtime_data = hub
+    coordinator = WebControlProCoordinator(hass, entry, hub)
+    entry.runtime_data = coordinator
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
@@ -76,10 +78,10 @@ async def async_setup_entry(
 
     try:
         await hub.refresh()
-        for dest in hub.dests.values():
-            await dest.refresh()
     except aiohttp.ClientError as err:
         raise ConfigEntryNotReady(f"Error while refreshing from {host}") from err
+
+    await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

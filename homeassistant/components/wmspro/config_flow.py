@@ -102,8 +102,8 @@ class WebControlProConfigFlow(ConfigFlow, domain=DOMAIN):
                     for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
                         if (
                             entry.runtime_data
-                            and entry.runtime_data.rooms
-                            and set(entry.runtime_data.rooms.keys()) == rooms
+                            and entry.runtime_data.hub.rooms
+                            and set(entry.runtime_data.hub.rooms.keys()) == rooms
                         ):
                             return self.async_abort(reason="already_configured")
                     return self.async_create_entry(title=host, data=user_input)

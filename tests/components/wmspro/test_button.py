@@ -14,7 +14,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.components.wmspro.number import SCAN_INTERVAL
+from homeassistant.components.wmspro.coordinator import SCAN_INTERVAL
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 

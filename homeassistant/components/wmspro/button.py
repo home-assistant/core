@@ -19,18 +19,14 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the WMS based identify buttons from a config entry."""
-    hub = config_entry.runtime_data
+    coordinator = config_entry.runtime_data
 
     entities: list[WebControlProGenericEntity] = []
-    for dest in hub.dests.values():
+    for dest in coordinator.hub.dests.values():
         if dest.hasAction(ACTION_DESC.Identify):
-            entities.append(
-                WebControlProIdentifyButton(hass, config_entry.entry_id, dest)
-            )
+            entities.append(WebControlProIdentifyButton(hass, coordinator, dest))
         if dest.hasAction(ACTION_DESC.SlatRotate):
-            entities.append(
-                WebControlProRotationResetButton(hass, config_entry.entry_id, dest)
-            )
+            entities.append(WebControlProRotationResetButton(hass, coordinator, dest))
 
     async_add_entities(entities)
 
@@ -60,4 +56,5 @@ class WebControlProRotationResetButton(WebControlProGenericEntity, ButtonEntity)
         # Delete the min and max override values to reset the rotation range to the default
         del action["minValue"]
         del action["maxValue"]
-        # The library will take care of the update and persistence on the next poll refresh
+        await self.coordinator.async_refresh_destination(self._dest)
+        self.coordinator.async_update_listeners()
