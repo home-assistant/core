@@ -209,3 +209,30 @@ async def test_gateway_energy_after_long_gap(
     assert stored
     for rows in stored.values():
         assert [row["sum"] for row in rows] == [100.0, 100.5]
+
+
+async def test_gateway_energy_hour_left_out(
+    recorder_mock: Recorder,
+    netatmo_auth: None,
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A stored hour that a later answer leaves out stays in the sum."""
+    now = datetime(2026, 1, 10, 13, 30, tzinfo=dt_util.UTC)
+    freezer.move_to(now)
+    ten = now.replace(hour=10, minute=0)
+    eleven = ten + timedelta(hours=1)
+    noon = eleven + timedelta(hours=1)
+    with selected_platforms([]), _history((ten, 500), (eleven, 1000), (noon, 250)):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await async_wait_recording_done(hass)
+
+    with _history((ten, 500), (noon, 350)):
+        await async_import_energy_statistics(hass, config_entry.runtime_data.account)
+        stored = await _stored(hass, ten)
+
+    assert stored
+    for rows in stored.values():
+        assert [row["sum"] for row in rows] == [0.5, 1.5, 1.85]

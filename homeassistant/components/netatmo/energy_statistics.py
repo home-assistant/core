@@ -97,12 +97,29 @@ async def _async_window(
     return start, (before[-1]["sum"] or 0.0) if before else 0.0
 
 
+async def _async_stored(
+    hass: HomeAssistant, statistic_id: str, start: datetime, end: datetime
+) -> dict[float, float]:
+    """Return the energy already stored for each hour of the window."""
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        end,
+        {statistic_id},
+        "hour",
+        None,
+        {"state"},
+    )
+    return {row["start"]: row["state"] or 0.0 for row in rows.get(statistic_id, [])}
+
+
 async def async_import_energy_statistics(
     hass: HomeAssistant, account: pyatmo.AsyncAccount
 ) -> None:
     """Add the finished hours of every metered gateway as external statistics."""
     now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
-    for home, gateway in _metered_gateways(account):
+    for home, gateway in list(_metered_gateways(account)):
         statistic_id = f"{DOMAIN}:{slugify(gateway.entity_id)}_energy"
         start, total = await _async_window(hass, statistic_id, now)
         # The library keeps the previous history when an answer has no values.
@@ -117,21 +134,26 @@ async def async_import_energy_statistics(
             _LOGGER.debug("Could not read the energy of %s: %s", gateway.name, err)
             continue
 
+        energies = {
+            item["startTimeUnix"]: item["Wh"] / 1000
+            for item in gateway.historical_data or []
+            if not item["startTimeUnix"] % HOUR
+            and item["startTimeUnix"] >= start.timestamp()
+            and item["endTimeUnix"] <= now.timestamp()
+        }
+        if not energies:
+            continue
+
+        # An hour stored before and missing now still counts towards the sums.
+        energies = await _async_stored(hass, statistic_id, start, now) | energies
         statistics = []
-        for item in gateway.historical_data or []:
-            if item["startTimeUnix"] % HOUR or item["endTimeUnix"] > now.timestamp():
-                continue
-            energy = item["Wh"] / 1000
+        for hour, energy in sorted(energies.items()):
             total += energy
             statistics.append(
                 StatisticData(
-                    start=dt_util.utc_from_timestamp(item["startTimeUnix"]),
-                    state=energy,
-                    sum=total,
+                    start=dt_util.utc_from_timestamp(hour), state=energy, sum=total
                 )
             )
-        if not statistics:
-            continue
 
         async_add_external_statistics(
             hass,
