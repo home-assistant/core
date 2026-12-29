@@ -12,6 +12,7 @@ from pykoplenti import (
     ApiException,
     AuthenticationException,
     ExtendedApiClient,
+    SettingsData,
 )
 
 from homeassistant.config_entries import ConfigEntry
@@ -42,6 +43,7 @@ class Plenticore:
         self._shutdown_remove_listener = None
 
         self.device_info = {}
+        self.settings_data: dict[str, list[SettingsData]] = {}
 
     @property
     def host(self) -> str:
@@ -109,6 +111,11 @@ class Plenticore:
                 f" MC: {device_local['Properties:VersionMC']}"
             ),
         )
+
+        # Fetch the available settings once for all platforms: the number,
+        # select and switch platforms each need them at setup and the
+        # inverter serves their requests sequentially.
+        self.settings_data = await self._client.get_settings()
 
         return True
 

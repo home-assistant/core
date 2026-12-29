@@ -48,7 +48,7 @@ async def async_setup_entry(
     """Add kostal plenticore Select widget."""
     plenticore = entry.runtime_data
 
-    available_settings_data = await plenticore.client.get_settings()
+    available_settings_data = plenticore.settings_data
     select_data_update_coordinator = SelectDataUpdateCoordinator(
         hass, entry, _LOGGER, "Settings Data", timedelta(seconds=30), plenticore
     )

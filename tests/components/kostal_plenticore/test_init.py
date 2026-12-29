@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 from pykoplenti import AuthenticationException
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -30,3 +31,20 @@ async def test_setup_authentication_failed(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_settings_fetched_once_for_all_platforms(
+    hass: HomeAssistant,
+    mock_plenticore_client: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test that the available settings are fetched once for all platforms.
+
+    The number, select and switch platforms each need the available
+    settings at setup, but the inverter serves requests sequentially:
+    fetching them per platform delays startup by several seconds each.
+    """
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert mock_plenticore_client.get_settings.await_count == 1
+    assert hass.states.get("number.scb_battery_min_soc") is not None
