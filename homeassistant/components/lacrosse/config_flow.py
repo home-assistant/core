@@ -6,7 +6,7 @@ from typing import Any, Final, override
 
 import probatio
 import pylacrosse
-from serial import SerialException
+from serialx import SerialException
 
 from homeassistant.components import usb
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow

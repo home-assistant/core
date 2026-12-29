@@ -10,7 +10,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
-from serial import SerialException
+from serialx import SerialException
 
 from homeassistant.components.lacrosse.const import CONF_SENSOR_NAME, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState

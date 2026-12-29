@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from serial import SerialException
+from serialx import SerialException
 
 from homeassistant import config_entries
 from homeassistant.components.lacrosse.const import (

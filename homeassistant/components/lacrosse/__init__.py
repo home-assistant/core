@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 import pylacrosse
-from serial import SerialException
+from serialx import SerialException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -72,7 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> 
     await asyncio.wait({creation})
     try:
         lacrosse = creation.result()
-    except SerialException as exc:
+    except (OSError, SerialException) as exc:
         raise ConfigEntryNotReady(f"Unable to open serial port: {exc}") from exc
 
     entry.runtime_data = lacrosse

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
-from serial import SerialException
+from serialx import SerialException
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lacrosse.const import CONF_SENSOR_NAME, DOMAIN
