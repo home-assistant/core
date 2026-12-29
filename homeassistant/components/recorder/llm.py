@@ -404,7 +404,10 @@ class AdjustStatisticsSumTool(Tool):
         if not metadata["has_sum"]:
             raise HomeAssistantError(f"The statistic '{statistic_id}' has no sum.")
         unit = metadata["unit_of_measurement"]
-        adjustment_unit: str | None = args["adjustment_unit"] or None
+        # A statistic without a unit stores it as None or as an empty string
+        adjustment_unit: str | None = args["adjustment_unit"] or (
+            None if unit else unit
+        )
         if adjustment_unit != unit and not can_convert_units(
             metadata["unit_class"], adjustment_unit, unit
         ):

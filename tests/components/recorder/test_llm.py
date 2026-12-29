@@ -48,6 +48,7 @@ ENERGY_ID = "sensor.energy"
 EXTERNAL_ID = "test:energy"
 TEMPERATURE_ID = "sensor.temperature"
 COUNT_ID = "sensor.count"
+EMPTY_UNIT_ID = "sensor.empty_unit"
 GET_DATABASE_USAGE = (
     "homeassistant.components.recorder.database_usage.get_database_usage"
 )
@@ -157,7 +158,7 @@ async def llm_api(
 async def mock_statistics(
     recorder_mock: Recorder, hass: HomeAssistant, llm_api: llm.APIInstance
 ) -> None:
-    """Add statistics of three meters and of a temperature."""
+    """Add statistics of four meters and of a temperature."""
     energy: StatisticMetaData = {
         "has_sum": True,
         "mean_type": StatisticMeanType.NONE,
@@ -179,6 +180,16 @@ async def mock_statistics(
         hass,
         energy
         | {"statistic_id": COUNT_ID, "unit_class": None, "unit_of_measurement": None},
+        sums,
+    )
+    async_import_statistics(
+        hass,
+        energy
+        | {
+            "statistic_id": EMPTY_UNIT_ID,
+            "unit_class": None,
+            "unit_of_measurement": "",
+        },
         sums,
     )
     async_import_statistics(
@@ -455,6 +466,12 @@ async def test_validate_statistics(
             {"adjustment": -1, "adjustment_unit": ""},
             [2, 2, 4],
             id="no_unit",
+        ),
+        pytest.param(
+            EMPTY_UNIT_ID,
+            {"adjustment": -1, "adjustment_unit": ""},
+            [2, 2, 4],
+            id="empty_unit",
         ),
         pytest.param(
             ENERGY_ID,

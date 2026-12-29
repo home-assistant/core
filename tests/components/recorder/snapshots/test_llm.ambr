@@ -1,4 +1,12 @@
 # serializer version: 1
+# name: test_adjust_statistics_sum[empty_unit]
+  dict({
+    'adjustment': -1.0,
+    'adjustment_unit': '',
+    'start_time': '2026-01-01T05:00:00-08:00',
+    'statistic_id': 'sensor.empty_unit',
+  })
+# ---
 # name: test_adjust_statistics_sum[entity]
   dict({
     'adjustment': -1.0,
@@ -629,6 +637,10 @@
         'type': 'no_state',
       }),
       dict({
+        'statistic_id': 'sensor.empty_unit',
+        'type': 'no_state',
+      }),
+      dict({
         'statistic_id': 'sensor.energy',
         'type': 'no_state',
       }),
@@ -644,6 +656,10 @@
     'issues': list([
       dict({
         'statistic_id': 'sensor.count',
+        'type': 'no_state',
+      }),
+      dict({
+        'statistic_id': 'sensor.empty_unit',
         'type': 'no_state',
       }),
       dict({
