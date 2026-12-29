@@ -149,6 +149,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import async_discover_node_values, async_discover_single_value
+from .entity import NewZwaveDiscoveryInfo
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -663,6 +664,20 @@ def _is_rediscovered(
     )
 
 
+def _is_same_schema(
+    disc_info: PlatformZwaveDiscoveryInfo,
+    other_disc_info: PlatformZwaveDiscoveryInfo,
+) -> bool:
+    """Return whether two discovery infos of a value come from the same schema."""
+    return (
+        isinstance(disc_info, NewZwaveDiscoveryInfo)
+        and isinstance(other_disc_info, NewZwaveDiscoveryInfo)
+        and disc_info.platform == other_disc_info.platform
+        and disc_info.entity_class is other_disc_info.entity_class
+        and disc_info.entity_description is other_disc_info.entity_description
+    )
+
+
 class ControllerEvents:
     """Represent controller events.
 
@@ -1079,6 +1094,11 @@ class NodeEvents:
         self.endpoint_devices_by_node: dict[
             int, dict[str, Endpoint | EndpointGroup]
         ] = {}
+        # discovery infos of the added entities, keyed by primary value ID;
+        # maintained by the entities themselves
+        self._added_disc_infos: defaultdict[str, list[PlatformZwaveDiscoveryInfo]] = (
+            defaultdict(list)
+        )
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
         self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
 
@@ -1316,12 +1336,70 @@ class NodeEvents:
             return
 
         LOGGER.debug("Processing node %s added value %s", value.node, value)
+        self._async_discover_value(value, device, value_updates_disc_info)
+
+    @callback
+    def async_register_disc_info(
+        self, disc_info: PlatformZwaveDiscoveryInfo
+    ) -> CALLBACK_TYPE:
+        """Register the discovery info of an added entity.
+
+        Return a function that the entity calls when it is removed.
+        """
+        value_id = disc_info.primary_value.value_id
+        self._added_disc_infos[value_id].append(disc_info)
+
+        @callback
+        def unregister() -> None:
+            """Unregister the discovery info."""
+            self._added_disc_infos[value_id].remove(disc_info)
+            if not self._added_disc_infos[value_id]:
+                del self._added_disc_infos[value_id]
+
+        return unregister
+
+    @callback
+    def async_rediscover_value(self, value: Value) -> None:
+        """Run discovery again for a value after its metadata changed.
+
+        One value can have more than one entity, for example a notification sensor
+        and an idle button. When the metadata changes, only the sensor is removed,
+        but discovery finds the button again too. Skip the entities that still
+        exist, otherwise they would be added twice with the same unique ID.
+        """
+        device = self.dev_reg.async_get_device_by_identifier(
+            get_device_id(self.controller_events.driver_events.driver, value.node),
+            self.config_entry.entry_id,
+        )
+        if not value.node.ready or not device:
+            # The node ready event handler will perform discovery.
+            return
+
+        LOGGER.debug("Rediscovering node %s value %s", value.node, value)
+        self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
+        self._async_discover_value(
+            value, device, self.value_updates_disc_info[value.node.node_id]
+        )
+
+    @callback
+    def _async_discover_value(
+        self,
+        value: Value,
+        device: dr.DeviceEntry,
+        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+    ) -> None:
+        """Run discovery on a value and handle the new discovery infos."""
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
             value.node.node_id, {}
         )
         for disc_info in async_discover_single_value(
             value, device, self.controller_events.discovered_value_ids
         ):
+            if any(
+                _is_same_schema(disc_info, added_disc_info)
+                for added_disc_info in self._added_disc_infos.get(value.value_id, ())
+            ):
+                continue
             # A newly added value is not in the node-ready cache, so resolve its
             # placement from the node's endpoint structure and the cached placements.
             disc_info.endpoint_device = endpoint_device_for_late_value(

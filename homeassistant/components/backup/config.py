@@ -755,7 +755,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             return dict(
                 sorted(
                     backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(backups) - global_copies, 0)]
             )
 
@@ -791,7 +793,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             backups_to_delete_by_agent[agent_id] = dict(
                 sorted(
                     agent_backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(agent_backups) - copies, 0)]
             )
 

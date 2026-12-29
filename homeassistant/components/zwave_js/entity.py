@@ -164,6 +164,10 @@ class ZWaveBaseEntity(Entity):
     @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
+        )
+        self.async_on_remove(node_events.async_register_disc_info(self.info))
         # Add value_changed callbacks.
         self.async_on_remove(
             self.info.node.on(EVENT_VALUE_UPDATED, self._value_changed)
@@ -403,26 +407,14 @@ class ZWaveBaseEntity(Entity):
 
     async def _async_remove_and_rediscover(self, value: ZwaveValue) -> None:
         """Remove entity and trigger re-discovery with updated metadata."""
-        assert self.device_entry is not None
-        controller_events = (
-            self.config_entry.runtime_data.driver_events.controller_events
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
         )
 
         # Remove entity first so the unique_id is freed up
         await self.async_remove()
 
-        # discovered_value_ids is keyed by the node device id, not the child device id.
-        node_device_id = dr.async_get_device_id_by_identifier(
-            self.hass,
-            get_device_id(self.driver, self.info.node),
-            config_entry_id=self.config_entry.entry_id,
-        )
-        controller_events.discovered_value_ids[node_device_id].discard(value.value_id)
-        node_events = controller_events.node_events
-        value_updates_disc_info = node_events.value_updates_disc_info[
-            value.node.node_id
-        ]
-        node_events.async_on_value_added(value_updates_disc_info, value)
+        node_events.async_rediscover_value(value)
 
     @callback
     def get_zwave_value(

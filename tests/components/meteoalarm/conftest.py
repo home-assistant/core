@@ -115,9 +115,15 @@ def location_entry() -> MockConfigEntry:
 @pytest.fixture
 def mock_update_geocodes() -> Generator[AsyncMock]:
     """Mock async_update_geocodes, returning the EMMA_ID areas of a point."""
-    with patch(
-        "homeassistant.components.meteoalarm.coordinator.async_update_geocodes",
-        autospec=True,
-    ) as mock:
+    with (
+        patch(
+            "homeassistant.components.meteoalarm.coordinator.async_update_geocodes",
+            autospec=True,
+        ) as mock,
+        patch(
+            "homeassistant.components.meteoalarm.config_flow.async_update_geocodes",
+            new=mock,
+        ),
+    ):
         mock.return_value = dict(GEOCODES)
         yield mock
