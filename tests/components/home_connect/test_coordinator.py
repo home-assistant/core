@@ -1215,6 +1215,48 @@ async def test_unknown_appliance_fetch_error(
     client.get_home_appliances.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("exception", "expected_ha_ids"),
+    [
+        pytest.param(
+            TooManyRequestsError("error.key", "error description", retry_after=60),
+            ["unknown_1"],
+            id="rate_limit",
+        ),
+        pytest.param(
+            HomeConnectApiError("error.key", "error description"),
+            ["unknown_1", "unknown_2"],
+            id="api_error",
+        ),
+    ],
+)
+async def test_unknown_appliance_fetch_error_other_unknown_appliance(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    exception: HomeConnectError,
+    expected_ha_ids: list[str],
+) -> None:
+    """Test that only a rate limit delays the fetch of other unknown appliances."""
+    client.get_home_appliances = AsyncMock(return_value=ArrayOfHomeAppliances([]))
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    client.get_specific_appliance = AsyncMock(side_effect=exception)
+    await client.add_events(
+        [
+            EventMessage("unknown_1", EventType.STATUS, ArrayOfEvents([])),
+            EventMessage("unknown_2", EventType.STATUS, ArrayOfEvents([])),
+        ]
+    )
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_args_list == [
+        call(ha_id) for ha_id in expected_ha_ids
+    ]
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     "event_type", [EventType.STATUS, EventType.NOTIFY, EventType.EVENT]

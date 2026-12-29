@@ -136,6 +136,8 @@ class HomeConnectRuntimeData:
         self.appliance_coordinators = {}
         # Loop time when an unknown appliance may be fetched again after a failed fetch
         self._unknown_appliance_retry_times: dict[str, float] = {}
+        # A rate limit is for the account, so it applies to all unknown appliances
+        self._unknown_appliances_rate_limit_time = 0.0
 
     async def async_start_event_listener(self) -> None:
         """Start the event listener and wait until the event stream is connected."""
@@ -225,11 +227,11 @@ class HomeConnectRuntimeData:
                     elif event_message.type != EventType.DEPAIRED:
                         # The paired event can be missed,
                         # e.g. while the event stream is disconnected
-                        if (
-                            self.hass.loop.time()
-                            < self._unknown_appliance_retry_times.get(
+                        if self.hass.loop.time() < max(
+                            self._unknown_appliances_rate_limit_time,
+                            self._unknown_appliance_retry_times.get(
                                 event_message_ha_id, 0
-                            )
+                            ),
                         ):
                             _LOGGER.debug(
                                 "Ignoring %s event from unknown appliance %s,"
@@ -249,9 +251,13 @@ class HomeConnectRuntimeData:
                             delay: float = UNKNOWN_APPLIANCE_RETRY_AFTER
                             if isinstance(error, TooManyRequestsError):
                                 delay = error.retry_after or delay
-                            self._unknown_appliance_retry_times[event_message_ha_id] = (
-                                self.hass.loop.time() + delay
-                            )
+                                self._unknown_appliances_rate_limit_time = (
+                                    self.hass.loop.time() + delay
+                                )
+                            else:
+                                self._unknown_appliance_retry_times[
+                                    event_message_ha_id
+                                ] = self.hass.loop.time() + delay
                             _LOGGER.debug(
                                 "Ignoring %s event from unknown appliance %s,"
                                 " fetching the appliance failed,"
