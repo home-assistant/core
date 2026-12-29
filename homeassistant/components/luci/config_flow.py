@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any, override
 
 from openwrt_luci_rpc import OpenWrtRpc
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 import probatio
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
@@ -54,6 +55,8 @@ class LuciConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except PageNotFoundError:
+                errors["base"] = "luci_mod_rpc_missing"
             else:
                 return self.async_create_entry(
                     title=user_input[CONF_HOST],
@@ -93,6 +96,8 @@ class LuciConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except PageNotFoundError:
+                errors["base"] = "luci_mod_rpc_missing"
             else:
                 return self.async_update_reload_and_abort(
                     reauth_entry, data_updates=user_input
@@ -119,6 +124,8 @@ class LuciConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         except InvalidAuth:
             return self.async_abort(reason="invalid_auth")
+        except PageNotFoundError:
+            return self.async_abort(reason="luci_mod_rpc_missing")
 
         return self.async_create_entry(
             title=import_data[CONF_HOST],

@@ -23,6 +23,9 @@
   },
   "config_subentries": {
     "travel_time": {
+      "abort": {
+        "already_configured": "This travel time is already configured"
+      },
       "entry_type": "Travel time",
       "initiate_flow": {
         "user": "Travel time"
