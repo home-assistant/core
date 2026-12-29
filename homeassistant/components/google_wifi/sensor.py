@@ -3,11 +3,13 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from googlewifiapi import GoogleWifiStatus
 import probatio
 
+from homeassistant.components.automation import automations_with_entity
+from homeassistant.components.script import scripts_with_entity
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorEntity,
@@ -18,15 +20,26 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
+    Platform,
     UnitOfTime,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    CoreState,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import GoogleWifiConfigEntry
@@ -35,6 +48,7 @@ from .const import (
     ATTR_LAST_RESTART,
     ATTR_LOCAL_IP,
     ATTR_NEW_VERSION,
+    ATTR_STATUS,
     ATTR_UPTIME,
     DEFAULT_HOST,
     DEFAULT_NAME,
@@ -43,6 +57,7 @@ from .const import (
 from .entity import GoogleWifiEntity
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
+_DEPRECATED_REMOVAL_VERSION = "2027.7.0"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -93,6 +108,14 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
 )
 
+# deprecated: The status sensor is deprecated and will be removed in 2027.7.0. Use the connectivity binary sensor instead.
+DEPRECATED_STATUS_SENSOR = GoogleWifiSensorEntityDescription(
+    key=ATTR_STATUS,
+    translation_key=ATTR_STATUS,
+    icon="mdi:google",
+    value_fn=lambda status: "Online" if status.wan.online else "Offline",
+)
+
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
@@ -103,17 +126,94 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
 )
 
 
+@callback
+def _async_check_deprecated_status_sensor(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, entry_id: str
+) -> bool:
+    """Return whether the deprecated status sensor should still be created."""
+    unique_id = f"{entry_id}_{ATTR_STATUS}"
+    issue_id = f"deprecated_status_sensor_{entry_id}"
+    entity_id = entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+    if entity_id is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    items = [
+        f"- `{item}`"
+        for item in (
+            *automations_with_entity(hass, entity_id),
+            *scripts_with_entity(hass, entity_id),
+        )
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+
+    if (
+        entity_entry.disabled_by
+        in (er.RegistryEntryDisabler.INTEGRATION, er.RegistryEntryDisabler.USER)
+        and not items
+    ):
+        entity_registry.async_remove(entity_id)
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    placeholders = {"entity_id": entity_id}
+    if items:
+        placeholders["items"] = "\n".join(items)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        breaks_in_ha_version=_DEPRECATED_REMOVAL_VERSION,
+        config_entry_id=entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=(
+            "deprecated_status_sensor_used" if items else "deprecated_status_sensor"
+        ),
+        translation_placeholders=placeholders,
+    )
+    return True
+
+
 async def async_setup_entry(
-    _: HomeAssistant,
+    hass: HomeAssistant,
     entry: GoogleWifiConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Google Wifi sensors."""
     coordinator = entry.runtime_data
+    entity_registry = er.async_get(hass)
+    starting = hass.state is not CoreState.running
 
-    async_add_entities(
+    entities = [
         GoogleWifiSensor(coordinator, description) for description in SENSOR_TYPES
-    )
+    ]
+    if starting:
+        create = (
+            entity_registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{entry.entry_id}_{ATTR_STATUS}"
+            )
+            is not None
+        )
+    else:
+        create = _async_check_deprecated_status_sensor(
+            hass, entity_registry, entry.entry_id
+        )
+    if create:
+        entities.append(GoogleWifiSensor(coordinator, DEPRECATED_STATUS_SENSOR))
+
+    async_add_entities(entities)
+
+    if starting and create:
+        # Automations and scripts are only reliably known once Home Assistant has started.
+        @callback
+        def _async_check_deferred(_: HomeAssistant) -> None:
+            _async_check_deprecated_status_sensor(hass, entity_registry, entry.entry_id)
+
+        entry.async_on_unload(async_at_started(hass, _async_check_deferred))
 
 
 async def async_setup_platform(
@@ -171,3 +271,19 @@ class GoogleWifiSensor(GoogleWifiEntity, SensorEntity):
     def native_value(self) -> bool | datetime | float | str | None:
         """Return the sensor value."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Handle removal of the entity."""
+        # Core does not reload the config entry when an entity is disabled or
+        # deleted. It clears the registry entry before a deletion calls this.
+        if self.entity_description.key == ATTR_STATUS and (
+            self.registry_entry is None
+            or self.registry_entry.disabled_by is er.RegistryEntryDisabler.USER
+        ):
+            _async_check_deprecated_status_sensor(
+                self.hass,
+                er.async_get(self.hass),
+                self.coordinator.config_entry.entry_id,
+            )
+        await super().async_will_remove_from_hass()

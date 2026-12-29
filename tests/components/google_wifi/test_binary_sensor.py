@@ -13,7 +13,6 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.google_wifi.const import ATTR_STATUS, DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -122,48 +121,6 @@ async def test_connectivity_updates_after_failure_and_recovery(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=93))
     await hass.async_block_till_done()
 
-    state = hass.states.get(CONNECTIVITY_ENTITY_ID)
-    assert state is not None
-    assert state.state == STATE_ON
-
-
-@pytest.mark.parametrize(
-    "object_id",
-    [
-        pytest.param("google_wifi_status", id="default"),
-        pytest.param("custom_wifi_status", id="custom"),
-    ],
-)
-@pytest.mark.usefixtures("mock_default_status_response")
-async def test_legacy_status_sensor_cleanup(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    object_id: str,
-) -> None:
-    """Test setup removes the legacy status sensor from the entity registry."""
-    mock_config_entry.add_to_hass(hass)
-    legacy_entity = entity_registry.async_get_or_create(
-        Platform.SENSOR,
-        DOMAIN,
-        f"{mock_config_entry.entry_id}_{ATTR_STATUS}",
-        config_entry=mock_config_entry,
-        suggested_object_id=object_id,
-    )
-    assert legacy_entity.entity_id == f"sensor.{object_id}"
-
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert entity_registry.async_get(legacy_entity.entity_id) is None
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR,
-            DOMAIN,
-            f"{mock_config_entry.entry_id}_{ATTR_STATUS}",
-        )
-        is None
-    )
     state = hass.states.get(CONNECTIVITY_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON

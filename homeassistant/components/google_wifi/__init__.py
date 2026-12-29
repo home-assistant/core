@@ -5,10 +5,10 @@ from googlewifiapi import GoogleWifiAPI
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import ATTR_STATUS, DOMAIN
+from .const import DOMAIN
 from .coordinator import GoogleWifiCoordinator
 
 _PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
@@ -54,12 +54,6 @@ async def async_setup_entry(
             )
 
     entry.async_on_unload(coordinator.async_add_listener(_async_update_device))
-
-    entity_registry = er.async_get(hass)
-    if entity_id := entity_registry.async_get_entity_id(
-        Platform.SENSOR, DOMAIN, f"{entry.entry_id}_{ATTR_STATUS}"
-    ):
-        entity_registry.async_remove(entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 

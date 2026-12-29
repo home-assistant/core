@@ -16,16 +16,19 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.google_wifi import const
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     CONF_HOST,
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -45,6 +48,7 @@ from .const import (
 
 ENTITY_COUNT = 6
 SENSOR_COUNT = 5
+STATUS_ENTITY_ID = "sensor.google_wifi_status"
 
 
 async def setup_sensor_platform(
@@ -649,3 +653,250 @@ async def test_yaml_import_failure_creates_issue(
         )
         is None
     )
+
+
+async def _setup_with_deprecated_status_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    *,
+    object_id: str = "google_wifi_status",
+    disabled_by: er.RegistryEntryDisabler | None = None,
+) -> str:
+    """Pre-create the deprecated status registry entry and set up the integration."""
+    mock_config_entry.add_to_hass(hass)
+    entity = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        const.DOMAIN,
+        f"{mock_config_entry.entry_id}_{const.ATTR_STATUS}",
+        config_entry=mock_config_entry,
+        suggested_object_id=object_id,
+        disabled_by=disabled_by,
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return entity.entity_id
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_not_created(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the deprecated status sensor is not created without a registry entry."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR,
+            const.DOMAIN,
+            f"{mock_config_entry.entry_id}_{const.ATTR_STATUS}",
+        )
+        is None
+    )
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize(
+    "object_id",
+    [
+        pytest.param("google_wifi_status", id="default"),
+        pytest.param("custom_wifi_status", id="custom"),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_issue(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    object_id: str,
+) -> None:
+    """Test an existing enabled status sensor keeps working and creates an issue."""
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry, object_id=object_id
+    )
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "Online"
+
+    issue = issue_registry.async_get_issue(
+        const.DOMAIN, f"deprecated_status_sensor_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "deprecated_status_sensor"
+    assert issue.translation_placeholders == {"entity_id": entity_id}
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
+    await fire_polling_update(hass, 31)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "Offline"
+
+
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(er.RegistryEntryDisabler.USER, id="disabled_user"),
+        pytest.param(er.RegistryEntryDisabler.INTEGRATION, id="disabled_integration"),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_issue_used(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test the issue lists automations and scripts using the status sensor."""
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: {
+                "alias": "test_automation",
+                "triggers": {"trigger": "state", "entity_id": STATUS_ENTITY_ID},
+                "actions": {"action": "notify.notify", "data": {}},
+            }
+        },
+    )
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                "test_script": {
+                    "sequence": {
+                        "condition": "state",
+                        "entity_id": STATUS_ENTITY_ID,
+                        "state": "Online",
+                    }
+                }
+            }
+        },
+    )
+
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry, disabled_by=disabled_by
+    )
+
+    assert entity_registry.async_get(entity_id) is not None
+    issue = issue_registry.async_get_issue(
+        const.DOMAIN, f"deprecated_status_sensor_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "deprecated_status_sensor_used"
+    assert issue.translation_placeholders == {
+        "entity_id": entity_id,
+        "items": "- `automation.test_automation`\n- `script.test_script`",
+    }
+
+
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(er.RegistryEntryDisabler.INTEGRATION, id="disabled_integration"),
+        pytest.param(er.RegistryEntryDisabler.USER, id="disabled_user"),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_disabled_removed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    disabled_by: er.RegistryEntryDisabler,
+) -> None:
+    """Test an unused disabled status sensor is removed without creating an issue."""
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry, disabled_by=disabled_by
+    )
+
+    assert entity_registry.async_get(entity_id) is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_issue_lifecycle(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue survives reload and is deleted when the sensor is disabled."""
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry
+    )
+    issue_id = f"deprecated_status_sensor_{mock_config_entry.entry_id}"
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is not None
+
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id) is None
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_issue_removed_with_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted when the sensor is removed from the registry."""
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry
+    )
+    issue_id = f"deprecated_status_sensor_{mock_config_entry.entry_id}"
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is not None
+
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_status_sensor_issue_after_startup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is created once Home Assistant has started."""
+    hass.set_state(CoreState.starting)
+    entity_id = await _setup_with_deprecated_status_sensor(
+        hass, entity_registry, mock_config_entry
+    )
+    assert hass.states.get(entity_id) is not None
+    assert not issue_registry.issues
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(
+        const.DOMAIN, f"deprecated_status_sensor_{mock_config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "deprecated_status_sensor"
