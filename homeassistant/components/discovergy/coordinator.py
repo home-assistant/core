@@ -276,7 +276,7 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
                 name=(
                     f"{self.meter.measurement_type.capitalize()}"
                     f" {location.street} {location.street_number}"
-                    f" {description.name}"
+                    f" {description.name} ({self.meter.full_serial_number})"
                 ),
                 source=DOMAIN,
                 statistic_id=state.statistic_id,

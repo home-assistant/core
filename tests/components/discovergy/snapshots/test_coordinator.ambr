@@ -114,7 +114,7 @@
     'discovergy:abc123_energy': dict({
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
-      'name': 'Electricity Teststraße 1 consumption',
+      'name': 'Electricity Teststraße 1 consumption (abc123)',
       'source': 'discovergy',
       'statistic_id': 'discovergy:abc123_energy',
       'unit_class': 'energy',
@@ -123,7 +123,7 @@
     'discovergy:abc123_energy_out': dict({
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
-      'name': 'Electricity Teststraße 1 production',
+      'name': 'Electricity Teststraße 1 production (abc123)',
       'source': 'discovergy',
       'statistic_id': 'discovergy:abc123_energy_out',
       'unit_class': 'energy',
@@ -132,7 +132,7 @@
     'discovergy:def456_volume': dict({
       'has_sum': True,
       'mean_type': <StatisticMeanType.NONE: 0>,
-      'name': 'Gas Teststraße 1 consumption',
+      'name': 'Gas Teststraße 1 consumption (def456)',
       'source': 'discovergy',
       'statistic_id': 'discovergy:def456_volume',
       'unit_class': 'volume',
