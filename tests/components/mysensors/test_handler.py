@@ -46,9 +46,11 @@ async def test_internal_message_without_handler(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an internal message that the integration does not handle."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.mysensors")
     receive_message("0;255;3;0;14;Gateway startup complete.\n")
     await hass.async_block_till_done()
 
+    assert "Node update: node 0 child 255" in caplog.text
     assert not er.async_entries_for_config_entry(entity_registry, integration.entry_id)
     assert not dr.async_entries_for_config_entry(device_registry, integration.entry_id)
     assert not [
