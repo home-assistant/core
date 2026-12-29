@@ -1,6 +1,6 @@
 """Support for Broadlink buttons."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from broadlink_async.exceptions import BroadlinkException
 
@@ -43,12 +43,12 @@ class BroadlinkSyncTimeButton(BroadlinkEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Set the thermostat clock."""
         update_manager = self._device.update_manager
-        assert isinstance(update_manager, BroadlinkThermostatUpdateManager)
+        if TYPE_CHECKING:
+            assert isinstance(update_manager, BroadlinkThermostatUpdateManager)
         try:
             await update_manager.async_sync_time()
         except (BroadlinkException, OSError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="sync_time_failed",
-                translation_placeholders={"error": str(err)},
             ) from err

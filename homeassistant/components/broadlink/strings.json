@@ -175,7 +175,7 @@
       "message": "Failed to set up the device at {host}"
     },
     "sync_time_failed": {
-      "message": "Failed to set the time on the device: {error}"
+      "message": "Failed to set the time on the device"
     },
     "timing_too_long": {
       "message": "Broadlink devices cannot transmit an RF timing of {duration} s; the maximum is about 2 s"
