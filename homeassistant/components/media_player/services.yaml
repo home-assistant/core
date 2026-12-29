@@ -72,6 +72,7 @@ media_play_pause:
       supported_features:
         - - media_player.MediaPlayerEntityFeature.PAUSE
           - media_player.MediaPlayerEntityFeature.PLAY
+        - media_player.MediaPlayerEntityFeature.PLAY_PAUSE
 
 media_play:
   target:

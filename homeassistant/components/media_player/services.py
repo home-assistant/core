@@ -127,7 +127,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         MediaPlayerService.MEDIA_PLAY_PAUSE,
         None,
         "async_media_play_pause",
-        [MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE],
+        [
+            MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,
+            MediaPlayerEntityFeature.PLAY_PAUSE,
+        ],
     )
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY,
