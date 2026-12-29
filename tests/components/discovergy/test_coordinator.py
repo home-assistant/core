@@ -15,6 +15,7 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.discovergy.const import DOMAIN
+from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
@@ -103,6 +104,11 @@ class FakeMeterApi:
                 )
             time += timedelta(hours=1)
         return result
+
+
+@pytest.fixture(autouse=True)
+def mock_recorder(recorder_mock: Recorder) -> None:
+    """Set up the recorder the statistics are imported into."""
 
 
 @pytest.fixture

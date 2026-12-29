@@ -4,6 +4,7 @@ from pydiscovergy import Discovergy
 from pydiscovergy.authentication import BasicAuth
 import pydiscovergy.error as discovergyError
 
+from homeassistant.components.recorder import DOMAIN as RECORDER_DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -56,7 +57,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             discovergy_client=client,
         )
         await coordinator.async_config_entry_first_refresh()
-        if meter.measurement_type in STATISTIC_DESCRIPTIONS:
+        if (
+            meter.measurement_type in STATISTIC_DESCRIPTIONS
+            and RECORDER_DOMAIN in hass.config.components
+        ):
             statistics = DiscovergyStatisticsCoordinator(
                 hass=hass,
                 config_entry=entry,

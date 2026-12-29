@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.discovergy.const import DOMAIN
-from homeassistant.components.recorder import Recorder
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
@@ -22,11 +21,6 @@ def _meter_last_reading(meter_id: str) -> Reading:
         if meter_id == "d81a652fe0824f9a9d336016587d3b9d"
         else LAST_READING
     )
-
-
-@pytest.fixture(autouse=True)
-def mock_recorder(recorder_mock: Recorder) -> None:
-    """Set up the recorder, a dependency of the integration."""
 
 
 @pytest.fixture(name="discovergy")
