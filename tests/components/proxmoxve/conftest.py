@@ -24,6 +24,7 @@ from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
     ClusterResourcesCollection,
     ContainerResource,
+    LXCConfig,
     NodeAptUpdate,
     NodeAptUpdateProperty,
     NodeStorageResource,
@@ -33,6 +34,7 @@ from aioproxmox.model.pve import (
     NodeVersion,
     OperationalStatus,
     QemuAgentStatus,
+    QemuConfig,
     QemuResource,
 )
 import pytest
@@ -142,6 +144,10 @@ def _mock_guest(endpoint_cls: type, status_cls: type) -> MagicMock:
     """Mock a QEMU or LXC endpoint, whose status endpoint is set in __init__."""
     guest = create_autospec(endpoint_cls, instance=True)
     guest.status = _mock_endpoint(status_cls)
+    # No NICs unless a test or the fixture gives them
+    guest.config.return_value = (
+        LXCConfig() if endpoint_cls is LXCEndpoint else QemuConfig()
+    )
     return guest
 
 
@@ -237,6 +243,17 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     lxc_mocks = {
         ct.vmid: _mock_guest(LXCEndpoint, LXCStatusEndpoint) for ct in lxc_list
     }
+    # Two NICs on a VM, one on a container
+    qemu_mocks[100].config.return_value = QemuConfig.from_api(
+        {
+            "net0": "virtio=BC:24:11:00:01:00,bridge=vmbr0",
+            "net1": "virtio=BC:24:11:00:01:01,bridge=vmbr1",
+        },
+        100,
+    )
+    lxc_mocks[200].config.return_value = LXCConfig.from_api(
+        {"net0": "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:02:00,ip=dhcp"}, 200
+    )
     node.qemu.side_effect = qemu_mocks.__getitem__
     node.lxc.side_effect = lxc_mocks.__getitem__
 
