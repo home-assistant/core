@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
+from togrill_bluetooth.client import Client
 from togrill_bluetooth.exceptions import BaseError
 from togrill_bluetooth.packets import (
     PacketA0Notify,
@@ -16,14 +17,15 @@ from togrill_bluetooth.packets import (
     PacketA8Notify,
     PacketA300Write,
     PacketA301Write,
+    PacketWrite,
 )
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -209,12 +211,12 @@ async def test_set_ambient_number(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         service_data={
-            ATTR_VALUE: value,
+            NumberServiceArgument.VALUE: value,
         },
         target={
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -373,12 +375,12 @@ async def test_set_number(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         service_data={
-            ATTR_VALUE: value,
+            NumberServiceArgument.VALUE: value,
         },
         target={
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
@@ -426,15 +428,112 @@ async def test_set_number_write_error(
     with pytest.raises(HomeAssistantError, match=message):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             service_data={
-                ATTR_VALUE: 100,
+                NumberServiceArgument.VALUE: 100,
             },
             target={
-                ATTR_ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
             },
             blocking=True,
         )
+
+    mock_client.disconnect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
+async def test_set_number_write_timeout(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    mock_client_class: Mock,
+    disconnect_error: Exception | None,
+) -> None:
+    """Test that a write that times out connects again."""
+
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.NUMBER])
+
+    mock_client.mocked_notify(
+        PacketA8Notify(
+            probe=1,
+            alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+            temperature_1=50.0,
+        ),
+    )
+    mock_client.write.side_effect = [TimeoutError, None, None]
+    mock_client.disconnect.side_effect = disconnect_error
+
+    with pytest.raises(
+        HomeAssistantError, match="Communication failed with the device"
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            service_data={
+                NumberServiceArgument.VALUE: 100,
+            },
+            target={
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    mock_client.disconnect.assert_awaited_once()
+    assert mock_client_class.connect.await_count == 2
+    mock_client.disconnect.side_effect = None
+
+
+async def test_set_number_timeout_after_reconnect(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+) -> None:
+    """Test that a write that times out late keeps a newer connection."""
+
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.NUMBER])
+
+    mock_client.mocked_notify(
+        PacketA8Notify(
+            probe=1,
+            alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+            temperature_1=50.0,
+        ),
+    )
+    new_client = Mock(spec=Client)
+
+    async def _write(packet: PacketWrite) -> None:
+        mock_entry.runtime_data.client = new_client
+        raise TimeoutError
+
+    mock_client.write.side_effect = _write
+
+    with pytest.raises(
+        HomeAssistantError, match="Communication failed with the device"
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            service_data={
+                NumberServiceArgument.VALUE: 100,
+            },
+            target={
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+            },
+            blocking=True,
+        )
+
+    new_client.disconnect.assert_not_awaited()
 
 
 async def test_set_number_disconnected(
@@ -460,12 +559,12 @@ async def test_set_number_disconnected(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             service_data={
-                ATTR_VALUE: 100,
+                NumberServiceArgument.VALUE: 100,
             },
             target={
-                ATTR_ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
             },
             blocking=True,
         )

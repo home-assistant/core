@@ -189,6 +189,9 @@
       "block_9gag": {
         "name": "Block 9GAG"
       },
+      "block_algorithmically_generated_domains": {
+        "name": "Block algorithmically generated domains"
+      },
       "block_amazon": {
         "name": "Block Amazon"
       },
@@ -321,6 +324,9 @@
       "block_roblox": {
         "name": "Block Roblox"
       },
+      "block_rotating_ad_domains": {
+        "name": "Block rotating ad domains"
+      },
       "block_signal": {
         "name": "Block Signal"
       },
@@ -449,6 +455,16 @@
     },
     "update_error": {
       "message": "An error occurred while retrieving data from the NextDNS API for {entry}: {error}"
+    }
+  },
+  "issues": {
+    "deprecated_entity": {
+      "description": "The switch `{entity_id}` is deprecated because NextDNS no longer supports this setting. It always reports off, changing it has no effect, and it will be removed in a future version of Home Assistant.\n\nUpdate any dashboards, templates, automations or scripts that use it, then disable `{entity_id}`.",
+      "title": "NextDNS switch is deprecated"
+    },
+    "deprecated_entity_used": {
+      "description": "The switch `{entity_id}` is deprecated because NextDNS no longer supports this setting. It always reports off, changing it has no effect, and it will be removed in a future version of Home Assistant.\n\nIt is still used in the following automations or scripts:\n{items}\n\nUpdate them and any dashboards or templates that use it, then disable `{entity_id}`.",
+      "title": "[%key:component::nextdns::issues::deprecated_entity::title%]"
     }
   },
   "system_health": {

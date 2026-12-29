@@ -50,6 +50,14 @@
       }
     }
   },
+  "device": {
+    "light": {
+      "name": "Light {index}"
+    },
+    "outlet": {
+      "name": "Outlet {index}"
+    }
+  },
   "device_automation": {
     "trigger_subtype": {
       "button1": "Button 1",
@@ -199,6 +207,11 @@
       "sleep_mode": {
         "name": "Sleep mode"
       }
+    }
+  },
+  "exceptions": {
+    "communication_error": {
+      "message": "Error communicating with {name}"
     }
   },
   "title": "HomeKit Device"

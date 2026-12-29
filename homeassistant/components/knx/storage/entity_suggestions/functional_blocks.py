@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Required, TypedDict, over
 
 from awesomeversion import AwesomeVersion
 import probatio
+from xknx.dpt import DPTBase
 from xknx.typing import DPTMainSubDict
 from xknxproject.models import (
     Channel as ProjectChannel,
@@ -23,11 +24,13 @@ from xknxproject.models import (
     KNXProject,
 )
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from ...dpt import HaDptClass, get_binary_sensor_device_class, get_supported_dpts
 from ..const import CONF_DPT, CONF_GA_PASSIVE
-from ..dpa import functional_block
+from ..dpa import FB343, FB345, FB803, FB804, functional_block
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import (
     GASelector,
@@ -37,12 +40,14 @@ from ..knx_selector import (
     knx_selector_in,
 )
 from ..util import dpt_string_to_dict
+from .areas import device_space_ids
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 
 if TYPE_CHECKING:
@@ -53,6 +58,14 @@ MIN_SEMANTICS_PARSER_VERSION = AwesomeVersion("3.9.0")
 
 # default platform of functional blocks representable by multiple platforms
 FUNCTIONAL_BLOCK_DEFAULT_PLATFORM: Final = {"417": Platform.LIGHT}
+
+# datapoints telling more about a binary sensor than the DPT of its group address
+BINARY_SENSOR_DEVICE_CLASSES: Final[dict[str, BinarySensorDeviceClass]] = {
+    FB343.WINDOW_STATUS: BinarySensorDeviceClass.WINDOW,
+    FB345.PRESENCE_STATUS: BinarySensorDeviceClass.OCCUPANCY,
+    FB803.RAIN_ALARM: BinarySensorDeviceClass.MOISTURE,
+    FB804.FROST_ALARM: BinarySensorDeviceClass.COLD,
+}
 
 type ConfigPath = tuple[str, ...]
 type GaSlot = Literal["write", "state"]
@@ -195,6 +208,25 @@ def _selector_dpt_enum(selector: GASelector) -> type[Enum] | None:
     return None
 
 
+def _selector_dpt_classes(selector: GASelector) -> list[HaDptClass] | None:
+    """Return the selectors dpt classes, if it uses them."""
+    if isinstance(selector.dpt, list):
+        return selector.dpt
+    return None
+
+
+def _supported_dpt(ga_dpt: DPTType | None, dpt_classes: list[HaDptClass]) -> str | None:
+    """Return the supported DPT of a group address, if it is of one of the classes."""
+    if ga_dpt is None:
+        return None
+    if (transcoder := DPTBase.parse_transcoder(ga_dpt)) is None:
+        return None
+    dpt = transcoder.dpt_number_str()
+    if (dpt_info := get_supported_dpts().get(dpt)) is None:
+        return None
+    return dpt if dpt_info["dpt_class"] in dpt_classes else None
+
+
 def _dpt_matches(ga_dpt: DPTType | None, valid_dpt: DPTMainSubDict) -> bool:
     """Check whether a group address DPT matches a valid DPT (sub None matches any)."""
     return (
@@ -206,20 +238,30 @@ def _dpt_matches(ga_dpt: DPTType | None, valid_dpt: DPTMainSubDict) -> bool:
 
 def _ga_dpt_valid_for_selector(ga_dpt: DPTType | None, selector: GASelector) -> bool:
     """Check whether a group addresses DPT is accepted by a GASelector."""
+    dpt_classes = _selector_dpt_classes(selector)
     if selector.valid_dpt is not None:
-        return any(
+        valid = any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(dpt)) for dpt in selector.valid_dpt
         )
+        if valid or dpt_classes is None:
+            # with DPT classes `valid_dpt` only names additional DPTs
+            return valid
     if (dpt_enum := _selector_dpt_enum(selector)) is not None:
         return any(
             _dpt_matches(ga_dpt, dpt_string_to_dict(item.value)) for item in dpt_enum
         )
-    # dpt-class lists or no restriction: don't reject based on project DPT
+    if dpt_classes is not None:
+        # the `dpt` config key is set from the project DPT - optional ones may be unset
+        return (
+            not selector.dpt_required or _supported_dpt(ga_dpt, dpt_classes) is not None
+        )
     return True
 
 
 def _dpt_select_value(ga_dpt: DPTType | None, selector: GASelector) -> str | None:
-    """Value for the `dpt` config key of dpt-enum selectors matching a group addresses DPT."""
+    """Value for the `dpt` config key of selectors matching a group addresses DPT."""
+    if (dpt_classes := _selector_dpt_classes(selector)) is not None:
+        return _supported_dpt(ga_dpt, dpt_classes)
     if (dpt_enum := _selector_dpt_enum(selector)) is None:
         return None
     return next(
@@ -366,6 +408,27 @@ def _validates(platform: Platform, knx_config: dict[str, Any]) -> bool:
     return True
 
 
+def _binary_sensor_registry(
+    project: KNXProject, assignment: _SlotAssignment
+) -> SuggestedRegistryOptions:
+    """Suggest the device class the datapoints of a binary sensor tell.
+
+    The entity derives a device class from the DPT of its state address by
+    itself - only one that differs is suggested, as it replaces the derived one.
+    """
+    # a state only key is assigned a single datapoint
+    if (device_class := BINARY_SENSOR_DEVICE_CLASSES.get(assignment.dpas[0])) is None:
+        return SuggestedRegistryOptions()
+    dpt = project["group_addresses"][assignment.ga_schema["state"]]["dpt"]
+    if (
+        dpt is not None
+        and (transcoder := DPTBase.transcoder_by_dpt(dpt["main"], dpt.get("sub")))
+        and get_binary_sensor_device_class(transcoder) is device_class
+    ):
+        return SuggestedRegistryOptions()
+    return SuggestedRegistryOptions(device_class=device_class)
+
+
 def _build_platform_suggestion(
     project: KNXProject,
     channel: ProjectChannel,
@@ -400,6 +463,9 @@ def _build_platform_suggestion(
             unmatched.update(assignments[path].dpas)
         return PlatformSuggestion(
             knx=knx_config,
+            registry=_binary_sensor_registry(project, alternative["ga_sensor",])
+            if platform is Platform.BINARY_SENSOR
+            else SuggestedRegistryOptions(),
             # names carry the semantics a channel name often lacks
             matched_group_addresses=[
                 SuggestedGroupAddress(
@@ -423,6 +489,7 @@ def _build_channel_suggestion(
     device_address: str,
     channel_id: str,
     channel: ProjectChannel,
+    space_id: str | None,
 ) -> ProviderSuggestion | None:
     """Build the suggestion for one channel, if it has supported functional blocks."""
     functional_block_platforms = _functional_block_platforms()
@@ -452,6 +519,7 @@ def _build_channel_suggestion(
         suggested_name=channel["name"] or device["name"],
         group_id=device_address,
         group_name=device["name"],
+        space_id=space_id,
         secondary_info=channel["name"],
         platform_options=list(suggestions),
         suggestions=suggestions,
@@ -471,13 +539,18 @@ def _disambiguate_names(candidates: list[ProviderSuggestion]) -> None:
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all channels with supported functional blocks."""
+    device_spaces = device_space_ids(project.get("locations") or {})
     candidates = [
         candidate
         for device_address, device in project["devices"].items()
         for channel_id, channel in device["channels"].items()
         if (
             candidate := _build_channel_suggestion(
-                project, device_address, channel_id, channel
+                project,
+                device_address,
+                channel_id,
+                channel,
+                device_spaces.get(device_address),
             )
         )
         is not None

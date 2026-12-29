@@ -600,7 +600,8 @@ async def test_local_abort_on_duplicate_entry(hass: HomeAssistant) -> None:
     MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": TEST_TOKEN,
@@ -715,7 +716,8 @@ async def test_cloud_reauth_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -760,7 +762,8 @@ async def test_cloud_reauth_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -802,7 +805,8 @@ async def test_local_reauth_legacy(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "username": TEST_EMAIL,
@@ -855,7 +859,8 @@ async def test_local_reauth_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -906,7 +911,8 @@ async def test_local_reauth_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID2,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -951,7 +957,8 @@ async def test_cloud_reconfigure_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -995,7 +1002,8 @@ async def test_cloud_reconfigure_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -1037,7 +1045,8 @@ async def test_local_reconfigure_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -1085,7 +1094,8 @@ async def test_local_reconfigure_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID2,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -1130,7 +1140,8 @@ async def test_reconfigure_switch_cloud_to_local(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -1387,6 +1398,35 @@ async def test_zeroconf_flow_already_configured(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    "discovery_info", [FAKE_ZERO_CONF_INFO, FAKE_ZERO_CONF_INFO_LOCAL]
+)
+async def test_zeroconf_flow_without_gateway_pin(
+    hass: HomeAssistant, discovery_info: ZeroconfServiceInfo
+) -> None:
+    """Test that zeroconf aborts when the gateway does not announce its PIN."""
+    properties = dict(discovery_info.properties)
+    del properties["gateway_pin"]
+    discovery_info = ZeroconfServiceInfo(
+        ip_address=discovery_info.ip_address,
+        ip_addresses=discovery_info.ip_addresses,
+        port=discovery_info.port,
+        hostname=discovery_info.hostname,
+        type=discovery_info.type,
+        name=discovery_info.name,
+        properties=properties,
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        data=discovery_info,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_gateway_pin"
 
 
 @pytest.fixture
@@ -2029,7 +2069,7 @@ async def test_somfy_reauth_success(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
         version=1,
-        minor_version=2,
+        minor_version=3,
         data={
             "hub": "somfy",
             "api_type": "cloud",
@@ -2093,7 +2133,7 @@ async def test_somfy_reauth_wrong_account(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
         version=1,
-        minor_version=2,
+        minor_version=3,
         data={
             "hub": "somfy",
             "api_type": "cloud",

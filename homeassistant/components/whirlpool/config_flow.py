@@ -75,7 +75,9 @@ async def authenticate(
             and not appliances_manager.washers
             and not appliances_manager.dryers
             and not appliances_manager.ovens
+            and not appliances_manager.microwaves
             and not appliances_manager.refrigerators
+            and not appliances_manager.unsupported_appliances
         ):
             return "no_appliances"
 
@@ -112,7 +114,14 @@ class WhirlpoolConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=REAUTH_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(
+                REAUTH_SCHEMA,
+                {
+                    key: value
+                    for key, value in (user_input or {}).items()
+                    if key != CONF_PASSWORD
+                },
+            ),
             errors=errors,
             description_placeholders={"name": "Whirlpool"},
         )
@@ -137,5 +146,14 @@ class WhirlpoolConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors = {"base": error_key}
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA,
+                {
+                    key: value
+                    for key, value in user_input.items()
+                    if key != CONF_PASSWORD
+                },
+            ),
+            errors=errors,
         )

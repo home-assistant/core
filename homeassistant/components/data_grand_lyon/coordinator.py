@@ -7,9 +7,13 @@ from typing import override
 from aiohttp import ClientError, ClientResponseError
 from data_grand_lyon_ha import (
     DataGrandLyonClient,
+    TclAlert,
+    TclAlertSeverityType,
+    TclAlertType,
     TclParkAndRide,
     TclPassage,
     VelovStation,
+    filter_tcl_alerts_by_line,
     filter_tcl_passages_by_lines_stops,
     find_tcl_park_and_ride_by_id,
     find_velov_stations_by_ids,
@@ -28,6 +32,7 @@ from .const import (
     CONF_STOP_ID,
     DOMAIN,
     LOGGER,
+    SUBENTRY_TYPE_LINE,
     SUBENTRY_TYPE_PARK_AND_RIDE,
     SUBENTRY_TYPE_STOP,
     SUBENTRY_TYPE_VELOV_STATION,
@@ -41,6 +46,7 @@ class DataGrandLyonData:
     tcl_coordinator: DataGrandLyonTclCoordinator
     velov_coordinator: DataGrandLyonVelovCoordinator
     park_and_ride_coordinator: DataGrandLyonParkAndRideCoordinator
+    alerts_coordinator: DataGrandLyonAlertsCoordinator
 
 
 type DataGrandLyonConfigEntry = ConfigEntry[DataGrandLyonData]
@@ -238,3 +244,86 @@ class DataGrandLyonParkAndRideCoordinator(
                     subentry.subentry_id,
                 )
         return parks
+
+
+class DataGrandLyonAlertsCoordinator(DataUpdateCoordinator[dict[str, list[TclAlert]]]):
+    """Coordinator for TCL traffic alerts."""
+
+    config_entry: DataGrandLyonConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: DataGrandLyonConfigEntry,
+        client: DataGrandLyonClient,
+    ) -> None:
+        """Initialize the coordinator."""
+        self.client = client
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN}_alerts",
+            update_interval=timedelta(minutes=5),
+        )
+        self._reported_unknown_types: set[str] = set()
+        self._reported_unknown_severity_types: set[str] = set()
+
+    @override
+    async def _async_update_data(self) -> dict[str, list[TclAlert]]:
+        """Fetch alerts for all monitored lines."""
+        line_subentries = list(
+            self.config_entry.get_subentries_of_type(SUBENTRY_TYPE_LINE)
+        )
+        if not line_subentries:
+            return {}
+
+        try:
+            all_alerts = await self.client.get_tcl_alerts()
+        except ClientResponseError as err:
+            if err.status in (401, 403):
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_alerts",
+            ) from err
+        except (ClientError, TimeoutError, ValueError, KeyError) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_alerts",
+            ) from err
+
+        self._report_unknown_types(all_alerts)
+
+        # A line with no alert must stay available, so its key is always set.
+        return {
+            subentry.subentry_id: filter_tcl_alerts_by_line(
+                all_alerts, subentry.data[CONF_LINE]
+            )
+            for subentry in line_subentries
+        }
+
+    def _report_unknown_types(self, alerts: list[TclAlert]) -> None:
+        """Log each unknown alert type once."""
+        for alert in alerts:
+            if (
+                alert.type is TclAlertType.UNKNOWN
+                and alert.type_raw not in self._reported_unknown_types
+            ):
+                self._reported_unknown_types.add(alert.type_raw)
+                LOGGER.warning(
+                    "Unknown TCL alert type %r, please report it to the data-grand-lyon-ha library",
+                    alert.type_raw,
+                )
+            if (
+                alert.type_severite is TclAlertSeverityType.UNKNOWN
+                and alert.type_severite_raw not in self._reported_unknown_severity_types
+            ):
+                self._reported_unknown_severity_types.add(alert.type_severite_raw)
+                LOGGER.warning(
+                    "Unknown TCL alert severity type %r, please report it to the data-grand-lyon-ha library",
+                    alert.type_severite_raw,
+                )

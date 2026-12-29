@@ -14,7 +14,6 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from . import TeslemetryConfigEntry
 from .const import DOMAIN
 from .entity import (
     TeslemetryRootEntity,
@@ -22,7 +21,7 @@ from .entity import (
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import handle_vehicle_command
-from .models import TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryVehicleData
 
 ENGAGED = "Engaged"
 
@@ -72,7 +71,7 @@ class TeslemetryVehicleLockEntity(TeslemetryRootEntity, LockEntity):
         """Lock the doors."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.door_lock())
+        await handle_vehicle_command(self.hass, self.config_entry, self.api.door_lock())
         self._attr_is_locked = True
         self.async_write_ha_state()
 
@@ -81,7 +80,9 @@ class TeslemetryVehicleLockEntity(TeslemetryRootEntity, LockEntity):
         """Unlock the doors."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.door_unlock())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.door_unlock()
+        )
         self._attr_is_locked = False
         self.async_write_ha_state()
 
@@ -157,7 +158,9 @@ class TeslemetryCableLockEntity(TeslemetryRootEntity, LockEntity):
         """Unlock charge cable lock."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
 
-        await handle_vehicle_command(self.api.charge_port_door_open())
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.api.charge_port_door_open()
+        )
         self._attr_is_locked = False
         self.async_write_ha_state()
 
