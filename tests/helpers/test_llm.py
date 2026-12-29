@@ -1,5 +1,6 @@
 """Tests for the llm helpers."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -2131,3 +2132,42 @@ def test_format_short_ids(
 ) -> None:
     """Test full IDs get the shortest suffix that is unique for their prefix."""
     assert llm.format_short_ids(pairs) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(
+            "2026-12-29T10:00:00+01:00",
+            datetime(2026, 12, 29, 9, tzinfo=UTC),
+            id="offset",
+        ),
+        # The time zone of the tests is US/Pacific
+        pytest.param(
+            "2026-12-29T10:00:00",
+            datetime(2026, 12, 29, 18, tzinfo=UTC),
+            id="local_time",
+        ),
+    ],
+)
+async def test_parse_datetime_as_utc(
+    hass: HomeAssistant, value: str, expected: datetime
+) -> None:
+    """Test a tool argument is parsed as a datetime in UTC."""
+    result = llm.parse_datetime_as_utc(value)
+
+    assert result == expected
+    # Equal aware datetimes can still have different offsets
+    assert result.tzinfo is UTC
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("2026-12-29T25:00:00", id="invalid_time"),
+        pytest.param("yesterday", id="not_a_datetime"),
+    ],
+)
+async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) -> None:
+    """Test an invalid tool argument is not parsed."""
+    assert llm.parse_datetime_as_utc(value) is None

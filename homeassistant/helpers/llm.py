@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
+from datetime import datetime
 import re
 from typing import Any, override
 
@@ -18,6 +19,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import JsonObjectType
 from homeassistant.util.ulid import ulid_now
@@ -702,6 +704,19 @@ _TEXT_SEPARATOR_VALUE = re.compile(
 _TEXT_SECRET_KEY = re.compile(
     r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
 )
+
+
+def parse_datetime_as_utc(value: str) -> datetime | None:
+    """Parse an ISO 8601 datetime from a tool argument and return it in UTC.
+
+    Local time is used when the value has no UTC offset. Returns None when the
+    value is not a valid datetime.
+    """
+    try:
+        parsed = dt_util.parse_datetime(value, raise_on_error=True)
+    except ValueError:
+        return None
+    return dt_util.as_utc(parsed)
 
 
 def mask_secrets_in_text(text: str) -> str:
