@@ -22,7 +22,10 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant import config_entries, setup
 from homeassistant.components import binary_sensor, template
 from homeassistant.components.config import entity_registry as entity_registry_config
-from homeassistant.components.template.const import BINARY_SENSOR_DEPRECATED_ATTRIBUTES
+from homeassistant.components.template.const import (
+    BINARY_SENSOR_DEPRECATED_ATTRIBUTES,
+    DATA_LINKED_ENTITIES,
+)
 from homeassistant.components.template.entity import AbstractTemplateEntity
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
@@ -1936,6 +1939,96 @@ async def test_yaml_device_id_reload_enabled_device(
     assert state is not None
     assert state.state == STATE_ON
     assert "Entity id already exists" not in caplog.text
+
+
+async def test_yaml_trigger_device_link(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A prefixed linked trigger entity follows the current coordinator."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "printer")}
+    )
+    section = {
+        "unique_id": "printer",
+        "triggers": [{"trigger": "event", "event_type": "printer_status"}],
+        "binary_sensor": {
+            "name": "Ready",
+            "unique_id": "ready",
+            "device_id": device.id,
+            "state": "{{ trigger.event.data.ready }}",
+        },
+    }
+    assert await setup.async_setup_component(
+        hass, template.DOMAIN, {"template": section}
+    )
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        binary_sensor.DOMAIN, template.DOMAIN, "printer-ready"
+    )
+    assert entity_id is not None
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id) is None
+    device_registry.async_update_device(device.id, disabled_by=None)
+    await hass.async_block_till_done()
+    hass.bus.async_fire("printer_status", {"ready": True})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, STATE_ON)
+
+    section["triggers"] = [{"trigger": "event", "event_type": "new_status"}]
+    with patch(
+        "homeassistant.config.async_hass_config_yaml",
+        return_value={"template": section},
+    ):
+        await hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+    await hass.async_block_till_done()
+    hass.bus.async_fire("new_status", {"ready": False})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, STATE_OFF)
+    hass.bus.async_fire("printer_status", {"ready": True})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, STATE_OFF)
+
+
+async def test_yaml_reload_after_cleanup_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed removal must not prevent the next linked entity from reloading."""
+    config = {
+        "template": {
+            "binary_sensor": [
+                {
+                    "name": name,
+                    "unique_id": name,
+                    "device_id": "missing",
+                    "state": "{{ true }}",
+                }
+                for name in ("first", "second")
+            ]
+        }
+    }
+    assert await setup.async_setup_component(hass, template.DOMAIN, config)
+    await hass.async_block_till_done()
+    first = hass.data[DATA_LINKED_ENTITIES][binary_sensor.DOMAIN, "first"]
+    second = hass.data[DATA_LINKED_ENTITIES][binary_sensor.DOMAIN, "second"]
+    with (
+        patch.object(first, "async_remove", side_effect=RuntimeError("cleanup failed")),
+        patch.object(
+            second, "async_remove", wraps=second.async_remove
+        ) as remove_second,
+        patch("homeassistant.config.async_hass_config_yaml", return_value={}),
+    ):
+        await hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+    await hass.async_block_till_done()
+    assert "Error removing linked binary_sensor template first" in caplog.text
+    remove_second.assert_awaited_once()
+    assert not hass.states.is_state("binary_sensor.second", STATE_ON)
 
 
 async def test_yaml_device_id_missing(

@@ -1,6 +1,7 @@
 """Services for the template integration."""
 
 import asyncio
+import logging
 
 from homeassistant import config as conf_util
 from homeassistant.const import CONF_DEVICE_ID, CONF_UNIQUE_ID
@@ -19,6 +20,8 @@ from .const import (
 )
 from .helpers import async_get_blueprints, process_config
 from .repairs import async_update_deprecated_template_options_issues
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def _async_reload_config(call: ServiceCall) -> None:
@@ -56,11 +59,16 @@ async def _async_reload_config(call: ServiceCall) -> None:
                             (domain, f"{prefix}-{unique_id}" if prefix else unique_id)
                         )
         hass.data[DATA_RELOADING_LINKS] = pending.intersection(linked)
-        previous = list(linked.values())
+        previous = linked.copy()
         linked.clear()
         # Include entities already removed from the platform's entity map.
-        for tracked in previous:
-            await tracked.async_remove()
+        for (entity_domain, unique_id), tracked in previous.items():
+            try:
+                await tracked.async_remove()
+            except Exception:
+                _LOGGER.exception(
+                    "Error removing linked %s template %s", entity_domain, unique_id
+                )
     await async_reload_integration_platforms(hass, DOMAIN, PLATFORMS)
 
     if DOMAIN in conf:
