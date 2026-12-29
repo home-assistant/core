@@ -565,6 +565,18 @@ class VictronBLESensorEntity(PassiveBluetoothProcessorEntity, SensorEntity):
 
     entity_description: VictronBLESensorEntityDescription
 
+    def __init__(
+        self,
+        processor: PassiveBluetoothDataProcessor[float | int | str | None, Any],
+        entity_key: PassiveBluetoothEntityKey,
+        _description: VictronBLESensorEntityDescription,
+        context: Any = None,
+    ) -> None:
+        """Create the sensor using the current entity description."""
+        super().__init__(
+            processor, entity_key, SENSOR_DESCRIPTIONS[entity_key.key], context
+        )
+
     @property
     @override
     def native_value(self) -> float | int | str | None:

@@ -1,5 +1,6 @@
 """Test updating sensors in the victron_ble integration."""
 
+from collections.abc import Callable
 import json
 import time
 
@@ -12,9 +13,13 @@ from pytest_homeassistant.components.bluetooth import (
     inject_advertisement_with_time_and_source_connectable,
     inject_bluetooth_service_info,
 )
+from sensor_state_data import SensorUpdate
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth.passive_update_processor import (
+    PassiveBluetoothDataProcessor,
+    PassiveBluetoothEntityKey,
+    PassiveBluetoothProcessorCoordinator,
     serialize_entity_description,
 )
 from homeassistant.components.victron_ble.const import (
@@ -26,6 +31,7 @@ from homeassistant.components.victron_ble.sensor import SENSOR_DESCRIPTIONS
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import EntityDescription
 
 from .fixtures import (
     VICTRON_AC_CHARGER_SERVICE_INFO,
@@ -279,11 +285,56 @@ async def test_reauth_triggered_only_once(
 @pytest.mark.usefixtures("enable_bluetooth")
 async def test_combined_off_reason(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test a combined off reason is reported without triggering reauth.
 
     Regression test for https://github.com/home-assistant/core/issues/167105
     """
+    original_async_register_processor = (
+        PassiveBluetoothProcessorCoordinator.async_register_processor
+    )
+
+    def async_register_processor(
+        coordinator: PassiveBluetoothProcessorCoordinator[SensorUpdate],
+        processor: PassiveBluetoothDataProcessor[
+            float | int | str | None, SensorUpdate
+        ],
+        entity_description_class: type[EntityDescription] | None = None,
+    ) -> Callable[[], None]:
+        """Restore an old off-reason description before registering."""
+        description = serialize_entity_description(SENSOR_DESCRIPTIONS["off_reason"])
+        description["options"] = [
+            option
+            for option in description["options"]
+            if option
+            not in {
+                "switched_off_user",
+                "engine_shutdown_and_remote_input",
+                "engine_shutdown_and_no_input_power",
+                "engine_shutdown_remote_input_and_no_input_power",
+            }
+        ]
+        assert processor.restore_key is not None
+        coordinator.restore_data[processor.restore_key] = {
+            "devices": {},
+            "entity_descriptions": {
+                PassiveBluetoothEntityKey("off_reason", None).to_string(): description
+            },
+            "entity_names": {},
+            "entity_data": {},
+        }
+        return original_async_register_processor(
+            coordinator, processor, entity_description_class
+        )
+
+    monkeypatch.setattr(
+        PassiveBluetoothProcessorCoordinator,
+        "async_register_processor",
+        async_register_processor,
+    )
+
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -315,7 +366,13 @@ async def test_combined_off_reason(
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert len(flows) == 0
 
-    state = hass.states.get("sensor.dc_dc_converter_off_reason")
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{service_info.address}-off_reason",
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "engine_shutdown_and_no_input_power"
 
