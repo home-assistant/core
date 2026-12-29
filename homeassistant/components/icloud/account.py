@@ -276,7 +276,7 @@ class IcloudAccount:
         self.api: PyiCloudService | None = None
         # Read by the reauth flow when api.requires_2fa cannot be trusted.
         self.requires_verification_code = False
-        self._passive_challenge = False
+        self._unflagged_challenge = False
         self._owner_fullname: str | None = None
         self._family_members_fullname: dict[str, str] = {}
         self._devices: dict[str, IcloudDevice] = {}
@@ -594,32 +594,49 @@ class IcloudAccount:
         # authenticate() never sets api.requires_2fa, which is what the reauth
         # flow reads to decide whether to ask for a code.
         self.requires_verification_code = two_factor and keep_session
+        # A challenge raised without a flag must also pause subsequent polls.
+        self._unflagged_challenge = (
+            self.requires_verification_code
+            and self.api is not None
+            and not self.api.requires_2fa
+        )
         if start_reauth:
             self._require_reauth()
 
-    def update_devices(self, locate: bool = True) -> None:
-        """Update iCloud devices."""
-        if self.api is None:
+    def _pause_for_verification(self, api: PyiCloudService) -> bool:
+        """Keep the session that needs a code or a trusted device."""
+        if self._closed:
+            return True
+        if not api.requires_2fa and not api.requires_2sa:
+            return False
+        self.api = api
+        self._deferred_challenge = None
+        self._unflagged_challenge = False
+        self.requires_verification_code = api.requires_2fa
+        self._require_reauth()
+        self._fetch_interval = self._max_interval
+        self._schedule_next_fetch()
+        return True
+
+    def update_devices(
+        self, locate: bool = True, *, replacement: PyiCloudService | None = None
+    ) -> None:
+        """Update devices without losing a deferred challenge during recovery."""
+        api = replacement if replacement is not None else self.api
+        if api is None or self._pause_for_verification(api):
             return
         _LOGGER.debug("Updating devices")
 
-        if self.api.requires_2fa:
-            self.requires_verification_code = True
-            self._require_reauth()
-            # Keep the timer running so polling resumes by itself once the
-            # user has entered their verification code.
-            self._fetch_interval = self._max_interval
-            self._schedule_next_fetch()
-            return
-
         try:
-            api_devices = self.api.devices
+            api_devices = api.devices
         except Exception as err:
             if _is_auth_failure(err):
                 # Refreshing the devices is where a stored session is usually
                 # turned down. Retrying that here every couple of minutes gets
                 # nowhere, so hand it to the caller, which asks the user.
                 raise
+            if self._pause_for_verification(api):
+                return
             _LOGGER.error("Unknown iCloud error: %s", err)
             self._fetch_interval = 2
             dispatcher_send(self.hass, self.signal_device_update)
@@ -643,10 +660,15 @@ class IcloudAccount:
                 # altogether.
                 _LOGGER.debug("Could not request an iCloud location refresh: %s", err)
 
-        if self.api.requires_2fa:
-            self._handle_auth_required(two_factor=True, keep_session=True)
-            self._fetch_interval = self._max_interval
-            self._schedule_next_fetch()
+        if self._pause_for_verification(api):
+            return
+        if replacement is not None and not refreshed:
+            # Cached data cannot resolve a challenge on the previous session.
+            self._fetch_interval = 2
+            return
+
+        devices = list(api_devices)
+        if self._closed:
             return
 
         if self._owner_fullname is None and api_devices.user_info is not None:
@@ -657,8 +679,8 @@ class IcloudAccount:
             # without them.
             self._read_account_names(api_devices.user_info)
 
-        # Gets devices infos
-        devices = list(api_devices)
+        if replacement is not None:
+            self.api = replacement
         new_device = False
         reported_device_ids: set[str] = set()
         first_status: dict[str, Any] | None = None
@@ -753,10 +775,9 @@ class IcloudAccount:
 
         # Cached devices alone do not prove a pending challenge was answered.
         if refreshed:
-            if not self.api.requires_2sa:
-                self._deferred_challenge = None
+            self._deferred_challenge = None
             self.requires_verification_code = False
-            self._passive_challenge = False
+            self._unflagged_challenge = False
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
@@ -1015,12 +1036,10 @@ class IcloudAccount:
             return
         if api.requires_2sa and not api.requires_2fa:
             # Two-step verification needs a trusted device before a code.
-            self._passive_challenge = False
+            self._unflagged_challenge = False
             self.requires_verification_code = False
             self._require_reauth()
             return
-        # An exception alone leaves no pyicloud flag for later polls to check.
-        self._passive_challenge = not api.requires_2fa
         self._handle_auth_required(two_factor=True, keep_session=True)
 
     async def async_run_find_my_job[*_Ts, _T](
@@ -1256,13 +1275,24 @@ class IcloudAccount:
             # A passive refresh may have reported a lock during login.
             if self.api is not rejected or self._closed:
                 return
-            self.api = replacement
+            # Keep an outstanding code bound to its session until the new
+            # one can read devices. Otherwise detach rejected devices at once
+            # so commands cannot reach them if the replacement is offline.
             try:
-                self.update_devices()
+                if self._deferred_challenge is rejected:
+                    self.update_devices(replacement=replacement)
+                else:
+                    self.api = replacement
+                    self.update_devices()
             except Exception as update_err:
+                if self._closed:
+                    return
                 if _has_verification_challenge(update_err, replacement):
+                    self.api = replacement
                     self._handle_auth_required(two_factor=True, keep_session=True)
                     return
+                if _is_auth_failure(update_err):
+                    self.api = None
                 raise
 
     def _poll_account(self, timer: CALLBACK_TYPE | None) -> None:
@@ -1298,7 +1328,7 @@ class IcloudAccount:
             (
                 self.api.requires_2sa
                 or self.api.requires_2fa
-                or (self.requires_verification_code and self._passive_challenge)
+                or (self.requires_verification_code and self._unflagged_challenge)
             )
             and self._reauth_pending()
         ):
