@@ -46,6 +46,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
+from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
 
 
@@ -124,6 +125,25 @@ async def toggle_players(
     )
     await hass.data[DATA_COMPONENT].async_add_entities([playing, paused])
     return playing, paused
+
+
+async def test_play_pause_target_filter(hass: HomeAssistant) -> None:
+    """Only DLNA renderers can advertise a single action in the toggle picker."""
+    assert await async_setup_component(hass, media_player.DOMAIN, {})
+    descriptions = await async_get_all_descriptions(hass)
+    toggle = descriptions[media_player.DOMAIN][MediaPlayerService.MEDIA_PLAY_PAUSE]
+    features = media_player.MediaPlayerEntityFeature
+    assert toggle["target"]["entity"] == [
+        {
+            "domain": ["media_player"],
+            "supported_features": [features.PAUSE | features.PLAY],
+        },
+        {
+            "domain": ["media_player"],
+            "integration": "dlna_dmr",
+            "supported_features": [features.PAUSE, features.PLAY],
+        },
+    ]
 
 
 @pytest.mark.parametrize(
