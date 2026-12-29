@@ -31,24 +31,21 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     FAN_MEDIUM,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.gree_infrared.const import DOMAIN
 from homeassistant.components.infrared import InfraredCommand, InfraredReceivedSignal
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
+    STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -186,15 +183,15 @@ async def test_switch_encodes_both_states(
 ) -> None:
     """Test each switch sends a whole frame carrying its own flag, on and off."""
     for service, expected_command, expected_state in (
-        (SERVICE_TURN_ON, on_command, STATE_ON),
-        (SERVICE_TURN_OFF, off_command, STATE_OFF),
+        (SwitchService.TURN_ON, on_command, STATE_ON),
+        (SwitchService.TURN_OFF, off_command, STATE_OFF),
     ):
         mock_infrared_emitter_entity.send_command_calls.clear()
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -220,20 +217,23 @@ async def test_switch_frame_carries_the_climate_state(
     """
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.DRY},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.DRY},
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 25},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 25,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_MEDIUM},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_MEDIUM},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
@@ -241,7 +241,7 @@ async def test_switch_frame_carries_the_climate_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _TURBO_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _TURBO_ENTITY_ID},
         blocking=True,
     )
 
@@ -271,14 +271,17 @@ async def test_switch_frame_carries_changes_made_while_off(
     """
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 27},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 27,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_MEDIUM},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_MEDIUM},
         blocking=True,
     )
     assert not mock_infrared_emitter_entity.send_command_calls
@@ -286,7 +289,7 @@ async def test_switch_frame_carries_changes_made_while_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
 
@@ -348,7 +351,7 @@ async def test_switch_frame_carries_a_remote_frame_with_climate_disabled(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
 
@@ -375,21 +378,21 @@ async def test_climate_frame_carries_the_switch_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: _LIGHT_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _LIGHT_ENTITY_ID},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
 
@@ -421,8 +424,8 @@ async def test_overlapping_sends_keep_both_changes(
     """
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
@@ -445,7 +448,7 @@ async def test_overlapping_sends_keep_both_changes(
             hass.services.async_call(
                 SWITCH_DOMAIN,
                 SwitchService.TURN_ON,
-                {CommonServiceArgument.ENTITY_ID: _TURBO_ENTITY_ID},
+                {TargetKey.ENTITY_ID: _TURBO_ENTITY_ID},
                 blocking=True,
             )
         )
@@ -453,8 +456,11 @@ async def test_overlapping_sends_keep_both_changes(
         temperature_call = hass.async_create_task(
             hass.services.async_call(
                 CLIMATE_DOMAIN,
-                SERVICE_SET_TEMPERATURE,
-                {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 25},
+                ClimateService.SET_TEMPERATURE,
+                {
+                    TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+                    ClimateServiceArgument.TEMPERATURE: 25,
+                },
                 blocking=True,
             )
         )
@@ -508,7 +514,7 @@ async def test_remote_frame_during_send_keeps_what_each_entity_shows(
             hass.services.async_call(
                 SWITCH_DOMAIN,
                 SwitchService.TURN_ON,
-                {CommonServiceArgument.ENTITY_ID: _TURBO_ENTITY_ID},
+                {TargetKey.ENTITY_ID: _TURBO_ENTITY_ID},
                 blocking=True,
             )
         )
@@ -529,7 +535,9 @@ async def test_remote_frame_during_send_keeps_what_each_entity_shows(
     climate_state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert climate_state is not None
     assert climate_state.state == HVACMode.COOL
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 27
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
+    )
     assert (state := hass.states.get(_TURBO_ENTITY_ID)) is not None
     assert state.state == STATE_ON
     assert (state := hass.states.get(_LIGHT_ENTITY_ID)) is not None
@@ -539,7 +547,7 @@ async def test_remote_frame_during_send_keeps_what_each_entity_shows(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
 
@@ -579,7 +587,7 @@ async def test_failed_send_leaves_the_flag_unset(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: _TURBO_ENTITY_ID},
+            {TargetKey.ENTITY_ID: _TURBO_ENTITY_ID},
             blocking=True,
         )
 
@@ -591,7 +599,7 @@ async def test_failed_send_leaves_the_flag_unset(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
 
@@ -666,7 +674,7 @@ async def test_state_restored_on_restart(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _XFAN_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _XFAN_ENTITY_ID},
         blocking=True,
     )
 
@@ -675,6 +683,7 @@ async def test_state_restored_on_restart(
     assert timings == expected_command.get_raw_timings()
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_updates_state(
@@ -704,8 +713,11 @@ async def test_receiver_updates_state(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == expected_state
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SWITCH]])
 @pytest.mark.usefixtures("init_integration")
@@ -730,12 +742,14 @@ async def test_next_frame_keeps_the_louvres_the_remote_set(
         )
     )
     await hass.async_block_till_done()
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
-        {CommonServiceArgument.ENTITY_ID: _TURBO_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _TURBO_ENTITY_ID},
         blocking=True,
     )
 
@@ -753,6 +767,7 @@ async def test_next_frame_keeps_the_louvres_the_remote_set(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SWITCH]])
 @pytest.mark.usefixtures("init_integration")
@@ -769,8 +784,8 @@ async def test_unconfigured_mode_frame_reaches_neither_entity(
     """
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_receiver_entity._handle_received_signal(
@@ -789,11 +804,13 @@ async def test_unconfigured_mode_frame_reaches_neither_entity(
     state = hass.states.get(_TURBO_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: _LIGHT_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _LIGHT_ENTITY_ID},
         blocking=True,
     )
 
@@ -825,3 +842,5 @@ async def test_receiver_ignores_non_gree_ac_signal(
     state = hass.states.get(_TURBO_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN

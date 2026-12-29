@@ -56,6 +56,7 @@ async def test_setup_entry(
     ("owned", "state", "expected_starts"),
     [
         pytest.param(True, SupervisorAddonState.STOPPED, 1, id="stopped"),
+        pytest.param(True, SupervisorAddonState.STARTUP, 1, id="startup"),
         pytest.param(True, SupervisorAddonState.STARTED, 0, id="running"),
         pytest.param(False, SupervisorAddonState.STOPPED, 0, id="external"),
     ],
@@ -454,7 +455,7 @@ async def test_remove_entry_app_error(
     await hass.async_block_till_done()
 
     assert uninstall_addon.call_count == 0
-    assert "Failed to stop the Voice app: busy" in caplog.text
+    assert "Failed to stop the Voice Support app: busy" in caplog.text
     assert not hass.config_entries.async_entries(DOMAIN)
 
 

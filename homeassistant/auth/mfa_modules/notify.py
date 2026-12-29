@@ -11,7 +11,7 @@ import attr
 import probatio
 
 from homeassistant.const import CONF_EXCLUDE, CONF_INCLUDE
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import ServiceNotFound
 from homeassistant.helpers import config_validation as cv
@@ -105,7 +105,12 @@ class NotifyAuthModule(MultiFactorAuthModule):
         super().__init__(hass, config)
         self._user_settings: _UsersDict | None = None
         self._user_store = Store[dict[str, dict[str, Any]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, private=True, atomic_writes=True
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            private=True,
+            atomic_writes=True,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self._include = config.get(CONF_INCLUDE, [])
         self._exclude = config.get(CONF_EXCLUDE, [])
@@ -238,7 +243,6 @@ class NotifyAuthModule(MultiFactorAuthModule):
 
         def generate_secret_and_one_time_password() -> str:
             """Generate and send one time password."""
-            assert notify_setting
             # secret and counter are not persistent
             notify_setting.secret = _generate_secret()
             notify_setting.counter = _generate_random()

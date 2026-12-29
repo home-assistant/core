@@ -11,7 +11,7 @@ from homeassistant.components.bluesound.coordinator import (
     NODE_OFFLINE_CHECK_TIMEOUT,
     PRESET_AND_INPUTS_INTERVAL,
 )
-from homeassistant.components.media_player import ATTR_INPUT_SOURCE_LIST
+from homeassistant.components.media_player import MediaPlayerEntityCapabilityAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_PLAYING, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -203,9 +203,9 @@ async def test_presets_and_inputs_updated(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST] == [
-        "new_preset"
-    ]
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == ["new_preset"]
 
 
 @pytest.mark.parametrize(

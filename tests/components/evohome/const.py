@@ -6,6 +6,7 @@ ACCESS_TOKEN: Final = "at_1dc7z657UKzbhKA..."
 REFRESH_TOKEN: Final = "rf_jg68ZCKYdxEI3fF..."
 SESSION_ID: Final = "F7181186..."
 USERNAME: Final = "test_user@gmail.com"
+USER_ID: Final = "2263181"  # of the default install
 
 # The h-numbers refer to issues in HA's core repo
 TEST_INSTALLS: Final = (
@@ -18,6 +19,15 @@ TEST_INSTALLS: Final = (
     "sys_004",  # RoundModulation; multi-location account, empty gateway
     "sys_006",  # multi-location account, lots of faults
 )
-#   "botched",  # as default: but with activeFaults, ghost zones & unknown types
+#   "botched",  # as default: but with activeFaults, ghost & unsupported zones
 
 TEST_INSTALLS_WITH_DHW: Final = ("default", "botched", "sys_006")
+
+# valid tokens, as stored in the config entry by the integration
+CACHED_TOKENS: Final[dict[str, str]] = {
+    "refresh_token": "refresh_token",
+    "access_token": "access_token",
+    "access_token_expires": "2099-01-01T00:00:00+00:00",
+    "session_id": "session_id",
+    "session_id_expires": "2099-01-01T00:00:00+00:00",
+}

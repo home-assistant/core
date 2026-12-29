@@ -10,13 +10,17 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, CommonServiceArgument, Platform
+from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 pytestmark = pytest.mark.usefixtures(
-    "system_get_info", "dsl_get_info", "voip_get_info", "wan_get_info"
+    "system_get_info",
+    "dsl_get_info",
+    "voip_get_info",
+    "voip_get_call_history_list",
+    "wan_get_info",
 )
 
 
@@ -110,7 +114,7 @@ async def test_reboot_invalid_auth(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            service_data={CommonServiceArgument.ENTITY_ID: "button.sfr_box_restart"},
+            service_data={TargetKey.ENTITY_ID: "button.sfr_box_restart"},
             blocking=True,
         )
     await hass.async_block_till_done()

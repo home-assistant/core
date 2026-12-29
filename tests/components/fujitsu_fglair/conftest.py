@@ -77,6 +77,7 @@ def mock_config_entry(request: pytest.FixtureRequest) -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
             CONF_REGION: region,
         },
+        minor_version=2,
     )
 
 

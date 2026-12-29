@@ -102,6 +102,12 @@ def fixture_discovery():
 # Config entry fixtures
 
 
+@pytest.fixture(name="disable_polling")
+def fixture_disable_polling(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Disable scheduled polling for push-only tests."""
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+
+
 @pytest.fixture(name="config_entry")
 def fixture_config_entry(
     hass: HomeAssistant,
@@ -319,9 +325,9 @@ def traffic_route_payload_data() -> list[dict[str, Any]]:
 
 
 @pytest.fixture(name="wlan_payload")
-def fixture_wlan_data() -> list[dict[str, Any]]:
+def fixture_wlan_data(request: pytest.FixtureRequest) -> list[dict[str, Any]]:
     """WLAN data."""
-    return []
+    return deepcopy(getattr(request, "param", []))
 
 
 @pytest.fixture(name="mock_default_requests")

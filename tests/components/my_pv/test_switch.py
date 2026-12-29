@@ -12,19 +12,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -130,20 +124,20 @@ async def test_switch_unavailable_setup_value_none(
 @pytest.mark.parametrize(
     ("entity", "initial_state", "method", "service", "expected_args"),
     [
-        ("switch.my_pv_ac_elwa_2", False, "turn_on", SERVICE_TURN_ON, ()),
+        ("switch.my_pv_ac_elwa_2", False, "turn_on", SwitchService.TURN_ON, ()),
         (
             "switch.my_pv_ac_elwa_2_boost_mode",
             False,
             "set_setup_value",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             ("bstmode", True),
         ),
-        ("switch.my_pv_ac_elwa_2", True, "turn_off", SERVICE_TURN_OFF, ()),
+        ("switch.my_pv_ac_elwa_2", True, "turn_off", SwitchService.TURN_OFF, ()),
         (
             "switch.my_pv_ac_elwa_2_boost_mode",
             True,
             "set_setup_value",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             ("bstmode", False),
         ),
     ],
@@ -171,7 +165,7 @@ async def test_switch_turn_on_off(
         SWITCH_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity,
+            TargetKey.ENTITY_ID: entity,
         },
         blocking=True,
     )
@@ -207,7 +201,7 @@ async def test_switch_toggle(
         SWITCH_DOMAIN,
         SwitchService.TOGGLE,
         {
-            CommonServiceArgument.ENTITY_ID: entity,
+            TargetKey.ENTITY_ID: entity,
         },
         blocking=True,
     )
@@ -242,7 +236,7 @@ async def test_switch_toggle_returns_false(
             SWITCH_DOMAIN,
             SwitchService.TOGGLE,
             {
-                CommonServiceArgument.ENTITY_ID: entity,
+                TargetKey.ENTITY_ID: entity,
             },
             blocking=True,
         )
@@ -333,7 +327,7 @@ async def test_switch_toggle_raises_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TOGGLE,
-            {CommonServiceArgument.ENTITY_ID: entity},
+            {TargetKey.ENTITY_ID: entity},
             blocking=True,
         )
     client_method.assert_awaited_once_with(*expected_args)

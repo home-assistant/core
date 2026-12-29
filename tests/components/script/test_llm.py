@@ -1,13 +1,28 @@
 """Tests for the script LLM tools platform."""
 
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 
 from homeassistant.components import llm as llm_component
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.script import llm as script_llm
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import entity_registry as er, llm
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    area_registry as ar,
+    category_registry as cr,
+    entity_registry as er,
+    label_registry as lr,
+    llm,
+)
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
+from homeassistant.util.json import JsonObjectType
 
 ENTITY_ID = "script.test_script"
 
@@ -35,7 +50,7 @@ async def setup_integrations(hass: HomeAssistant) -> None:
                     },
                 },
                 "unexposed_script": {"sequence": []},
-                "123456": {"sequence": []},
+                "123456": {"description": 0, "sequence": []},
             }
         },
     )
@@ -112,3 +127,260 @@ async def test_script_tool_description_includes_aliases(
     assert tool.description == (
         "This is a test script. Aliases: ['barkeep', 'pour a drink']"
     )
+
+
+def _list_scripts_expected(last_triggered: str | None) -> list[JsonObjectType]:
+    """Return the listed scripts of the fixture, sorted by name."""
+    return [
+        {
+            "entity_id": "script.123456",
+            "name": "123456",
+            "state": "off",
+            "last_triggered": None,
+            "description": "0",
+        },
+        {
+            "entity_id": ENTITY_ID,
+            "name": "test script",
+            "state": "off",
+            "last_triggered": last_triggered,
+            "description": "This is a test script",
+        },
+        {
+            "entity_id": "script.unexposed_script",
+            "name": "unexposed_script",
+            "state": "off",
+            "last_triggered": None,
+        },
+    ]
+
+
+async def _list_scripts(
+    hass: HomeAssistant, tool_args: JsonObjectType
+) -> JsonObjectType:
+    """Call the list scripts tool and return its result."""
+    tool = script_llm.ListScriptsTool()
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, tool_args), _llm_context()
+    )
+    assert result.error is False
+    return result.data
+
+
+async def test_home_assistant_api_tools(hass: HomeAssistant) -> None:
+    """Test the Home Assistant API gets the list tool, not the script tools."""
+    tools = script_llm.async_get_tools(hass, _llm_context(), llm.LLM_API_HOME_ASSISTANT)
+    assert tools is not None
+    assert [tool.name for tool in tools.tools] == [
+        "script__list_scripts",
+        "script__get_config",
+        "script__create_script",
+        "script__update_script",
+        "script__delete_script",
+    ]
+
+
+@pytest.mark.freeze_time("2026-11-24 12:00:00+00:00")
+async def test_list_scripts(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    category_registry: cr.CategoryRegistry,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test listing the scripts sorted by name, with their area, category and labels."""
+    entity_registry.async_update_entity(
+        ENTITY_ID,
+        area_id=area_registry.async_create("Kitchen").id,
+        categories={
+            "script": category_registry.async_create(
+                scope="script", name="Drinks"
+            ).category_id
+        },
+        labels={
+            label_registry.async_create(name).label_id for name in ("Party", "Bar")
+        },
+    )
+    await hass.services.async_call(
+        "script", "turn_on", {"entity_id": ENTITY_ID}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    expected = _list_scripts_expected("2026-11-24T12:00:00+00:00")
+    expected[1] |= {
+        "area": "Kitchen",
+        "category": "Drinks",
+        "labels": ["Bar", "Party"],
+    }
+    assert await _list_scripts(hass, {}) == {"scripts": expected, "total": 3}
+
+
+async def test_list_scripts_pages(hass: HomeAssistant) -> None:
+    """Test the next_offset points to the next page."""
+    with patch("homeassistant.components.script.llm._LIMIT", 2):
+        first = await _list_scripts(hass, {})
+        second = await _list_scripts(hass, {"offset": first["next_offset"]})
+
+    assert first == {
+        "scripts": _list_scripts_expected(None)[:2],
+        "total": 3,
+        "next_offset": 2,
+    }
+    assert second == {"scripts": _list_scripts_expected(None)[2:], "total": 3}
+
+
+@pytest.mark.parametrize("offset", [-1, "first"])
+async def test_list_scripts_invalid_offset(hass: HomeAssistant, offset: object) -> None:
+    """Test an invalid offset is rejected by the schema."""
+    tool = script_llm.ListScriptsTool()
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"offset": offset}), _llm_context()
+        )
+
+
+async def test_get_config(hass: HomeAssistant) -> None:
+    """Test getting the configuration of a script."""
+    tool = script_llm.GetConfigTool()
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"entity_id": ENTITY_ID}), _llm_context()
+    )
+
+    assert result.data["entity_id"] == ENTITY_ID
+    assert result.data["config"] == {
+        "alias": "test script",
+        "description": "This is a test script",
+        "sequence": [
+            {"variables": {"result": {"drinks": 2}}},
+            {"stop": True, "response_variable": "result"},
+        ],
+        "fields": {"beer": {"description": "Number of beers", "required": True}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "error"),
+    [
+        ("script.unknown", HomeAssistantError),
+        ("automation.test_script", probatio.Invalid),
+    ],
+)
+async def test_get_config_not_found(
+    hass: HomeAssistant, entity_id: str, error: type[Exception]
+) -> None:
+    """Test an unknown script or another domain is rejected."""
+    tool = script_llm.GetConfigTool()
+    with pytest.raises(error):
+        await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"entity_id": entity_id}), _llm_context()
+        )
+
+
+async def test_get_config_of_blueprint_script(hass: HomeAssistant) -> None:
+    """Test a script made from a blueprint returns the blueprint and its inputs."""
+    use_blueprint = {
+        "path": "test_service.yaml",
+        "input": {"service_to_call": "test.script"},
+    }
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        return_value={"script": {"from_blueprint": {"use_blueprint": use_blueprint}}},
+    ):
+        await hass.services.async_call("script", "reload", blocking=True)
+
+    tool = script_llm.GetConfigTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"entity_id": "script.from_blueprint"}),
+        _llm_context(),
+    )
+
+    assert hass.states.get("script.from_blueprint").state == "off"
+    assert result.data["config"] == {"use_blueprint": use_blueprint}
+
+
+async def test_edit_script(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Create, read, update and delete through the API."""
+    hass.config.config_dir = str(tmp_path)
+    # Saving reloads the scripts from the configuration.
+    (tmp_path / "configuration.yaml").write_text("script: !include scripts.yaml\n")
+    path = tmp_path / "scripts.yaml"
+    llm_context = _llm_context()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    async def call(tool: str, args: JsonObjectType) -> JsonObjectType:
+        result = await api.async_call_tool(llm.ToolInput(f"script__{tool}", args))
+        await hass.async_block_till_done()
+        return result.data
+
+    config = {"alias": "Moon", "sequence": []}
+    invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
+    result = await api.async_call_tool(
+        llm.ToolInput("script__create_script", {"script_id": "moon", **invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+    assert not path.exists()
+
+    created = await call(
+        "create_script", {"script_id": "moon", "config": json.dumps(config)}
+    )
+    assert created == {"script_id": "moon", "entity_id": "script.moon"}
+    with pytest.raises(HomeAssistantError, match="already exists"):
+        await call("create_script", {"script_id": "moon", "config": json.dumps(config)})
+    stored = config
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": stored}
+    assert hass.states.get("script.moon") is not None
+
+    target = {"entity_id": "script.moon"}
+    read = await call("get_config", target)
+    assert read["config"] == stored
+    revision = {**target, "config_version": read["config_version"]}
+
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "script.unknown"}
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("update_script", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("delete_script", unknown)
+
+    result = await api.async_call_tool(
+        llm.ToolInput("script__update_script", {**revision, **invalid})
+    )
+    assert result.error
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+
+    updated = {**stored, "icon": "mdi:moon-full"}
+    await call("update_script", {**revision, "config": json.dumps(updated)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("update_script", {**revision, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("delete_script", revision)
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": updated}
+
+    read = await call("get_config", target)
+    assert read["config"] == updated
+    deleted = await call(
+        "delete_script", {**target, "config_version": read["config_version"]}
+    )
+    assert deleted["deleted_config"] == updated
+    assert yaml_util.parse_yaml(path.read_text()) == {}
+    assert entity_registry.async_get("script.moon") is None
+
+    # Without the include, the saved script never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call(
+        "create_script", {"script_id": "sun", "config": json.dumps(config)}
+    )
+    assert list(created) == ["script_id"]

@@ -1,11 +1,17 @@
 """The tests for the Switch component."""
 
+from enum import StrEnum
+
 import pytest
-from pytest_homeassistant.common import MockUser, setup_test_component_platform
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
 from homeassistant import core
 from homeassistant.components import switch
-from homeassistant.components.switch import DOMAIN
+from homeassistant.components.switch import DOMAIN, SwitchService
 from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -82,3 +88,21 @@ async def test_switch_context(
     assert state2 is not None
     assert state.state != state2.state
     assert state2.context.user_id == hass_admin_user.id
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SwitchService.TOGGLE, id="SERVICE_TOGGLE"),
+        pytest.param(SwitchService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(SwitchService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, switch, replacement, "SERVICE_", "2028.2.0"
+    )

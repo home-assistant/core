@@ -22,11 +22,11 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway_proxy,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_UNKNOWN,
-    CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -99,7 +99,10 @@ async def test_button(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == ButtonDeviceClass.IDENTIFY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == ButtonDeviceClass.IDENTIFY
+    )
 
     entry = entity_registry.async_get(entity_id)
     assert entry
@@ -112,7 +115,7 @@ async def test_button(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -124,4 +127,7 @@ async def test_button(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "2021-11-04T16:37:00+00:00"
-    assert state.attributes[ATTR_DEVICE_CLASS] == ButtonDeviceClass.IDENTIFY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == ButtonDeviceClass.IDENTIFY
+    )

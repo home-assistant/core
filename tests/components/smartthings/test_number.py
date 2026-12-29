@@ -14,7 +14,7 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.smartthings import MAIN
-from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -52,7 +52,7 @@ async def test_set_value(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
         {
-            CommonServiceArgument.ENTITY_ID: "number.theater_washer_rinse_cycles",
+            TargetKey.ENTITY_ID: "number.theater_washer_rinse_cycles",
             NumberServiceArgument.VALUE: 3,
         },
         blocking=True,
@@ -125,4 +125,31 @@ async def test_availability_at_start(
     await setup_integration(hass, mock_config_entry)
     assert (
         hass.states.get("number.theater_washer_rinse_cycles").state == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
+async def test_set_air_conditioner_volume(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setting the air conditioner sound volume."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.clim_salon_volume",
+            NumberServiceArgument.VALUE: 0,
+        },
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "1e3f7ca2-e005-e1a4-f6d7-bc231e3f7977",
+        Capability.AUDIO_VOLUME,
+        Command.SET_VOLUME,
+        MAIN,
+        0,
     )

@@ -15,7 +15,7 @@ from homeassistant.components.reolink.services import (
     ReolinkServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import CommonServiceArgument, Platform, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -178,7 +178,7 @@ async def test_snapshot_past_service(
             DOMAIN,
             ReolinkService.SNAPSHOT_PAST,
             {
-                CommonServiceArgument.ENTITY_ID: TEST_CAMERA_ID,
+                TargetKey.ENTITY_ID: TEST_CAMERA_ID,
                 ReolinkServiceArgument.TIMESTAMP: "2025-09-29 14:30:00",
                 ReolinkServiceArgument.FILENAME: TEST_FILE,
             },
@@ -188,7 +188,11 @@ async def test_snapshot_past_service(
     # a naive timestamp is interpreted in the Home Assistant timezone (US/Pacific)
     # and converted to the timezone of the camera (UTC)
     reolink_host.baichuan.snapshot_past.assert_called_once_with(
-        0, datetime(2025, 9, 29, 21, 30, tzinfo=dt_util.UTC), "sub", "ffmpeg"
+        0,
+        datetime(2025, 9, 29, 21, 30, tzinfo=dt_util.UTC),
+        "sub",
+        "ffmpeg",
+        sub_channel=None,
     )
     mopen.assert_called_once_with(TEST_FILE, "wb")
     assert mopen().write.mock_calls[0][1][0] == b"image"
@@ -210,7 +214,7 @@ async def test_snapshot_past_service_not_allowed_path(
             DOMAIN,
             ReolinkService.SNAPSHOT_PAST,
             {
-                CommonServiceArgument.ENTITY_ID: TEST_CAMERA_ID,
+                TargetKey.ENTITY_ID: TEST_CAMERA_ID,
                 ReolinkServiceArgument.TIMESTAMP: "2025-09-29 14:30:00",
                 ReolinkServiceArgument.FILENAME: TEST_FILE,
             },
@@ -246,7 +250,7 @@ async def test_snapshot_past_service_errors(
             DOMAIN,
             ReolinkService.SNAPSHOT_PAST,
             {
-                CommonServiceArgument.ENTITY_ID: TEST_CAMERA_ID,
+                TargetKey.ENTITY_ID: TEST_CAMERA_ID,
                 ReolinkServiceArgument.TIMESTAMP: "2025-09-29 14:30:00",
                 ReolinkServiceArgument.FILENAME: TEST_FILE,
             },
@@ -290,7 +294,7 @@ async def test_snapshot_past_service_write_error(
             DOMAIN,
             ReolinkService.SNAPSHOT_PAST,
             {
-                CommonServiceArgument.ENTITY_ID: TEST_CAMERA_ID,
+                TargetKey.ENTITY_ID: TEST_CAMERA_ID,
                 ReolinkServiceArgument.TIMESTAMP: "2025-09-29 14:30:00",
                 ReolinkServiceArgument.FILENAME: TEST_FILE,
             },

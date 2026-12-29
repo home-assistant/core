@@ -1,10 +1,12 @@
 """Support for Overkiz sensors."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizAttribute, OverkizState, UIWidget
+from pyoverkiz.models import Device
 from pyoverkiz.types import StateType as OverkizStateType
 
 from homeassistant.components.sensor import (
@@ -27,10 +29,11 @@ from homeassistant.const import (
     UnitOfVolume,
     UnitOfVolumeFlowRate,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from . import OverkizDataConfigEntry
 from .const import (
@@ -459,13 +462,13 @@ SENSOR_DESCRIPTIONS: list[OverkizSensorDescription] = [
         name="Heat pump operating time",
         device_class=SensorDeviceClass.DURATION,
         entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_unit_of_measurement=UnitOfTime.HOURS,
     ),
     OverkizSensorDescription(
         key=OverkizState.IO_ELECTRIC_BOOSTER_OPERATING_TIME,
         name="Electric booster operating time",
         device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_unit_of_measurement=UnitOfTime.HOURS,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     OverkizSensorDescription(
@@ -542,6 +545,23 @@ SENSOR_DESCRIPTIONS: list[OverkizSensorDescription] = [
 
 SUPPORTED_STATES = {description.key: description for description in SENSOR_DESCRIPTIONS}
 
+# Not in OverkizAttribute yet.
+CORE_SUB_TYPE = "core:SubType"
+
+# Electricity sensors of a single appliance, like the Daikin heating, cooling
+# and domestic hot water consumption, tell what they measure in core:SubType.
+ENERGY_CONSUMPTION_SUB_TYPE_NAMES: dict[str, str] = {
+    "cooling": "Cooling energy consumption",
+    "domesticHotWater": "Domestic hot water energy consumption",
+    "heating": "Heating energy consumption",
+}
+
+END_TIME_DESCRIPTION = OverkizSensorDescription(
+    key=OverkizState.CORE_REMAINING_TIME,
+    name="End time",
+    device_class=SensorDeviceClass.TIMESTAMP,
+)
+
 
 PARALLEL_UPDATES = 0
 
@@ -574,13 +594,36 @@ async def async_setup_entry(
             OverkizStateSensor(
                 device.device_url,
                 data.coordinator,
-                description,
+                _device_sensor_description(device, description),
             )
             for state in device.definition.states
             if (description := SUPPORTED_STATES.get(state))
         )
 
+        if (
+            OverkizState.CORE_RUNNING_TIMER in device.definition.states
+            and OverkizState.CORE_REMAINING_TIME in device.definition.states
+        ):
+            entities.append(
+                OverkizEndTimeSensor(
+                    device.device_url, data.coordinator, END_TIME_DESCRIPTION
+                )
+            )
+
     async_add_entities(entities)
+
+
+def _device_sensor_description(
+    device: Device, description: OverkizSensorDescription
+) -> OverkizSensorDescription:
+    """Return the description, named after what the device measures."""
+    if description.key == OverkizState.CORE_ELECTRIC_ENERGY_CONSUMPTION and (
+        name := ENERGY_CONSUMPTION_SUB_TYPE_NAMES.get(
+            cast(str, device.attributes.get_value(CORE_SUB_TYPE))
+        )
+    ):
+        return replace(description, name=name)
+    return description
 
 
 class OverkizStateSensor(OverkizDescriptiveEntity, SensorEntity):
@@ -641,6 +684,46 @@ class OverkizStateSensor(OverkizDescriptiveEntity, SensorEntity):
         if (valid_units := DEVICE_CLASS_UNITS.get(device_class)) is None:
             return True
         return unit in valid_units
+
+
+class OverkizEndTimeSensor(OverkizDescriptiveEntity, SensorEntity):
+    """End of the running timer.
+
+    The remaining time is only pushed when the timer starts or its duration
+    changes, so the end time is computed when a new report is received.
+    """
+
+    def __init__(
+        self,
+        device_url: str,
+        coordinator: OverkizDataUpdateCoordinator,
+        description: OverkizSensorDescription,
+    ) -> None:
+        """Initialize the end time sensor."""
+        super().__init__(device_url, coordinator, description)
+        self._attr_native_value: datetime | None = None
+        self._device = self.device
+        self._report = self.device.states.get(OverkizState.CORE_REMAINING_TIME)
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Update the end time when a new remaining time is reported."""
+        device = self.device
+        report = device.states.get(OverkizState.CORE_REMAINING_TIME)
+        if (
+            device.states.get_value(OverkizState.CORE_RUNNING_TIMER) is not True
+            or report is None
+            or not isinstance(report.value, int)
+        ):
+            self._attr_native_value = None
+        elif device is not self._device:
+            if self._report is None or report.value != self._report.value:
+                self._attr_native_value = None
+        elif report is not self._report:
+            self._attr_native_value = dt_util.utcnow() + timedelta(seconds=report.value)
+        self._device, self._report = device, report
+        super()._handle_coordinator_update()
 
 
 class OverkizHomeKitSetupCodeSensor(OverkizEntity, SensorEntity):
