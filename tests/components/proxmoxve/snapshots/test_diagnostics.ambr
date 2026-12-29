@@ -96,8 +96,8 @@
             'vmid': 201,
           }),
         }),
-        'network_in': 769622.075,
-        'network_out': 53452.6833333333,
+        'network_in': None,
+        'network_out': None,
         'node': dict({
           'cpu': 0.12,
           'disk': 100000000000,

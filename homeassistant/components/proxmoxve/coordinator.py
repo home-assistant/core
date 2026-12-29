@@ -74,6 +74,8 @@ AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
 # How far before the newest RRD row a network rate may come from: the newest
 # row is the minute in progress and can miss values, the one before is whole
 NETWORK_RATE_MAX_AGE = timedelta(minutes=2)
+# The sensors that need the RRD read
+NETWORK_RATE_SENSOR_KEYS = ("node_network_in", "node_network_out")
 
 # Proxmox VE runs an API call in one of the (by default 3) pveproxy workers of
 # the node of the VM, and a silent agent holds the worker for 3 seconds, so
@@ -421,7 +423,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         storages = storage_resources.storages
         node_tasks = await node_endpoint.tasks(typefilter="vzdump", limit=1)
         backups = node_tasks.tasks
-        network_in, network_out = await self._get_node_network_rate(node.node)
+        network_in, network_out = await self._get_node_network_rate(node)
 
         return NodeResources(
             vms=vms,
@@ -432,19 +434,36 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             network_out=network_out,
         )
 
+    def _network_rate_enabled(self, node: ClusterNodeResource) -> bool:
+        """Whether a network rate sensor of the node is enabled."""
+        registry = er.async_get(self.hass)
+        for key in NETWORK_RATE_SENSOR_KEYS:
+            entity_id = registry.async_get_entity_id(
+                Platform.SENSOR,
+                DOMAIN,
+                f"{self.config_entry.entry_id}_{node.id}_{key}",
+            )
+            if entity_id is not None and not registry.entities[entity_id].disabled:
+                return True
+        return False
+
     async def _get_node_network_rate(
-        self, node: str
+        self, node: ClusterNodeResource
     ) -> tuple[float | None, float | None]:
         """Get the recent incoming and outgoing network rate of a node."""
-        if not self.permissions.has_node_permission(node, ProxmoxPermission.SYSAUDIT):
+        # The sensors are disabled by default: don't add a request per node to
+        # every refresh for them. Enabling one reloads the entry.
+        if not self._network_rate_enabled(node) or not (
+            self.permissions.has_node_permission(node.node, ProxmoxPermission.SYSAUDIT)
+        ):
             return None, None
         try:
-            rows = (await self.proxmox.nodes(node).rrddata()).rows
+            rows = (await self.proxmox.nodes(node.node).rrddata()).rows
         except ProxmoxAuthError, ProxmoxConnectionError:
             raise
         except ProxmoxError as err:
             # Only the network rate sensors depend on this read
-            _LOGGER.debug("Failed to fetch the rrddata of node %s: %s", node, err)
+            _LOGGER.debug("Failed to fetch the rrddata of node %s: %s", node.node, err)
             return None, None
         if not rows:
             return None, None

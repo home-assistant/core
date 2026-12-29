@@ -35,6 +35,19 @@ def enable_all_entities(entity_registry_enabled_by_default: None) -> None:
     """Make sure all entities are enabled."""
 
 
+async def _setup_with_network_rate(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Set up, enabling every entity, and reload as enabling an entity does.
+
+    The first refresh runs before the network rate sensors are registered, so
+    their RRD read only starts after the reload.
+    """
+    await setup_integration(hass, config_entry)
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
 @pytest.mark.freeze_time("2026-05-03T12:00:00+00:00")
 async def test_all_entities(
     hass: HomeAssistant,
@@ -48,7 +61,7 @@ async def test_all_entities(
         "homeassistant.components.proxmoxve.PLATFORMS",
         [Platform.SENSOR],
     ):
-        await setup_integration(hass, mock_config_entry)
+        await _setup_with_network_rate(hass, mock_config_entry)
         await snapshot_platform(
             hass,
             entity_registry,
@@ -144,6 +157,22 @@ async def test_sensors_according_to_permissions(
     mock_proxmox_client._node_mock.rrddata.assert_not_awaited()
 
 
+async def test_node_network_rate_not_read_while_disabled(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test rrddata is not read while both network rate sensors are disabled."""
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    # Setup registers the sensors after the first refresh, so none was enabled then
+    mock_proxmox_client._node_mock.rrddata.assert_not_awaited()
+
+
 async def test_node_network_rate_without_rrd_rows(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
@@ -158,7 +187,7 @@ async def test_node_network_rate_without_rrd_rows(
         "homeassistant.components.proxmoxve.PLATFORMS",
         [Platform.SENSOR],
     ):
-        await setup_integration(hass, mock_config_entry)
+        await _setup_with_network_rate(hass, mock_config_entry)
 
     assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
     assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNKNOWN
@@ -183,7 +212,7 @@ async def test_node_network_rate_only_from_recent_rows(
         "homeassistant.components.proxmoxve.PLATFORMS",
         [Platform.SENSOR],
     ):
-        await setup_integration(hass, mock_config_entry)
+        await _setup_with_network_rate(hass, mock_config_entry)
 
     # Each direction on its own: only netout has a value in the last 2 minutes
     assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
@@ -204,7 +233,7 @@ async def test_node_network_rate_fetch_failure(
         "homeassistant.components.proxmoxve.PLATFORMS",
         [Platform.SENSOR],
     ):
-        await setup_integration(hass, mock_config_entry)
+        await _setup_with_network_rate(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
