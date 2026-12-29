@@ -434,6 +434,9 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.hass.async_add_executor_job(self._sync_fetch_device_list)
         except ConfigEntryAuthFailed:
             self.config_entry.async_start_reauth(self.hass)
+        except growattServer.GrowattRateLimitError as err:
+            _LOGGER.debug("Failed to fetch V1 device list during scan: %s", err)
+            self.rate_limited_until = dt_util.utcnow() + RATE_LIMIT_RETRY_AFTER
 
     def get_currency(self):
         """Get the currency."""
