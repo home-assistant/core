@@ -101,9 +101,22 @@ async def test_disabled(hass: HomeAssistant, mock_client: AsyncMock) -> None:
     mock_client.access_token_mint.assert_not_awaited()
 
 
+async def test_usb_ignores_wifi_access_mode(
+    hass: HomeAssistant, mock_client: AsyncMock
+) -> None:
+    """Pair over USB without a key while Wi-Fi access is disabled."""
+    mock_client.transport.return_value = types.NetworkInterfaceInfo(type="usb")
+    mock_client.access.return_value = types.HttpAccessInfo(mode="disabled")
+    result = await start_user(hass)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == DEVICE_ID
+    mock_client.access.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("method", "error", "expected"),
     [
+        ("transport", BusyBarRequestError("offline"), "cannot_connect"),
         ("access", BusyBarRequestError("offline"), "cannot_connect"),
         ("status_device", BusyBarRequestError("offline"), "cannot_connect"),
         ("access_token_mint", BusyBarRequestError("offline"), "cannot_connect"),

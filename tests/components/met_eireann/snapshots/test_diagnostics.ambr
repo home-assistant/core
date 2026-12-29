@@ -1,0 +1,57 @@
+# serializer version: 1
+# name: test_diagnostics[update_failed]
+  dict({
+    'entry_data': dict({
+      'elevation': 20,
+      'location': dict({
+        'latitude': '**REDACTED**',
+        'longitude': '**REDACTED**',
+      }),
+      'name': 'Home',
+    }),
+    'last_update_success': False,
+  })
+# ---
+# name: test_diagnostics[update_succeeded]
+  dict({
+    'current_weather': dict({
+      'condition': 'Cloud',
+      'humidity': 50,
+      'pressure': 100,
+      'temperature': 15,
+      'wind_bearing': 'NE',
+      'wind_speed': 10,
+    }),
+    'daily_forecast': list([
+      dict({
+        'condition': 'Cloud',
+        'datetime': '2026-12-16T12:00:00+00:00',
+        'precipitation': 0.5,
+        'temperature': 8,
+        'templow': 4,
+        'wind_bearing': 180,
+        'wind_speed': 20,
+      }),
+    ]),
+    'entry_data': dict({
+      'elevation': 20,
+      'location': dict({
+        'latitude': '**REDACTED**',
+        'longitude': '**REDACTED**',
+      }),
+      'name': 'Home',
+    }),
+    'hourly_forecast': list([
+      dict({
+        'condition': 'Cloud',
+        'datetime': '2026-12-16T12:00:00+00:00',
+        'precipitation': 0.5,
+        'temperature': 8,
+        'templow': 4,
+        'wind_bearing': 180,
+        'wind_speed': 20,
+      }),
+    ]),
+    'last_update_success': True,
+  })
+# ---

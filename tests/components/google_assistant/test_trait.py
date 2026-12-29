@@ -1,12 +1,14 @@
 """Tests for the Google Assistant traits."""
 
 from datetime import datetime, timedelta
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_capture_events, async_mock_service
+from webrtc_models import RTCConfiguration, RTCIceServer
 
 from homeassistant.components import (
     alarm_control_panel,
@@ -41,6 +43,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
+from homeassistant.components.button import ButtonService
 from homeassistant.components.camera import CameraEntityFeature
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
@@ -58,6 +61,7 @@ from homeassistant.components.cover import (
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     HumidifierEntityCapabilityAttribute,
     HumidifierEntityFeature,
@@ -66,6 +70,7 @@ from homeassistant.components.humidifier import (
     HumidifierServiceArgument,
 )
 from homeassistant.components.input_boolean import InputBooleanService
+from homeassistant.components.input_button import InputButtonService
 from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.light import (
@@ -105,10 +110,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
@@ -125,6 +127,8 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.network import NoURLAvailableError
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.unit_system import (
@@ -133,7 +137,7 @@ from homeassistant.util.unit_system import (
     UnitSystem,
 )
 
-from . import BASIC_CONFIG, MockConfig
+from . import BASIC_CONFIG, MockConfig, mock_camera_entity
 
 REQ_ID = "ff36a3cc-ec34-11e6-b1a0-64510650abcf"
 
@@ -200,6 +204,7 @@ async def test_camera_stream(hass: HomeAssistant) -> None:
     assert trait.CameraStreamTrait.supported(
         camera.DOMAIN, CameraEntityFeature.STREAM, None, None
     )
+    mock_camera_entity(hass, {camera.StreamType.HLS})
 
     trt = trait.CameraStreamTrait(
         hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
@@ -220,9 +225,221 @@ async def test_camera_stream(hass: HomeAssistant) -> None:
         await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
 
     assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
         "cameraStreamReceiverAppId": "B45F4572",
     }
+
+
+@pytest.mark.parametrize(
+    ("stream_types", "protocols"),
+    [
+        pytest.param({camera.StreamType.HLS}, ["hls"], id="hls"),
+        pytest.param({camera.StreamType.WEB_RTC}, ["webrtc"], id="webrtc"),
+        pytest.param(
+            {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+            ["hls", "webrtc"],
+            id="hls_and_webrtc",
+        ),
+    ],
+)
+async def test_camera_stream_protocols(
+    hass: HomeAssistant, stream_types: set[camera.StreamType], protocols: list[str]
+) -> None:
+    """Test the camera stream protocols, with HLS preferred."""
+    mock_camera_entity(hass, stream_types)
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    assert trt.sync_attributes()["cameraStreamSupportedProtocols"] == protocols
+
+
+async def test_camera_stream_hls_preferred(hass: HomeAssistant) -> None:
+    """Test a camera with HLS and WebRTC streams over HLS when Google requests both."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_camera_entity(hass, {camera.StreamType.HLS, camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.camera.async_request_stream",
+        return_value="/api/streams/bla",
+    ):
+        await trt.execute(
+            trait.COMMAND_GET_CAMERA_STREAM,
+            BASIC_DATA,
+            {"SupportedStreamProtocols": ["webrtc", "hls"]},
+            {},
+        )
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
+        "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
+        "cameraStreamReceiverAppId": "B45F4572",
+    }
+
+
+@pytest.mark.parametrize(
+    ("stream_types", "params"),
+    [
+        pytest.param({camera.StreamType.WEB_RTC}, {}, id="webrtc_only"),
+        pytest.param(
+            {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+            {"SupportedStreamProtocols": ["webrtc", "progressive_mp4"]},
+            id="hls_not_requested",
+        ),
+    ],
+)
+async def test_camera_stream_webrtc(
+    hass: HomeAssistant,
+    stream_types: set[camera.StreamType],
+    params: dict[str, Any],
+) -> None:
+    """Test a camera streams over WebRTC when Google can't use HLS."""
+    await async_setup_component(hass, "http", {})
+    await async_process_ha_core_config(
+        hass,
+        {
+            "internal_url": "http://example.local:8123",
+            "external_url": "https://example.com",
+        },
+    )
+    camera_entity = mock_camera_entity(hass, stream_types)
+    camera_entity.async_get_webrtc_client_configuration.return_value = (
+        camera.WebRTCClientConfiguration(
+            configuration=RTCConfiguration(
+                ice_servers=[
+                    RTCIceServer(urls="stun:stun.example.com"),
+                    RTCIceServer(
+                        urls=["turn:turn.example.com"],
+                        username="user",
+                        credential="pass",
+                    ),
+                ]
+            )
+        )
+    )
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.webrtc.secrets.token_urlsafe",
+        return_value="token",
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, params, {})
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "webrtc",
+        "cameraStreamSignalingUrl": (
+            "https://example.com/api/google_assistant/camera_stream/token"
+        ),
+        "cameraStreamIceServers": (
+            '[{"urls":"stun:stun.example.com"},'
+            '{"urls":["turn:turn.example.com"],"username":"user","credential":"pass"}]'
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("core_config", "base_url"),
+    [
+        pytest.param(
+            {
+                "internal_url": "https://example.local",
+                "external_url": "http://example.com",
+            },
+            "https://example.local",
+            id="https_internal",
+        ),
+        pytest.param(
+            {"internal_url": "http://example.local:8123"},
+            "http://example.local:8123",
+            id="no_https",
+        ),
+    ],
+)
+async def test_camera_stream_webrtc_signaling_url(
+    hass: HomeAssistant, core_config: dict[str, str], base_url: str
+) -> None:
+    """Test the signaling URL prefers https, then falls back to the default URL.
+
+    Without ICE servers from the camera, Google uses its own STUN servers.
+    """
+    await async_setup_component(hass, "http", {})
+    await async_process_ha_core_config(hass, core_config)
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.webrtc.secrets.token_urlsafe",
+        return_value="token",
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "webrtc",
+        "cameraStreamSignalingUrl": (
+            f"{base_url}/api/google_assistant/camera_stream/token"
+        ),
+    }
+
+
+async def test_camera_stream_webrtc_no_url(hass: HomeAssistant) -> None:
+    """Test an error when Home Assistant has no URL for the signaling."""
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with (
+        patch(
+            "homeassistant.components.google_assistant.trait.get_url",
+            side_effect=NoURLAvailableError,
+        ),
+        pytest.raises(error.SmartHomeError) as err,
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert err.value.code == const.ERR_UNKNOWN_ERROR
+
+
+async def test_camera_stream_webrtc_camera_off(hass: HomeAssistant) -> None:
+    """Test a WebRTC stream of a camera that is off reports the device offline."""
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC}, is_on=False)
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with pytest.raises(error.SmartHomeError) as err:
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert err.value.code == const.ERR_DEVICE_OFFLINE
+
+
+async def test_camera_stream_protocol_not_requested(hass: HomeAssistant) -> None:
+    """Test an error when Google requests none of the camera's protocols."""
+    mock_camera_entity(hass, {camera.StreamType.HLS})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with pytest.raises(error.SmartHomeError) as err:
+        await trt.execute(
+            trait.COMMAND_GET_CAMERA_STREAM,
+            BASIC_DATA,
+            {"SupportedStreamProtocols": ["webrtc"]},
+            {},
+        )
+
+    assert err.value.code == const.ERR_NOT_SUPPORTED
 
 
 async def test_onoff_group(hass: HomeAssistant) -> None:
@@ -240,15 +457,19 @@ async def test_onoff_group(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_ON
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
-    off_calls = async_mock_service(hass, HOMEASSISTANT_DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, HOMEASSISTANT_DOMAIN, HomeAssistantService.TURN_OFF
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "group.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "group.bla"}
 
 
 async def test_onoff_input_boolean(hass: HomeAssistant) -> None:
@@ -1287,10 +1508,17 @@ async def test_light_modes(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "component",
-    [button, input_button],
+    ("component", "press_service"),
+    [
+        (button, ButtonService.PRESS),
+        (input_button, InputButtonService.PRESS),
+    ],
 )
-async def test_scene_button(hass: HomeAssistant, component) -> None:
+async def test_scene_button(
+    hass: HomeAssistant,
+    component: ModuleType,
+    press_service: ButtonService | InputButtonService,
+) -> None:
     """Test Scene trait support for the (input) button domain."""
     assert helpers.get_google_type(component.DOMAIN, None) is not None
     assert trait.SceneTrait.supported(component.DOMAIN, 0, None, None)
@@ -1302,7 +1530,7 @@ async def test_scene_button(hass: HomeAssistant, component) -> None:
     assert trt.query_attributes() == {}
     assert trt.can_execute(trait.COMMAND_ACTIVATE_SCENE, {})
 
-    calls = async_mock_service(hass, component.DOMAIN, component.SERVICE_PRESS)
+    calls = async_mock_service(hass, component.DOMAIN, press_service)
     await trt.execute(trait.COMMAND_ACTIVATE_SCENE, BASIC_DATA, {}, {})
 
     # We don't wait till button press is done.
@@ -2973,7 +3201,7 @@ async def test_modes_input_select(hass: HomeAssistant) -> None:
         State(
             "input_select.bla",
             "abc",
-            attributes={input_select.ATTR_OPTIONS: ["abc", "123", "xyz"]},
+            attributes={SelectEntityCapabilityAttribute.OPTIONS: ["abc", "123", "xyz"]},
         ),
         BASIC_CONFIG,
     )
@@ -3587,19 +3815,27 @@ async def test_openclose_cover_valve_unknown_state(
 
 
 @pytest.mark.parametrize(
-    ("domain", "set_position_service", "set_position_feature", "state_open"),
+    (
+        "domain",
+        "set_position_service",
+        "set_position_feature",
+        "state_open",
+        "attr_position",
+    ),
     [
         (
             cover.DOMAIN,
             CoverService.SET_POSITION,
             CoverEntityFeature.SET_POSITION,
             cover.CoverState.OPEN,
+            CoverServiceArgument.POSITION,
         ),
         (
             valve.DOMAIN,
             ValveService.SET_POSITION,
             ValveEntityFeature.SET_POSITION,
             valve.ValveState.OPEN,
+            ValveServiceArgument.POSITION,
         ),
     ],
 )
@@ -3609,6 +3845,7 @@ async def test_openclose_cover_valve_assumed_state(
     set_position_service: str,
     set_position_feature: int,
     state_open: str,
+    attr_position: str,
 ) -> None:
     """Test OpenClose trait support."""
     assert helpers.get_google_type(domain, None) is not None
@@ -3636,7 +3873,7 @@ async def test_openclose_cover_valve_assumed_state(
     assert len(calls) == 1
     assert calls[0].data == {
         TargetKey.ENTITY_ID: f"{domain}.bla",
-        cover.ATTR_POSITION: 40,
+        attr_position: 40,
     }
 
 
@@ -4612,3 +4849,58 @@ async def test_binary_sensorstate(
         )
         is False
     )
+
+
+@pytest.mark.parametrize(
+    ("state", "occupancy"),
+    [
+        (STATE_ON, "OCCUPIED"),
+        (STATE_OFF, "UNOCCUPIED"),
+        (STATE_UNKNOWN, "UNKNOWN_OCCUPANCY_STATE"),
+    ],
+)
+@pytest.mark.parametrize(
+    "device_class",
+    [
+        binary_sensor.BinarySensorDeviceClass.MOTION,
+        binary_sensor.BinarySensorDeviceClass.OCCUPANCY,
+    ],
+)
+async def test_occupancy_sensing(
+    hass: HomeAssistant,
+    state: str,
+    occupancy: str,
+    device_class: binary_sensor.BinarySensorDeviceClass,
+) -> None:
+    """Test OccupancySensing trait support for binary sensor domain."""
+    assert trait.OccupancySensingTrait.supported(
+        binary_sensor.DOMAIN, 0, device_class, None
+    )
+
+    trt = trait.OccupancySensingTrait(
+        hass,
+        State(
+            "binary_sensor.test",
+            state,
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
+        ),
+        BASIC_CONFIG,
+    )
+
+    assert trt.sync_attributes() == {}
+    assert trt.query_attributes() == {"occupancy": occupancy}
+
+
+@pytest.mark.parametrize(
+    ("domain", "device_class"),
+    [
+        (binary_sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.PRESENCE),
+        (binary_sensor.DOMAIN, None),
+        (sensor.DOMAIN, binary_sensor.BinarySensorDeviceClass.OCCUPANCY),
+    ],
+)
+async def test_occupancy_sensing_not_supported(
+    domain: str, device_class: str | None
+) -> None:
+    """Test OccupancySensing trait is only supported for motion and occupancy binary sensors."""
+    assert trait.OccupancySensingTrait.supported(domain, 0, device_class, None) is False

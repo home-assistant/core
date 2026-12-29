@@ -14,6 +14,7 @@ from switchbot_api.light import (
     PERMANENT_OUTDOOR_LIGHTS,
     RGBIC_NEON_ROPE_LIGHT,
     RGBIC_NEON_WIRE_ROPE_LIGHT,
+    RGBICWW_CEILING_LIGHT,
     RGBICWW_FLOOR_LAMP,
     RGBICWW_STRIP_LIGHT,
     STRIP_LIGHT,
@@ -27,6 +28,7 @@ from switchbot_api.light import (
     PermanentOutdoorLightsCommands,
     RGBICNeonRopeLightCommands,
     RGBICNeonWireRopeLightCommands,
+    RGBICWWCeilingLightCommands,
     RGBICWWFloorLampCommands,
     RGBICWWStripLightCommands,
     StripLight3Commands,
@@ -77,10 +79,24 @@ async def async_setup_entry(
 ) -> None:
     """Set up SwitchBot Cloud entry."""
     data = config.runtime_data
-    async_add_entities(
-        _LIGHT_CLASSES[device.device_type](data.api, device, coordinator)
-        for device, coordinator in data.devices.lights
-    )
+    entities: list[LightEntity] = []
+    for device, coordinator in data.devices.lights:
+        if device.device_type == RGBICWW_CEILING_LIGHT:
+            entities.extend(
+                (
+                    SwitchBotCloudRGBICWWCeilingMainLight(
+                        data.api, device, coordinator
+                    ),
+                    SwitchBotCloudRGBICWWCeilingColorLight(
+                        data.api, device, coordinator
+                    ),
+                )
+            )
+        else:
+            entities.append(
+                _LIGHT_CLASSES[device.device_type](data.api, device, coordinator)
+            )
+    async_add_entities(entities)
 
 
 class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
@@ -356,6 +372,176 @@ class SwitchBotCloudCeilingLightPro(SwitchBotCloudCeilingLight):
     _turn_off_command = CeilingLightProCommands.OFF
     _brightness_command = CeilingLightProCommands.SET_BRIGHTNESS
     _color_temperature_command = CeilingLightProCommands.SET_COLOR_TEMPERATURE
+
+
+class SwitchBotCloudRGBICWWCeilingLight(SwitchBotCloudEntity, LightEntity):
+    """Provide shared behavior for the two RGBICWW Ceiling Light channels."""
+
+    _attr_is_on: bool | None = None
+
+    _turn_on_command: Commands
+    _turn_off_command: Commands
+    _brightness_command: Commands
+
+    async def _async_set_brightness(self, brightness: int) -> None:
+        """Set the brightness of this light's channel."""
+        await self.send_api_command(
+            self._brightness_command,
+            parameters=str(max(1, value_map_brightness(brightness))),
+        )
+
+    async def _async_refresh(self) -> None:
+        """Refresh the shared device status after a command."""
+        await asyncio.sleep(AFTER_COMMAND_REFRESH)
+        await self.coordinator.async_request_refresh()
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off this light's channel."""
+        await self.send_api_command(self._turn_off_command)
+        await self._async_refresh()
+
+
+class SwitchBotCloudRGBICWWCeilingMainLight(SwitchBotCloudRGBICWWCeilingLight):
+    """Represent the main light of an RGBICWW Ceiling Light."""
+
+    _attr_translation_key = "main_light"
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _attr_color_mode = ColorMode.COLOR_TEMP
+    _attr_min_color_temp_kelvin = 2700
+    _attr_max_color_temp_kelvin = 6500
+
+    _turn_on_command = RGBICWWCeilingLightCommands.TURN_ON_MAIN_LIGHT
+    _turn_off_command = RGBICWWCeilingLightCommands.TURN_OFF_MAIN_LIGHT
+    _brightness_command = RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_BRIGHTNESS
+
+    @override
+    def _set_attributes(self) -> None:
+        """Read main light status from polling or webhook data."""
+        data = self.coordinator.data
+        if data is None:
+            return
+
+        power = data.get("mainLightPower") or data.get("powerState")
+        brightness = data.get("mainLightBrightness", data.get("brightness"))
+        self._attr_is_on = power.lower() == "on" if power else None
+        self._attr_brightness = (
+            brightness_map_value(brightness) if brightness is not None else None
+        )
+        self._attr_color_temp_kelvin = (
+            data.get("mainLightColorTemp") or data.get("colorTemperature") or None
+        )
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on or adjust only the main light."""
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+
+        if not self.is_on or (brightness is None and color_temp is None):
+            await self.send_api_command(self._turn_on_command)
+        if brightness is not None:
+            await self._async_set_brightness(brightness)
+        if color_temp is not None:
+            await self.send_api_command(
+                RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_COLOR_TEMP,
+                parameters=str(color_temp),
+            )
+        await self._async_refresh()
+
+
+class SwitchBotCloudRGBICWWCeilingColorLight(SwitchBotCloudRGBICWWCeilingLight):
+    """Represent the color light of an RGBICWW Ceiling Light."""
+
+    _attr_translation_key = "color_light"
+    _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_features = LightEntityFeature.EFFECT
+    _attr_effect_list = [EFFECT_OFF, *_LIGHT_EFFECTS]
+
+    _turn_on_command = RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT
+    _turn_off_command = RGBICWWCeilingLightCommands.TURN_OFF_COLOR_LIGHT
+    _brightness_command = RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_BRIGHTNESS
+
+    def __init__(
+        self,
+        api: SwitchBotAPI,
+        device: Device | Remote,
+        coordinator: SwitchBotCoordinator,
+    ) -> None:
+        """Initialize the color light with its own entity identifier."""
+        super().__init__(api, device, coordinator)
+        self._attr_unique_id = f"{device.device_id}-color"
+
+    @override
+    def _set_attributes(self) -> None:
+        """Read color light status from polling or webhook data."""
+        data = self.coordinator.data
+        if data is None:
+            return
+
+        power = data.get("colorLightPower") or data.get("colorLightPowerState")
+        brightness = data.get("colorLightBrightness")
+        color = data.get("colorLightRGB") or data.get("colorLightColor")
+        self._attr_is_on = power.lower() == "on" if power else None
+        self._attr_brightness = (
+            brightness_map_value(brightness) if brightness is not None else None
+        )
+        if color:
+            red, green, blue = (int(channel) for channel in color.split(":"))
+            self._attr_rgb_color = (red, green, blue)
+        else:
+            self._attr_rgb_color = None
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on or adjust only the color light."""
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        rgb_color = kwargs.get(LightServiceArgument.RGB_COLOR)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
+
+        preset = None
+        if effect is not None and effect != EFFECT_OFF:
+            effect_key = _light_effect_key(effect)
+            preset = _LIGHT_EFFECTS.get(effect_key)
+            if preset is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_effect",
+                    translation_placeholders={"effect": effect},
+                )
+            effect = effect_key
+        elif effect == EFFECT_OFF and rgb_color is None:
+            rgb_color = self.rgb_color
+            if rgb_color is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="missing_static_color",
+                )
+
+        if not self.is_on or (
+            brightness is None and rgb_color is None and preset is None
+        ):
+            await self.send_api_command(self._turn_on_command)
+        if brightness is not None:
+            await self._async_set_brightness(brightness)
+        if preset is not None:
+            await self.send_api_command(
+                RGBICWWCeilingLightCommands.SET_LIGHT_EFFECT,
+                parameters=light_effect_parameters(
+                    RGBICWWCeilingLightCommands.SET_LIGHT_EFFECT, int(preset.value)
+                ),
+            )
+            self._attr_effect = effect
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        elif rgb_color is not None:
+            await self.send_api_command(
+                RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_RGB,
+                parameters=":".join(str(channel) for channel in rgb_color),
+            )
+            self._attr_effect = EFFECT_OFF
+            self._attr_color_mode = ColorMode.RGB
+        await self._async_refresh()
 
 
 _LIGHT_CLASSES: dict[str, type[SwitchBotCloudLight]] = {

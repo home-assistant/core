@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from aiohttp import ClientSession
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -23,6 +24,7 @@ from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
 
 ENTITY_ID = "binary_sensor.rogaland"
@@ -48,7 +50,7 @@ def partial_meteoalert(mock_meteoalert: MagicMock) -> MagicMock:
     """Mock a client that matches the region only as part of an area name."""
     api = mock_meteoalert.return_value
 
-    def create(*args: str, partial: bool = False) -> MagicMock:
+    def create(*args: str, session: ClientSession, partial: bool = False) -> MagicMock:
         api.partial = partial
         return api
 
@@ -88,7 +90,10 @@ async def test_partial_name_raises_issue(
     """Test a name that is only part of an area name gets warnings and a repair."""
     await _setup(hass, partial_entry)
 
-    assert partial_meteoalert.call_args.kwargs == {"partial": True}
+    assert partial_meteoalert.call_args.kwargs == {
+        "session": async_get_clientsession(hass),
+        "partial": True,
+    }
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
     assert issue is not None
@@ -174,13 +179,13 @@ async def test_whole_name_confirmed(
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
 
     api.province_matched = True
-    api.get_alert.reset_mock()
+    api.async_get_alert.reset_mock()
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # Fetched again without the areas containing the name
-    assert api.get_alert.call_count == 2
+    assert api.async_get_alert.call_count == 2
     assert api.partial is False
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
@@ -221,7 +226,10 @@ async def test_confirmed_name_not_partial(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_meteoalert.call_args.kwargs == {"partial": False}
+    assert mock_meteoalert.call_args.kwargs == {
+        "session": async_get_clientsession(hass),
+        "partial": False,
+    }
 
 
 async def test_repair_picks_area(
@@ -283,7 +291,10 @@ async def test_repair_keeps_name(
     assert partial_entry.data[CONF_PROVINCE] == "Rogaland"
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
     assert CONF_PREVIOUS_PROVINCES not in partial_entry.data
-    assert partial_meteoalert.call_args.kwargs == {"partial": False}
+    assert partial_meteoalert.call_args.kwargs == {
+        "session": async_get_clientsession(hass),
+        "partial": False,
+    }
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
 
     # The reloaded client doesn't raise the issue again

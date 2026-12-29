@@ -24,14 +24,13 @@ from homeassistant.helpers.trigger import (
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
+    CONF_HVAC_MODE,
     DOMAIN,
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
-
-CONF_HVAC_MODE = "hvac_mode"
 
 HVAC_MODE_CHANGED_TRIGGER_SCHEMA = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR.extend(
     {

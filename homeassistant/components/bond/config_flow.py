@@ -218,7 +218,7 @@ class BondConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="confirm",
             data_schema=data_schema,
             errors=errors,
-            description_placeholders=self._discovered,
+            description_placeholders={"name": self._discovered[CONF_NAME]},
         )
 
     @override
