@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Collection
 import contextlib
 from ipaddress import ip_address
 import logging
@@ -67,6 +68,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
     device_registry as dr,
+    entity_platform,
     entity_registry as er,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -149,6 +151,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import async_discover_node_values, async_discover_single_value
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -658,6 +661,20 @@ def _is_rediscovered(
             or unique_id.startswith((f"{base_unique_id}.", f"{base_unique_id}_"))
         )
         for platform, base_unique_id in rediscovered_values
+    )
+
+
+def _is_same_schema(
+    disc_info: PlatformZwaveDiscoveryInfo,
+    other_disc_info: PlatformZwaveDiscoveryInfo,
+) -> bool:
+    """Return whether two discovery infos of a value come from the same schema."""
+    return (
+        isinstance(disc_info, NewZwaveDiscoveryInfo)
+        and isinstance(other_disc_info, NewZwaveDiscoveryInfo)
+        and disc_info.platform == other_disc_info.platform
+        and disc_info.entity_class is other_disc_info.entity_class
+        and disc_info.entity_description is other_disc_info.entity_description
     )
 
 
@@ -1313,12 +1330,61 @@ class NodeEvents:
             return
 
         LOGGER.debug("Processing node %s added value %s", value.node, value)
+        self._async_discover_value(value, device, value_updates_disc_info)
+
+    @callback
+    def async_rediscover_value(self, value: Value) -> None:
+        """Run discovery again for a value after its metadata changed.
+
+        One value can have more than one entity, for example a notification sensor
+        and an idle button. When the metadata changes, only the sensor is removed,
+        but discovery finds the button again too. Skip the entities that still
+        exist, otherwise they would be added twice with the same unique ID.
+        """
+        device = self.dev_reg.async_get_device_by_identifier(
+            get_device_id(self.controller_events.driver_events.driver, value.node),
+            self.config_entry.entry_id,
+        )
+        if not value.node.ready or not device:
+            # The node ready event handler will perform discovery.
+            return
+
+        LOGGER.debug("Rediscovering node %s value %s", value.node, value)
+        self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
+        self._async_discover_value(
+            value,
+            device,
+            self.value_updates_disc_info[value.node.node_id],
+            existing_disc_infos=[
+                entity.info
+                for platform in entity_platform.async_get_platforms(self.hass, DOMAIN)
+                if platform.config_entry is self.config_entry
+                for entity in platform.entities.values()
+                if isinstance(entity, ZWaveBaseEntity)
+                and entity.info.primary_value.value_id == value.value_id
+            ],
+        )
+
+    @callback
+    def _async_discover_value(
+        self,
+        value: Value,
+        device: dr.DeviceEntry,
+        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        existing_disc_infos: Collection[PlatformZwaveDiscoveryInfo] = (),
+    ) -> None:
+        """Run discovery on a value and handle the new discovery infos."""
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
             value.node.node_id, {}
         )
         for disc_info in async_discover_single_value(
             value, device, self.controller_events.discovered_value_ids
         ):
+            if any(
+                _is_same_schema(disc_info, existing_disc_info)
+                for existing_disc_info in existing_disc_infos
+            ):
+                continue
             # A newly added value is not in the node-ready cache, so resolve its
             # placement from the node's endpoint structure and the cached placements.
             disc_info.endpoint_device = endpoint_device_for_late_value(

@@ -445,6 +445,7 @@ async def test_battery_list_sensor_metadata_states_change(
     ]
     new_entity_entry = entity_registry.async_get(entity_id)
     assert new_entity_entry
+    assert new_entity_entry.id == entity_entry.id
     assert new_entity_entry.unique_id == entity_entry.unique_id
     assert new_entity_entry.capabilities == {
         SensorEntityCapabilityAttribute.OPTIONS: [
@@ -2055,6 +2056,73 @@ async def test_notification_sensor_metadata_states_binary_sensor(
         entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
         == entity_id
     )
+
+
+@pytest.mark.parametrize(
+    "platforms", [[Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_notification_sensor_rediscovery_keeps_idle_button(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test rediscovery of a sensor doesn't add the idle button of the value again."""
+    node = aeotec_smart_switch_7_notification_sensors
+    unique_id = f"{client.driver.controller.home_id}.9-113-0-UNKNOWN_0x99"
+
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"0": "idle"})
+    )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+    button_entity_id = entity_registry.async_get_entity_id(
+        Platform.BUTTON, DOMAIN, f"{unique_id}.notification_idle"
+    )
+    assert button_entity_id
+    button_state = hass.states.get(button_entity_id)
+    assert button_state
+    button_entry = entity_registry.async_get(button_entity_id)
+
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"0": "idle", "5": "Five"})
+    )
+    await hass.async_block_till_done()
+
+    assert "does not generate unique IDs" not in caplog.text
+    assert hass.states.get(button_entity_id) is button_state
+    assert entity_registry.async_get(button_entity_id) == button_entry
+    assert entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{unique_id}.5"
+    )
+
+
+async def test_notification_sensor_rediscovery_node_not_ready(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a sensor keeps its registry entry when discovery waits for the node."""
+    node = aeotec_smart_switch_7_notification_sensors
+    entity_id = "sensor.smart_switch_7_unknown_notification_0x99"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+
+    node.data["ready"] = False
+    node.receive_event(
+        _unknown_notification_metadata_updated_event(node, {"5": "Five"})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(entity_id) == entity_entry
 
 
 async def test_config_parameter_sensor(
