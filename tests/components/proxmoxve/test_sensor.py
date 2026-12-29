@@ -27,6 +27,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import PVEVMUSER_PERMISSIONS, setup_integration
 
@@ -39,14 +40,10 @@ def enable_all_entities(entity_registry_enabled_by_default: None) -> None:
 async def _setup_with_network_rate(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Set up, enabling every entity, and reload as enabling an entity does.
-
-    The first refresh runs before the network rate sensors are registered, so
-    their RRD read only starts after the reload.
-    """
+    """Set up and run the first refresh after the rate sensors are added."""
     await setup_integration(hass, config_entry)
-    await hass.config_entries.async_reload(config_entry.entry_id)
-    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + STATUS_UPDATE_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.freeze_time("2026-05-03T12:00:00+00:00")
@@ -154,7 +151,7 @@ async def test_sensors_according_to_permissions(
     assert "sensor.pve1_status" in {e.entity_id for e in entries}
     assert "sensor.pve1_cpu" not in {e.entity_id for e in entries}
     assert "sensor.pve1_network_input_rate" not in {e.entity_id for e in entries}
-    # Without Sys.Audit on the node, its rrddata is not read at all
+    # Without Sys.Audit there is no rate sensor, so its rrddata is not read
     mock_proxmox_client._node_mock.rrddata.assert_not_awaited()
 
 

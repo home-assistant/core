@@ -31,7 +31,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .const import ProxmoxPermission
-from .coordinator import ProxmoxConfigEntry, ProxmoxNodeData
+from .coordinator import NetworkRateContext, ProxmoxConfigEntry, ProxmoxNodeData
 from .entity import (
     ProxmoxContainerEntity,
     ProxmoxNodeEntity,
@@ -528,7 +528,14 @@ async def async_setup_entry(
     def _async_add_new_nodes(nodes: list[ProxmoxNodeData]) -> None:
         """Add new node sensors."""
         async_add_entities(
-            ProxmoxNodeSensor(status_coordinator, entity_description, node)
+            ProxmoxNodeSensor(
+                status_coordinator,
+                entity_description,
+                node,
+                context=NetworkRateContext(node.node.node)
+                if entity_description.uses_network_rate
+                else None,
+            )
             for node in nodes
             for entity_description in NODE_SENSORS
             if status_coordinator.permissions.has_permission(
