@@ -245,7 +245,7 @@ class EvoZone(EvoChild, EvoClimateEntity):
         if (until := kwargs.get(SZ_UNTIL)) is None:
             if self._evo_device.mode == EvoZoneMode.TEMPORARY_OVERRIDE:
                 until = self._evo_device.until
-                # the vendor can still report a temporary override after it has ended
+                # the client can still have a temporary override after it has ended
                 if until is not None and until <= dt_util.utcnow():
                     until = None
 
