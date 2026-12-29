@@ -251,6 +251,12 @@
           "100": "mdi:battery"
         }
       },
+      "max_site_meter_power_ac": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "min_site_meter_power_ac": {
+        "default": "mdi:transmission-tower-export"
+      },
       "off_grid_vehicle_charging_reserve_percent": {
         "default": "mdi:battery-outline",
         "range": {
@@ -530,6 +536,9 @@
           "r": "mdi:alpha-r"
         }
       },
+      "energy_left": {
+        "default": "mdi:battery"
+      },
       "energy_remaining": {
         "default": "mdi:battery-medium"
       },
@@ -765,6 +774,9 @@
       "total_home_usage": {
         "default": "mdi:home-lightning-bolt"
       },
+      "total_pack_energy": {
+        "default": "mdi:battery-high"
+      },
       "total_solar_generation": {
         "default": "mdi:solar-power-variant"
       },
@@ -826,6 +838,9 @@
       },
       "guest_mode_enabled": {
         "default": "mdi:account-group"
+      },
+      "on_grid_solar_curtailment_enabled": {
+        "default": "mdi:solar-power-variant"
       },
       "vehicle_state_sentry_mode": {
         "default": "mdi:shield-car"

@@ -34,7 +34,7 @@ from homeassistant.components.unifi.errors import (
 from homeassistant.components.unifi.hub import get_unifi_api
 from homeassistant.components.unifi.hub.connection import REQUEST_TIMEOUT
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import EVENT_STATE_REPORTED, Platform
+from homeassistant.const import EVENT_STATE_REPORTED, STATE_ON, Platform
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -45,7 +45,7 @@ from .conftest import (
     WebsocketStateManager,
     invalid_json,
 )
-from .test_switch import TRAFFIC_RULE
+from .test_switch import TRAFFIC_RULE, WLAN
 
 SITES_UPDATE = "aiounifi.interfaces.sites.Sites.update"
 SYSTEM_INFORMATION_UPDATE = (
@@ -863,6 +863,291 @@ async def test_site_id_changed_not_followed(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert config_entry.reason == "The configured UniFi Network site no longer exists"
     assert config_entry.unique_id == unique_id
+
+
+OLD_WLAN_ID = WLAN["_id"]
+NEW_WLAN_ID = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+RENUMBERED_WLAN = {**WLAN, "_id": NEW_WLAN_ID, "legacy_id": OLD_WLAN_ID}
+WLAN_2 = {**WLAN, "_id": "112345678910111213141516", "name": "SSID 2"}
+
+
+def wlan_entries(
+    entity_registry: er.EntityRegistry, wlan_id: str
+) -> dict[str, er.RegistryEntry]:
+    """Return a WLAN's entity registry entries by the kind of entity."""
+    return {
+        entry.unique_id.removesuffix(f"-{wlan_id}"): entry
+        for entry in entity_registry.entities.values()
+        if entry.unique_id.endswith(f"-{wlan_id}")
+    }
+
+
+def assert_wlan_moved(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    old_entries: dict[str, er.RegistryEntry],
+) -> None:
+    """Assert that the entities kept everything but their unique ID."""
+    assert set(old_entries) == {
+        "qr_code",
+        "regenerate_password",
+        "wlan",
+        "wlan_clients",
+    }
+    assert not wlan_entries(entity_registry, OLD_WLAN_ID)
+    new_entries = wlan_entries(entity_registry, NEW_WLAN_ID)
+    assert {
+        kind: (entry.id, entry.entity_id, entry.device_id, entry.disabled_by)
+        for kind, entry in new_entries.items()
+    } == {
+        kind: (entry.id, entry.entity_id, entry.device_id, entry.disabled_by)
+        for kind, entry in old_entries.items()
+    }
+    device = device_registry.async_get(new_entries["wlan"].device_id)
+    assert device is not None
+    assert device.identifiers == {(DOMAIN, NEW_WLAN_ID)}
+    assert hass.states.get("switch.guest_wifi").state == STATE_ON
+    assert hass.states.get("switch.ssid_1_enabled") is None
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+async def test_wlan_id_changed_while_unloaded(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Follow a WLAN to the ID UniFi Network 11 gives it, when setting up."""
+    config_entry = await config_entry_factory()
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    helper = entity_registry.async_get_or_create(
+        Platform.SENSOR, "other", "helper", device_id=old_entries["wlan"].device_id
+    )
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+    assert entity_registry.async_get(helper.entity_id) == helper
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+@pytest.mark.parametrize(
+    ("saved_entities", "saved_device_id"),
+    [
+        pytest.param(
+            ("qr_code", "regenerate_password", "wlan", "wlan_clients"),
+            OLD_WLAN_ID,
+            id="entities",
+        ),
+        pytest.param((), NEW_WLAN_ID, id="device"),
+    ],
+)
+async def test_wlan_id_change_interrupted(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+    saved_entities: tuple[str, ...],
+    saved_device_id: str,
+) -> None:
+    """Finish a move that was only saved to one of the registries before a crash."""
+    config_entry = await config_entry_factory()
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    for kind in saved_entities:
+        entity_registry.async_update_entity(
+            old_entries[kind].entity_id, new_unique_id=f"{kind}-{NEW_WLAN_ID}"
+        )
+    device_registry.async_update_device(
+        old_entries["wlan"].device_id, new_identifiers={(DOMAIN, saved_device_id)}
+    )
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+async def test_wlan_recreated_without_device_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Keep a replaced entity whose device was not saved before a crash."""
+    config_entry = await config_entry_factory()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    replacement = entity_registry.async_get_or_create(
+        SWITCH_DOMAIN, DOMAIN, f"wlan-{NEW_WLAN_ID}", config_entry=config_entry
+    )
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
+    assert hass.states.get(replacement.entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+async def test_wlan_with_two_devices_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Keep the entities on their device if the WLAN has a new device as well."""
+    config_entry = await config_entry_factory()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, NEW_WLAN_ID)}
+    )
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
+
+
+async def test_wlan_device_without_entities_moved_while_running(
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_state: WebsocketStateManager,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Move a device that has no entities by the old ID."""
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry_setup.entry_id,
+        identifiers={(DOMAIN, OLD_WLAN_ID)},
+    )
+
+    await mock_websocket_state.disconnect()
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await mock_websocket_state.reconnect()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, NEW_WLAN_ID), config_entry_setup.entry_id
+    ) == device_registry.async_get(device.id)
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN, WLAN_2]], indirect=True)
+async def test_wlan_id_changed_while_running(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_state: WebsocketStateManager,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Follow a WLAN to its new ID when the console is upgraded meanwhile."""
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    await hass.async_block_till_done()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+
+    await mock_websocket_state.disconnect()
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [
+        RENUMBERED_WLAN,
+        {
+            **WLAN_2,
+            "_id": "8d2e3f4a-5b6c-4d7e-9f8a-0b1c2d3e4f5a",
+            "legacy_id": WLAN_2["_id"],
+        },
+    ]
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as schedule_reload:
+        await mock_websocket_state.reconnect()
+
+    schedule_reload.assert_called_once_with(config_entry_setup.entry_id)
+    assert hass.states.get("switch.ssid_2_enabled").state == STATE_ON
+    assert hass.states.get("switch.ssid_2_enabled_2") is None
+    assert config_entry_setup.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+async def test_wlan_already_recreated_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Keep entities that replaced the old ones before, they can be in use."""
+    config_entry = await config_entry_factory()
+    wlan_payload[:] = [{**WLAN, "_id": NEW_WLAN_ID}]
+    aioclient_mock.clear_requests()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await config_entry_factory()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    new_entries = wlan_entries(entity_registry, NEW_WLAN_ID)
+    assert old_entries["wlan"].entity_id == "switch.ssid_1_enabled"
+    assert new_entries["wlan"].entity_id == "switch.ssid_1_enabled_2"
+
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    aioclient_mock.clear_requests()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await config_entry_factory()
+
+    assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
+    assert wlan_entries(entity_registry, NEW_WLAN_ID) == new_entries
+
+
+@pytest.mark.parametrize(
+    "wlan",
+    [
+        pytest.param(WLAN, id="no_legacy_id"),
+        pytest.param(RENUMBERED_WLAN, id="unknown_legacy_id"),
+    ],
+)
+async def test_new_wlan_added_without_reload(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_message: WebsocketMessageMock,
+    wlan: dict[str, Any],
+) -> None:
+    """Add a WLAN that Home Assistant did not know before, without a reload."""
+    hub = config_entry_setup.runtime_data
+
+    mock_websocket_message(message=MessageKey.WLAN_CONF_ADDED, data=wlan)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.ssid_1_enabled").state == STATE_ON
+    assert config_entry_setup.runtime_data is hub
 
 
 @pytest.mark.parametrize(
