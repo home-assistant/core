@@ -854,6 +854,7 @@ class Config:
                 private=True,
                 atomic_writes=True,
                 minor_version=CORE_STORAGE_MINOR_VERSION,
+                owner=HOMEASSISTANT_DOMAIN,
             )
             self._original_unit_system: str | None = None  # from old store 1.1
 
