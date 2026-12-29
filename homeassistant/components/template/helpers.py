@@ -26,7 +26,6 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
 from homeassistant.helpers import (
     config_validation as cv,
-    discovery,
     entity_registry as er,
     template,
 )
@@ -56,6 +55,7 @@ from .const import (
 )
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
+from .platform import async_load_template_platform
 from .template_entity import TemplateEntity
 from .trigger_entity import TriggerEntity
 
@@ -453,27 +453,23 @@ async def process_config(hass: HomeAssistant, hass_config: ConfigType) -> None:
 
         for platform_domain in PLATFORMS:
             if platform_domain in conf_section:
-                hass.async_create_task(
-                    discovery.async_load_platform(
-                        hass,
-                        platform_domain,
-                        DOMAIN,
-                        {
-                            "unique_id": conf_section.get(CONF_UNIQUE_ID),
-                            "entities": [
-                                {
-                                    **entity_conf,
-                                    "raw_blueprint_inputs": (
-                                        conf_section.raw_blueprint_inputs
-                                    ),
-                                    "raw_configs": conf_section.raw_config,
-                                }
-                                for entity_conf in conf_section[platform_domain]
-                            ],
-                        },
-                        hass_config,
-                    ),
-                    eager_start=True,
+                await async_load_template_platform(
+                    hass,
+                    platform_domain,
+                    {
+                        "unique_id": conf_section.get(CONF_UNIQUE_ID),
+                        "entities": [
+                            {
+                                **entity_conf,
+                                "raw_blueprint_inputs": (
+                                    conf_section.raw_blueprint_inputs
+                                ),
+                                "raw_configs": conf_section.raw_config,
+                            }
+                            for entity_conf in conf_section[platform_domain]
+                        ],
+                    },
+                    hass_config,
                 )
 
     if coordinator_tasks:

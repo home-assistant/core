@@ -2015,20 +2015,73 @@ async def test_yaml_reload_after_cleanup_error(
     }
     assert await setup.async_setup_component(hass, template.DOMAIN, config)
     await hass.async_block_till_done()
-    first = hass.data[DATA_LINKED_ENTITIES][binary_sensor.DOMAIN, "first"]
-    second = hass.data[DATA_LINKED_ENTITIES][binary_sensor.DOMAIN, "second"]
+    first = hass.data[DATA_LINKED_ENTITIES][binary_sensor.DOMAIN, "first"].entity()
+    assert first is not None
+    assert hass.states.is_state("binary_sensor.second", STATE_ON)
+    config["template"]["binary_sensor"][1]["state"] = "{{ false }}"
     with (
-        patch.object(first, "async_remove", side_effect=RuntimeError("cleanup failed")),
         patch.object(
-            second, "async_remove", wraps=second.async_remove
-        ) as remove_second,
-        patch("homeassistant.config.async_hass_config_yaml", return_value={}),
+            first,
+            "async_will_remove_from_hass",
+            side_effect=RuntimeError("cleanup failed"),
+        ),
+        patch("homeassistant.config.async_hass_config_yaml", return_value=config),
     ):
         await hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        await first.async_remove()
     await hass.async_block_till_done()
     assert "Error removing linked binary_sensor template first" in caplog.text
-    remove_second.assert_awaited_once()
-    assert not hass.states.is_state("binary_sensor.second", STATE_ON)
+    assert hass.states.is_state("binary_sensor.second", STATE_OFF)
+
+
+async def test_yaml_unlink_during_validation(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep restart guidance accurate until an unlinked replacement is ready."""
+    definition = {
+        "name": "Ready",
+        "unique_id": "ready",
+        "device_id": "missing",
+        "state": "{{ true }}",
+    }
+    config = {"template": {"binary_sensor": definition}}
+    assert await setup.async_setup_component(hass, template.DOMAIN, config)
+    await hass.async_block_till_done()
+    entity_id = "binary_sensor.ready"
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    del definition["device_id"]
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def validate(*args: Any) -> bool:
+        started.set()
+        await finish.wait()
+        return True
+
+    with (
+        patch("homeassistant.config.async_hass_config_yaml", return_value=config),
+        patch(
+            "homeassistant.components.template.helpers.validate_actions_and_conditions_config",
+            side_effect=validate,
+        ),
+    ):
+        reload_task = hass.async_create_task(
+            hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+        )
+        async with asyncio.timeout(5):
+            await started.wait()
+        entry = entity_registry.async_update_entity(entity_id, disabled_by=None)
+        finish.set()
+        assert er.async_can_restore_entity(hass, entry)
+        await reload_task
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, STATE_ON)
+    assert not er.async_can_restore_entity(hass, entry)
 
 
 async def test_yaml_device_id_missing(

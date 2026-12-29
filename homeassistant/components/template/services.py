@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from homeassistant import config as conf_util
-from homeassistant.const import CONF_DEVICE_ID, CONF_UNIQUE_ID
+from homeassistant.const import CONF_UNIQUE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.reload import async_reload_integration_platforms
@@ -53,8 +53,7 @@ async def _async_reload_config(call: ServiceCall) -> None:
             prefix = section.get(CONF_UNIQUE_ID)
             for domain in PLATFORMS:
                 for definition in section.get(domain, ()):
-                    if CONF_DEVICE_ID in definition:
-                        unique_id = definition[CONF_UNIQUE_ID]
+                    if unique_id := definition.get(CONF_UNIQUE_ID):
                         pending.add(
                             (domain, f"{prefix}-{unique_id}" if prefix else unique_id)
                         )

@@ -15,7 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, CoreState, Event, HomeAssistant, callback
 from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import condition, discovery, trigger as trigger_helper
+from homeassistant.helpers import condition, trigger as trigger_helper
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.script import Script
 from homeassistant.helpers.script_variables import ScriptVariables
@@ -23,6 +23,7 @@ from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import CONF_TRIGGER_VARIABLES, DOMAIN, PLATFORMS
+from .platform import async_load_template_platform
 from .validators import check_conditions, entity_config_identifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,15 +104,11 @@ class TriggerUpdateCoordinator(DataUpdateCoordinator[TriggerData]):
 
         for platform_domain in PLATFORMS:
             if platform_domain in self.config:
-                self.hass.async_create_task(
-                    discovery.async_load_platform(
-                        self.hass,
-                        platform_domain,
-                        DOMAIN,
-                        {"coordinator": self, "entities": self.config[platform_domain]},
-                        hass_config,
-                    ),
-                    eager_start=True,
+                await async_load_template_platform(
+                    self.hass,
+                    platform_domain,
+                    {"coordinator": self, "entities": self.config[platform_domain]},
+                    hass_config,
                 )
 
     async def _attach_triggers(self, start_event: Event | None = None) -> None:
