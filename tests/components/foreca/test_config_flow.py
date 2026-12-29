@@ -7,6 +7,7 @@ from pyforeca import (
     ForecaAuthError,
     ForecaConnectionError,
     ForecaProductUnavailableError,
+    Location,
     Observation,
 )
 import pytest
@@ -372,13 +373,13 @@ def _entry_with(*locations: ConfigSubentryData) -> MockConfigEntry:
     )
 
 
-def _home_location(subentry_id: str = "home") -> ConfigSubentryData:
+def _home_location(title: str = "Home") -> ConfigSubentryData:
     """Return a location that follows the home location."""
     return ConfigSubentryData(
         data={CONF_TRACK_HOME: True},
-        subentry_id=subentry_id,
+        subentry_id="home",
         subentry_type=SUBENTRY_TYPE_LOCATION,
-        title="Home",
+        title=title,
         unique_id=HOME_UNIQUE_ID,
     )
 
@@ -433,6 +434,7 @@ async def test_reconfigure_station(
         result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "nearest"}
     )
     assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
 
 
@@ -538,6 +540,13 @@ async def test_reconfigure_follow_home_without_the_stations(
     )
 
     result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "Helsinki Malmi"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_STATION: "station_with_track_home"}
+
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
     )
 
@@ -546,24 +555,81 @@ async def test_reconfigure_follow_home_without_the_stations(
     assert mock_config_entry.subentries[SUBENTRY_ID].data == {CONF_TRACK_HOME: True}
 
 
+@pytest.mark.parametrize(
+    "location_data", [{**HELSINKI, CONF_STATION: "Helsinki Malmi"}]
+)
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (ForecaAuthError, "invalid_auth"),
+        (ForecaProductUnavailableError, "invalid_auth"),
+        (ForecaConnectionError, "cannot_connect"),
+        (RuntimeError, "unknown"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_without_the_stations_checks_the_location(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    exception: type[Exception],
+    error: str,
+) -> None:
+    """Test a location is saved only once the API has answered for it."""
+    mock_config_entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.side_effect = ForecaConnectionError
+    mock_foreca_client.current.side_effect = exception
+    unchanged = {CONF_TRACK_HOME: False, CONF_STATION: "Helsinki Malmi"}
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], unchanged
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_STATION: "stations_unavailable", "base": error}
+
+    mock_foreca_client.current.side_effect = None
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], unchanged
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[SUBENTRY_ID]
+    assert subentry.data == {**HELSINKI, CONF_STATION: "Helsinki Malmi"}
+    assert (subentry.title, subentry.unique_id) == ("Helsinki", "60.17-24.94")
+
+
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (ForecaAuthError, "invalid_auth"),
+        (ForecaProductUnavailableError, "invalid_auth"),
+        (ForecaConnectionError, "cannot_connect"),
+        (RuntimeError, "unknown"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_follow_home_checks_the_home_location(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_foreca_client: MagicMock,
+    exception: type[Exception],
+    error: str,
 ) -> None:
     """Test a location follows home only once the API answers for the home."""
     mock_config_entry.add_to_hass(hass)
     await hass.config.async_update(latitude=61.4978, longitude=23.761)
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
 
-    mock_foreca_client.current.side_effect = ForecaConnectionError
+    mock_foreca_client.current.side_effect = exception
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": error}
     assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
 
     mock_foreca_client.current.side_effect = None
@@ -588,7 +654,7 @@ async def test_reconfigure_keeps_the_station_list_error(
             subentry_id=SUBENTRY_ID,
             subentry_type=SUBENTRY_TYPE_LOCATION,
             title="Helsinki",
-            unique_id="60.1699-24.9384",
+            unique_id="60.17-24.94",
         ),
         _home_location(),
     )
@@ -615,16 +681,22 @@ async def test_reconfigure_keeps_the_station_list_error(
     assert entry.subentries[SUBENTRY_ID].data == HELSINKI
 
 
+@pytest.mark.parametrize(
+    ("home_name", "title"), [("Mökki", "Mökki"), ("", "Foreca Weather")]
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_follow_home(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_foreca_client: MagicMock,
+    home_name: str,
+    title: str,
 ) -> None:
     """Test a location set to follow home takes the home's place and name.
 
     A station cannot be kept, because it would not move with the home.
     """
+    await hass.config.async_update(location_name=home_name)
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
@@ -643,10 +715,7 @@ async def test_reconfigure_follow_home(
     assert result["reason"] == "reconfigure_successful"
     subentry = mock_config_entry.subentries[SUBENTRY_ID]
     assert subentry.data == {CONF_TRACK_HOME: True}
-    assert (subentry.title, subentry.unique_id) == (
-        hass.config.location_name,
-        HOME_UNIQUE_ID,
-    )
+    assert (subentry.title, subentry.unique_id) == (title, HOME_UNIQUE_ID)
     # The stations are fetched once per flow, not on every submit
     mock_foreca_client.observations_latest.assert_awaited_once()
 
@@ -692,9 +761,9 @@ async def test_reconfigure_location_that_follows_home(
 ) -> None:
     """Test a location following home lists the stations around the home.
 
-    Saving it unchanged keeps it following.
+    Saving it unchanged keeps it following, with the name the user gave it.
     """
-    entry = _entry_with(_home_location())
+    entry = _entry_with(_home_location(title="Sailing boat"))
     entry.add_to_hass(hass)
 
     result = await entry.start_subentry_reconfigure_flow(hass, "home")
@@ -707,28 +776,73 @@ async def test_reconfigure_location_that_follows_home(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.subentries["home"].data == {CONF_TRACK_HOME: True}
-    assert entry.subentries["home"].unique_id == HOME_UNIQUE_ID
+    subentry = entry.subentries["home"]
+    assert subentry.data == {CONF_TRACK_HOME: True}
+    assert (subentry.title, subentry.unique_id) == ("Sailing boat", HOME_UNIQUE_ID)
 
 
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_fixed_location_beside_the_one_that_follows_home(
+    hass: HomeAssistant,
+) -> None:
+    """Test a fixed location can be where the home is now.
+
+    The two part when the home moves, so neither duplicates the other.
+    """
+    entry = _entry_with(_home_location())
+    entry.add_to_hass(hass)
+    home = {
+        CONF_LATITUDE: hass.config.latitude,
+        CONF_LONGITUDE: hass.config.longitude,
+    }
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_LOCATION), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LOCATION: home}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert {
+        subentry.unique_id: dict(subentry.data)
+        for subentry in entry.subentries.values()
+    } == {
+        HOME_UNIQUE_ID: {CONF_TRACK_HOME: True},
+        f"{home[CONF_LATITUDE]}-{home[CONF_LONGITUDE]}": home,
+    }
+
+
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (ForecaAuthError, "invalid_auth"),
+        (ForecaProductUnavailableError, "invalid_auth"),
+        (ForecaConnectionError, "cannot_connect"),
+        (RuntimeError, "unknown"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_stop_following_home(
-    hass: HomeAssistant, mock_foreca_client: MagicMock
+    hass: HomeAssistant,
+    mock_foreca_client: MagicMock,
+    exception: type[Exception],
+    error: str,
 ) -> None:
-    """Test a location that stops following stays where the home is now.
+    """Test a location that stops following home stays at the home's place.
 
     It is named after the place, which takes a request that can fail.
     """
     entry = _entry_with(_home_location())
     entry.add_to_hass(hass)
-    mock_foreca_client.location_info.side_effect = ForecaConnectionError
+    mock_foreca_client.location_info.side_effect = exception
 
     result = await entry.start_subentry_reconfigure_flow(hass, "home")
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "Helsinki Kumpula"}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": error}
 
     mock_foreca_client.location_info.side_effect = None
     result = await hass.config_entries.subentries.async_configure(
@@ -746,9 +860,38 @@ async def test_reconfigure_stop_following_home(
     assert subentry.unique_id == f"{hass.config.latitude}-{hass.config.longitude}"
 
 
-@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_stop_following_home_without_the_stations(
+    hass: HomeAssistant, mock_foreca_client: MagicMock
+) -> None:
+    """Test a location can stop following when the stations cannot be fetched.
+
+    A place the API has no name for gets a default one.
+    """
+    entry = _entry_with(_home_location())
+    entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.side_effect = ForecaConnectionError
+    mock_foreca_client.location_info.return_value = Location(id=1)
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "home")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "nearest"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = entry.subentries["home"]
+    assert subentry.data == {
+        CONF_LATITUDE: hass.config.latitude,
+        CONF_LONGITUDE: hass.config.longitude,
+    }
+    assert subentry.title == "Foreca Weather"
+    assert subentry.unique_id == f"{hass.config.latitude}-{hass.config.longitude}"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_stop_following_a_home_that_moved(
-    hass: HomeAssistant,
+    hass: HomeAssistant, mock_foreca_client: MagicMock
 ) -> None:
     """Test a location stays where its stations were listed when home moves meanwhile."""
     entry = _entry_with(_home_location())
@@ -763,11 +906,14 @@ async def test_reconfigure_stop_following_a_home_that_moved(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.subentries["home"].data == {
+    subentry = entry.subentries["home"]
+    assert subentry.data == {
         CONF_LATITUDE: latitude,
         CONF_LONGITUDE: longitude,
         CONF_STATION: "Helsinki Kumpula",
     }
+    assert subentry.unique_id == f"{latitude}-{longitude}"
+    mock_foreca_client.location_info.assert_awaited_once_with(f"{longitude},{latitude}")
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")

@@ -26,7 +26,13 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
-from homeassistant.const import CONF_API_KEY, CONF_LATITUDE, CONF_LONGITUDE, Platform
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
+    EVENT_CORE_CONFIG_UPDATE,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -453,6 +459,51 @@ async def test_moving_home_reaches_the_regular_update(
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_shifting_in_place_costs_no_requests(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the small shifts of a GPS position count only once they add up."""
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await init_integration(hass, mock_config_entry)
+    _reset_requests(mock_foreca_client)
+
+    # 0.002 degrees of latitude is about 220 meters
+    for latitude in (61.502, 61.498, 61.504):
+        await hass.config.async_update(latitude=latitude)
+        await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+        assert _requested_locations(mock_foreca_client) == set()
+
+    await hass.config.async_update(latitude=61.506)
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.506"}
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_moving_slowly_waits_until_it_settles(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a small shift of a home on the move delays its refresh."""
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await init_integration(hass, mock_config_entry)
+    _reset_requests(mock_foreca_client)
+    half = HOME_SETTLE_TIME.total_seconds() / 2
+
+    for latitude in (61.51, 61.512, 61.514):
+        await hass.config.async_update(latitude=latitude)
+        await _wait(hass, freezer, half)
+        assert _requested_locations(mock_foreca_client) == set()
+
+    await _wait(hass, freezer, half)
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.514"}
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
 async def test_other_core_settings_cost_no_requests(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -467,6 +518,23 @@ async def test_other_core_settings_cost_no_requests(
     await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
 
     assert _requested_locations(mock_foreca_client) == set()
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [False])
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+@pytest.mark.usefixtures("mock_foreca_client")
+async def test_unloading_leaves_no_listener_or_timer(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test an entry unloaded before its home settles leaves nothing behind."""
+    listeners = hass.bus.async_listeners().get(EVENT_CORE_CONFIG_UPDATE, 0)
+    await init_integration(hass, mock_config_entry)
+    assert hass.bus.async_listeners()[EVENT_CORE_CONFIG_UPDATE] == listeners + 1
+
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    assert hass.bus.async_listeners().get(EVENT_CORE_CONFIG_UPDATE, 0) == listeners
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])

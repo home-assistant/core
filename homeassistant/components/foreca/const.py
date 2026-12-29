@@ -27,6 +27,8 @@ HOME_UNIQUE_ID = "home"
 STATION_CHOICES = 6
 # A moving home asks for new weather only once it has stayed put this long.
 HOME_SETTLE_TIME = timedelta(minutes=1)
+# In meters. GPS positions shift a little even when the home stands still.
+HOME_MOVE_DISTANCE = 500
 UPDATE_INTERVAL = timedelta(minutes=30)
 HOURLY_PERIODS = 168
 DAILY_PERIODS = 14

@@ -25,12 +25,14 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.location import distance
 
 from .const import (
     CONF_STATION,
     CONF_TRACK_HOME,
     DAILY_PERIODS,
     DOMAIN,
+    HOME_MOVE_DISTANCE,
     HOME_SETTLE_TIME,
     HOURLY_PERIODS,
     STATION_CHOICES,
@@ -246,7 +248,8 @@ class ForecaLocationCoordinators:
 
         A home on the move reports many positions. The weather is fetched for
         the one it settles on, so the positions on the way cost no requests;
-        the regular updates use the latest position meanwhile.
+        the regular updates use the latest position meanwhile. A settled home
+        that shifts by less than HOME_MOVE_DISTANCE has not moved.
         """
         coordinators: tuple[ForecaCoordinator[Any], ...] = (
             self.weather,
@@ -255,6 +258,7 @@ class ForecaLocationCoordinators:
             self.precipitation_totals,
         )
         cancel_refresh: CALLBACK_TYPE | None = None
+        followed: tuple[float, float] | None = None
         moves = 0
 
         async def refresh(_now: datetime) -> None:
@@ -269,7 +273,13 @@ class ForecaLocationCoordinators:
 
         @callback
         def home_changed(_event: Event | None = None) -> None:
-            nonlocal cancel_refresh, moves
+            nonlocal cancel_refresh, followed, moves
+            home = (hass.config.latitude, hass.config.longitude)
+            if followed is not None and cancel_refresh is None:
+                moved = distance(*followed, *home)
+                if moved is not None and moved < HOME_MOVE_DISTANCE:
+                    return
+            followed = home
             location = home_location(hass)
             if all(coordinator.location == location for coordinator in coordinators):
                 return

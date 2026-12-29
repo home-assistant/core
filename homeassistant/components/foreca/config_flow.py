@@ -287,6 +287,8 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
             if user_input[CONF_TRACK_HOME]:
                 if station != STATION_NEAREST:
                     errors[CONF_STATION] = "station_with_track_home"
+                # A fixed location may share the home's coordinates: a boat's
+                # harbor keeps its forecast when the boat, and the home, leave.
                 elif _has_location(entry, subentry, HOME_UNIQUE_ID):
                     errors[CONF_TRACK_HOME] = "already_tracking_home"
                 else:
@@ -301,7 +303,11 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                             entry,
                             subentry,
                             data={CONF_TRACK_HOME: True},
-                            title=self.hass.config.location_name,
+                            title=(
+                                subentry.title
+                                if follows_home
+                                else self.hass.config.location_name or "Foreca Weather"
+                            ),
                             unique_id=HOME_UNIQUE_ID,
                         )
             else:
@@ -311,7 +317,8 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 }
                 if station != STATION_NEAREST:
                     data[CONF_STATION] = station
-                if not follows_home:
+                # The station list has shown that the key works for the place.
+                if not follows_home and not self._stations_unavailable:
                     return self.async_update_and_abort(entry, subentry, data=data)
                 unique = f"{latitude}-{longitude}"
                 if _has_location(entry, subentry, unique):
@@ -324,7 +331,11 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                         entry,
                         subentry,
                         data=data,
-                        title=(info.name if info else None) or "Foreca Weather",
+                        title=(
+                            (info.name if info else None) or "Foreca Weather"
+                            if follows_home
+                            else subentry.title
+                        ),
                         unique_id=unique,
                     )
 
