@@ -700,11 +700,11 @@ async def test_change_statistics_unit_invalid(
 
 
 @pytest.mark.usefixtures("mock_statistics")
-async def test_recorder_busy(recorder_mock: Recorder, llm_api: llm.APIInstance) -> None:
+async def test_recorder_busy(llm_api: llm.APIInstance) -> None:
     """Test the tool reports when the recorder does not finish in time."""
     with (
         patch("homeassistant.components.recorder.llm._TASK_TIMEOUT", 0),
-        patch.object(recorder_mock, "async_block_till_done", side_effect=TimeoutError),
+        patch("homeassistant.components.recorder.llm.SynchronizeTask"),
         pytest.raises(HomeAssistantError, match="The recorder is busy"),
     ):
         await _call_tool(llm_api, CLEAR_TOOL, statistic_ids=[ENERGY_ID])

@@ -39,6 +39,7 @@ from .statistics import (
     get_metadata,
     validate_statistics,
 )
+from .tasks import SynchronizeTask
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 500
@@ -282,9 +283,12 @@ def _parse_time(args: dict[str, str], key: str) -> datetime:
 
 async def _async_wait_for_recorder(hass: HomeAssistant) -> None:
     """Wait until the recorder has done the queued change."""
+    # The recorder runs its tasks in order, so this task runs after the change
+    future: asyncio.Future[None] = hass.loop.create_future()
+    get_instance(hass).queue_task(SynchronizeTask(future))
     try:
         async with asyncio.timeout(_TASK_TIMEOUT):
-            await get_instance(hass).async_block_till_done()
+            await future
     except TimeoutError as err:
         raise HomeAssistantError(
             "The recorder is busy. The change is queued and is applied later."
