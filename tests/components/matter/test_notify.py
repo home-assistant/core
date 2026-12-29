@@ -1,8 +1,10 @@
 """Test Matter notify entities."""
 
 import base64
+from itertools import islice
 from typing import Any
 from unittest.mock import ANY, MagicMock, call
+from uuid import UUID
 
 from chip.clusters import Objects as clusters
 from freezegun.api import FrozenDateTimeFactory
@@ -142,7 +144,7 @@ async def test_present_message(
         )
     ]
     command = matter_client.send_device_command.call_args.kwargs["command"]
-    assert len(command.messageID) == 16
+    assert UUID(bytes=command.messageID).version == 4
 
     state = hass.states.get(ENTITY_ID)
     assert state
@@ -210,25 +212,38 @@ async def test_present_message_error(
         pytest.param([_message(bytes(range(16)))], id="unknown_fabric_with_id"),
     ],
 )
+@pytest.mark.parametrize(
+    "batch_sizes",
+    [pytest.param([2], id="one_request"), pytest.param([8, 1], id="two_requests")],
+)
 async def test_cancel_messages(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
     other_messages: list[dict[str, Any]],
+    batch_sizes: list[int],
 ) -> None:
-    """Test only messages from Home Assistant are canceled."""
-    for text in ("Water leak", "Door open"):
+    """Test only messages from Home Assistant are canceled, also after a reload."""
+    for _ in range(sum(batch_sizes)):
         await hass.services.async_call(
             NOTIFY_DOMAIN,
             NotifyService.SEND_MESSAGE,
-            {TargetKey.ENTITY_ID: ENTITY_ID, NotifyServiceArgument.MESSAGE: text},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                NotifyServiceArgument.MESSAGE: "Water leak",
+            },
             blocking=True,
         )
     message_ids = [
         sent.kwargs["command"].messageID
         for sent in matter_client.send_device_command.call_args_list
     ]
-    assert len(set(message_ids)) == 2
+    assert len(set(message_ids)) == sum(batch_sizes)
+
+    # Messages sent before a restart must still be recognized
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
     matter_client.send_device_command.reset_mock()
 
     async def refresh_attribute(node_id: int, attribute_path: str) -> None:
@@ -250,14 +265,16 @@ async def test_cancel_messages(
     matter_client.refresh_attribute.assert_awaited_once_with(
         matter_node.node_id, "1/151/0"
     )
+    remaining_ids = iter(message_ids)
     assert matter_client.send_device_command.call_args_list == [
         call(
             node_id=matter_node.node_id,
             endpoint_id=1,
             command=clusters.Messages.Commands.CancelMessagesRequest(
-                messageIDs=message_ids
+                messageIDs=list(islice(remaining_ids, batch_size))
             ),
         )
+        for batch_size in batch_sizes
     ]
 
 

@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
-from secrets import token_bytes
+from itertools import batched
 from typing import Any, cast, override
+from uuid import uuid4
 
 from chip.clusters import Objects as clusters
 
@@ -26,8 +27,11 @@ from .models import MatterDiscoverySchema
 # The Matter specification limits the UTF-8 encoded text, not the characters
 MAX_MESSAGE_BYTES = 256
 
-# A message ID has 16 bytes: a prefix to recognize our messages and a random part
-MESSAGE_ID_PART_BYTES = 8
+# Message IDs must be valid UUIDs, whose version and variant follow the first 6 bytes
+MESSAGE_ID_PREFIX_BYTES = 6
+
+# The Matter specification limits the number of message IDs in a cancel request
+MAX_CANCEL_MESSAGE_IDS = 8
 
 
 async def async_setup_entry(
@@ -54,7 +58,7 @@ class MatterNotify(MatterEntity, NotifyEntity):
     def _message_id_prefix(self) -> bytes:
         """Return the start of the ID of all messages sent by this config entry."""
         entry = cast(MatterConfigEntry, self.platform.config_entry)
-        return sha256(entry.entry_id.encode()).digest()[:MESSAGE_ID_PART_BYTES]
+        return sha256(entry.entry_id.encode()).digest()[:MESSAGE_ID_PREFIX_BYTES]
 
     @override
     async def async_send_message(
@@ -84,7 +88,8 @@ class MatterNotify(MatterEntity, NotifyEntity):
             )
         await self.send_device_command(
             clusters.Messages.Commands.PresentMessagesRequest(
-                messageID=self._message_id_prefix + token_bytes(MESSAGE_ID_PART_BYTES),
+                messageID=self._message_id_prefix
+                + uuid4().bytes[MESSAGE_ID_PREFIX_BYTES:],
                 priority=MESSAGE_PRIORITY_MAP[priority],
                 duration=duration * 1000,
                 messageText=message,
@@ -105,11 +110,10 @@ class MatterNotify(MatterEntity, NotifyEntity):
             for message in messages
             if message.messageID.startswith(prefix)
         ]
-        if not message_ids:
-            return
-        await self.send_device_command(
-            clusters.Messages.Commands.CancelMessagesRequest(messageIDs=message_ids)
-        )
+        for batch in batched(message_ids, MAX_CANCEL_MESSAGE_IDS, strict=False):
+            await self.send_device_command(
+                clusters.Messages.Commands.CancelMessagesRequest(messageIDs=list(batch))
+            )
 
 
 # Discovery schema(s) to map Matter Attributes to HA entities
