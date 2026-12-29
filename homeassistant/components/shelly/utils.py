@@ -1,6 +1,7 @@
 """Shelly helpers functions."""
 
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import TYPE_CHECKING, Any, cast
 
@@ -1025,6 +1026,15 @@ def async_get_blu_trv_blocking_device_ids(
     devices = dr.async_get(hass).async_get_devices(identifiers={(DOMAIN, ble_addr)})
     own = next((dev for dev in devices if dev.config_entry_id == config_entry_id), None)
     live_owner = hass.data.get(BLU_TRV_LIVE_OWNERS, {}).get(ble_addr)
+
+    def _age(dev: dr.DeviceEntry) -> tuple[datetime, bool, str]:
+        # Migration splits share created_at; the split of the former primary wins
+        return (
+            dev.created_at,
+            dev.config_entry_id != dev.composite_primary_config_entry,
+            dev.id,
+        )
+
     return {
         dev.id
         for dev in devices
@@ -1036,7 +1046,7 @@ def async_get_blu_trv_blocking_device_ids(
             dev.config_entry_id == live_owner
             or own is None
             or own.disabled_by is not None
-            or (dev.created_at, dev.id) < (own.created_at, own.id)
+            or _age(dev) < _age(own)
         )
     }
 

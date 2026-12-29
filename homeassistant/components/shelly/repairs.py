@@ -630,43 +630,40 @@ def async_manage_blu_trv_multiple_gateways_issues(
 ) -> None:
     """Manage the issues of BLU TRVs handled by another gateway."""
     dev_reg = dr.async_get(hass)
-    issue_ids = set()
-    for key, device_ids in blockers.items():
-        addr = config[key]["addr"]
-        blocking_device = dev_reg.async_get(min(device_ids))
-        if TYPE_CHECKING:
-            assert blocking_device is not None
-            assert blocking_device.config_entry_id is not None
-        other_entry = hass.config_entries.async_get_entry(
-            blocking_device.config_entry_id
-        )
-        if TYPE_CHECKING:
-            assert other_entry is not None
-        issue_id = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
-            unique=entry.unique_id, addr=format_ble_addr(addr)
-        )
-        issue_ids.add(issue_id)
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            issue_id,
-            is_fixable=False,
-            is_persistent=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="blu_trv_multiple_gateways",
-            translation_placeholders={
-                "trv_name": get_blu_trv_name(config[key], addr),
-                "gateway_name": entry.title,
-                "other_gateway_name": other_entry.title,
-            },
-            config_entry_id=entry.entry_id,
-        )
-
-    prefix = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(unique=entry.unique_id, addr="")
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if (
-            domain == DOMAIN
-            and issue_id.startswith(prefix)
-            and issue_id not in issue_ids
-        ):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+            unique=entry.unique_id, addr=""
+        ),
+        config_entry_id=entry.entry_id,
+    ):
+        for key, device_ids in blockers.items():
+            addr = config[key]["addr"]
+            blocking_device = dev_reg.async_get(min(device_ids))
+            if TYPE_CHECKING:
+                assert blocking_device is not None
+                assert blocking_device.config_entry_id is not None
+            other_entry = hass.config_entries.async_get_entry(
+                blocking_device.config_entry_id
+            )
+            if TYPE_CHECKING:
+                assert other_entry is not None
+            issue_id = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+                unique=entry.unique_id, addr=format_ble_addr(addr)
+            )
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="blu_trv_multiple_gateways",
+                translation_placeholders={
+                    "trv_name": get_blu_trv_name(config[key], addr),
+                    "gateway_name": entry.title,
+                    "other_gateway_name": other_entry.title,
+                },
+                config_entry_id=entry.entry_id,
+            )
