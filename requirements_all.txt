@@ -16,7 +16,7 @@ Adax-local==0.3.0
 DoorBirdPy==3.1.0
 
 # homeassistant.components.homekit
-HAP-python==6.0.1
+HAP-python==6.0.3
 
 # homeassistant.components.tasmota
 HATasmota==0.11.0
@@ -312,7 +312,7 @@ aioharmanluxury==0.2.3
 aioharmony==1.0.10
 
 # homeassistant.components.hassio
-aiohasupervisor==0.11.0
+aiohasupervisor==0.12.0
 
 # homeassistant.components.home_connect
 aiohomeconnect==0.45.4
@@ -456,7 +456,7 @@ aioridwell==2025.09.0
 aiortm==0.20.1
 
 # homeassistant.components.ruckus_unleashed
-aioruckus==0.46.3
+aioruckus==0.50
 
 # homeassistant.components.russound_rio
 # homeassistant.components.russound_rnet
@@ -989,7 +989,7 @@ elevenlabs==2.51.0
 elgato==6.1.1
 
 # homeassistant.components.elkm1
-elkm1-lib==2.2.17
+elkm1-lib==2.2.18
 
 # homeassistant.components.inels
 elkoep-aio-mqtt==0.1.0b4
@@ -1022,7 +1022,7 @@ energyzero==5.1.1
 enocean-async==0.22.0
 
 # homeassistant.components.entur_public_transport
-enturclient==0.2.4
+enturclient==0.3.0
 
 # homeassistant.components.environment_canada
 env-canada==0.20.8
@@ -1726,7 +1726,7 @@ mitsubishi-comfort==0.6.3
 moat-ble==0.1.1
 
 # homeassistant.components.modbus
-modbus-connection[tmodbus]==4.12.8
+modbus-connection[tmodbus]==4.12.9
 
 # homeassistant.components.moehlenhoff_alpha2
 moehlenhoff-alpha2==1.4.0
@@ -2925,7 +2925,7 @@ python-technove==2.1.4
 python-telegram-bot[socks]==22.7
 
 # homeassistant.components.xbox
-python-xbox==0.4.0
+python-xbox==0.4.1
 
 # homeassistant.components.discogs
 python3-discogs-client==2.10
@@ -3563,7 +3563,7 @@ webmin-xmlrpc==0.0.2
 weheat==2026.9.3
 
 # homeassistant.components.whirlpool
-whirlpool-sixth-sense==2.2.0
+whirlpool-sixth-sense==4.0.2
 
 # homeassistant.components.whois
 whoisdomain==2.20260806.3

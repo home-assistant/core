@@ -1593,6 +1593,7 @@ async def test_saving_and_loading(
             ],
         },
         "key": "core.config_entries",
+        "owner": {"domain": "homeassistant"},
         "minor_version": 5,
         "version": 1,
     }
@@ -10572,6 +10573,7 @@ async def test_migration_from_1_2(
         "version": config_entries.STORAGE_VERSION,
         "minor_version": config_entries.STORAGE_VERSION_MINOR,
         "key": config_entries.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "entries": [
                 {
