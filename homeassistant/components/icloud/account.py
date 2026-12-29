@@ -1166,10 +1166,11 @@ class IcloudAccount:
                 api.authenticate()
                 if not self._device_session_ready(api):
                     return False
-                for device in devices:
+                for sent, device in enumerate(devices, start=1):
                     action(device)
                     if not self._device_session_ready(api):
-                        return False
+                        # Unloading cannot undo a completed command.
+                        return sent == len(devices)
             except PyiCloudException as err:
                 if not self.is_current_session(api):
                     return False
