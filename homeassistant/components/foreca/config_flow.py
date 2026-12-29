@@ -290,13 +290,20 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 elif _has_location(entry, subentry, HOME_UNIQUE_ID):
                     errors[CONF_TRACK_HOME] = "already_tracking_home"
                 else:
-                    return self.async_update_and_abort(
-                        entry,
-                        subentry,
-                        data={CONF_TRACK_HOME: True},
-                        title=self.hass.config.location_name,
-                        unique_id=HOME_UNIQUE_ID,
+                    errors, _ = await _async_check_location(
+                        self.hass,
+                        entry.data[CONF_API_KEY],
+                        self.hass.config.latitude,
+                        self.hass.config.longitude,
                     )
+                    if not errors:
+                        return self.async_update_and_abort(
+                            entry,
+                            subentry,
+                            data={CONF_TRACK_HOME: True},
+                            title=self.hass.config.location_name,
+                            unique_id=HOME_UNIQUE_ID,
+                        )
             else:
                 data: dict[str, Any] = {
                     CONF_LATITUDE: latitude,
