@@ -112,6 +112,7 @@ from .coordinator import (
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
     TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
     TeslemetryLocalStatusCoordinator,
     TeslemetryMetadataCoordinator,
     TeslemetryVehicleDataCoordinator,
@@ -862,7 +863,7 @@ async def _async_setup_charge_on_solar(
         async_is_preview_feature_enabled(hass, DOMAIN, LABS_CHARGE_ON_SOLAR_FEATURE)
         and Scope.VEHICLE_CMDS in scopes
     ):
-        store = TeslemetryChargeOnSolarStore(hass, entry.entry_id)
+        store = TeslemetryChargeOnSolarStore(hass, entry)
         await store.async_load(vehicles)
         return store
 
@@ -1172,6 +1173,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                 if isinstance(energy_site_api, EnergySiteRouter)
                 else None
             )
+            local_config_coordinator = (
+                TeslemetryLocalConfigCoordinator(
+                    hass, entry, energy_site_api.primary.powerwall, site_id
+                )
+                if isinstance(energy_site_api, EnergySiteRouter)
+                else None
+            )
 
             energysites.append(
                 TeslemetryEnergyData(
@@ -1186,6 +1194,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                     subentry_id=subentry_id,
                     local_status_coordinator=local_status_coordinator,
                     local_components_coordinator=local_components_coordinator,
+                    local_config_coordinator=local_config_coordinator,
                 )
             )
 
@@ -1546,6 +1555,8 @@ async def _async_refresh_energy_site(energysite: TeslemetryEnergyData) -> None:
         await energysite.local_status_coordinator.async_refresh()
     if energysite.local_components_coordinator is not None:
         await energysite.local_components_coordinator.async_refresh()
+    if energysite.local_config_coordinator is not None:
+        await energysite.local_config_coordinator.async_refresh()
     if energysite.history_coordinator is not None:
         await energysite.history_coordinator.async_set_time_zone(time_zone)
     if energysite.wall_connector_totals_coordinator is not None:
@@ -1589,7 +1600,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) 
 
 async def async_remove_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Remove the stored charge-on-solar settings."""
-    await TeslemetryChargeOnSolarStore(hass, entry.entry_id).async_remove()
+    await TeslemetryChargeOnSolarStore(hass, entry).async_remove()
 
 
 async def async_migrate_entry(

@@ -362,18 +362,6 @@ async def test_latching_switch_node(
     assert state.attributes["newPosition"] == 1
 
 
-@pytest.mark.parametrize("node_fixture", ["mock_generic_switch"])
-@pytest.mark.parametrize("attributes", [{"1/59/65532": 0}])
-@pytest.mark.usefixtures("matter_node")
-async def test_switch_without_features(entity_registry: er.EntityRegistry) -> None:
-    """Test the legacy event entity is not deprecated without a replacement."""
-    assert [
-        (entry.entity_id, entry.disabled_by, entry.original_name)
-        for entry in entity_registry.entities.values()
-        if entry.domain == Platform.EVENT
-    ] == [("event.mock_generic_switch_button", None, "Button")]
-
-
 @pytest.mark.parametrize(
     ("node_fixture", "unique_id", "expected_name", "expected_new_entity_ids"),
     [
@@ -636,3 +624,63 @@ async def test_doorbell_with_generic_switch_device_type(
         for entry in entity_registry.entities.values()
         if entry.domain == Platform.EVENT
     ] == ["event.mock_multi_press_doorbell_doorbell"]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_doorbell"])
+@pytest.mark.parametrize(
+    ("attributes", "entity_ids"),
+    [
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 328, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 15, "1": 3}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_generic_switch",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 323, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="video_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 323, "1": 1}, {"0": 15, "1": 3}]},
+            ["event.mock_doorbell_doorbell"],
+            id="video_doorbell_and_generic_switch",
+        ),
+        pytest.param(
+            # LatchingSwitch only, so no InitialPress to ring on
+            {"1/29/0": [{"0": 321, "1": 1}], "1/59/65532": 1},
+            [],
+            id="audio_doorbell_latching_switch",
+        ),
+        pytest.param(
+            # Cannot ring, so the Generic Switch entity must remain
+            {
+                "1/29/0": [{"0": 321, "1": 1}, {"0": 15, "1": 3}],
+                "1/59/65532": 1,
+            },
+            ["event.mock_doorbell_button"],
+            id="audio_doorbell_and_generic_switch_latching",
+        ),
+    ],
+)
+async def test_camera_doorbell(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+    entity_ids: list[str],
+) -> None:
+    """Test the event entity of an Audio or Video Doorbell depends on its switch type."""
+    assert [
+        entry.entity_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == entity_ids

@@ -71,6 +71,9 @@
       "container_max_memory": {
         "default": "mdi:memory"
       },
+      "container_max_swap": {
+        "default": "mdi:swap-horizontal"
+      },
       "container_memory": {
         "default": "mdi:memory"
       },
@@ -85,6 +88,12 @@
       },
       "container_status": {
         "default": "mdi:server"
+      },
+      "container_swap": {
+        "default": "mdi:swap-horizontal"
+      },
+      "container_swap_percentage": {
+        "default": "mdi:swap-horizontal"
       },
       "node_cpu": {
         "default": "mdi:cpu-64-bit"

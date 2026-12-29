@@ -18,4 +18,5 @@ pytest.register_assert_rewrite(
     "pytest_homeassistant.components.radio_frequency.config_flow",
     "pytest_homeassistant.components.recorder.common",
     "pytest_homeassistant.components.repairs",
+    "pytest_homeassistant.components.trigger",
 )
