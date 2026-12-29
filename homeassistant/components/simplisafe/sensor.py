@@ -77,10 +77,7 @@ class SimplisafeFreezeSensor(SimpliSafeEntity, SensorEntity):
 
 def _get_battery_readings(camera: Camera) -> list[tuple[int, int]]:
     """Return a camera's valid [timestamp, percent] battery readings."""
-    try:
-        readings = camera.camera_settings["admin"]["battery"]
-    except KeyError, TypeError:
-        return []
+    readings = camera.camera_settings.get("admin", {}).get("battery")
     if not isinstance(readings, list):
         return []
     return [

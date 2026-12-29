@@ -1,17 +1,22 @@
 """Define tests for SimpliSafe sensor entities."""
 
 from copy import deepcopy
+from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_time_changed,
     load_json_object_fixture,
     snapshot_platform,
 )
+from simplipy.system.v3 import SystemV3
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.components.simplisafe.coordinator import DEFAULT_SCAN_INTERVAL
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import JsonObjectType
@@ -19,15 +24,20 @@ from homeassistant.util.json import JsonObjectType
 from .conftest import SYSTEM_ID
 
 CAMERA_BATTERY_ENTITY_ID = "sensor.camera_camera_battery"
+CAMERA_SERIAL = "1234567890"
 
 
-def _subscription_with_camera_battery(
-    readings: list[list[int]],
-) -> dict[int, JsonObjectType]:
-    """Return subscription data whose camera reports these battery readings."""
+def _subscription_with_camera_battery(readings: Any) -> dict[int, JsonObjectType]:
+    """Return subscription data whose camera reports these battery readings.
+
+    Passing None removes the battery key altogether.
+    """
     data = deepcopy(load_json_object_fixture("subscription_data.json", "simplisafe"))
-    camera = data["location"]["system"]["cameras"][0]
-    camera["cameraSettings"]["admin"]["battery"] = readings
+    admin = data["location"]["system"]["cameras"][0]["cameraSettings"]["admin"]
+    if readings is None:
+        del admin["battery"]
+    else:
+        admin["battery"] = readings
     return {SYSTEM_ID: data}
 
 
@@ -81,7 +91,9 @@ async def test_camera_battery_uses_newest_reading(
     [
         _subscription_with_camera_battery([]),
         _subscription_with_camera_battery([["not", "valid", "reading"]]),
+        _subscription_with_camera_battery(None),
     ],
+    ids=["empty", "malformed", "missing"],
 )
 @pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_no_camera_battery_without_readings(
@@ -91,3 +103,22 @@ async def test_no_camera_battery_without_readings(
     await _async_setup_sensors(hass, config_entry)
 
     assert hass.states.get(CAMERA_BATTERY_ENTITY_ID) is None
+
+
+@pytest.mark.usefixtures("patch_simplisafe_api")
+async def test_camera_battery_unknown_when_readings_disappear(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    system_v3: SystemV3,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that the sensor becomes unknown if the camera stops reporting."""
+    await _async_setup_sensors(hass, config_entry)
+    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == "74"
+
+    system_v3.camera_data[CAMERA_SERIAL]["cameraSettings"]["admin"]["battery"] = []
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CAMERA_BATTERY_ENTITY_ID).state == STATE_UNKNOWN
