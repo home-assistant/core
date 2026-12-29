@@ -56,9 +56,9 @@ class GetEventsTool(Tool):
         "context_source the automation or script and its trigger, context_domain "
         "and context_service the action, and context_entity_id and context_state "
         "the change of another entity. The logbook skips counters, images, "
-        "proximity entities, and sensors with a unit of measurement or a state "
-        "class. history__get_history gives the statistics of these sensors, when "
-        "they are recorded. Without "
+        "proximity entities, and sensors with a unit of measurement, a state "
+        "class or a numeric device class. history__get_history gives the "
+        "statistics of these sensors, when they are recorded. Without "
         "entity_ids or device_ids, the time span can be at most 24 hours. "
         f"Returns at most {_MAX_ENTRIES} entries. When truncated is set, use the "
         "'when' of the oldest entry as end_time to get older entries."
@@ -142,8 +142,9 @@ class GetEventsTool(Tool):
                 return _error(
                     "The logbook does not record the changes of these entities. It "
                     "skips counters, images, proximity entities, and sensors with a "
-                    "unit of measurement or a state class. history__get_history "
-                    "gives the statistics of these sensors, when they are recorded."
+                    "unit of measurement, a state class or a numeric device class. "
+                    "history__get_history gives the statistics of these sensors, "
+                    "when they are recorded."
                 )
         entity_ids = entity_ids or None
 

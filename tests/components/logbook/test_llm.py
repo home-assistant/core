@@ -21,9 +21,9 @@ TOOL_NAME = "logbook__get_events"
 LIGHT = "light.kitchen"
 NOT_RECORDED = (
     "The logbook does not record the changes of these entities. It skips counters, "
-    "images, proximity entities, and sensors with a unit of measurement or a state "
-    "class. history__get_history gives the statistics of these sensors, when they "
-    "are recorded."
+    "images, proximity entities, and sensors with a unit of measurement, a state "
+    "class or a numeric device class. history__get_history gives the statistics of "
+    "these sensors, when they are recorded."
 )
 UNKNOWN_USER_ID = "0123456789abcdef0123456789abcdef"
 
