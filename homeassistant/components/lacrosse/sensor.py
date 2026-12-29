@@ -68,8 +68,8 @@ TYPES = ["battery", "humidity", "temperature"]
 SENSOR_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): cv.positive_int,
-        probatio.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
         probatio.Required(CONF_TYPE): probatio.In(TYPES),
+        probatio.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
@@ -177,7 +177,6 @@ class ImportBatch:
                     entity.device_identifier, entry_id
                 )
                 name = (device.name_by_user or device.name) if device else None
-                name = name or entity.id_hint_name
                 entity.entity_id = registry.async_get_available_entity_id(
                     "sensor",
                     f"{name} {entity.entity_description.key}",
@@ -199,14 +198,6 @@ def async_prepare_imports(hass: HomeAssistant, config: ConfigType) -> None:
         except probatio.Invalid:
             continue
     hass.data[IMPORTS] = ImportBatch(hass, configs)
-
-
-def sensor_entity_key(
-    sensor_key: str,
-    sensor_type: str,
-) -> str:
-    """Return the entity key for a sensor type."""
-    return f"{sensor_key}_{sensor_type}"
 
 
 async def async_setup_entry(
@@ -243,12 +234,11 @@ async def async_setup_entry(
                     )
                     legacy_entities.append(sensor)
             else:
-                entity_key = sensor_entity_key(sensor_key, description.key)
                 sensor = sensor_class(
                     entry.entry_id,
                     sensor_key,
                     sensor_config,
-                    entity_key,
+                    f"{sensor_key}_{description.key}",
                     description,
                     enabled_default,
                     device_name,
@@ -330,7 +320,6 @@ class LaCrosseSensor(SensorEntity):
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
-        self.id_hint_name = device_name or f"LaCrosse sensor {sensor_config[CONF_ID]}"
         self._attr_entity_registry_enabled_default = enabled_default
         self._attr_unique_id = f"{receiver_entry_id}_{device_id}"
         self.device_identifier = (

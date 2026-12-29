@@ -17,7 +17,6 @@ from homeassistant.components.lacrosse.const import (
     DOMAIN,
     sensor_device_key,
 )
-from homeassistant.components.lacrosse.sensor import sensor_entity_key
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -362,7 +361,7 @@ async def test_update_sensor(
     entity = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key(f'sensor_{sensor_id}', 'temperature')}",
+        f"{config_entry.entry_id}_sensor_{sensor_id}_temperature",
         config_entry=config_entry,
         device_id=device.id,
     )
@@ -440,13 +439,13 @@ async def test_update_sensor_preserves_entities(
     temperature = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
+        f"{config_entry.entry_id}_sensor_1_temperature",
         config_entry=config_entry,
     )
     humidity = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key('sensor_1', 'humidity')}",
+        f"{config_entry.entry_id}_sensor_1_humidity",
         config_entry=config_entry,
     )
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
@@ -489,7 +488,7 @@ async def test_update_sensor_preserves_entity_keys(
     entity = entity_registry.async_get_or_create(
         "sensor",
         DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key(f'sensor_{sensor_id}', 'temperature')}",
+        f"{config_entry.entry_id}_sensor_{sensor_id}_temperature",
         config_entry=config_entry,
     )
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
