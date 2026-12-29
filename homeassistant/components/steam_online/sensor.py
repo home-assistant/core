@@ -18,14 +18,13 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    STEAM_API_URL,
     STEAM_HEADER_IMAGE_FILE,
     STEAM_ICON_URL,
     STEAM_MAIN_IMAGE_FILE,
     STEAM_STATUSES,
     SUBENTRY_TYPE_FRIEND,
 )
-from .coordinator import PlayerData, SteamConfigEntry
+from .coordinator import PlayerData, SteamConfigEntry, SteamDataUpdateCoordinator
 from .entity import SteamEntity
 
 PARALLEL_UPDATES = 1
@@ -45,9 +44,11 @@ class SteamSensorEntityDescription(SensorEntityDescription):
     """Steam sensor description."""
 
     value_fn: Callable[[PlayerData], StateType | datetime]
-    entity_picture_fn: Callable[[PlayerData, dict[str, str]], str | None] | None = None
+    entity_picture_fn: (
+        Callable[[PlayerData, SteamDataUpdateCoordinator], str | None] | None
+    ) = None
     extra_state_attributes_fn: (
-        Callable[[PlayerData, dict[str, str]], Mapping[str, Any]] | None
+        Callable[[PlayerData, SteamDataUpdateCoordinator], Mapping[str, Any]] | None
     ) = None
 
 
@@ -62,7 +63,7 @@ SENSOR_DESCRIPTIONS: tuple[SteamSensorEntityDescription, ...] = (
         name=None,
         # Attributes game, game_id, game_image_header, game_image_main, game_icon,
         # last_online, and level are deprecated and can be removed in 2027.2
-        extra_state_attributes_fn=lambda x, icons: {
+        extra_state_attributes_fn=lambda x, c: {
             "real_name": x.realname,
             "created": (
                 dt_util.as_local(dt_util.utc_from_timestamp(x.timecreated))
@@ -72,18 +73,19 @@ SENSOR_DESCRIPTIONS: tuple[SteamSensorEntityDescription, ...] = (
             "game": x.gameextrainfo,
             "game_id": x.gameid,
             "game_image_header": (
-                f"{STEAM_API_URL}{x.gameid}/{STEAM_HEADER_IMAGE_FILE}"
+                c.game_asset_url(x.gameid, "header", STEAM_HEADER_IMAGE_FILE)
                 if x.gameid is not None
                 else None
             ),
             "game_image_main": (
-                f"{STEAM_API_URL}{x.gameid}/{STEAM_MAIN_IMAGE_FILE}"
+                c.game_asset_url(x.gameid, "main_capsule", STEAM_MAIN_IMAGE_FILE)
                 if x.gameid is not None
                 else None
             ),
             "game_icon": (
                 f"{STEAM_ICON_URL}{x.gameid}/{info}.jpg"
-                if x.gameid is not None and (info := icons.get(x.gameid)) is not None
+                if x.gameid is not None
+                and (info := c.game_icons.get(x.gameid)) is not None
                 else None
             ),
             "last_online": (
@@ -110,9 +112,9 @@ SENSOR_DESCRIPTIONS: tuple[SteamSensorEntityDescription, ...] = (
         key=SteamSensor.NOW_PLAYING,
         translation_key=SteamSensor.NOW_PLAYING,
         value_fn=lambda x: x.gameextrainfo,
-        entity_picture_fn=lambda x, icons: (
+        entity_picture_fn=lambda x, c: (
             f"{STEAM_ICON_URL}{x.gameid}/{game_icon_url}.jpg"
-            if x.gameid and (game_icon_url := icons.get(x.gameid))
+            if x.gameid and (game_icon_url := c.game_icons.get(x.gameid))
             else None
         ),
         extra_state_attributes_fn=lambda x, _: {"app_id": x.gameid},
@@ -168,7 +170,7 @@ class SteamSensorEntity(SteamEntity, SensorEntity):
     def entity_picture(self) -> str | None:
         """Return the entity picture to use in the frontend, if any."""
         return (
-            fn(self.coordinator.data[self._steamid], self.coordinator.game_icons)
+            fn(self.coordinator.data[self._steamid], self.coordinator)
             if (fn := self.entity_description.entity_picture_fn) is not None
             else super().entity_picture
         )
@@ -178,7 +180,7 @@ class SteamSensorEntity(SteamEntity, SensorEntity):
     def extra_state_attributes(self) -> Mapping[str, Any] | None:
         """Return the state attributes of the sensor."""
         return (
-            fn(self.coordinator.data[self._steamid], self.coordinator.game_icons)
+            fn(self.coordinator.data[self._steamid], self.coordinator)
             if (fn := self.entity_description.extra_state_attributes_fn) is not None
             else super().extra_state_attributes
         )

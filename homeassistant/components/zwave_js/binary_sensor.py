@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.lock import DOOR_STATUS_PROPERTY
@@ -25,7 +25,11 @@ from zwave_js_server.const.command_class.notification import (
     WaterAlarmNotificationEvent,
 )
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.value import Value as ZwaveValue
+from zwave_js_server.model.value import (
+    ConfigurationValue,
+    ConfigurationValueType,
+    Value as ZwaveValue,
+)
 
 from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.binary_sensor import (
@@ -49,7 +53,7 @@ from homeassistant.helpers.issue_registry import (
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 
-from .const import DOMAIN
+from .const import CONFIG_PARAMETER_READABLE_VALUE_SCHEMA, DOMAIN
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import (
     get_device_id,
@@ -61,7 +65,6 @@ from .models import (
     FirmwareVersionRange,
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -249,25 +252,23 @@ DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION = NotificationZWaveJSEntityDescription
 )
 
 
-# Also used by the sensor platform to skip the fallback notification sensor
-# for values that are exposed as binary sensors.
+# Also used by the fallback notification sensor discovery schema to skip
+# values that are exposed as binary sensors.
 @callback
-def is_valid_notification_binary_sensor(
-    info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
-) -> bool:
+def is_valid_notification_binary_sensor(value: ZwaveValue) -> bool:
     """Return if the notification CC Value is valid as binary sensor."""
-    if not info.primary_value.metadata.states:
+    if not value.metadata.states:
         return False
     # Defensive: Z-Wave JS doesn't define stateless Notification CC values.
     # If one shows up, don't create binary sensors for it. Not every
     # notification schema sets allow_multi, so the event platform may not get
     # the value either.
-    if info.primary_value.metadata.stateful is False:
+    if value.metadata.stateful is False:
         return False
     # Opening state is handled by dedicated discovery schemas
-    if is_opening_state_notification_value(info.primary_value):
+    if is_opening_state_notification_value(value):
         return False
-    return len(info.primary_value.metadata.states) > 1
+    return len(value.metadata.states) > 1
 
 
 @callback
@@ -458,21 +459,18 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_binary_sensor(
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
-    ) -> None:
+    def async_add_binary_sensor(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Binary Sensor."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
         entities: list[Entity] = []
 
         if (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_class is ZWaveNotificationBinarySensor
+            info.entity_class is ZWaveNotificationBinarySensor
             and isinstance(
                 info.entity_description, NotificationZWaveJSEntityDescription
             )
-            and is_valid_notification_binary_sensor(info)
+            and is_valid_notification_binary_sensor(info.primary_value)
         ):
             notification_entities = [
                 ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)
@@ -489,35 +487,21 @@ async def async_setup_entry(
                     _async_check_deprecated_mains_disconnected_repair(
                         hass, driver, notification_entity
                     )
-        elif (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_class is ZWaveBooleanBinarySensor
-        ):
+        elif info.entity_class is ZWaveBooleanBinarySensor:
             entities.append(ZWaveBooleanBinarySensor(config_entry, driver, info))
-        elif (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_class is ZWaveOpeningStateBinarySensor
-            and isinstance(
-                info.entity_description, OpeningStateZWaveJSEntityDescription
-            )
+        elif info.entity_class is ZWaveOpeningStateBinarySensor and isinstance(
+            info.entity_description, OpeningStateZWaveJSEntityDescription
         ):
             entities.append(ZWaveOpeningStateBinarySensor(config_entry, driver, info))
-        elif (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_class is ZWaveLegacyDoorStateBinarySensor
-        ):
+        elif info.entity_class is ZWaveLegacyDoorStateBinarySensor:
             entity = ZWaveLegacyDoorStateBinarySensor(config_entry, driver, info)
             entities.append(entity)
             _async_check_legacy_entity_repair(hass, driver, entity)
-        elif (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_class is ZWavePropertyBinarySensor
-            and isinstance(info.entity_description, PropertyZWaveJSEntityDescription)
+        elif info.entity_class is ZWavePropertyBinarySensor and isinstance(
+            info.entity_description, PropertyZWaveJSEntityDescription
         ):
             entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
-        elif isinstance(info, NewZwaveDiscoveryInfo):
-            pass  # other entity classes are not migrated yet
-        elif info.platform_hint == "config_parameter":
+        elif info.entity_class is ZWaveConfigParameterBinarySensor:
             entities.append(
                 ZWaveConfigParameterBinarySensor(config_entry, driver, info)
             )
@@ -540,15 +524,12 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveBooleanBinarySensor entity."""
         super().__init__(config_entry, driver, info)
 
-        if (
-            isinstance(info, NewZwaveDiscoveryInfo)
-            and info.entity_description.name is Undefined
-        ):
+        if info.entity_description.name is Undefined:
             self._attr_name = self.generate_name(include_value_name=True)
 
     @property
@@ -569,7 +550,7 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
         state_key: str,
     ) -> None:
         """Initialize a ZWaveNotificationBinarySensor entity."""
@@ -578,9 +559,7 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
 
         # Notification sensors are named after their notification state. A
         # description may set its own name to override that.
-        if not hasattr(self, "entity_description") or (
-            self.entity_description.name is Undefined
-        ):
+        if self.entity_description.name is Undefined:
             self._attr_name = self.generate_name(
                 alternate_value_name=self.info.primary_value.metadata.states[
                     self.state_key
@@ -740,10 +719,11 @@ class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
 class ZWaveConfigParameterBinarySensor(ZWaveBooleanBinarySensor):
     """Representation of a Z-Wave config parameter binary sensor."""
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterBinarySensor entity."""
         super().__init__(config_entry, driver, info)
@@ -765,6 +745,15 @@ OPENING_STATE_NOTIFICATION_SCHEMA = ZWaveValueDiscoverySchema(
         (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.ACCESS_CONTROL)
     },
 )
+
+
+def _is_read_only_boolean_config_parameter(value: ZwaveValue) -> bool:
+    """Return if the Configuration CC value is a read-only boolean parameter."""
+    return (
+        not value.metadata.writeable
+        and cast(ConfigurationValue, value).configuration_value_type
+        == ConfigurationValueType.BOOLEAN
+    )
 
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
@@ -2554,5 +2543,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="notification",
         ),
         entity_class=ZWaveNotificationBinarySensor,
+    ),
+    # Configuration CC parameters
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
+        primary_value_filter=_is_read_only_boolean_config_parameter,
+        entity_description=BinarySensorEntityDescription(
+            key="config_parameter",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveConfigParameterBinarySensor,
     ),
 ]

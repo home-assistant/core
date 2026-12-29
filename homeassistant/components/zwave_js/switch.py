@@ -1,6 +1,6 @@
 """Representation of Z-Wave switches."""
 
-from typing import Any, override
+from typing import Any, cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
 from zwave_js_server.const.command_class.barrier_operator import (
@@ -9,6 +9,11 @@ from zwave_js_server.const.command_class.barrier_operator import (
 )
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node as ZwaveNode
+from zwave_js_server.model.value import (
+    ConfigurationValue,
+    ConfigurationValueType,
+    Value as ZwaveValue,
+)
 
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
@@ -24,12 +29,17 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, SWITCH_BINARY_CURRENT_VALUE_SCHEMA
+from .const import (
+    COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+    CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
+    DOMAIN,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+)
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -46,19 +56,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_switch(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_switch(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Switch."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint == "config_parameter":
-            entities.append(ZWaveConfigParameterSwitch(config_entry, driver, info))
-        else:
-            entities.append(ZWaveSwitch(config_entry, driver, info))
-
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     @callback
     def async_add_beta_firmware_switch(node: ZwaveNode) -> None:
@@ -91,7 +93,7 @@ class ZWaveSwitch(ZWaveBaseEntity, SwitchEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the switch."""
         super().__init__(config_entry, driver, info)
@@ -197,10 +199,11 @@ class ZWaveBarrierEventSignalingSwitch(ZWaveBaseEntity, SwitchEntity):
 class ZWaveConfigParameterSwitch(ZWaveSwitch):
     """Representation of a Z-Wave config parameter switch."""
 
-    _attr_entity_category = EntityCategory.CONFIG
-
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterSwitch entity."""
         super().__init__(config_entry, driver, info)
@@ -282,8 +285,19 @@ class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
         )
 
 
+def _is_boolean_config_parameter(value: ZwaveValue) -> bool:
+    """Return if the Configuration CC value is a boolean parameter."""
+    return (
+        cast(ConfigurationValue, value).configuration_value_type
+        == ConfigurationValueType.BOOLEAN
+    )
+
+
+BINARY_SWITCH_ENTITY_DESCRIPTION = SwitchEntityDescription(key="binary_switch")
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Vision Security ZL7432 In Wall Dual Relay Switch
+    # Must come before the generic Binary Switch CC schemas.
     NewZWaveDiscoverySchema(
         platform=Platform.SWITCH,
         manufacturer_id={0x0109},
@@ -291,7 +305,27 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         product_type={0x2017},
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         assumed_state=True,
-        entity_description=SwitchEntityDescription(key="binary_switch"),
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
+        entity_class=ZWaveSwitch,
+    ),
+    # Binary Switch CC when Multilevel Switch and Color Switch CC exist ->
+    # On/Off switch, assign color to light entity instead
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
+        entity_class=ZWaveSwitch,
+    ),
+    # Binary Switch CC without Color Switch CC -> On/Off switch
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        absent_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
+        entity_description=BINARY_SWITCH_ENTITY_DESCRIPTION,
         entity_class=ZWaveSwitch,
     ),
     # Indicator CC
@@ -322,5 +356,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="barrier_event_signaling_state",
         ),
         entity_class=ZWaveBarrierEventSignalingSwitch,
+    ),
+    # Configuration CC parameters
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
+        primary_value_filter=_is_boolean_config_parameter,
+        entity_description=SwitchEntityDescription(
+            key="config_parameter",
+            entity_category=EntityCategory.CONFIG,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveConfigParameterSwitch,
     ),
 ]

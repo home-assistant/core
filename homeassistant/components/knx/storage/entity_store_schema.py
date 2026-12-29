@@ -1455,7 +1455,7 @@ UPDATE_ENTITY_BASE_SCHEMA = {
     **CREATE_ENTITY_BASE_SCHEMA,
 }
 
-_REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
+REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
     Platform.BINARY_SENSOR: BinarySensorDeviceClass,
     Platform.COVER: CoverDeviceClass,
     Platform.SWITCH: SwitchDeviceClass,
@@ -1464,7 +1464,7 @@ _REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
 
 def _registry_options_schema(platform: Platform) -> probatio.Schema:
     schema: VolDictType = {probatio.Optional(CONF_AREA): KNXAreaSelector()}
-    if device_class := _REGISTRY_DEVICE_CLASSES.get(platform):
+    if device_class := REGISTRY_DEVICE_CLASSES.get(platform):
         schema[probatio.Optional(CONF_DEVICE_CLASS)] = probatio.All(
             selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=platform)
