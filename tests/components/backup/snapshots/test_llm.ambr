@@ -229,7 +229,7 @@
         'open_world': False,
         'read_only': True,
       }),
-      'description': "List the backups of Home Assistant, the newest first, with what each one holds and the locations it is stored in, with its size in bytes in each location. 'automatic' is true for automatic backups, false for manual backups and null for backups of another system or with unknown settings. A backup can only hold the default SQLite database: a database on a server, like MariaDB, is never in a backup. 'failed_locations', 'failed_apps' and 'failed_folders' list what the backup could not store or hold. 'location_errors' gives the locations that could not be read, so their backups can be missing.",
+      'description': "List the backups of Home Assistant, the newest first, with what each one holds and the locations it is stored in, with its size in bytes in each location. 'automatic' is true for automatic backups, false for manual backups and null for backups of another system or with unknown settings. A backup can only hold the default SQLite database: a database on a server, like MariaDB, is never in a backup. recorder__get_database_usage gives the size of the database and which entities fill it. 'failed_locations', 'failed_apps' and 'failed_folders' list what the backup could not store or hold. 'location_errors' gives the locations that could not be read, so their backups can be missing.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
