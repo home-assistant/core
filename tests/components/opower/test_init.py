@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from freezegun.api import FrozenDateTimeFactory
 from opower import CostRead
@@ -52,6 +52,10 @@ async def test_setup_unload_entry(
         ),
         (
             InvalidAuth(),
+            ConfigEntryState.SETUP_ERROR,
+        ),
+        (
+            MfaChallenge("MFA required", Mock()),
             ConfigEntryState.SETUP_ERROR,
         ),
     ],
@@ -171,6 +175,32 @@ async def test_get_cost_reads_error(
     assert last_changed_state.state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize("method", ["async_get_accounts", "async_get_forecast"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(InvalidAuth(), id="invalid_auth"),
+        pytest.param(MfaChallenge("MFA required", Mock()), id="mfa_challenge"),
+    ],
+)
+async def test_mid_refresh_auth_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    method: str,
+    error: Exception,
+) -> None:
+    """Test foreground auth and MFA errors trigger reauth during config entry setup."""
+    getattr(mock_opower_api, method).side_effect = error
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+
+
 @pytest.mark.parametrize(
     ("error", "triggers_reauth", "expected_exception", "expected_translation_key"),
     [
@@ -244,6 +274,13 @@ async def test_periodic_refresh_reuses_shared_api_and_maps_errors(
             True,
             ConfigEntryAuthFailed,
             None,
+        ),
+        (
+            "async_get_realtime_usage_reads",
+            CannotConnect(),
+            False,
+            UpdateFailed,
+            "api_error",
         ),
     ],
 )

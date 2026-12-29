@@ -475,6 +475,9 @@
       "horizontal_oscillation": {
         "name": "Horizontal oscillation"
       },
+      "reverse_on_off_directions": {
+        "name": "Reverse on/off directions"
+      },
       "vertical_oscillation": {
         "name": "Vertical oscillation"
       },

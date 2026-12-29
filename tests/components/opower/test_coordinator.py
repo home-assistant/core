@@ -2,12 +2,12 @@
 
 import dataclasses
 from datetime import UTC, datetime, time, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
 from opower import Account, AggregateType, CostRead, ReadResolution, UsageRead
-from opower.exceptions import ApiException, CannotConnect
+from opower.exceptions import ApiException, CannotConnect, InvalidAuth, MfaChallenge
 from opower.utilities.coned import ConEd
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -33,7 +33,9 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -443,6 +445,66 @@ async def test_coordinator_api_exceptions(
 
     with pytest.raises(ApiException):
         await coordinator._async_update_data()
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_setup_cannot_connect_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test CannotConnect during login translates to UpdateFailed with login_error."""
+    mock_opower_api.async_login.side_effect = CannotConnect("connection lost")
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coordinator._async_setup()
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "login_error"
+    assert exc_info.value.translation_placeholders is None
+    assert isinstance(exc_info.value.__cause__, CannotConnect)
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    ("coordinator_cls", "method"),
+    [
+        (OpowerCoordinator, "async_get_accounts"),
+        (OpowerCoordinator, "async_get_forecast"),
+        (OpowerStatisticsCoordinator, "async_get_accounts"),
+        (OpowerStatisticsCoordinator, "async_get_cost_reads"),
+        (OpowerStatisticsCoordinator, "async_get_realtime_usage_reads"),
+    ],
+)
+async def test_coordinator_cannot_connect_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    coordinator_cls: type[OpowerCoordinator | OpowerStatisticsCoordinator],
+    method: str,
+) -> None:
+    """Test CannotConnect translates to UpdateFailed with api_error."""
+    _setup_coned_elec(mock_opower_api)
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.1)]
+    getattr(mock_opower_api, method).side_effect = CannotConnect("connection lost")
+
+    coordinator: OpowerCoordinator | OpowerStatisticsCoordinator = (
+        OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
+        if coordinator_cls is OpowerStatisticsCoordinator
+        else OpowerCoordinator(hass, mock_config_entry)
+    )
+    await coordinator.async_shutdown()
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coordinator._async_update_data()
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "api_error"
+    assert exc_info.value.translation_placeholders is None
+    assert isinstance(exc_info.value.__cause__, CannotConnect)
 
 
 async def test_coordinator_updates_with_finer_grained_data(
@@ -3077,19 +3139,11 @@ async def test_coordinator_realtime_hourly_tick_fills_gaps_and_revises(
 
 
 @pytest.mark.usefixtures("recorder_mock")
-@pytest.mark.parametrize(
-    "error",
-    [
-        ApiException(status=503, url="https://cned.opower.com", message="unavailable"),
-        CannotConnect("connection reset"),
-    ],
-)
 async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
     freezer: FrozenDateTimeFactory,
-    error: Exception,
 ) -> None:
     """Test realtime API errors on hourly ticks skip only the failed account and preserve cached data."""
     mock_opower_api.utility = ConEd()
@@ -3112,7 +3166,9 @@ async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
 
     async def realtime_by_account(acc: Account) -> list[UsageRead]:
         if acc.utility_account_id == first_account.utility_account_id:
-            raise error
+            raise ApiException(
+                status=503, url="https://cned.opower.com", message="unavailable"
+            )
         return _quarter_hour_reads(9, 0.5)
 
     freezer.tick(timedelta(hours=1))
@@ -3131,6 +3187,48 @@ async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, second_consumption_id})
     assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.5])
     assert [s["sum"] for s in stats[second_consumption_id]] == pytest.approx([1.5, 3.5])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    ("error", "expected_exception"),
+    [
+        pytest.param(
+            InvalidAuth("bad credentials"), ConfigEntryAuthFailed, id="invalid_auth"
+        ),
+        pytest.param(
+            MfaChallenge("MFA required", Mock()),
+            ConfigEntryAuthFailed,
+            id="mfa_challenge",
+        ),
+        pytest.param(
+            CannotConnect("connection reset"), UpdateFailed, id="cannot_connect"
+        ),
+    ],
+)
+async def test_coordinator_realtime_hourly_tick_errors_raise(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+    expected_exception: type[ConfigEntryAuthFailed | UpdateFailed],
+) -> None:
+    """Test auth, MFA, and connection errors on hourly ticks propagate out of refresh."""
+    _setup_coned_elec(mock_opower_api)
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.5, 0.2)]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = []
+
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_realtime_usage_reads.side_effect = error
+
+    with pytest.raises(expected_exception):
+        await coordinator._async_update_data()
 
 
 @pytest.mark.usefixtures("recorder_mock")

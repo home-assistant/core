@@ -30,7 +30,7 @@
       "discovery_failed": {
         "description": "No LMS were discovered on the network.",
         "menu_options": {
-          "edit": "Enter configuration manually"
+          "edit": "[%key:component::squeezebox::config::step::user::menu_options::edit%]"
         },
         "title": "Discovery failed"
       },
@@ -76,7 +76,7 @@
           "username": "[%key:component::squeezebox::config::step::edit::data_description::username%]"
         },
         "description": "{desc}",
-        "title": "Edit additional connection information"
+        "title": "[%key:component::squeezebox::config::step::edit_discovered::title%]"
       },
       "reauth_confirm": {
         "data": {

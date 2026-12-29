@@ -248,7 +248,7 @@ class OpowerStatisticsData:
 
 
 @contextmanager
-def _handle_opower_auth_errors(
+def _handle_opower_errors(
     cannot_connect_key: str = "api_error",
 ) -> Iterator[None]:
     """Translate Opower auth and connection errors into coordinator exceptions."""
@@ -260,7 +260,6 @@ def _handle_opower_auth_errors(
         raise UpdateFailed(
             translation_domain=DOMAIN,
             translation_key=cannot_connect_key,
-            translation_placeholders={"error": str(err)},
         ) from err
 
 
@@ -294,7 +293,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
     @override
     async def _async_setup(self) -> None:
         """Log in to Opower once during coordinator setup."""
-        with _handle_opower_auth_errors("login_error"):
+        with _handle_opower_errors("login_error"):
             await self.api.async_login(force=False)
 
     @override
@@ -302,7 +301,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         self,
     ) -> dict[str, OpowerData]:
         """Fetch account and forecast data from API endpoint."""
-        with _handle_opower_auth_errors():
+        with _handle_opower_errors():
             try:
                 accounts = await self.api.async_get_accounts()
             except ApiException as err:
@@ -379,7 +378,7 @@ class OpowerStatisticsCoordinator(
         self,
     ) -> dict[str, OpowerStatisticsData]:
         """Fetch historical or realtime data and insert statistics."""
-        with _handle_opower_auth_errors():
+        with _handle_opower_errors():
             try:
                 accounts = await self.api.async_get_accounts()
             except ApiException as err:
@@ -803,13 +802,13 @@ class OpowerStatisticsCoordinator(
     ) -> list[CostRead] | None:
         """Fetch complete hourly realtime reads not overlapping verified_intervals.
 
-        Returns None on transient API/connection errors.
+        Returns None on transient API errors.
         """
         try:
             realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
                 account
             )
-        except (ApiException, CannotConnect) as err:
+        except ApiException as err:
             _LOGGER.debug(
                 "Error getting realtime usage reads for %s; skipping: %s",
                 account.utility_account_id,

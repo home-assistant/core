@@ -1,7 +1,7 @@
 """Tests for the Proxmox VE integration initialization."""
 
 from dataclasses import replace
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 from aioproxmox.endpoints import NodeEndpoint
 from aioproxmox.exceptions import (
@@ -53,7 +53,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import setup_integration
+from . import (
+    AUDIT_PERMISSIONS,
+    MERGED_PERMISSIONS,
+    change_permissions,
+    setup_integration,
+)
 
 VM_PVE2_STATUS_ENTITY_ID = "binary_sensor.vm_pve2_status"
 
@@ -877,3 +882,48 @@ async def test_stale_devices_removed(
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, f"{entry_id}_vm_101"), entry_id
     )
+
+
+async def test_unchanged_permissions_do_not_reload(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test permissions read again without a change keep the entry as it is."""
+    # Without enabling entities: that schedules a reload of its own
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # A new object, as aioproxmox hands out after every read
+    mock_proxmox_client.permissions = PVEPermissions.from_api_response(
+        MERGED_PERMISSIONS
+    )
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_proxmox_client.connect.await_count == 1
+
+
+async def test_changed_permissions_reload_once(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh before the reload starts doesn't schedule another."""
+    # Without enabling entities: that schedules a reload of its own
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    change_permissions(mock_proxmox_client, AUDIT_PERMISSIONS)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        for _ in range(2):
+            freezer.tick(STATUS_UPDATE_INTERVAL)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)

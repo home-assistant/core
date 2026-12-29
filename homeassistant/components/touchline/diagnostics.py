@@ -23,14 +23,12 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: TouchlineConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    coordinator = entry.runtime_data
+    data = entry.runtime_data.data
     return async_redact_data(
         {
             "entry": entry.as_dict(),
-            "controller": asdict(coordinator.controller_status),
-            "rooms": {
-                room_id: asdict(room) for room_id, room in coordinator.data.items()
-            },
+            "controller": asdict(data.controller),
+            "rooms": {room_id: asdict(room) for room_id, room in data.rooms.items()},
         },
         TO_REDACT,
     )
