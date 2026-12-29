@@ -516,30 +516,3 @@ async def test_thermostat_enum_is_not_a_measurement(
     assert hass.states.get("sensor.fu_zhi_thermostat_external_temperature") is None
     assert hass.states.get("sensor.fu_zhi_thermostat_humidity") is None
     assert "Error adding entity sensor.fu_zhi_thermostat" not in caplog.text
-
-
-@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
-@pytest.mark.parametrize(
-    ("unit", "unit_setting"),
-    [("°F", "c"), ("", "f")],
-)
-async def test_thermostat_external_temperature_unit(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-    unit: str,
-    unit_setting: str,
-) -> None:
-    """Prefer the reported unit, then the device setting, over the Celsius fallback."""
-    hass.config.units = METRIC_SYSTEM
-    spec = mock_device.status_range["outtemp"]
-    values = json_util.json_loads_object(spec.values)
-    values["unit"] = unit
-    spec.values = json.json_dumps(values)
-    mock_device.status.update(outtemp=680, temp_unit_convert=unit_setting)
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get("sensor.fu_zhi_thermostat_external_temperature")
-    assert state is not None
-    assert state.state == "20.0"

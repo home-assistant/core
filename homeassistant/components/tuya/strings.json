@@ -907,6 +907,9 @@
       "excretion_times_day": {
         "name": "Excretion times (day)"
       },
+      "external_temperature": {
+        "name": "External temperature"
+      },
       "feels_like_temperature": {
         "name": "Feels like"
       },
@@ -1045,9 +1048,6 @@
       },
       "outside_temperature": {
         "name": "Outside temperature"
-      },
-      "outtemp": {
-        "name": "External temperature"
       },
       "oxydo_reduction_potential": {
         "name": "Oxydo reduction potential"

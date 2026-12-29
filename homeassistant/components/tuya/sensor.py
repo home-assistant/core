@@ -1711,7 +1711,7 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
         *BATTERY_SENSORS,
         TuyaSensorEntityDescription(
             key=DPCode.OUTTEMP,
-            translation_key="outtemp",
+            translation_key="external_temperature",
             device_class=SensorDeviceClass.TEMPERATURE,
             native_unit_of_measurement=UnitOfTemperature.CELSIUS,
             state_class=SensorStateClass.MEASUREMENT,
