@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+from aioproxmox.exceptions import ProxmoxAPIError
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
     NodeRRDData,
@@ -21,6 +22,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -160,6 +162,59 @@ async def test_node_network_rate_without_rrd_rows(
 
     assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
     assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNKNOWN
+
+
+async def test_node_network_rate_only_from_recent_rows(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a rate older than the row before the newest one is not shown."""
+    mock_proxmox_client._node_mock.rrddata.return_value = NodeRRDData(
+        rows=[
+            NodeRRDRow(time=1798484100, netin=1000.0, netout=500.0),
+            NodeRRDRow(time=1798484220, netout=250.0),
+            NodeRRDRow(time=1798484280),
+            NodeRRDRow(time=1798484340),
+        ]
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    # Each direction on its own: only netout has a value in the last 2 minutes
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.pve1_network_output_rate").state == "0.002"
+
+
+async def test_node_network_rate_fetch_failure(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a failing rrddata read only affects the network rate sensors."""
+    mock_proxmox_client._node_mock.rrddata.side_effect = ProxmoxAPIError(
+        500, "Internal Server Error", "nodes/pve1/rrddata"
+    )
+
+    with patch(
+        "homeassistant.components.proxmoxve.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.pve1_network_input_rate").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.pve1_network_output_rate").state == STATE_UNKNOWN
+    # The other resources of the node still came through
+    assert hass.states.get("sensor.pve1_backup_duration").state not in (
+        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
+    )
+    assert hass.states.get("sensor.ct_nginx_memory_usage").state != STATE_UNAVAILABLE
 
 
 async def test_sensors_for_offline_node(

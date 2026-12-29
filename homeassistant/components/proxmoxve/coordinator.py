@@ -13,6 +13,7 @@ from aioproxmox.exceptions import (
     ProxmoxAPIError,
     ProxmoxAuthError,
     ProxmoxConnectionError,
+    ProxmoxError,
     ProxmoxSSLError,
     ProxmoxTimeoutError,
 )
@@ -24,6 +25,7 @@ from aioproxmox.model.pve import (
     ClusterResourcesCollection,
     ContainerResource,
     NodeAptUpdateProperty,
+    NodeRRDRow,
     NodeStorageResource,
     NodeTask,
     NodeVersion,
@@ -69,6 +71,9 @@ type ProxmoxConfigEntry = ConfigEntry[ProxmoxRuntimeData]
 STATUS_UPDATE_INTERVAL = timedelta(seconds=60)
 SOFTWARE_UPDATE_INTERVAL = timedelta(minutes=30)
 AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
+# How far before the newest RRD row a network rate may come from: the newest
+# row is the minute in progress and can miss values, the one before is whole
+NETWORK_RATE_MAX_AGE = timedelta(minutes=2)
 
 # Proxmox VE runs an API call in one of the (by default 3) pveproxy workers of
 # the node of the VM, and a silent agent holds the worker for 3 seconds, so
@@ -416,19 +421,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         storages = storage_resources.storages
         node_tasks = await node_endpoint.tasks(typefilter="vzdump", limit=1)
         backups = node_tasks.tasks
-        network_in: float | None = None
-        network_out: float | None = None
-        if self.permissions.has_node_permission(node.node, ProxmoxPermission.SYSAUDIT):
-            rrd_rows = (await node_endpoint.rrddata()).rows
-            # The newest row can miss values, like the minute a node started in
-            network_in = next(
-                (row.netin for row in reversed(rrd_rows) if row.netin is not None),
-                None,
-            )
-            network_out = next(
-                (row.netout for row in reversed(rrd_rows) if row.netout is not None),
-                None,
-            )
+        network_in, network_out = await self._get_node_network_rate(node.node)
 
         return NodeResources(
             vms=vms,
@@ -437,6 +430,33 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             backups=backups,
             network_in=network_in,
             network_out=network_out,
+        )
+
+    async def _get_node_network_rate(
+        self, node: str
+    ) -> tuple[float | None, float | None]:
+        """Get the recent incoming and outgoing network rate of a node."""
+        if not self.permissions.has_node_permission(node, ProxmoxPermission.SYSAUDIT):
+            return None, None
+        try:
+            rows = (await self.proxmox.nodes(node).rrddata()).rows
+        except ProxmoxAuthError, ProxmoxConnectionError:
+            raise
+        except ProxmoxError as err:
+            # Only the network rate sensors depend on this read
+            _LOGGER.debug("Failed to fetch the rrddata of node %s: %s", node, err)
+            return None, None
+        if not rows:
+            return None, None
+        oldest = rows[-1].time - NETWORK_RATE_MAX_AGE.total_seconds()
+        recent: list[NodeRRDRow] = [row for row in rows if row.time >= oldest]
+        return (
+            next(
+                (row.netin for row in reversed(recent) if row.netin is not None), None
+            ),
+            next(
+                (row.netout for row in reversed(recent) if row.netout is not None), None
+            ),
         )
 
     def _async_add_remove_nodes(self, data: dict[str, ProxmoxNodeData]) -> None:

@@ -165,6 +165,7 @@ NODE_SENSORS: tuple[ProxmoxNodeSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         entity_registry_enabled_default=False,
+        uses_node_resources=True,
     ),
     ProxmoxNodeSensorEntityDescription(
         key="node_network_out",
@@ -177,6 +178,7 @@ NODE_SENSORS: tuple[ProxmoxNodeSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         entity_registry_enabled_default=False,
+        uses_node_resources=True,
     ),
     ProxmoxNodeSensorEntityDescription(
         key="node_uptime",
