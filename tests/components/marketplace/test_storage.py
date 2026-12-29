@@ -141,6 +141,7 @@ async def test_hacs_data_is_adopted(
         **_stored(hacs_repositories),
         "key": "marketplace.repositories",
         "minor_version": 1,
+        "owner": {"domain": "marketplace"},
     }
     assert hacs_storage["marketplace.common"]["version"] == STORAGE_VERSION
     assert hacs_storage["marketplace.common"]["data"] == HACS_COMMON
