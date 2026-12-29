@@ -92,13 +92,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
         )
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
-    entry.async_on_unload(
-        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(hass, otbrdata))
-    )
     entry.runtime_data = otbrdata
 
     if fw_info := await homeassistant_hardware.async_get_firmware_info(hass, entry):
         await async_notify_firmware_info(hass, DOMAIN, fw_info)
+
+    entry.async_on_unload(
+        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(hass, otbrdata))
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None:
