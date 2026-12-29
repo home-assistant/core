@@ -153,3 +153,59 @@ async def test_gateway_energy_from_api_answer(
     assert stored
     for rows in stored.values():
         assert [row["sum"] for row in rows] == [0.5, 0.75]
+
+
+async def test_gateway_energy_empty_answer(
+    recorder_mock: Recorder,
+    netatmo_auth: None,
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An answer without values does not import the previous history again."""
+    now = datetime(2026, 1, 10, 12, 30, tzinfo=dt_util.UTC)
+    freezer.move_to(now)
+    ten = now.replace(hour=10, minute=0)
+    earlier = ten - timedelta(days=3)
+    with selected_platforms([]), _history((earlier, 500), (ten, 500)):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await async_wait_recording_done(hass)
+
+    # The library leaves historical_data as it was.
+    with patch.object(EnergyHistoryMixin, "async_update_measures", AsyncMock()):
+        await async_import_energy_statistics(hass, config_entry.runtime_data.account)
+        stored = await _stored(hass, earlier)
+
+    assert stored
+    for rows in stored.values():
+        assert [row["sum"] for row in rows] == [0.5, 1.0]
+
+
+async def test_gateway_energy_after_long_gap(
+    recorder_mock: Recorder,
+    netatmo_auth: None,
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The sum goes on after a gap longer than the longest import."""
+    before = datetime(2026, 1, 10, 10, tzinfo=dt_util.UTC)
+    freezer.move_to(before + timedelta(hours=2))
+    with selected_platforms([]), _history((before, 100000)):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await async_wait_recording_done(hass)
+
+    after = before + timedelta(days=90)
+    freezer.move_to(after + timedelta(hours=2))
+    account = config_entry.runtime_data.account
+    with _history((after, 500)):
+        await async_import_energy_statistics(hass, account)
+        await async_wait_recording_done(hass)
+        await async_import_energy_statistics(hass, account)
+        stored = await _stored(hass, before)
+
+    assert stored
+    for rows in stored.values():
+        assert [row["sum"] for row in rows] == [100.0, 100.5]

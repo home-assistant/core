@@ -81,6 +81,19 @@ async def _async_window(
         {"sum"},
     )
     before = rows.get(statistic_id)
+    if not before:
+        # After a long gap the previous hour is older than the window above.
+        rows = await get_instance(hass).async_add_executor_job(
+            statistics_during_period,
+            hass,
+            dt_util.utc_from_timestamp(0),
+            start,
+            {statistic_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        before = rows.get(statistic_id)
     return start, (before[-1]["sum"] or 0.0) if before else 0.0
 
 
@@ -92,6 +105,8 @@ async def async_import_energy_statistics(
     for home, gateway in _metered_gateways(account):
         statistic_id = f"{DOMAIN}:{slugify(gateway.entity_id)}_energy"
         start, total = await _async_window(hass, statistic_id, now)
+        # The library keeps the previous history when an answer has no values.
+        gateway.historical_data = []
         try:
             await gateway.async_update_measures(
                 start_time=int(start.timestamp()),

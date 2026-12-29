@@ -51,10 +51,16 @@ def _async_schedule_energy_statistics(
     if "recorder" not in hass.config.components:
         return
 
-    async def _import(_: datetime | None = None) -> None:
-        await async_import_energy_statistics(hass, entry.runtime_data.account)
+    @callback
+    def _import(_: datetime | None = None) -> None:
+        # A background task of the entry is canceled when the entry unloads.
+        entry.async_create_background_task(
+            hass,
+            async_import_energy_statistics(hass, entry.runtime_data.account),
+            "netatmo energy statistics",
+        )
 
-    entry.async_create_background_task(hass, _import(), "netatmo energy statistics")
+    _import()
     entry.async_on_unload(
         async_track_time_interval(hass, _import, ENERGY_STATISTICS_INTERVAL)
     )
