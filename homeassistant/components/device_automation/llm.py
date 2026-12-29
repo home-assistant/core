@@ -61,9 +61,10 @@ class GetDeviceAutomationsTool(Tool):
         "its 'extra_fields' key, into the triggers, conditions or actions of an "
         "automation. 'extra_fields' lists the keys that you can add to the item, "
         "like a duration or a brightness. Add the keys that are marked as "
-        "required. The "
-        "entity_id of an item is the ID of the entity registry entry, which "
-        "automations use. Use search__search to find the device_id."
+        "required. Some items also need one of their optional keys, like "
+        "'above' or 'below'. The entity_id of an item is the ID of the entity "
+        "registry entry, which automations use. Use search__search to find the "
+        "device_id."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
