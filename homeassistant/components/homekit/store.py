@@ -24,6 +24,10 @@ class StoredData(TypedDict):
     entity_config: dict[str, dict[str, Any]]
     entity_config_overrides: dict[str, dict[str, dict[str, Any]]]
     paused: bool
+    dismissed_suggestions: list[str]
+    known_suggestions: list[str] | None
+    new_accessories: list[str]
+    pending_moves: list[str]
     imported_yaml: list[str]
 
 
@@ -51,6 +55,13 @@ class AppleHomeData:
     )
     # Whether Apple Home is switched off, which stops every bridge and accessory
     paused: bool = False
+    dismissed_suggestions: set[str] = field(default_factory=set)
+    # TVs, cameras and locks seen before; None until Apple Home first looked
+    known_suggestions: set[str] | None = None
+    # New ones that wait for the user in a repair
+    new_accessories: list[str] = field(default_factory=list)
+    # Accessories whose entity leaves its bridges once they run
+    pending_moves: set[str] = field(default_factory=set)
     # The YAML bridges imported once, by name and port, also after their
     # entry is deleted
     imported_yaml: set[str] = field(default_factory=set)
@@ -69,6 +80,12 @@ class AppleHomeData:
             entity_config=data["entity_config"],
             entity_config_overrides=data["entity_config_overrides"],
             paused=data["paused"],
+            dismissed_suggestions=set(data["dismissed_suggestions"]),
+            known_suggestions=set(known)
+            if (known := data["known_suggestions"]) is not None
+            else None,
+            new_accessories=list(data["new_accessories"]),
+            pending_moves=set(data["pending_moves"]),
             imported_yaml=set(data["imported_yaml"]),
         )
 
@@ -84,6 +101,12 @@ class AppleHomeData:
             "entity_config": self.entity_config,
             "entity_config_overrides": self.entity_config_overrides,
             "paused": self.paused,
+            "dismissed_suggestions": sorted(self.dismissed_suggestions),
+            "known_suggestions": sorted(self.known_suggestions)
+            if self.known_suggestions is not None
+            else None,
+            "new_accessories": list(self.new_accessories),
+            "pending_moves": sorted(self.pending_moves),
             "imported_yaml": sorted(self.imported_yaml),
         }
 
