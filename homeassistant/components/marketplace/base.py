@@ -1639,7 +1639,8 @@ class MarketplaceManager:
             """Update a repository."""
             nonlocal repositories_to_update
             try:
-                await repository.update_repository(ignore_issues=True)
+                async with repository.refresh_lock:
+                    await repository.update_repository(ignore_issues=True)
             finally:
                 # A repository that fails still counts, or the wait never ends
                 repositories_to_update -= 1

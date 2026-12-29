@@ -1006,6 +1006,50 @@ async def test_repository_version(
     assert repository.data.selected_tag == "1.5.0"
 
 
+@pytest.mark.parametrize(
+    ("command", "changed"),
+    [
+        ({"type": "marketplace/repository/version", "version": "1.5.0"}, "1.5.0"),
+        ({"type": "marketplace/repository/beta", "show_beta": True}, True),
+        ({"type": "marketplace/repository/refresh"}, None),
+        ({"type": "marketplace/repository/uninstall"}, None),
+        ({"type": "marketplace/repository/info"}, None),
+    ],
+)
+async def test_commands_wait_for_a_running_refresh(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    command: dict[str, Any],
+    changed: str | bool | None,
+) -> None:
+    """A refresh keeps its version until it is done, a command comes after it."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    repository.updated_info = False
+    before = (repository.data.selected_tag, repository.data.show_beta)
+    key = "repository_id" if command["type"].endswith("info") else "repository"
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(repository, "uninstall"),
+    ):
+        async with repository.refresh_lock:
+            await client.send_json_auto_id({**command, key: REPOSITORY_INTEGRATION_ID})
+            # Answered after the command was handled up to the lock
+            await client.send_json_auto_id({"type": "ping"})
+            assert (await client.receive_json())["type"] == "pong"
+            update.assert_not_called()
+            assert (repository.data.selected_tag, repository.data.show_beta) == before
+
+        assert (await client.receive_json())["success"]
+        update.assert_called_once()
+    if changed is not None:
+        assert changed in (repository.data.selected_tag, repository.data.show_beta)
+    assert not repository.refresh_lock.locked()
+
+
 async def test_repository_version_default_branch(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

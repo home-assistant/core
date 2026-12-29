@@ -567,7 +567,8 @@ class Repository:
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
         self._install_lock = Lock()
-        # A scheduled refresh and an install would replace each other's file list
+        # Refreshes, version changes and installs replace each other's file list,
+        # each takes this first: update_repository() itself does not
         self.refresh_lock = Lock()
         # What the files downloaded one by one may still add up to
         self._download_budget = MAX_DOWNLOAD_SIZE
