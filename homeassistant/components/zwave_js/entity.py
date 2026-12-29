@@ -164,6 +164,10 @@ class ZWaveBaseEntity(Entity):
     @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
+        )
+        self.async_on_remove(node_events.async_register_disc_info(self.info))
         # Add value_changed callbacks.
         self.async_on_remove(
             self.info.node.on(EVENT_VALUE_UPDATED, self._value_changed)

@@ -2,7 +2,6 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Collection
 import contextlib
 from ipaddress import ip_address
 import logging
@@ -68,7 +67,6 @@ from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
     device_registry as dr,
-    entity_platform,
     entity_registry as er,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -151,7 +149,7 @@ from .const import (
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
 from .discovery import async_discover_node_values, async_discover_single_value
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import NewZwaveDiscoveryInfo
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -1093,6 +1091,11 @@ class NodeEvents:
         self.endpoint_devices_by_node: dict[
             int, dict[str, Endpoint | EndpointGroup]
         ] = {}
+        # discovery infos of the added entities, keyed by primary value ID;
+        # maintained by the entities themselves
+        self._added_disc_infos: defaultdict[str, list[PlatformZwaveDiscoveryInfo]] = (
+            defaultdict(list)
+        )
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
         self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
 
@@ -1333,6 +1336,26 @@ class NodeEvents:
         self._async_discover_value(value, device, value_updates_disc_info)
 
     @callback
+    def async_register_disc_info(
+        self, disc_info: PlatformZwaveDiscoveryInfo
+    ) -> CALLBACK_TYPE:
+        """Register the discovery info of an added entity.
+
+        Return a function that the entity calls when it is removed.
+        """
+        value_id = disc_info.primary_value.value_id
+        self._added_disc_infos[value_id].append(disc_info)
+
+        @callback
+        def unregister() -> None:
+            """Unregister the discovery info."""
+            self._added_disc_infos[value_id].remove(disc_info)
+            if not self._added_disc_infos[value_id]:
+                del self._added_disc_infos[value_id]
+
+        return unregister
+
+    @callback
     def async_rediscover_value(self, value: Value) -> None:
         """Run discovery again for a value after its metadata changed.
 
@@ -1352,17 +1375,7 @@ class NodeEvents:
         LOGGER.debug("Rediscovering node %s value %s", value.node, value)
         self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
         self._async_discover_value(
-            value,
-            device,
-            self.value_updates_disc_info[value.node.node_id],
-            existing_disc_infos=[
-                entity.info
-                for platform in entity_platform.async_get_platforms(self.hass, DOMAIN)
-                if platform.config_entry is self.config_entry
-                for entity in platform.entities.values()
-                if isinstance(entity, ZWaveBaseEntity)
-                and entity.info.primary_value.value_id == value.value_id
-            ],
+            value, device, self.value_updates_disc_info[value.node.node_id]
         )
 
     @callback
@@ -1371,7 +1384,6 @@ class NodeEvents:
         value: Value,
         device: dr.DeviceEntry,
         value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
-        existing_disc_infos: Collection[PlatformZwaveDiscoveryInfo] = (),
     ) -> None:
         """Run discovery on a value and handle the new discovery infos."""
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
@@ -1381,8 +1393,8 @@ class NodeEvents:
             value, device, self.controller_events.discovered_value_ids
         ):
             if any(
-                _is_same_schema(disc_info, existing_disc_info)
-                for existing_disc_info in existing_disc_infos
+                _is_same_schema(disc_info, added_disc_info)
+                for added_disc_info in self._added_disc_infos.get(value.value_id, ())
             ):
                 continue
             # A newly added value is not in the node-ready cache, so resolve its
