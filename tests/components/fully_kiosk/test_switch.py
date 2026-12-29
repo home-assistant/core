@@ -1,16 +1,29 @@
 """Test the Fully Kiosk Browser switches."""
 
+from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_mqtt_message
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_mqtt_message,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import MqttMockHAClient
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import switch
 from homeassistant.components.fully_kiosk.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.fully_kiosk.PLATFORMS", [Platform.SWITCH]):
+        yield
 
 
 async def test_switches(
@@ -18,59 +31,34 @@ async def test_switches(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     mock_fully_kiosk: MagicMock,
+    snapshot: SnapshotAssertion,
     init_integration: MockConfigEntry,
 ) -> None:
     """Test Fully Kiosk switches."""
-    entity = hass.states.get("switch.amazon_fire_screensaver")
-    assert entity
-    assert entity.state == "off"
-    entry = entity_registry.async_get("switch.amazon_fire_screensaver")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-screensaver"
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
+
     await call_service(hass, "turn_on", "switch.amazon_fire_screensaver")
     assert len(mock_fully_kiosk.startScreensaver.mock_calls) == 1
     await call_service(hass, "turn_off", "switch.amazon_fire_screensaver")
     assert len(mock_fully_kiosk.stopScreensaver.mock_calls) == 1
 
-    entity = hass.states.get("switch.amazon_fire_maintenance_mode")
-    assert entity
-    assert entity.state == "off"
-    entry = entity_registry.async_get("switch.amazon_fire_maintenance_mode")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-maintenance"
     await call_service(hass, "turn_on", "switch.amazon_fire_maintenance_mode")
     assert len(mock_fully_kiosk.enableLockedMode.mock_calls) == 1
     await call_service(hass, "turn_off", "switch.amazon_fire_maintenance_mode")
     assert len(mock_fully_kiosk.disableLockedMode.mock_calls) == 1
 
-    entity = hass.states.get("switch.amazon_fire_kiosk_lock")
-    assert entity
-    assert entity.state == "on"
-    entry = entity_registry.async_get("switch.amazon_fire_kiosk_lock")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-kiosk"
     await call_service(hass, "turn_off", "switch.amazon_fire_kiosk_lock")
     assert len(mock_fully_kiosk.unlockKiosk.mock_calls) == 1
     await call_service(hass, "turn_on", "switch.amazon_fire_kiosk_lock")
     assert len(mock_fully_kiosk.lockKiosk.mock_calls) == 1
 
-    entity = hass.states.get("switch.amazon_fire_motion_detection")
-    assert entity
-    assert entity.state == "off"
-    entry = entity_registry.async_get("switch.amazon_fire_motion_detection")
-    assert entry
-    assert entry.unique_id == "abcdef-123456-motion-detection"
     await call_service(hass, "turn_on", "switch.amazon_fire_motion_detection")
     assert len(mock_fully_kiosk.enableMotionDetection.mock_calls) == 1
     await call_service(hass, "turn_off", "switch.amazon_fire_motion_detection")
     assert len(mock_fully_kiosk.disableMotionDetection.mock_calls) == 1
 
-    entity = hass.states.get("switch.amazon_fire_screen")
-    assert entity
-    assert entity.state == "on"
     entry = entity_registry.async_get("switch.amazon_fire_screen")
     assert entry
-    assert entry.unique_id == "abcdef-123456-screenOn"
     await call_service(hass, "turn_off", "switch.amazon_fire_screen")
     assert len(mock_fully_kiosk.screenOff.mock_calls) == 1
     await call_service(hass, "turn_on", "switch.amazon_fire_screen")
@@ -170,5 +158,5 @@ async def call_service(
 ) -> ServiceResponse:
     """Call any service on entity."""
     return await hass.services.async_call(
-        switch.DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        switch.DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )

@@ -10,11 +10,13 @@ from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
 from homeassistant.components import network
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -162,6 +164,27 @@ class E3dcConfigFlow(ConfigFlow, domain=DOMAIN):
             },
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle updating an existing entry's connection details."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            device, errors = await self._async_validate(user_input)
+            if device is not None:
+                await self.async_set_unique_id(device.serial_number)
+                self._abort_if_unique_id_mismatch()
+                return self.async_update_reload_and_abort(entry, data=user_input)
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+        )
+
     async def _async_validate(
         self, data: dict[str, Any]
     ) -> tuple[E3dcPowerStation | None, dict[str, str]]:
@@ -170,7 +193,9 @@ class E3dcConfigFlow(ConfigFlow, domain=DOMAIN):
             device = await _async_probe(self.hass, data)
         except NotAnE3dcError:
             return None, {"base": "not_e3dc"}
-        except (ModbusError, HomeAssistantError) as err:
+        except ModbusDeviceInUseError:
+            return None, {"base": "device_in_use"}
+        except ModbusError as err:
             _LOGGER.debug("Could not reach the power station: %r", err)
             return None, {"base": "cannot_connect"}
         except Exception:

@@ -13,12 +13,11 @@ from nmap import PortScanner, PortScannerError
 
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS, EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -27,12 +26,14 @@ from homeassistant.helpers import (
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DOMAIN,
@@ -99,6 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NmapTrackerConfigEntry) 
     await scanner.async_setup()
     entry.runtime_data = scanner
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(async_at_started(hass, scanner.async_start))
 
 
 async def async_unload_entry(
@@ -186,7 +188,7 @@ class NmapDeviceScanner:
         self._options = None
         self._exclude = None
         self._mac_exclude = None
-        self._scan_interval = None
+        self._scan_interval: timedelta
 
         self._known_mac_addresses: dict[str, str] = {}
         self._finished_first_scan = False
@@ -196,7 +198,7 @@ class NmapDeviceScanner:
         """Set up the tracker."""
         config = self._entry.options
         self._scan_interval = timedelta(
-            seconds=config.get(CONF_SCAN_INTERVAL, TRACKER_SCAN_INTERVAL)
+            seconds=config.get(CONF_INTERVAL_SECONDS, TRACKER_SCAN_INTERVAL)
         )
         self._hosts = config.get(CONF_HOSTS_LIST, [])
         self._exclude = config.get(CONF_HOSTS_EXCLUDE, [])
@@ -210,19 +212,11 @@ class NmapDeviceScanner:
                 seconds=cv.positive_float(config[CONF_CONSIDER_HOME])
             )
         self._scan_lock = asyncio.Lock()
-        if self._hass.state is CoreState.running:
-            await self._async_start_scanner()
-            return
-
-        self._entry.async_on_unload(
-            self._hass.bus.async_listen(
-                EVENT_HOMEASSISTANT_STARTED, self._async_start_scanner
-            )
-        )
         registry = er.async_get(self._hass)
         device_registry = dr.async_get(self._hass)
-        self._known_mac_addresses = {}
         for entry in registry.entities.get_entries_for_config_entry_id(self._entry_id):
+            if entry.unique_id in self._mac_exclude:
+                continue
             # Only set for trackers not added since their device carries the client
             # name, can be removed in HA Core 2027.5
             name = entry.original_name
@@ -233,6 +227,9 @@ class NmapDeviceScanner:
             ):
                 name = device.name
             self._known_mac_addresses[entry.unique_id] = name
+
+        if not aiooui.is_loaded():
+            await aiooui.async_load()
 
     @property
     def signal_device_new(self) -> str:
@@ -249,7 +246,8 @@ class NmapDeviceScanner:
         """Stop the scanner."""
         self._stopping = True
 
-    async def _async_start_scanner(self, *_):
+    @callback
+    def async_start(self, hass: HomeAssistant) -> None:
         """Start the scanner."""
         self._entry.async_on_unload(self._async_stop)
         self._entry.async_on_unload(
@@ -259,9 +257,7 @@ class NmapDeviceScanner:
                 self._scan_interval,
             )
         )
-        if not aiooui.is_loaded():
-            await aiooui.async_load()
-        self._hass.async_create_task(self._async_scan_devices())
+        hass.async_create_task(self._async_scan_devices())
 
     def _build_options(self):
         """Build the options and strip out last results that don't need updating."""
@@ -303,8 +299,9 @@ class NmapDeviceScanner:
                 await self._async_run_nmap_scan()
             except PortScannerError as ex:
                 _LOGGER.error("Nmap scanning failed: %s", ex)
+                return
 
-        if not self._finished_first_scan:
+        if not self._stopping and not self._finished_first_scan:
             self._finished_first_scan = True
             await self._async_mark_missing_devices_as_not_home()
 
@@ -314,9 +311,14 @@ class NmapDeviceScanner:
         # from unavailable
         now = dt_util.now()
         for mac_address, original_name in self._known_mac_addresses.items():
-            if mac_address in self.devices.tracked:
+            if (
+                mac_address in self.devices.tracked
+                or self.devices.config_entry_owner.setdefault(
+                    mac_address, self._entry_id
+                )
+                != self._entry_id
+            ):
                 continue
-            self.devices.config_entry_owner[mac_address] = self._entry_id
             self.devices.tracked[mac_address] = NmapDevice(
                 mac_address,
                 None,
@@ -418,6 +420,8 @@ class NmapDeviceScanner:
             ) or await self._hass.async_add_executor_job(
                 partial(get_mac_address, ip=ipv4)
             )
+            if self._stopping:
+                return
             if mac is None:
                 self._async_device_offline(ipv4, "No MAC address found", now)
                 _LOGGER.warning("No MAC address found for %s", ipv4)

@@ -17,6 +17,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.os_error import os_write_error
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DEFAULT_BRAND, DOMAIN
@@ -166,7 +167,9 @@ class BlinkCamera(CoordinatorEntity[BlinkUpdateCoordinator], Camera):
 
     async def save_recent_clips(self, file_path) -> None:
         """Save multiple recent clips to output directory."""
-        if not self.hass.config.is_allowed_path(file_path):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, file_path
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_path",
@@ -176,17 +179,16 @@ class BlinkCamera(CoordinatorEntity[BlinkUpdateCoordinator], Camera):
         try:
             await self._camera.save_recent_clips(output_dir=file_path)
         except OSError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="cant_write",
-            ) from err
+            raise os_write_error(err, file_path) from err
         except UnauthorizedError as er:
             self.coordinator.config_entry.async_start_reauth(self.hass)
             raise ConfigEntryAuthFailed("Blink authorization failed") from er
 
     async def save_video(self, filename) -> None:
         """Handle save video service calls."""
-        if not self.hass.config.is_allowed_path(filename):
+        if not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, filename
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_path",
@@ -196,10 +198,7 @@ class BlinkCamera(CoordinatorEntity[BlinkUpdateCoordinator], Camera):
         try:
             await self._camera.video_to_file(filename)
         except OSError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="cant_write",
-            ) from err
+            raise os_write_error(err, filename) from err
         except UnauthorizedError as er:
             self.coordinator.config_entry.async_start_reauth(self.hass)
             raise ConfigEntryAuthFailed("Blink authorization failed") from er

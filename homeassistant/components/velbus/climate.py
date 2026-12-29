@@ -7,9 +7,10 @@ from velbusaio.channels import Temperature as VelbusTemp
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import VelbusConfigEntry
 from .const import DOMAIN, PRESET_MODES
 from .entity import VelbusEntity, api_call
+from .entity_discovery import async_setup_platform_discovery, discover_climate_entities
 
 PARALLEL_UPDATES = 0
 
@@ -26,11 +28,9 @@ async def async_setup_entry(
     entry: VelbusConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Velbus switch based on config_entry."""
-    await entry.runtime_data.scan_task
-    async_add_entities(
-        VelbusClimate(channel)
-        for channel in entry.runtime_data.controller.get_all_climate()
+    """Set up Velbus climate based on config_entry."""
+    await async_setup_platform_discovery(
+        hass, entry, async_add_entities, discover_climate_entities, Platform.CLIMATE
     )
 
 
@@ -80,7 +80,7 @@ class VelbusClimate(VelbusEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self._channel.set_temp(temp)
         self.async_write_ha_state()

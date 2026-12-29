@@ -3,23 +3,24 @@
 from unittest.mock import patch
 
 from aioqsw.const import API_ERROR_CODE, API_ERROR_MESSAGE, API_RESULT, API_VERSION
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import (
-    ATTR_BACKUP,
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
+    UpdateEntityStateAttribute,
+    UpdateService,
+    UpdateServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .util import (
-    FIRMWARE_INFO_MOCK,
     FIRMWARE_UPDATE_CHECK_MOCK,
     USERS_VERIFICATION_MOCK,
     async_init_integration,
+    init_config_entry,
 )
 
 FIRMWARE_UPDATE_LIVE_MOCK = {
@@ -29,23 +30,18 @@ FIRMWARE_UPDATE_LIVE_MOCK = {
 }
 
 
-async def test_qnap_qsw_update(hass: HomeAssistant) -> None:
+async def test_qnap_qsw_update(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test creation of update entities."""
 
-    await async_init_integration(hass)
+    config_entry = init_config_entry(hass)
+    with patch("homeassistant.components.qnap_qsw.PLATFORMS", [Platform.UPDATE]):
+        await async_init_integration(hass, config_entry)
 
-    update = hass.states.get("update.qsw_m408_4c_firmware")
-    assert update is not None
-    assert update.state == STATE_ON
-    assert (
-        update.attributes[ATTR_INSTALLED_VERSION]
-        == FIRMWARE_INFO_MOCK[API_RESULT][API_VERSION]
-    )
-    assert (
-        update.attributes[ATTR_LATEST_VERSION]
-        == FIRMWARE_UPDATE_CHECK_MOCK[API_RESULT][API_VERSION]
-    )
-    assert update.attributes[ATTR_IN_PROGRESS] is False
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     with (
         patch(
@@ -63,10 +59,10 @@ async def test_qnap_qsw_update(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {
-                ATTR_BACKUP: False,
-                ATTR_ENTITY_ID: "update.qsw_m408_4c_firmware",
+                UpdateServiceArgument.BACKUP: False,
+                TargetKey.ENTITY_ID: "update.qsw_m408_4c_firmware",
             },
             blocking=True,
         )
@@ -79,11 +75,11 @@ async def test_qnap_qsw_update(hass: HomeAssistant) -> None:
     assert update is not None
     assert update.state == STATE_OFF
     assert (
-        update.attributes[ATTR_INSTALLED_VERSION]
+        update.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == FIRMWARE_UPDATE_CHECK_MOCK[API_RESULT][API_VERSION]
     )
     assert (
-        update.attributes[ATTR_LATEST_VERSION]
+        update.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
         == FIRMWARE_UPDATE_CHECK_MOCK[API_RESULT][API_VERSION]
     )
-    assert update.attributes[ATTR_IN_PROGRESS] is False
+    assert update.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False

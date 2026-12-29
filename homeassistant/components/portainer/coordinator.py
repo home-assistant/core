@@ -2,6 +2,7 @@
 
 from abc import abstractmethod
 import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable
 import dataclasses
 from dataclasses import dataclass
@@ -21,13 +22,12 @@ from pyportainer import (
     PortainerEventListenerResult,
     PortainerTimeoutError,
 )
+from pyportainer.exceptions import PortainerNotFoundError
 from pyportainer.models.docker import (
     DockerContainer,
     DockerContainerStats,
-    DockerDFType,
     DockerSystemDF,
     DockerVolume,
-    DockerVolumeUsageData,
     LocalImageInformation,
     PortainerImageUpdateStatus,
 )
@@ -43,10 +43,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 import homeassistant.helpers.device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 
-from .const import CONTAINER_STATE_ACTIONS, DEFAULT_NAME, DOMAIN
+from .const import CONTAINER_STATE_ACTIONS, DEFAULT_NAME, DOCKER_ENDPOINT_TYPES, DOMAIN
 from .util import sanitize_container_name
 
 type PortainerConfigEntry = ConfigEntry[PortainerCoordinator]
@@ -110,6 +114,14 @@ class PortainerVolumeData:
     volume: DockerVolume
 
 
+@dataclass(slots=True)
+class PortainerDockerDiskSpaceData:
+    """Docker disk space data of an endpoint."""
+
+    system_df: DockerSystemDF
+    volumes: dict[str, dict[str, Any]]
+
+
 class PortainerBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
     """Base coordinator for Portainer."""
 
@@ -163,12 +175,12 @@ class PortainerBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
                 translation_key="invalid_auth",
             ) from err
         except PortainerConnectionError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
             ) from err
         except PortainerTimeoutError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="timeout_connect",
             ) from err
@@ -199,12 +211,12 @@ class PortainerBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
                 translation_key="invalid_auth",
             ) from err
         except PortainerConnectionError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
             ) from err
         except PortainerTimeoutError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="timeout_connect",
             ) from err
@@ -254,13 +266,14 @@ class PortainerCoordinator(
             tuple[int, str], tuple[float, LocalImageInformation]
         ] = {}
         self._image_status_cache: dict[
-            tuple[int, str], tuple[float, PortainerImageUpdateStatus]
+            tuple[int, str], tuple[float, PortainerImageUpdateStatus | None]
         ] = {}
         self._event_listeners: dict[int, PortainerEventListener] = {}
         self._event_listeners_enabled = False
         self._container_ids_by_endpoint: dict[int, dict[str, str]] = {}
-        # Last successful fetch per endpoint, kept across timed-out polls
+        # Last successful fetch per endpoint, kept across failed polls
         self._last_endpoint_data: dict[int, PortainerCoordinatorData] = {}
+        self._unavailable_endpoints: set[int] = set()
 
     @override
     async def update_data(self) -> dict[int, PortainerCoordinatorData]:
@@ -277,7 +290,7 @@ class PortainerCoordinator(
                 translation_key="invalid_auth",
             ) from err
         except PortainerConnectionError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
             ) from err
@@ -291,10 +304,11 @@ class PortainerCoordinator(
             endpoint
             for endpoint in endpoints
             if str(endpoint.id) in subentry_endpoint_ids
+            and endpoint.type in DOCKER_ENDPOINT_TYPES
         ]
 
         mapped_endpoints: dict[int, PortainerCoordinatorData] = {}
-        timed_out_endpoints: set[int] = set()
+        unavailable_endpoints: set[int] = set()
         for endpoint in endpoints:
             if endpoint.status == EndpointStatus.DOWN:
                 _LOGGER.debug(
@@ -302,22 +316,20 @@ class PortainerCoordinator(
                     endpoint.name,
                     endpoint.id,
                 )
+                if endpoint.id not in self._unavailable_endpoints:
+                    _LOGGER.info(
+                        "Endpoint %s (ID: %d) is unavailable: status is down",
+                        endpoint.name,
+                        endpoint.id,
+                    )
+                unavailable_endpoints.add(endpoint.id)
                 continue
 
             try:
-                (
-                    containers,
-                    docker_version,
-                    docker_info,
-                    docker_system_df,
-                    volumes,
-                ) = await asyncio.gather(
+                containers, docker_version, docker_info, volumes = await asyncio.gather(
                     self.portainer.get_containers(endpoint.id),
                     self.portainer.docker_version(endpoint.id),
                     self.portainer.docker_info(endpoint.id),
-                    self.portainer.docker_system_df(
-                        endpoint.id, data_type=DockerDFType.VOLUME, verbose=True
-                    ),
                     self.portainer.get_volumes(endpoint.id),
                 )
 
@@ -418,18 +430,10 @@ class PortainerCoordinator(
                         else None,
                     )
 
-                volume_usage_map = {
-                    item["Name"]: item
-                    for item in (docker_system_df.volume_disk_usage.items or [])
+                volume_map = {
+                    volume.name: PortainerVolumeData(volume=volume)
+                    for volume in volumes
                 }
-                volume_map: dict[str, PortainerVolumeData] = {}
-                for volume in volumes:
-                    if item := volume_usage_map.get(volume.name):
-                        volume.usage_data = DockerVolumeUsageData(
-                            size=item["UsageData"]["Size"],
-                            ref_count=item["UsageData"]["RefCount"],
-                        )
-                    volume_map[volume.name] = PortainerVolumeData(volume=volume)
 
                 # Separately fetch stats for active containers
                 active_containers = [
@@ -476,21 +480,39 @@ class PortainerCoordinator(
                     volumes=volume_map,
                     stacks=stack_map,
                 )
-            except PortainerTimeoutError:
-                _LOGGER.warning(
-                    "Timed out fetching data for endpoint: %s (ID: %d). Skipping data fetch",
-                    endpoint.name,
-                    endpoint.id,
-                )
-                timed_out_endpoints.add(endpoint.id)
+            except PortainerAuthenticationError:
+                raise
+            except PortainerError as err:
+                if endpoint.id not in self._unavailable_endpoints:
+                    _LOGGER.info(
+                        "Endpoint %s (ID: %d) is unavailable: %s",
+                        endpoint.name,
+                        endpoint.id,
+                        err,
+                    )
+                unavailable_endpoints.add(endpoint.id)
                 continue
+
+        for endpoint_id in self._unavailable_endpoints & mapped_endpoints.keys():
+            _LOGGER.info(
+                "Endpoint %s (ID: %d) is available again",
+                mapped_endpoints[endpoint_id].name,
+                endpoint_id,
+            )
+        self._unavailable_endpoints = unavailable_endpoints
+        # Retry the setup instead of loading without entities that keep polling
+        if unavailable_endpoints and not mapped_endpoints:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="endpoints_unavailable",
+            )
 
         self._last_endpoint_data = {
             endpoint_id: data
             for endpoint_id, data in self._last_endpoint_data.items()
-            if endpoint_id in timed_out_endpoints
+            if endpoint_id in unavailable_endpoints
         } | mapped_endpoints
-        self._async_add_remove_endpoints(mapped_endpoints, timed_out_endpoints)
+        self._async_add_remove_endpoints(mapped_endpoints, unavailable_endpoints)
         self._async_sync_event_listeners(mapped_endpoints)
 
         return mapped_endpoints
@@ -551,15 +573,15 @@ class PortainerCoordinator(
     def _async_add_remove_endpoints(
         self,
         mapped_endpoints: dict[int, PortainerCoordinatorData],
-        timed_out_endpoints: set[int],
+        unavailable_endpoints: set[int],
     ) -> None:
         """Add new endpoints, remove non-existing endpoints.
 
-        Timed-out endpoints keep their known entities, so they aren't added
+        Unavailable endpoints keep their known entities, so they aren't added
         again once the endpoint answers.
         """
         current_endpoints = {endpoint.id for endpoint in mapped_endpoints.values()}
-        self.known_endpoints &= current_endpoints | timed_out_endpoints
+        self.known_endpoints &= current_endpoints | unavailable_endpoints
         new_endpoints = current_endpoints - self.known_endpoints
 
         # The stack ID is part of the key because it is part of the stack device
@@ -573,7 +595,7 @@ class PortainerCoordinator(
         self.known_stacks = {
             stack
             for stack in self.known_stacks
-            if stack in current_stacks or stack[0] in timed_out_endpoints
+            if stack in current_stacks or stack[0] in unavailable_endpoints
         }
         new_stacks = current_stacks - self.known_stacks
 
@@ -604,7 +626,7 @@ class PortainerCoordinator(
         self.known_containers = {
             container
             for container in self.known_containers
-            if container in current_containers or container[0] in timed_out_endpoints
+            if container in current_containers or container[0] in unavailable_endpoints
         }
         new_containers = current_containers - self.known_containers
         if new_containers:
@@ -630,7 +652,7 @@ class PortainerCoordinator(
         self.known_volumes = {
             volume
             for volume in self.known_volumes
-            if volume in current_volumes or volume[0] in timed_out_endpoints
+            if volume in current_volumes or volume[0] in unavailable_endpoints
         }
         new_volumes = current_volumes - self.known_volumes
         if new_volumes:
@@ -678,7 +700,12 @@ class PortainerCoordinator(
                 )
                 return local_image
 
-        local_image = await self.portainer.get_image(endpoint_id, image)
+        try:
+            local_image = await self.portainer.get_image(endpoint_id, image)
+        except PortainerNotFoundError:
+            # A container can outlive its image; not cached, so the next poll retries
+            _LOGGER.debug("Image %s not found on endpoint %d", image, endpoint_id)
+            return LocalImageInformation(id=image)
         self._image_cache[(endpoint_id, image)] = (
             time.monotonic(),
             local_image,
@@ -721,7 +748,8 @@ class PortainerCoordinator(
                 endpoint_id,
                 err,
             )
-            return None
+            # Cache the failure too, so it is retried with the watcher, not every poll
+            image_status = None
 
         self._image_status_cache[cache_key] = (time.time(), image_status)
         return image_status
@@ -819,32 +847,62 @@ class PortainerCoordinator(
 
 
 class PortainerDockerDiskSpaceCoordinator(
-    PortainerBaseCoordinator[dict[int, DockerSystemDF]]
+    PortainerBaseCoordinator[dict[int, PortainerDockerDiskSpaceData]]
 ):
-    """Data Update Coordinator for Docker disk space."""
+    """Data Update Coordinator for Docker disk space.
+
+    Docker sums up every file of every volume for this, which can take long on
+    slower hosts, so only endpoints with an enabled disk space entity are fetched.
+    """
 
     config_entry: PortainerConfigEntry
     _update_interval = DEFAULT_DF_SCAN_INTERVAL
 
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: PortainerConfigEntry,
+        portainer: Portainer,
+    ) -> None:
+        """Initialize."""
+        super().__init__(hass, config_entry, portainer)
+        self._entities_per_endpoint: Counter[int] = Counter()
+
+    @callback
+    def async_add_endpoint_entity(self, endpoint_id: int) -> Callable[[], None]:
+        """Fetch an endpoint while it has an enabled entity; return the remover."""
+        self._entities_per_endpoint[endpoint_id] += 1
+
+        @callback
+        def _async_remove() -> None:
+            self._entities_per_endpoint[endpoint_id] -= 1
+            if not self._entities_per_endpoint[endpoint_id]:
+                del self._entities_per_endpoint[endpoint_id]
+
+        return _async_remove
+
     @override
-    async def update_data(self) -> dict[int, DockerSystemDF]:
+    async def update_data(self) -> dict[int, PortainerDockerDiskSpaceData]:
         """Fetch Docker disk space data independently from Portainer API."""
+        if not self._entities_per_endpoint:
+            return {}
         endpoints = await self.portainer.get_endpoints()
         subentry_endpoint_ids = {
             subentry.unique_id
             for subentry in self.config_entry.subentries.values()
             if subentry.unique_id
         }
-        results: dict[int, DockerSystemDF] = {}
+        results: dict[int, PortainerDockerDiskSpaceData] = {}
         for endpoint in endpoints:
             if (
                 endpoint.status == EndpointStatus.DOWN
                 or str(endpoint.id) not in subentry_endpoint_ids
+                or endpoint.id not in self._entities_per_endpoint
             ):
                 continue
             try:
-                results[endpoint.id] = await self.portainer.docker_system_df(
-                    endpoint.id
+                system_df = await self.portainer.docker_system_df(
+                    endpoint.id, verbose=True
                 )
             except PortainerTimeoutError:
                 _LOGGER.warning(
@@ -853,6 +911,13 @@ class PortainerDockerDiskSpaceCoordinator(
                     endpoint.id,
                 )
                 continue
+            results[endpoint.id] = PortainerDockerDiskSpaceData(
+                system_df=system_df,
+                volumes={
+                    item["Name"]: item
+                    for item in system_df.volume_disk_usage.items or []
+                },
+            )
         return results
 
 

@@ -1,6 +1,7 @@
 """Shared fixtures for EARN-E P1 Meter tests."""
 
 from collections.abc import Generator
+from ipaddress import ip_address
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,13 +13,16 @@ from homeassistant.components.earn_e_p1.const import CONF_SERIAL, DOMAIN
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 MOCK_HOST = "192.168.1.100"
 MOCK_HOST_2 = "192.168.1.101"
 MOCK_NEW_HOST = "192.168.1.200"
-MOCK_SERIAL = "E0012345678901234"
-MOCK_SERIAL_2 = "E0012345678905678"
-MOCK_MAC = "aabbcc112233"
+# The dongle uses its Wi-Fi MAC address as serial; DHCP reports it lowercase.
+MOCK_SERIAL = "A0F262123456"
+MOCK_SERIAL_2 = "A0F262125678"
+MOCK_MAC = "a0f262123456"
+MOCK_FORMATTED_MAC = "a0:f2:62:12:34:56"
 # Devices announce themselves as "Energiemonitor-<4 hex>"; DHCP lowercases it.
 MOCK_HOSTNAME = "energiemonitor-d674"
 
@@ -43,6 +47,20 @@ DHCP_DISCOVERY = DhcpServiceInfo(
     ip=MOCK_HOST,
     hostname=MOCK_HOSTNAME,
     macaddress=MOCK_MAC,
+)
+
+ZEROCONF_DISCOVERY = ZeroconfServiceInfo(
+    ip_address=ip_address(MOCK_HOST),
+    ip_addresses=[ip_address(MOCK_HOST)],
+    hostname="p1dongle-d674.local.",
+    name="P1Dongle-D674._p1dongle._udp.local.",
+    port=None,
+    type="_p1dongle._udp.local.",
+    properties={
+        "serial": MOCK_SERIAL,
+        "product": "P1Dongle",
+        "manufacturer": "EARN-E",
+    },
 )
 
 

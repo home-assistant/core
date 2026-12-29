@@ -12,26 +12,26 @@ from demetriek import (
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.time import (
-    ATTR_TIME,
     DOMAIN as TIME_DOMAIN,
-    SERVICE_SET_VALUE,
+    TimeService,
+    TimeServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_OPTION,
-    STATE_UNAVAILABLE,
-    EntityCategory,
-)
+from homeassistant.const import STATE_UNAVAILABLE, EntityCategory, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -39,26 +39,21 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 pytestmark = pytest.mark.usefixtures("init_integration")
 
 
+@pytest.mark.parametrize("init_integration", [Platform.SELECT], indirect=True)
 async def test_brightness_mode(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
+    mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the LaMetric brightness mode controls."""
-    state = hass.states.get("select.frenck_s_lametric_brightness_mode")
-    assert state
-    assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Brightness mode"
-    )
-    assert state.attributes.get(ATTR_OPTIONS) == ["auto", "manual"]
-    assert state.state == BrightnessMode.AUTO
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("select.frenck_s_lametric_brightness_mode")
     assert entry
     assert entry.device_id
-    assert entry.entity_category is EntityCategory.CONFIG
-    assert entry.unique_id == "SA110405124500W00BS9-brightness_mode"
 
     device = device_registry.async_get(entry.device_id)
     assert device
@@ -77,10 +72,10 @@ async def test_brightness_mode(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
-            ATTR_OPTION: "manual",
+            TargetKey.ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
+            SelectServiceArgument.OPTION: "manual",
         },
         blocking=True,
     )
@@ -105,10 +100,10 @@ async def test_select_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
-                ATTR_OPTION: "manual",
+                TargetKey.ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
+                SelectServiceArgument.OPTION: "manual",
             },
             blocking=True,
         )
@@ -134,10 +129,10 @@ async def test_select_connection_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
-                ATTR_OPTION: "manual",
+                TargetKey.ENTITY_ID: "select.frenck_s_lametric_brightness_mode",
+                SelectServiceArgument.OPTION: "manual",
             },
             blocking=True,
         )
@@ -158,7 +153,10 @@ async def test_screensaver_mode(
     state = hass.states.get(ENTITY_SCREENSAVER_MODE)
     assert state
     assert state.state == "time_based"
-    assert state.attributes.get(ATTR_OPTIONS) == ["time_based", "when_dark"]
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "time_based",
+        "when_dark",
+    ]
 
     entry = entity_registry.async_get(state.entity_id)
     assert entry
@@ -173,8 +171,11 @@ async def test_screensaver_mode_when_dark(
     """Test switching to the when dark screensaver mode."""
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: ENTITY_SCREENSAVER_MODE, ATTR_OPTION: "when_dark"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_SCREENSAVER_MODE,
+            SelectServiceArgument.OPTION: "when_dark",
+        },
         blocking=True,
     )
 
@@ -210,8 +211,11 @@ async def test_screensaver_mode_then_schedule_change(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: ENTITY_SCREENSAVER_MODE, ATTR_OPTION: "when_dark"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_SCREENSAVER_MODE,
+            SelectServiceArgument.OPTION: "when_dark",
+        },
         blocking=True,
     )
 
@@ -221,10 +225,10 @@ async def test_screensaver_mode_then_schedule_change(
 
     await hass.services.async_call(
         TIME_DOMAIN,
-        SERVICE_SET_VALUE,
+        TimeService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: "time.frenck_s_lametric_screensaver_start_time",
-            ATTR_TIME: "20:00:00",
+            TargetKey.ENTITY_ID: "time.frenck_s_lametric_screensaver_start_time",
+            TimeServiceArgument.TIME: "20:00:00",
         },
         blocking=True,
     )
@@ -244,8 +248,11 @@ async def test_screensaver_mode_time_based(
     """
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: ENTITY_SCREENSAVER_MODE, ATTR_OPTION: "time_based"},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_SCREENSAVER_MODE,
+            SelectServiceArgument.OPTION: "time_based",
+        },
         blocking=True,
     )
 
@@ -278,8 +285,11 @@ async def test_screensaver_mode_time_based_without_times(
     with pytest.raises(ServiceValidationError, match="start and end time first"):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: ENTITY_SCREENSAVER_MODE, ATTR_OPTION: "time_based"},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: ENTITY_SCREENSAVER_MODE,
+                SelectServiceArgument.OPTION: "time_based",
+            },
             blocking=True,
         )
 

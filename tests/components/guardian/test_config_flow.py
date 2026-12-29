@@ -43,7 +43,7 @@ async def test_duplicate_error(hass: HomeAssistant, config: dict[str, Any]) -> N
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_connect_error(hass: HomeAssistant, config: dict[str, Any]) -> None:
     """Test that the config entry errors out if the device cannot connect."""
 
@@ -83,7 +83,7 @@ async def test_get_pin_from_uid() -> None:
     assert pin == "3456"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_user(hass: HomeAssistant, config: dict[str, Any]) -> None:
     """Test the user step."""
     result = await hass.config_entries.flow.async_init(
@@ -107,7 +107,7 @@ async def test_step_user(hass: HomeAssistant, config: dict[str, Any]) -> None:
     assert result["result"].unique_id == "guardian_3456"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_zeroconf(hass: HomeAssistant) -> None:
     """Test the zeroconf step."""
     zeroconf_data = ZeroconfServiceInfo(
@@ -164,7 +164,7 @@ async def test_step_zeroconf_already_in_progress(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_in_progress"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_dhcp(hass: HomeAssistant) -> None:
     """Test the dhcp step."""
     dhcp_data = DhcpServiceInfo(

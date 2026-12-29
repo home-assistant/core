@@ -19,16 +19,14 @@ from uiprotect.data import (
 from uiprotect.exceptions import ClientError, NotAuthorized
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.unifiprotect.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -202,18 +200,6 @@ def _remove_channel(ufp: MockUFPFixture, relay: Mock, channel: _Channel) -> None
     merged = _make_relay(**{channel.attr: []})
     ufp.api.public_bootstrap.relays[relay.id] = merged
     _send_relay_update(ufp, merged)
-
-
-async def test_relay_entities_not_created_without_public_bootstrap(
-    hass: HomeAssistant, ufp: MockUFPFixture
-) -> None:
-    """Relay inputs and outputs require the public bootstrap."""
-    ufp.api.has_public_bootstrap = False
-
-    await init_entry(hass, ufp, [])
-
-    assert hass.states.get(BINARY_SENSOR_ENTITY_ID) is None
-    assert hass.states.get(SWITCH_ENTITY_ID) is None
 
 
 @pytest.mark.parametrize(
@@ -655,8 +641,8 @@ async def test_relay_readopted_with_new_id(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
     readopted.activate_output.assert_awaited_once_with(OUTPUT_ID, state="off")
@@ -684,8 +670,8 @@ async def test_relay_readopted_during_websocket_outage(
     assert _state(hass, SWITCH_ENTITY_ID) == STATE_ON
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
     readopted.activate_output.assert_awaited_once_with(OUTPUT_ID, state="off")
@@ -736,8 +722,8 @@ async def test_relay_switch_turn_on_off(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
     relay.activate_output.assert_awaited_once_with(output_id, state="on")
@@ -745,8 +731,8 @@ async def test_relay_switch_turn_on_off(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
     relay.activate_output.assert_awaited_once_with(output_id, state="off")
@@ -772,8 +758,8 @@ async def test_relay_switch_command_error_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
             blocking=True,
         )
 
@@ -784,10 +770,6 @@ async def test_relay_switch_command_error_raises(
         pytest.param(
             lambda ufp, _relay: setattr(ufp.api.public_bootstrap, "relays", {}),
             id="relay_gone",
-        ),
-        pytest.param(
-            lambda ufp, _relay: setattr(ufp.api, "has_public_bootstrap", False),
-            id="bootstrap_unavailable",
         ),
         pytest.param(
             lambda _ufp, relay: setattr(relay, "outputs", []), id="output_gone"
@@ -807,8 +789,8 @@ async def test_relay_switch_command_without_output_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
             blocking=True,
         )
     relay.activate_output.assert_not_awaited()
@@ -853,17 +835,16 @@ async def test_relay_ws_update_without_subscription_is_ignored(
     assert hass.states.get(SWITCH_ENTITY_ID) is None
 
 
-async def test_public_ws_state_change_without_public_bootstrap(
+async def test_public_ws_state_change(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
 ) -> None:
-    """Public WS state changes flip the flag but no-op without a bootstrap."""
+    """Public WS state changes flip the flag once."""
     await init_entry(hass, ufp, [])
     data = ufp.entry.runtime_data
     assert data.last_public_update_success is True
     assert ufp.devices_ws_state_subscription is not None
 
-    # No public bootstrap -> re-signal step returns early.
     ufp.devices_ws_state_subscription(WebsocketState.DISCONNECTED)
     await hass.async_block_till_done()
     assert data.last_public_update_success is False
@@ -874,17 +855,16 @@ async def test_public_ws_state_change_without_public_bootstrap(
     assert data.last_public_update_success is False
 
 
-async def test_events_ws_state_change_without_public_bootstrap(
+async def test_events_ws_state_change(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
 ) -> None:
-    """Events WS state changes flip the flag but no-op without a bootstrap."""
+    """Events WS state changes flip the flag once."""
     await init_entry(hass, ufp, [])
     data = ufp.entry.runtime_data
     assert data.last_events_update_success is True
     assert ufp.events_ws_state_subscription is not None
 
-    # No public bootstrap -> re-signal step returns early.
     ufp.events_ws_state_subscription(WebsocketState.DISCONNECTED)
     await hass.async_block_till_done()
     assert data.last_events_update_success is False
@@ -936,8 +916,8 @@ async def test_relay_switch_public_only(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
     relay.activate_output.assert_awaited_once_with(OUTPUT_ID, state="off")
