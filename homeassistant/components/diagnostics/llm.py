@@ -37,9 +37,10 @@ _MAX_SIZE = 20000
 _CHECKSUM_LENGTH = 8
 # Best effort on top of the redaction of the integration. Only keys that name a
 # secret, so data like token_expiry and max_tokens stays.
+# The word starts the key, follows - or _, or starts a camelCase part.
 _SECRET_KEY = re.compile(
-    r"(?:^|[_-])(?:token|password|passwd|secret|api[_-]?keys?|apikey|authorization)$",
-    re.IGNORECASE,
+    r"(?:^|[_-]|(?<=[a-z])(?=[A-Z]))"
+    r"(?i:token|password|passwd|secret|api[_-]?keys?|apikey|authorization)$"
 )
 _LOCATION_KEY = re.compile(
     r"latitude|longitude|^(?:lat|lon|lng|location|coordinates)$", re.IGNORECASE
