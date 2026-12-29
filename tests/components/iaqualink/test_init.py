@@ -25,10 +25,10 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -667,19 +667,19 @@ async def test_entity_assumed_and_available(
     await _advance_coordinator_time(hass, freezer)
     state = hass.states.get(name)
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     devices.light.system.online = False
     await _advance_coordinator_time(hass, freezer)
     state = hass.states.get(name)
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     devices.light.system.online = True
     await _advance_coordinator_time(hass, freezer)
     state = hass.states.get(name)
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is None
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is None
 
 
 async def test_system_refresh_unauthorized_triggers_reauth(

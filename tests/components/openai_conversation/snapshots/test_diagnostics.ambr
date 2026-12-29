@@ -1,12 +1,12 @@
 # serializer version: 1
 # name: test_entry_diagnostics
   dict({
-    'entry_version': '2.8',
+    'entry_version': '2.9',
     'state': 'loaded',
     'subentries': list([
       dict({
         'data': dict({
-          'chat_model': 'gpt-5-mini',
+          'chat_model': 'gpt-5.4-mini',
           'llm_hass_api': list([
             'assist',
           ]),

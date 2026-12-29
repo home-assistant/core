@@ -3,7 +3,6 @@
 from flux_led.const import MODE_MUSIC
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import flux_led
 from homeassistant.components.flux_led.const import (
     CONF_REMOTE_ACCESS_ENABLED,
     CONF_REMOTE_ACCESS_HOST,
@@ -11,16 +10,9 @@ from homeassistant.components.flux_led.const import (
     DOMAIN,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_HOST,
-    CONF_NAME,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import CONF_HOST, CONF_NAME, STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     DEFAULT_ENTRY_TITLE,
@@ -45,7 +37,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     switch = _mocked_switch()
     with _patch_discovery(), _patch_wifibulb(device=switch):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff"
@@ -54,7 +46,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_turn_off.assert_called_once()
 
@@ -62,7 +54,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_turn_on.assert_called_once()
     switch.async_turn_on.reset_mock()
@@ -89,7 +81,7 @@ async def test_remote_access_unique_id(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -115,7 +107,7 @@ async def test_effects_speed_unique_id_no_discovery(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(no_device=True), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -141,7 +133,7 @@ async def test_remote_access_on_off(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(), _patch_wifibulb(bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -150,14 +142,14 @@ async def test_remote_access_on_off(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_disable_remote_access.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF
     assert config_entry.data[CONF_REMOTE_ACCESS_ENABLED] is False
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_enable_remote_access.assert_called_once()
 
@@ -177,7 +169,7 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.raw_state = bulb.raw_state._replace(model_num=0xA3)  # has music mode
     bulb.microphone = True
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_music"
@@ -187,7 +179,7 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.effect = MODE_MUSIC
     bulb.is_on = False
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_music_mode.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF
@@ -195,14 +187,14 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.async_set_music_mode.reset_mock()
     bulb.is_on = True
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_on", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_music_mode.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_ON
 
     bulb.effect = None
     await hass.services.async_call(
-        SWITCH_DOMAIN, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        SWITCH_DOMAIN, "turn_off", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_set_levels.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF

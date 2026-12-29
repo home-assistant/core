@@ -113,7 +113,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
 
     storage_collection = DateTimeStorageCollection(
-        Store(hass, STORAGE_VERSION, STORAGE_KEY),
+        Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
     )
     collection.sync_entity_lifecycle(
@@ -139,7 +139,7 @@ class DateTimeStorageCollection(collection.DictStorageCollection):
     """Input storage based collection."""
 
     CREATE_UPDATE_SCHEMA = probatio.Schema(
-        probatio.All(STORAGE_FIELDS, has_date_or_time)
+        probatio.All(STORAGE_FIELDS, has_date_or_time, valid_initial)
     )
 
     @override

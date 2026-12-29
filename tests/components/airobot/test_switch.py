@@ -14,15 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.airobot.coordinator import UPDATE_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -136,25 +128,25 @@ async def test_switch_state_updates(
         (
             "switch.test_thermostat_child_lock",
             "set_child_lock",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "child_lock",
         ),
         (
             "switch.test_thermostat_child_lock",
             "set_child_lock",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "child_lock",
         ),
         (
             "switch.test_thermostat_actuator_exercise_disabled",
             "toggle_actuator_exercise",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "actuator_exercise_disabled",
         ),
         (
             "switch.test_thermostat_actuator_exercise_disabled",
             "toggle_actuator_exercise",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "actuator_exercise_disabled",
         ),
     ],
@@ -175,9 +167,9 @@ async def test_switch_error_handling(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
-    expected_value = service == SERVICE_TURN_ON
+    expected_value = service == SwitchService.TURN_ON
     mock_method.assert_called_once_with(expected_value)

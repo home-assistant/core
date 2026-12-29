@@ -10,7 +10,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
-import serial
+import serialx
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.teleinfo.const import DOMAIN
@@ -63,10 +63,11 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("side_effect_attr", "side_effect"),
     [
-        ("mock_serial_port", serial.SerialException("device disconnected")),
+        ("mock_serial_port", OSError("device disconnected")),
+        ("mock_serial_port", serialx.SerialException("port error")),
         ("mock_serial_port", TimeoutError("no data")),
     ],
-    ids=["serial_error", "timeout"],
+    ids=["os_error", "serial_error", "timeout"],
 )
 async def test_sensor_unavailable_on_error(
     hass: HomeAssistant,
@@ -140,7 +141,7 @@ async def test_sensor_recovers_after_error(
     assert entity_id is not None
 
     # Simulate serial error on the next poll.
-    mock_serial_port.side_effect = serial.SerialException("device disconnected")
+    mock_serial_port.side_effect = OSError("device disconnected")
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()

@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import logging
 from typing import override
 
 from iotawattpy.sensor import Sensor
@@ -33,14 +32,12 @@ from homeassistant.util import dt as dt_util
 from .const import VOLT_AMPERE_REACTIVE_HOURS
 from .coordinator import IotawattConfigEntry, IotawattUpdater
 
-_LOGGER = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class IotaWattSensorEntityDescription(SensorEntityDescription):
     """Class describing IotaWatt sensor entities."""
 
-    value: Callable | None = None
+    value: Callable[[float], StateType] | None = None
 
 
 ENTITY_DESCRIPTION_KEY_MAP: dict[str, IotaWattSensorEntityDescription] = {
@@ -139,6 +136,7 @@ async def async_setup_entry(
     @callback
     def new_data_received():
         """Check for new sensors."""
+        created.intersection_update(coordinator.data["sensors"])
         entities = [
             _create_entity(key)
             for key in coordinator.data["sensors"]
@@ -225,7 +223,8 @@ class IotaWattSensor(CoordinatorEntity[IotawattUpdater], SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        if func := self.entity_description.value:
-            return func(self._sensor_data.getValue())
+        value = self._sensor_data.getValue()
+        if value is not None and (func := self.entity_description.value):
+            return func(value)
 
-        return self._sensor_data.getValue()
+        return value

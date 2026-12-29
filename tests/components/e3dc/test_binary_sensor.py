@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.e3dc.const import SCAN_INTERVAL
-from homeassistant.const import STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -29,6 +29,8 @@ EMS_STATUS_ENTITY_IDS = [
     "binary_sensor.e3_dc_s10_x_charging_lockout_period",
     "binary_sensor.e3_dc_s10_x_discharging_lockout_period",
 ]
+WALLBOX_CHARGING = "binary_sensor.wallbox_1_charging"
+WALLBOX_TYPE2_PLUG = "binary_sensor.wallbox_1_type_2_plug"
 
 
 @pytest.fixture
@@ -72,3 +74,56 @@ async def test_ems_status_bit(
     expected = [STATE_OFF] * len(EMS_STATUS_ENTITY_IDS)
     expected[bit] = STATE_ON
     assert states == expected
+
+
+@pytest.mark.parametrize(
+    ("bit", "entity_id"),
+    [
+        pytest.param(3, WALLBOX_CHARGING, id="charging"),
+        pytest.param(5, WALLBOX_TYPE2_PLUG, id="type2_plugged"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_wallbox_bit(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_unit: MockModbusUnit,
+    bit: int,
+    entity_id: str,
+) -> None:
+    """Test a wallbox binary sensor follows its bit of the wallbox control word."""
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    seed(mock_unit, {40088: 0b1 | 1 << bit})  # Wallbox 0 control word
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_wallbox_added_and_gone(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_unit: MockModbusUnit,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a wallbox gets its binary sensors once reported, and they go unavailable with it."""
+    seed(mock_unit, {40088: 0})  # No wallbox available
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(WALLBOX_CHARGING) is None
+
+    seed(mock_unit, {40088: 0b1})  # Wallbox 0 available
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(WALLBOX_CHARGING).state == STATE_OFF
+
+    seed(mock_unit, {40088: 0})  # No wallbox available
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(WALLBOX_CHARGING).state == STATE_UNAVAILABLE

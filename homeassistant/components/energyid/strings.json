@@ -59,6 +59,7 @@
       "entry_type": "service",
       "error": {
         "entity_already_mapped": "This Home Assistant entity is already mapped.",
+        "entity_not_found": "The selected sensor no longer exists.",
         "entity_required": "You must select a sensor entity."
       },
       "initiate_flow": {
@@ -74,6 +75,20 @@
           },
           "description": "Select a Home Assistant sensor to send to {integration_name}. The sensor name will be used as the {integration_name} metric key.",
           "title": "Add sensor mapping"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "directive": {
+        "name": "{directive_name}",
+        "state": {
+          "bad_moment": "Bad moment",
+          "good_moment": "Good moment",
+          "neutral": "Neutral",
+          "very_bad_moment": "Very bad moment",
+          "very_good_moment": "Very good moment"
         }
       }
     }
@@ -116,6 +131,12 @@
         "description": "[%key:component::energyid::config::step::directives::description%]",
         "title": "[%key:component::energyid::config::step::directives::title%]"
       }
+    }
+  },
+  "services": {
+    "get_directive_schedule": {
+      "description": "Returns the complete current schedule for the selected EnergyID directive entities.",
+      "name": "Get directive schedule"
     }
   }
 }

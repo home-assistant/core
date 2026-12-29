@@ -17,6 +17,7 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         title="monitor",
         domain=DOMAIN,
+        entry_id="01JTESTP1MONITORENTRYID0000",
         data={CONF_HOST: "example", CONF_PORT: 80},
         unique_id="unique_thingy",
         version=2,

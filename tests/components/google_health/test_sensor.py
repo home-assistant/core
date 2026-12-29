@@ -40,8 +40,8 @@ from homeassistant.components.google_health.coordinator import (
     DEVICE_POLLING_INTERVAL,
     POLLING_INTERVAL,
 )
-from homeassistant.components.sensor import ATTR_LAST_RESET
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNKNOWN, Platform
+from homeassistant.components.sensor import SensorEntityStateAttribute
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -100,6 +100,8 @@ async def test_sensor_disabled_by_default(
         "sensor.google_health_height": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_body_mass_index": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_vo2_max": er.RegistryEntryDisabler.INTEGRATION,
+        "sensor.google_health_minimum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
+        "sensor.google_health_maximum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_dietary_fiber": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sugar": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sodium": er.RegistryEntryDisabler.INTEGRATION,
@@ -187,6 +189,32 @@ async def test_sensor_body_partial_data(
         "sensor.google_health_height": STATE_UNKNOWN,
         "sensor.google_health_body_mass_index": STATE_UNKNOWN,
         "sensor.google_health_heart_rate_variability": STATE_UNKNOWN,
+    }
+    assert {
+        entity_id: getattr(hass.states.get(entity_id), "state", None)
+        for entity_id in expected_states
+    } == expected_states
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensor_empty_heart_rate(
+    hass: HomeAssistant,
+    mock_google_health_client: AsyncMock,
+    integration_setup: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test heart rate sensors when heart rate endpoints return no data."""
+    mock_google_health_client.heart_rate.list.return_value = ListDataPointResult(
+        _ListDataPointsModel(data_points=[])
+    )
+    mock_google_health_client.heart_rate.today.return_value = None
+
+    assert await integration_setup()
+
+    expected_states = {
+        "sensor.google_health_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_average_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_minimum_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_maximum_heart_rate": STATE_UNKNOWN,
     }
     assert {
         entity_id: getattr(hass.states.get(entity_id), "state", None)
@@ -321,7 +349,7 @@ async def test_sensor_elevation_negative_and_reset(
     elevation = hass.states.get("sensor.google_health_elevation")
     assert elevation is not None
     assert elevation.state == "-40.0"
-    first_reset = elevation.attributes[ATTR_LAST_RESET]
+    first_reset = elevation.attributes[SensorEntityStateAttribute.LAST_RESET]
     assert first_reset == dt_util.start_of_local_day().isoformat()
 
     mock_google_health_client.altitude.today.return_value = None
@@ -332,7 +360,7 @@ async def test_sensor_elevation_negative_and_reset(
     elevation = hass.states.get("sensor.google_health_elevation")
     assert elevation is not None
     assert elevation.state == "0.0"
-    second_reset = elevation.attributes[ATTR_LAST_RESET]
+    second_reset = elevation.attributes[SensorEntityStateAttribute.LAST_RESET]
     assert second_reset == dt_util.start_of_local_day().isoformat()
     assert second_reset != first_reset
 
@@ -546,7 +574,10 @@ async def test_sensor_unit_conversions(
         state = hass.states.get(entity_id)
         assert state is not None
         assert float(state.state) == expected_state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+        assert (
+            state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            == expected_unit
+        )
 
 
 @pytest.mark.parametrize(

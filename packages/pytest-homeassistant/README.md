@@ -84,12 +84,15 @@ shared configuration if it exists, or provides an empty temporary directory.
 | `pytest_homeassistant.plugins` | Shared fixtures and pytest hooks, including `hass`, HTTP and WebSocket clients, registry fixtures, and mocks for storage, networking, and authentication. |
 | `pytest_homeassistant.common` | Helpers such as `MockConfigEntry`, fixture file loaders, event capture, service mocks, and simulated time changes. |
 | `pytest_homeassistant.components.common` | Shared assertions for entities, platforms, and integration behavior. |
+| `pytest_homeassistant.components.trigger` | Base test class for the entity triggers of an integration. |
 | `pytest_homeassistant.components.bluetooth` | Bluetooth device, advertisement, and scanner test helpers. |
 | `pytest_homeassistant.components.mqtt.common` | MQTT client mocks, message helpers, and shared assertions. |
 | `pytest_homeassistant.components.recorder.common` | Recorder setup, database, and history test helpers. |
 | `pytest_homeassistant.components.diagnostics` | Helpers for requesting integration and device diagnostics. |
 | `pytest_homeassistant.components.repairs` | Helpers for listing repair issues and starting and completing repair flows. |
 | `pytest_homeassistant.components.infrared.common`, `.radio_frequency.common` | Mock IR and RF entities and commands, plus integration setup helpers. |
+| `pytest_homeassistant.components.infrared.config_flow` | Base test classes for the config flow steps of `InfraredConsumerConfigFlow`. |
+| `pytest_homeassistant.components.radio_frequency.config_flow` | Base test class for the config flow steps of `RadioFrequencyConsumerConfigFlow`. |
 | `pytest_homeassistant.test_util.aiohttp` | Mock HTTP client responses and sessions. |
 | `pytest_homeassistant.syrupy` | Snapshot extensions for Home Assistant objects. |
 | `pytest_homeassistant.typing` | Type aliases for shared test fixtures. |

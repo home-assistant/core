@@ -65,14 +65,14 @@
             'disk': 1125899906,
             'maxdisk': 21474836480,
             'maxmem': 1073741824,
-            'maxswap': 0,
+            'maxswap': 536870912,
             'mem': 536870912,
             'name': 'ct-nginx',
             'netin': 1048576,
             'netout': 524288,
             'pid': None,
             'status': 'running',
-            'swap': 0,
+            'swap': 134217728,
             'template': 0,
             'uptime': 43200,
             'vmid': 200,
@@ -133,11 +133,6 @@
             'used_fraction': 0.73,
           }),
         }),
-        'version': dict({
-          'release': '9.1',
-          'repoid': 'abcdefghijklmnop',
-          'version': '9.1.6',
-        }),
         'vms': dict({
           '100': dict({
             'cpu': 0.15,
@@ -173,6 +168,20 @@
             'uptime': 86400,
             'vmid': 101,
           }),
+        }),
+      }),
+    }),
+    'guest_agents': dict({
+      '100': 'responding',
+      '101': 'vm_not_running',
+    }),
+    'software': dict({
+      'pve1': dict({
+        'pending_updates': 5,
+        'version': dict({
+          'release': '9.1',
+          'repoid': 'abcdefghijklmnop',
+          'version': '9.1.6',
         }),
       }),
     }),

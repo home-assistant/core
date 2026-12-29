@@ -94,9 +94,10 @@ async def test_receiving_command_success(
 
     received_signals: list[infrared.InfraredReceivedSignal] = []
 
-    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> None:
+    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> bool:
         """Handle the infrared signal."""
         received_signals.append(signal)
+        return True
 
     unsubscribe = infrared.async_subscribe_receiver(
         hass, "infrared.test", _handle_received_signal
@@ -150,9 +151,10 @@ async def test_receiving_command_success_using_value_template(
 
     received_signals: list[infrared.InfraredReceivedSignal] = []
 
-    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> None:
+    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> bool:
         """Handle the infrared signal."""
         received_signals.append(signal)
+        return True
 
     unsubscribe = infrared.async_subscribe_receiver(
         hass, "infrared.test", _handle_received_signal

@@ -400,6 +400,7 @@ async def test_camera_event(
     assert browse.domain == DOMAIN
     assert browse.identifier == f"{device.id}/{event_identifier}"
     assert "Person" in browse.title
+    assert browse.media_content_type == "image/jpeg"
     assert not browse.can_expand
     assert not browse.children
     assert not browse.can_play
@@ -915,6 +916,7 @@ async def test_camera_event_clip_preview(
     assert browse.domain == DOMAIN
     event_timestamp_string = event_timestamp.strftime(DATE_STR_FORMAT)
     assert browse.title == f"Motion @ {event_timestamp_string}"
+    assert browse.media_content_type == "video/mp4"
     assert not browse.can_expand
     assert len(browse.children) == 0
     assert browse.can_play

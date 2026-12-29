@@ -20,6 +20,7 @@ SERIAL_PORT_SELECTOR_INTEGRATIONS = [
     "samsung_exlink",
     "sofar",
     "solaredge_modbus",
+    "sony_tv_rs232",
     "tonewinner",
     "upb",
     "velbus",
@@ -32,6 +33,13 @@ USB = [
         "domain": "enocean",
         "manufacturer": "*enocean*",
         "pid": "6001",
+        "vid": "0403",
+    },
+    {
+        "description": "*enocean programmer*",
+        "domain": "enocean",
+        "manufacturer": "*enocean*",
+        "pid": "6010",
         "vid": "0403",
     },
     {
@@ -195,6 +203,12 @@ USB = [
         "description": "*sonoff*max*cc2674p10*",
         "domain": "zha",
         "pid": "4001",
+        "vid": "303A",
+    },
+    {
+        "description": "*sonoff*max*cc2674p10*",
+        "domain": "zha",
+        "pid": "83F3",
         "vid": "303A",
     },
     {

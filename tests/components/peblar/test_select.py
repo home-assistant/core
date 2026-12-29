@@ -17,8 +17,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.peblar.const import DOMAIN
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -292,7 +292,7 @@ async def test_smart_charging_options_follow_the_charger(
     """
     state = hass.states.get("select.peblar_ev_charger_smart_charging")
     assert state
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == expected_options
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

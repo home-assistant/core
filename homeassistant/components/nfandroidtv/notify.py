@@ -15,12 +15,11 @@ from homeassistant.components.media_source import (
     async_resolve_media,
 )
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -102,7 +101,9 @@ class NFAndroidTVNotifyEntity(NotifyEntity):
         self.client = entry.runtime_data
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message via notify.send_message action."""
         try:
             self.client.send(message=nl2br(message), title=title)
@@ -216,8 +217,8 @@ class NFAndroidTVNotificationService(BaseNotificationService):
                     translation_placeholders={"host": self.host},
                 ) from err
 
-        data: dict | None = kwargs.get(ATTR_DATA)
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        data: dict | None = kwargs.get(NotifyServiceArgument.DATA)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         duration = None
         fontsize = None
         position = None

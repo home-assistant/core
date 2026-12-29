@@ -1,7 +1,7 @@
 """Teslemetry parent entity class."""
 
 from abc import abstractmethod
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
@@ -22,12 +22,14 @@ from .coordinator import (
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
     TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
     TeslemetryLocalStatusCoordinator,
     TeslemetryVehicleDataCoordinator,
     TeslemetryWallConnectorTotalsCoordinator,
 )
 from .models import (
     TeslemetryChargeOnSolarStore,
+    TeslemetryConfigEntry,
     TeslemetryEnergyData,
     TeslemetryVehicleData,
 )
@@ -38,6 +40,7 @@ class TeslemetryRootEntity(Entity):
 
     _attr_has_entity_name = True
     scoped: bool
+    config_entry: TeslemetryConfigEntry
 
     def raise_for_scope(self, scope: Scope) -> None:
         """Raise an error if a scope is not available."""
@@ -72,6 +75,7 @@ class TeslemetryPollingEntity(
     ) -> None:
         """Initialize common aspects of a Teslemetry entity."""
         super().__init__(coordinator)
+        self.config_entry = coordinator.config_entry
         self.key = key
         self._attr_translation_key = self.key
         self._async_update_attrs()
@@ -153,6 +157,7 @@ class TeslemetryEnergyLiveEntity(TeslemetryPollingEntity):
     """Parent class for Teslemetry Energy Site Live entities."""
 
     api: EnergySite | EnergySiteRouter
+    coordinator: TeslemetryEnergySiteLiveCoordinator
 
     def __init__(
         self,
@@ -256,6 +261,7 @@ class TeslemetryEnergyLocalStatusEntity(
 
         assert data.local_status_coordinator
 
+        self.config_entry = data.local_status_coordinator.config_entry
         self._attr_translation_key = key
         self._attr_unique_id = f"{data.id}-{key}"
         self._attr_device_info = data.device
@@ -282,6 +288,28 @@ class TeslemetryEnergyLocalComponentsEntity(
         self._attr_device_info = data.device
 
         super().__init__(data.local_components_coordinator)
+
+
+class TeslemetryEnergyLocalConfigEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryLocalConfigCoordinator]
+):
+    """Parent class for Teslemetry entities read from the local Powerwall config."""
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        key: str,
+    ) -> None:
+        """Initialize common aspects of a Teslemetry local config entity."""
+
+        if TYPE_CHECKING:
+            assert data.local_config_coordinator
+
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{data.id}-{key}"
+        self._attr_device_info = data.device
+
+        super().__init__(data.local_config_coordinator)
 
 
 class TeslemetryWallConnectorEntity(TeslemetryPollingEntity):
@@ -366,6 +394,7 @@ class TeslemetryVehicleEntity(TeslemetryRootEntity):
     def __init__(self, data: TeslemetryVehicleData, key: str) -> None:
         """Initialize common aspects of a Teslemetry entity."""
         self.vehicle = data
+        self.config_entry = data.coordinator.config_entry
 
         self.api = data.api
         self.vin = data.vin

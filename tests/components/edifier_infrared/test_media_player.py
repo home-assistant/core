@@ -3,6 +3,7 @@
 from infrared_protocols.codes.edifier.models import EdifierCommandSet, EdifierModel
 from infrared_protocols.codes.edifier.r1700bts import EdifierR1700BTsCode
 from infrared_protocols.codes.edifier.rc20g import EdifierRC20GCode
+from infrared_protocols.codes.edifier.s1000w import EdifierS1000WCode
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.common import (
@@ -21,19 +22,12 @@ from homeassistant.components.edifier_infrared.const import (
 from homeassistant.components.edifier_infrared.media_player import COMMAND_SET_COMMANDS
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
+    MediaPlayerService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, CONF_MODEL, Platform
+from homeassistant.const import CONF_MODEL, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
 
 MEDIA_PLAYER_ENTITY_ID = "media_player.edifier_r1700bts"
 
@@ -56,32 +50,123 @@ async def test_entities(
 
 
 @pytest.mark.parametrize(
-    ("service", "service_data", "expected_code"),
+    ("model", "service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, EdifierR1700BTsCode.POWER),
-        (SERVICE_TURN_OFF, {}, EdifierR1700BTsCode.POWER),
-        (SERVICE_VOLUME_UP, {}, EdifierR1700BTsCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, EdifierR1700BTsCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, EdifierR1700BTsCode.MUTE),
-        (SERVICE_MEDIA_PLAY, {}, EdifierR1700BTsCode.PLAY_PAUSE),
-        (SERVICE_MEDIA_PAUSE, {}, EdifierR1700BTsCode.PLAY_PAUSE),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, EdifierR1700BTsCode.FORWARD),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, EdifierR1700BTsCode.BACK),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.TURN_ON,
+            {},
+            EdifierR1700BTsCode.POWER,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.TURN_OFF,
+            {},
+            EdifierR1700BTsCode.POWER,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.VOLUME_UP,
+            {},
+            EdifierR1700BTsCode.VOLUME_UP,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            EdifierR1700BTsCode.VOLUME_DOWN,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            EdifierR1700BTsCode.MUTE,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.MEDIA_PLAY,
+            {},
+            EdifierR1700BTsCode.PLAY_PAUSE,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.MEDIA_PAUSE,
+            {},
+            EdifierR1700BTsCode.PLAY_PAUSE,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            EdifierR1700BTsCode.FORWARD,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            EdifierR1700BTsCode.BACK,
+        ),
+        (EdifierModel.S1000W, MediaPlayerService.TURN_ON, {}, EdifierS1000WCode.POWER),
+        (EdifierModel.S1000W, MediaPlayerService.TURN_OFF, {}, EdifierS1000WCode.POWER),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.VOLUME_UP,
+            {},
+            EdifierS1000WCode.VOLUME_UP,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            EdifierS1000WCode.VOLUME_DOWN,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            EdifierS1000WCode.MUTE,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.MEDIA_PLAY,
+            {},
+            EdifierS1000WCode.PLAY_PAUSE,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.MEDIA_PAUSE,
+            {},
+            EdifierS1000WCode.PLAY_PAUSE,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            EdifierS1000WCode.NEXT,
+        ),
+        (
+            EdifierModel.S1000W,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            EdifierS1000WCode.PREVIOUS,
+        ),
     ],
+    indirect=["model"],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_media_player_action_sends_correct_code(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    model: EdifierModel,
     service: str,
     service_data: dict[str, bool],
-    expected_code: EdifierR1700BTsCode,
+    expected_code: EdifierR1700BTsCode | EdifierS1000WCode,
 ) -> None:
     """Test each media player action sends the correct IR code."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: f"media_player.edifier_{slugify(model)}", **service_data},
         blocking=True,
     )
 
@@ -109,11 +194,11 @@ async def test_media_player_action_sends_correct_code(
     ("service", "expected_codes"),
     [
         (
-            SERVICE_VOLUME_UP,
+            MediaPlayerService.VOLUME_UP,
             (EdifierRC20GCode.VOLUME_UP_LEFT, EdifierRC20GCode.VOLUME_UP_RIGHT),
         ),
         (
-            SERVICE_VOLUME_DOWN,
+            MediaPlayerService.VOLUME_DOWN,
             (EdifierRC20GCode.VOLUME_DOWN_LEFT, EdifierRC20GCode.VOLUME_DOWN_RIGHT),
         ),
     ],
@@ -129,7 +214,7 @@ async def test_rc20g_volume_sends_left_and_right_codes(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.edifier_rc20g"},
+        {TargetKey.ENTITY_ID: "media_player.edifier_rc20g"},
         blocking=True,
     )
 

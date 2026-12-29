@@ -12,7 +12,6 @@ from pytest_homeassistant.common import (
 )
 from pytest_unordered import unordered
 from zhaquirks.inovelli.types import AllLEDEffectType, SingleLEDEffectType
-from zigpy.application import ControllerApplication
 from zigpy.device import GreenPowerDevice as ZigpyGreenPowerDevice, ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl.clusters import general, security
@@ -25,6 +24,7 @@ from homeassistant.components.zha import DOMAIN, device_action
 from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -61,10 +61,10 @@ def required_platforms_only():
         yield
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_get_actions_group_device(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test that ZHA group devices expose no ZHA device actions."""
     await setup_zha()
@@ -363,6 +363,86 @@ async def test_inovelli_led_effect_rejects_unknown_effect(
         await device_action.async_validate_action_config(hass, config)
 
 
+INOVELLI_ACTIONS = [
+    pytest.param("issue_all_led_effect", {}, id="all_leds"),
+    pytest.param("issue_individual_led_effect", {"led_number": 1}, id="individual_led"),
+]
+
+
+@pytest.mark.parametrize(("action_type", "extra_config"), INOVELLI_ACTIONS)
+async def test_inovelli_led_effect_device_not_found(
+    hass: HomeAssistant, action_type: str, extra_config: dict[str, int]
+) -> None:
+    """Test the LED effect actions fail for a device which is not a ZHA device."""
+    config = {
+        "device_id": "unknown",
+        "domain": DOMAIN,
+        "type": action_type,
+        "effect_type": "Clear",
+        "color": 200,
+        "level": 100,
+        "duration": 255,
+        **extra_config,
+    }
+
+    with pytest.raises(
+        HomeAssistantError, match="ZHA device unknown not found"
+    ) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert type(exc_info.value) is HomeAssistantError
+
+
+@pytest.mark.parametrize(("action_type", "extra_config"), INOVELLI_ACTIONS)
+async def test_inovelli_led_effect_cluster_not_found(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    action_type: str,
+    extra_config: dict[str, int],
+) -> None:
+    """Test the LED effect actions fail for a device without the Inovelli cluster."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id],
+                SIG_EP_OUTPUT: [general.OnOff.cluster_id],
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        }
+    )
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    reg_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(zigpy_device.ieee)), config_entry.entry_id
+    )
+    config = {
+        "device_id": reg_device.id,
+        "domain": DOMAIN,
+        "type": action_type,
+        "effect_type": "Clear",
+        "color": 200,
+        "level": 100,
+        "duration": 255,
+        **extra_config,
+    }
+
+    with pytest.raises(
+        HomeAssistantError, match="Device does not expose Inovelli cluster 0xfc31"
+    ) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert type(exc_info.value) is HomeAssistantError
+
+
 async def test_action_without_type_is_invalid(hass: HomeAssistant) -> None:
     """Test an action without a type fails validation."""
     config = {"device_id": "device_id", "domain": DOMAIN}
@@ -436,3 +516,92 @@ async def test_client_unique_id_suffix_stripped(
 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert len(service_calls) == 1
+
+
+@pytest.fixture
+async def unloaded_siren_device_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> str:
+    """Return the device registry id of a siren whose ZHA config entry is unloaded."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id, security.IasWd.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.IAS_WARNING_DEVICE,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        }
+    )
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    reg_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(zigpy_device.ieee)), config_entry.entry_id
+    )
+    assert reg_device is not None
+    return reg_device.id
+
+
+async def test_get_actions_zha_not_loaded(
+    hass: HomeAssistant, unloaded_siren_device_id: str
+) -> None:
+    """Test the entity actions are still listed while ZHA is not loaded."""
+    actions = await async_get_device_automations(
+        hass, DeviceAutomationType.ACTION, unloaded_siren_device_id
+    )
+    assert {action["domain"] for action in actions} == {Platform.SELECT}
+
+
+@pytest.mark.parametrize(
+    ("action_type", "extra_config"),
+    [
+        pytest.param("squawk", {}, id="squawk"),
+        pytest.param("warn", {}, id="warn"),
+        pytest.param(
+            "issue_all_led_effect",
+            {"effect_type": "Clear", "color": 200, "level": 100, "duration": 255},
+            id="all_leds",
+        ),
+        pytest.param(
+            "issue_individual_led_effect",
+            {
+                "effect_type": "Clear",
+                "color": 200,
+                "level": 100,
+                "duration": 255,
+                "led_number": 1,
+            },
+            id="individual_led",
+        ),
+    ],
+)
+async def test_action_zha_not_loaded(
+    hass: HomeAssistant,
+    unloaded_siren_device_id: str,
+    action_type: str,
+    extra_config: dict[str, int | str],
+) -> None:
+    """Test the actions fail with a Home Assistant error while ZHA is not loaded."""
+    config = {
+        "device_id": unloaded_siren_device_id,
+        "domain": DOMAIN,
+        "type": action_type,
+        **extra_config,
+    }
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "no_gateway"
