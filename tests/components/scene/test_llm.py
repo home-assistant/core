@@ -296,8 +296,10 @@ async def test_edit_scene(
         return result.data
 
     config = {"name": "Moon", "entities": {"light.tv": "off"}}
-    with pytest.raises((HomeAssistantError, probatio.Invalid), match="required key"):
-        await call("create_scene", {"config": json.dumps({"name": "Moon"})})
+    invalid = {"config": json.dumps({"name": "Moon"})}
+    result = await api.async_call_tool(llm.ToolInput("scene__create_scene", invalid))
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: required key")
     assert not path.exists()
 
     created = await call(
@@ -324,6 +326,12 @@ async def test_edit_scene(
         await call("update_scene", {**unknown, "config": json.dumps(stored)})
     with pytest.raises(HomeAssistantError, match="not editable"):
         await call("delete_scene", unknown)
+
+    result = await api.async_call_tool(
+        llm.ToolInput("scene__update_scene", {**revision, **invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: required key")
 
     updated = {**stored, "icon": "mdi:moon-full"}
     await call("update_scene", {**revision, "config": json.dumps(updated)})

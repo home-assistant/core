@@ -208,6 +208,11 @@ _CONFIG_DESCRIPTION = (
 )
 
 
+def _invalid_config_result(err: probatio.Invalid) -> ToolResult:
+    """Return the validation error, as the HTTP API does."""
+    return ToolResult(data={"message": f"Message malformed: {err}"}, error=True)
+
+
 class CreateSceneTool(Tool):
     """Create a scene in scenes.yaml."""
 
@@ -239,7 +244,10 @@ class CreateSceneTool(Tool):
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         scene_id = random_uuid_hex()
-        reload = await async_get_config_editor(hass).async_save(scene_id, config)
+        try:
+            reload = await async_get_config_editor(hass).async_save(scene_id, config)
+        except probatio.Invalid as err:
+            return _invalid_config_result(err)
         # The entity is registered by the reload.
         await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
         data: JsonObjectType = {"scene_id": scene_id}
@@ -284,9 +292,12 @@ class UpdateSceneTool(Tool):
         entry = er.async_get(hass).async_get(entity_id)
         if entry is None or entry.platform != HOMEASSISTANT_DOMAIN:
             raise HomeAssistantError(f"Scene '{entity_id}' is not editable.")
-        await async_get_config_editor(hass).async_save(
-            entry.unique_id, args["config"], expected_hash=args["config_version"]
-        )
+        try:
+            await async_get_config_editor(hass).async_save(
+                entry.unique_id, args["config"], expected_hash=args["config_version"]
+            )
+        except probatio.Invalid as err:
+            return _invalid_config_result(err)
         return ToolResult(data={"entity_id": entity_id})
 
 
