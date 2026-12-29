@@ -1,5 +1,6 @@
 """Tests for the logbook LLM tools."""
 
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, llm
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 TOOL_NAME = "logbook__get_events"
 LIGHT = "light.kitchen"
@@ -176,6 +178,13 @@ async def test_get_older_events_within_a_second(
 
     assert newest["entries"][0]["when"] == "2026-12-28T19:00:00.900000-08:00"
     assert [entry["state"] for entry in older["entries"]] == [STATE_ON]
+
+
+async def test_get_events_of_a_day_with_25_hours(llm_api: llm.APIInstance) -> None:
+    """Test the local day that daylight saving time ends is not too long."""
+    start_time = dt_util.utcnow() - timedelta(hours=25)
+
+    assert await _call(llm_api, start_time=start_time.isoformat()) == {"entries": []}
 
 
 async def test_get_events_in_the_future(llm_api: llm.APIInstance) -> None:
