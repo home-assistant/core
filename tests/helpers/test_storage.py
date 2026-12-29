@@ -1,6 +1,7 @@
 """Tests for the storage helper."""
 
 import asyncio
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 import json
 import os
@@ -8,19 +9,24 @@ from pathlib import Path
 import stat
 import threading
 from typing import Any, NamedTuple
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import py
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     async_fire_time_changed,
     async_fire_time_changed_exact,
     async_test_home_assistant,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
     mock_storage,
 )
 
+from homeassistant.config_entries import ConfigFlow
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_FINAL_WRITE,
     EVENT_HOMEASSISTANT_START,
@@ -264,6 +270,100 @@ async def test_saving_with_owner(
     }
 
     assert await storage.Store(hass, MOCK_VERSION, MOCK_KEY).async_load() == MOCK_DATA2
+
+
+@pytest.fixture
+async def loaded_entry(hass: HomeAssistant) -> AsyncGenerator[MockConfigEntry]:
+    """Return a loaded config entry that can be unloaded."""
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+
+    with mock_config_flow("test", ConfigFlow):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        yield entry
+
+
+async def test_delay_save_flushed_on_config_entry_unload(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    loaded_entry: MockConfigEntry,
+) -> None:
+    """Test each reload of the owner writes pending data, which is not written again."""
+    old_store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
+
+    for data in (MOCK_DATA, MOCK_DATA2):
+        old_store.async_delay_save(lambda data=data: data, 10)
+        assert await hass.config_entries.async_reload(loaded_entry.entry_id)
+        assert hass_storage[MOCK_KEY]["data"] == data
+
+    new_store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
+    assert await new_store.async_load() == MOCK_DATA2
+    await new_store.async_save({"new": "data"})
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await hass.async_block_till_done()
+    assert hass_storage[MOCK_KEY]["data"] == {"new": "data"}
+
+
+async def test_config_entry_unload_waits_for_delayed_write(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    loaded_entry: MockConfigEntry,
+) -> None:
+    """Test an unload of the owner waits for a delayed write that already started."""
+    store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    async_write = store._io.async_write
+
+    async def _slow_write(mode: str, json_data: str | bytes) -> None:
+        writing.set()
+        await finish_write.wait()
+        await async_write(mode, json_data)
+
+    with patch.object(store._io, "async_write", _slow_write):
+        store.async_delay_save(lambda: MOCK_DATA, 1)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await writing.wait()
+
+        unload = hass.async_create_task(
+            hass.config_entries.async_unload(loaded_entry.entry_id)
+        )
+        await asyncio.sleep(0)
+        assert not unload.done()
+        assert MOCK_KEY not in hass_storage
+
+        finish_write.set()
+        assert await unload
+
+    assert hass_storage[MOCK_KEY]["data"] == MOCK_DATA
+
+
+async def test_config_entry_unload_while_stopping(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    loaded_entry: MockConfigEntry,
+) -> None:
+    """Test an unload of the owner while stopping leaves the data to the final write."""
+    store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
+    store.async_delay_save(lambda: MOCK_DATA, 10)
+
+    hass.set_state(CoreState.stopping)
+    assert await hass.config_entries.async_unload(loaded_entry.entry_id)
+    assert MOCK_KEY not in hass_storage
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+    assert hass_storage[MOCK_KEY]["data"] == MOCK_DATA
 
 
 async def test_saving_unserializable_data_raises(
