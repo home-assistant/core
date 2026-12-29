@@ -198,8 +198,8 @@ class DeletePersonTool(Tool):
     title = "Delete person"
     description = (
         "Delete an editable person. This does not delete the user account of "
-        "the person: the account stays and can still log in. The device trackers "
-        "also stay. Only delete a person when the user asks for it."
+        "the person and does not change it. The device trackers also stay. Only "
+        "delete a person when the user asks for it."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
