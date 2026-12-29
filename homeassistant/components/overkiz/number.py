@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+import math
 from typing import Any, cast, override
 
 from pyoverkiz.enums import (
@@ -183,7 +184,8 @@ def _boost_window_days_left(device: Device) -> float | None:
         end_at = min(candidates, key=lambda candidate: abs(candidate - now))
     except KeyError, TypeError, ValueError:
         return None
-    return max(0, round((end_at - now) / timedelta(days=1), 2))
+    # Rounded up, so the state only reaches 0 once the window has expired.
+    return max(0, math.ceil((end_at - now) / timedelta(days=0.01)) / 100)
 
 
 NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [

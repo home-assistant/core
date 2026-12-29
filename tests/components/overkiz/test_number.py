@@ -101,6 +101,8 @@ def fixture_platforms() -> Generator[None]:
     ids=[Path(device.fixture).name for device in SNAPSHOT_FIXTURES],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+# Inside the MBL water heater's boost window, so its duration is not 0.
+@pytest.mark.freeze_time("2026-06-21 20:12:01+00:00")
 async def test_number_entities_snapshot(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
@@ -489,6 +491,30 @@ async def test_number_boost_window_days_left(
 
     state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
     assert state.state == "0"
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        pytest.param("2026-06-22 20:07:01+00:00", "0.01", id="five_minutes_left"),
+        pytest.param("2026-06-22 20:12:02+00:00", "0", id="expired"),
+    ],
+)
+async def test_number_boost_window_ending(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    freezer: FrozenDateTimeFactory,
+    now: str,
+    expected: str,
+) -> None:
+    """Test the duration stays above 0 until the boost window expires."""
+    # The fixture's window ends on 2026-06-22 13:12:01, local time.
+    freezer.move_to(now)
+    await setup_overkiz_integration(fixture=WATER_HEATER_BOOST_MODE_DURATION.fixture)
+
+    state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
+    assert state
+    assert state.state == expected
 
 
 @pytest.mark.freeze_time("2026-06-21 20:12:01+00:00")
