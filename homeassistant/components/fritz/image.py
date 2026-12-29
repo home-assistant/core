@@ -44,7 +44,7 @@ async def _migrate_to_new_unique_id(
             Platform.IMAGE, DOMAIN, new_unique_id
         )
     ) is not None:
-        LOGGER.debug(
+        LOGGER.warning(
             "Skip migration of guest Wi-Fi image unique_id from [%s] to [%s], "
             "as [%s] already uses it",
             old_unique_id,
