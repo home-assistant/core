@@ -658,11 +658,22 @@ class NewZWaveNotificationSensor(NewZWaveSensor):
         return {ATTR_VALUE: value}
 
 
+def _get_config_parameter_options(value: ZwaveValue) -> list[str] | None:
+    """Return the enum options of a config parameter, or None for a plain sensor.
+
+    An enum sensor can't have a unit. A value with a unit is a number, where the
+    metadata states only name special values, so it's a plain sensor.
+    """
+    if value.metadata.unit or not (states := value.metadata.states):
+        return None
+    return list(states.values())
+
+
 class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
     """Representation of a Z-Wave config parameter sensor.
 
     Whether the sensor is an enum sensor is decided when it is created,
-    from the metadata states of the value.
+    from the metadata states and unit of the value.
     """
 
     _attr_force_update = True
@@ -682,33 +693,33 @@ class ZWaveConfigParameterSensor(ZWaveBaseEntity, SensorEntity):
             alternate_value_name=self.info.primary_value.property_name,
             additional_info=[property_key_name] if property_key_name else None,
         )
-        if states := info.primary_value.metadata.states:
+        if options := _get_config_parameter_options(info.primary_value):
             self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(states.values())
+            self._attr_options = options
 
     @callback
     @override
     def should_rediscover_on_metadata_update(self) -> bool:
-        """Check if metadata states have changed.
+        """Check if the enum options have changed.
 
-        A config update can add or remove states at runtime, so the entity is
-        then removed and added again as an enum or a plain sensor.
+        A config update can add or remove states or a unit at runtime, so the
+        entity is then removed and added again as an enum or a plain sensor.
         """
-        return list(self.info.primary_value.metadata.states.values()) != (
-            self.options or []
-        )
+        return _get_config_parameter_options(self.info.primary_value) != self.options
 
     @property
     @override
     def native_value(self) -> StateType:
         """Return state of the sensor."""
         value = self.info.primary_value.value
-        state = self.info.primary_value.metadata.states.get(str(value), value)
-        if (options := self.options) is not None and state not in options:
+        if (options := self.options) is None:
+            return value
+        state = self.info.primary_value.metadata.states.get(str(value))
+        if state is None or state not in options:
             # An enum sensor can't show a value the metadata has no state for.
             # The raw value is still in the 'value' attribute.
             return None
-        return state
+        return str(state)
 
     @property
     @override

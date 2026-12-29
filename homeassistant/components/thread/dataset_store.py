@@ -275,6 +275,7 @@ class DatasetStore:
             STORAGE_KEY,
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     @callback
