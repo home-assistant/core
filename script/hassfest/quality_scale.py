@@ -1210,7 +1210,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "eufylife_ble",
     "everlights",
     "evil_genius_labs",
-    "evohome",
     "ezviz",
     "faa_delays",
     "facebook",
