@@ -25,11 +25,7 @@
       }),
       dict({
         'apps': list([
-          dict({
-            'name': 'Test',
-            'slug': 'test',
-            'version': '1.0.0',
-          }),
+          'test',
         ]),
         'automatic': True,
         'backup_id': 'abc123',
@@ -91,11 +87,7 @@
     'backups': list([
       dict({
         'apps': list([
-          dict({
-            'name': 'Test',
-            'slug': 'test',
-            'version': '1.0.0',
-          }),
+          'test',
         ]),
         'automatic': False,
         'backup_id': 'failed',
@@ -226,10 +218,10 @@
       'annotations': dict({
         'destructive': False,
         'idempotent': True,
-        'open_world': False,
+        'open_world': True,
         'read_only': True,
       }),
-      'description': "List the backups of Home Assistant, the newest first, with what each one holds and the locations it is stored in, with its size in bytes in each location. 'automatic' is true for automatic backups, false for manual backups and null for backups of another system or with unknown settings. A backup can only hold the default SQLite database: a database on a server, like MariaDB, is never in a backup. recorder__get_database_usage gives the size of the database and which entities fill it. 'failed_locations', 'failed_apps' and 'failed_folders' list what the backup could not store or hold. 'location_errors' gives the locations that could not be read, so their backups can be missing.",
+      'description': "List the backups of Home Assistant, the newest first, with what each one holds and the locations it is stored in, with its size in bytes in each location. 'apps' gives the slugs of the apps it holds. 'automatic' is true for automatic backups, false for manual backups and null for backups of another system or with unknown settings. 'database_included' is about the default SQLite database. A database in an app, like the MariaDB app, is in the backups that hold that app, and a database on another server is never in a backup. recorder__get_database_usage gives the size of the database and which entities fill it. 'failed_locations', 'failed_apps' and 'failed_folders' list what the backup could not store or hold. 'location_errors' gives the locations that could not be read, so their backups can be missing.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -252,7 +244,7 @@
         'open_world': False,
         'read_only': True,
       }),
-      'description': "Get the backup settings and the state of automatic backups: the schedule, what automatic backups hold, the locations they are stored in, how many are kept, and when the last automatic backup was attempted and completed. When the last attempt is later than the last completion, the last automatic backup failed. 'locations' lists every available location by its ID, with its name and its own settings. A retention with null copies and days keeps all backups, and the retention of a location replaces the global one. 'state' is what the backup manager does now.",
+      'description': "Get the backup settings and the state of automatic backups: the schedule, what automatic backups hold, the locations they are stored in, how many are kept, and when the last automatic backup was attempted and completed. When 'state' is idle and the last attempt is later than the last completion, the last automatic backup failed. A completed backup can still miss a location, an app or a folder: the 'failed_locations', 'failed_apps' and 'failed_folders' of the newest automatic backup in backup__get_backups tell. 'locations' lists every available location by its ID, with its name, if its backups are encrypted, and its own retention. A retention with null copies and days keeps all backups, and the retention of a location replaces the global one. 'state' is what the backup manager does now.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
