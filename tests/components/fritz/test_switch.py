@@ -1127,15 +1127,16 @@ async def test_migrate_skips_when_new_unique_id_already_exists(
 ) -> None:
     """Test switch migration skips without crashing if the target unique ID exists."""
     fc_class_mock.return_value.override_services(
-        wifi_services_with_ssids("Main WiFi", "Guest")
+        wifi_services_with_ssids("Main WiFi", "GuestWiFi")
     )
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
     # Pre-register both an old SSID-based entity and an entity already holding the new ID.
-    old_unique_id = f"{MOCK_SERIAL_NUMBER}-{slugify('Wi-Fi Guest')}"
+    old_unique_id = f"{MOCK_SERIAL_NUMBER}-{slugify('Wi-Fi GuestWiFi')}"
     new_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_guest"
+    assert old_unique_id != new_unique_id
 
     old_entity = entity_registry.async_get_or_create(
         domain=Platform.SWITCH,

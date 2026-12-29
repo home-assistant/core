@@ -341,3 +341,5 @@ async def test_migrate_skips_when_new_unique_id_already_exists(
     assert old_entry.unique_id == old_unique_id
     assert (existing_entry := entity_registry.async_get(existing_entity.entity_id))
     assert existing_entry.unique_id == new_unique_id
+    assert (state := hass.states.get(existing_entity.entity_id)) is not None
+    assert state.state != "unavailable"
