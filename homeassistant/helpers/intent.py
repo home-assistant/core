@@ -1140,9 +1140,9 @@ class DynamicServiceIntentHandler(IntentHandler):
 
         # required_domains, required_features and required_states make the
         # constraints non-empty, so the check below does not see a call that
-        # names no target.
+        # names no target. The name "all" counts: it asks for all devices.
         if self.require_target and not (
-            entity_name
+            name_slot.get("value")
             or area_id
             or floor_id
             or (domain_slot and domain_slot["value"])

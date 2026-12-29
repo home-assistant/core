@@ -145,7 +145,6 @@ async def test_intent_set_area_only_targets_lights(
     "target_slots",
     [
         {},
-        {"name": {"value": "all"}},
         {"domain": {"value": []}},
         {"preferred_area_id": {"value": "kitchen"}},
     ],
@@ -174,8 +173,17 @@ async def test_intent_set_requires_target(
     assert not calls
 
 
-async def test_intent_set_domain_targets_all_lights(hass: HomeAssistant) -> None:
-    """Test that the domain slot alone targets all lights."""
+@pytest.mark.parametrize(
+    "target_slots",
+    [
+        {"domain": {"value": "light"}},
+        {"name": {"value": "all"}},
+    ],
+)
+async def test_intent_set_targets_all_lights(
+    hass: HomeAssistant, target_slots: dict[str, dict[str, object]]
+) -> None:
+    """Test that the domain slot alone or the name "all" targets all lights."""
     hass.states.async_set("light.one", "off")
     hass.states.async_set("light.two", "off")
     hass.states.async_set("switch.one", "off")
@@ -186,7 +194,7 @@ async def test_intent_set_domain_targets_all_lights(hass: HomeAssistant) -> None
         hass,
         "test",
         intent.INTENT_SET,
-        {"domain": {"value": "light"}, "brightness": {"value": "20"}},
+        {**target_slots, "brightness": {"value": "20"}},
     )
     await hass.async_block_till_done()
 
