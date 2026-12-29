@@ -475,9 +475,12 @@ class NewZWaveNumericSensor(NewZWaveSensor):
             return
         # The sensor platform converts to the registry entry unit, so this must run
         # before the sensor platform compares that unit with the native unit.
-        registry.async_update_entity(
-            entity_id, unit_of_measurement=options[OPTION_PREVIOUS_UNIT]
-        )
+        # Without a registry entry unit, the sensor platform must pick the unit,
+        # because the unit system can have changed.
+        if registry_entry.unit_of_measurement is not None:
+            registry.async_update_entity(
+                entity_id, unit_of_measurement=options[OPTION_PREVIOUS_UNIT]
+            )
         registry.async_update_entity_options(entity_id, DOMAIN, None)
 
     def _get_scale_type(self) -> IntEnum | None:

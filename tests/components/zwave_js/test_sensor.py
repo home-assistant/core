@@ -29,6 +29,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntityCapabilityAttribute,
     SensorStateClass,
+    async_update_suggested_units,
 )
 from homeassistant.components.zwave_js.const import (
     ATTR_METER_TYPE,
@@ -75,6 +76,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .common import (
     AIR_TEMPERATURE_SENSOR,
@@ -3309,9 +3311,21 @@ async def test_power_sensor_restores_unit_after_multiple_scale_changes(
         hass, client, multisensor_6_state, MultilevelSensorType.POWER, 0, "W"
     )
 
-    # Temporarily report an invalid scale, then the wrong unit
+    # Temporarily report an invalid scale
     await _report_power(hass, node, 255, None, 0.5)
+    # Both wrong reports must take effect, or the test covers only one of them
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+
+    # Temporarily report the wrong unit
     await _report_power(hass, node, 1, "BTU/h", 0.5)
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.BTU_PER_HOUR
+    )
 
     # Report the correct unit again
     await _report_power(hass, node, 0, "W", 0.5)
@@ -3366,6 +3380,55 @@ async def test_power_sensor_keeps_user_unit_after_temporary_scale_change(
         entity_entry.options[Platform.SENSOR]["unit_of_measurement"]
         == UnitOfPower.KILO_WATT
     )
+
+
+async def test_temperature_sensor_uses_new_unit_system_after_invalid_scale(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a unit system change during an invalid scale is respected."""
+    # Temporarily report an invalid scale
+    multisensor_6.receive_event(
+        _air_temperature_metadata_updated_event(multisensor_6, 255, None)
+    )
+    multisensor_6.receive_event(
+        _air_temperature_value_updated_event(multisensor_6, 20, 9)
+    )
+    await hass.async_block_till_done()
+    # The sensor must have lost its unit before the unit system changes
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+
+    # Let the user change the unit system
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    async_update_suggested_units(hass)
+    await hass.async_block_till_done()
+
+    # Report the correct unit again
+    multisensor_6.receive_event(
+        _air_temperature_metadata_updated_event(multisensor_6, 0, "°C")
+    )
+    multisensor_6.receive_event(
+        _air_temperature_value_updated_event(multisensor_6, 25, 20)
+    )
+    await hass.async_block_till_done()
+
+    # The new unit system takes precedence over the original unit
+    state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert state
+    assert state.state == "77.0"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.FAHRENHEIT
+    )
+    # A leftover option would affect the unit after later scale changes
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert "sensor.private" not in entity_entry.options
+    assert DOMAIN not in entity_entry.options
 
 
 async def test_new_sensor_no_rediscovery_without_scale_change(
