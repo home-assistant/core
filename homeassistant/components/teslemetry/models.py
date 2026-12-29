@@ -86,10 +86,13 @@ class TeslemetryChargeOnSolarStore:
     entity's restore state expires, so the settings are stored independently of them.
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+    def __init__(self, hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
         """Initialize the store."""
         self._store = Store[dict[str, dict[str, Any]]](
-            hass, STORAGE_VERSION, f"{DOMAIN}.charge_on_solar.{entry_id}"
+            hass,
+            STORAGE_VERSION,
+            f"{DOMAIN}.charge_on_solar.{entry.entry_id}",
+            owner=entry,
         )
         self._data: dict[str, dict[str, Any]] = {}
 

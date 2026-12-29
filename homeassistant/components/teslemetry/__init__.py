@@ -862,7 +862,7 @@ async def _async_setup_charge_on_solar(
         async_is_preview_feature_enabled(hass, DOMAIN, LABS_CHARGE_ON_SOLAR_FEATURE)
         and Scope.VEHICLE_CMDS in scopes
     ):
-        store = TeslemetryChargeOnSolarStore(hass, entry.entry_id)
+        store = TeslemetryChargeOnSolarStore(hass, entry)
         await store.async_load(vehicles)
         return store
 
@@ -1589,7 +1589,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) 
 
 async def async_remove_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Remove the stored charge-on-solar settings."""
-    await TeslemetryChargeOnSolarStore(hass, entry.entry_id).async_remove()
+    await TeslemetryChargeOnSolarStore(hass, entry).async_remove()
 
 
 async def async_migrate_entry(
