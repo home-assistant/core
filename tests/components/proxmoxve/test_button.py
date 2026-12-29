@@ -31,6 +31,7 @@ from homeassistant.helpers import entity_registry as er
 
 from . import (
     AUDIT_PERMISSIONS,
+    AUDITOR_PRIVILEGES,
     MERGED_PERMISSIONS,
     change_permissions,
     setup_integration,
@@ -408,6 +409,40 @@ async def test_buttons_only_allowed_buttons(
     )
 
     assert all(not entry.entity_id.startswith("button.") for entry in entries)
+
+
+@pytest.mark.parametrize(
+    ("propagate", "expected"),
+    [
+        (1, {"start_all", "stop_all", "suspend_all"}),
+        (0, set()),
+    ],
+)
+async def test_node_all_guests_buttons_need_propagated_privilege(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    propagate: int,
+    expected: set[str],
+) -> None:
+    """Test the buttons for all guests of a node need what /vms propagates."""
+    mock_proxmox_client.access.permissions.return_value = (
+        PVEPermissions.from_api_response(
+            {
+                **AUDIT_PERMISSIONS,
+                "/vms": {**AUDITOR_PRIVILEGES, "VM.PowerMgmt": propagate},
+            }
+        )
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert {
+        key
+        for key in ("start_all", "stop_all", "suspend_all")
+        if entity_registry.async_get(f"button.pve1_{key}")
+    } == expected
 
 
 async def test_buttons_added_when_permissions_grow(
