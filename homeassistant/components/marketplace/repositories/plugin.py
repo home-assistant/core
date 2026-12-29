@@ -301,7 +301,8 @@ class PluginRepository(Repository):
         # The frontend only registers /local when www/ existed at startup, so a
         # resource installed into a www/ this session created is served after
         # a restart, not before.
-        if self.marketplace.status.created_www_directory:
+        self.pending_restart = self.marketplace.status.created_www_directory
+        if self.pending_restart:
             system_state.async_set_home_assistant_restart_required(
                 self.marketplace.hass, DOMAIN
             )
@@ -310,6 +311,7 @@ class PluginRepository(Repository):
     async def async_post_uninstall(self) -> None:
         """Run post uninstall steps."""
         await self.remove_dashboard_resources()
+        self.pending_restart = False
         # Installed again, the card goes to the folder of its current name
         self.data.directory = None
 

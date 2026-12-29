@@ -124,6 +124,24 @@ async def test_pending_restart_survives_a_reload(
     assert repository.pending_restart
 
 
+async def test_dashboard_resource_pending_restart_survives_a_reload(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test a card in a www directory not served yet waits until it is removed."""
+    marketplace.status.created_www_directory = True
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    await plugin.async_install_repository()
+    assert plugin.display_status == "pending-restart"
+
+    await _async_reload(hass, marketplace)
+
+    plugin = get_marketplace(hass).repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    assert plugin.display_status == "pending-restart"
+
+    await plugin.uninstall()
+    assert not plugin.pending_restart
+
+
 async def test_new_install_gets_its_pre_release_switch(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
