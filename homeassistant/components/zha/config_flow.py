@@ -358,14 +358,7 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
             and not self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
             and not self._radio_mgr.backups
         ):
-            try:
-                await self._radio_mgr.async_load_network_settings()
-            except Exception:
-                # Never form a network if we cannot tell whether there already is one
-                _LOGGER.exception("Failed to read network settings during onboarding")
-                return self.async_abort(reason="cannot_read_network_settings")
-
-            return await self._async_choose_loaded_formation_strategy()
+            return await self.async_step_choose_formation_strategy()
 
         return self.async_show_menu(
             step_id="choose_setup_strategy",
@@ -538,11 +531,13 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose how to deal with the current radio's settings."""
-        await self._radio_mgr.async_load_network_settings()
-        return await self._async_choose_loaded_formation_strategy()
+        try:
+            await self._radio_mgr.async_load_network_settings()
+        except Exception:
+            # Without the settings, we cannot tell if there is a network to keep
+            _LOGGER.exception("Failed to read network settings")
+            return self.async_abort(reason="cannot_read_network_settings")
 
-    async def _async_choose_loaded_formation_strategy(self) -> ConfigFlowResult:
-        """Choose how to deal with the already loaded settings of the current radio."""
         strategies = []
 
         # Check if we have any automatic backups *and* if the backups differ from

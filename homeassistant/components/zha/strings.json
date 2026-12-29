@@ -2460,6 +2460,7 @@
   "options": {
     "abort": {
       "cannot_form_network": "[%key:component::zha::config::abort::cannot_form_network%]",
+      "cannot_read_network_settings": "[%key:component::zha::config::abort::cannot_read_network_settings%]",
       "cannot_resolve_path": "[%key:component::zha::config::abort::cannot_resolve_path%]",
       "cannot_restore_backup": "[%key:component::zha::config::abort::cannot_restore_backup%]",
       "cannot_restore_backup_no_ieee_confirm": "[%key:component::zha::config::abort::cannot_restore_backup_no_ieee_confirm%]",
