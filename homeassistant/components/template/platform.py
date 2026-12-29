@@ -5,7 +5,7 @@ from homeassistant.helpers import discovery
 from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import DATA_RELOADING_LINKS, DOMAIN
+from .const import DATA_RELOADING_LINKS, DOMAIN, TemplateSetup
 
 
 async def async_load_template_platform(
@@ -15,10 +15,11 @@ async def async_load_template_platform(
     config: ConfigType,
 ) -> None:
     """Wait for replacement setup on platforms with pending YAML links."""
-    setup = info["template_setup"] = hass.data.get(DATA_RELOADING_LINKS)
+    setup = info["template_setup"] = hass.data.setdefault(
+        DATA_RELOADING_LINKS, TemplateSetup()
+    )
     if (
-        setup
-        and any(platform == domain for platform, _ in setup.pending)
+        any(platform == domain for platform, _ in setup.pending)
         and (component := hass.data[DATA_INSTANCES].get(domain)) is not None
     ):
         # Discovery only dispatches setup, so it cannot signal when validation ends.

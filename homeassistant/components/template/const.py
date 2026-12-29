@@ -1,6 +1,7 @@
 """Constants for the Template Platform Components."""
 
 from abc import ABC, abstractmethod
+import asyncio
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -42,6 +43,7 @@ class TemplateSetup:
 
     pending: set[tuple[str, str]] = field(default_factory=set)
     validating: set[tuple[str, str]] = field(default_factory=set)
+    adding: set[asyncio.Event] = field(default_factory=set)
 
 
 DATA_RELOADING_LINKS: HassKey[TemplateSetup] = HassKey("template_reloading_links")

@@ -65,6 +65,9 @@ async def _async_reload_config(call: ServiceCall) -> None:
             setup.pending.update(pending.intersection(previous_setup.validating))
         previous = linked.copy()
         linked.clear()
+        # A shielded platform setup may still be adding an unregistered sibling.
+        if previous_setup and previous_setup.adding:
+            await asyncio.gather(*(event.wait() for event in previous_setup.adding))
         # Include entities already removed from the platform's entity map.
         for (entity_domain, unique_id), tracked in previous.items():
             try:

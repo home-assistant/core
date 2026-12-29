@@ -334,12 +334,12 @@ async def async_setup_template_platform(
             trigger_entity_cls, hass, discovery_info["coordinator"]
         )
 
-    setup = hass.data.get(DATA_RELOADING_LINKS)
+    setup = hass.data[DATA_RELOADING_LINKS]
     if discovery_info.get("template_setup") is not setup:
         return
     # A platform timeout can leave shielded validation running after reload.
     replacing: set[tuple[str, str]] = set()
-    if setup and setup.pending:
+    if setup.pending:
         prefix = (
             discovery_info["coordinator"].unique_id
             if "coordinator" in discovery_info
@@ -351,13 +351,14 @@ async def async_setup_template_platform(
             if (uid := item.get(CONF_UNIQUE_ID))
         )
         setup.validating.update(replacing)
+    finished = None
     try:
         entities: list[AbstractTemplateEntity] = []
         for entity_config in discovery_info["entities"]:
             valid = await validate_actions_and_conditions_config(
                 hass, entity_config, script_options
             )
-            if setup is not hass.data.get(DATA_RELOADING_LINKS):
+            if setup is not hass.data[DATA_RELOADING_LINKS]:
                 return
             if not valid:
                 continue
@@ -390,20 +391,24 @@ async def async_setup_template_platform(
             # A slow add can outlive platform setup. Check the configuration
             # before each add and retire each replacement as soon as it runs.
             platform = async_get_current_platform()
+            finished = asyncio.Event()
+            setup.adding.add(finished)
             for pending_entity in entities:
-                if setup is not hass.data.get(DATA_RELOADING_LINKS):
+                if setup is not hass.data[DATA_RELOADING_LINKS]:
                     return
                 await platform.async_add_entities([pending_entity])
-                if setup and pending_entity.unique_id is not None:
+                if pending_entity.unique_id is not None:
                     key = (domain, pending_entity.unique_id)
                     setup.validating.discard(key)
                     setup.pending.discard(key)
         elif entities:
             async_add_entities(entities)
     finally:
-        if setup:
-            setup.validating.difference_update(replacing)
-            setup.pending.difference_update(replacing)
+        if finished is not None:
+            setup.adding.remove(finished)
+            finished.set()
+        setup.validating.difference_update(replacing)
+        setup.pending.difference_update(replacing)
 
 
 async def async_setup_template_entry(

@@ -252,6 +252,67 @@ async def test_yaml_image_disable_during_restore(
     assert "Entity id already exists" not in caplog.text
 
 
+async def test_reload_during_unregistered_image_add(
+    hass: HomeAssistant,
+) -> None:
+    """A timed-out image restore cannot republish state after platform reset."""
+    linked = {
+        "name": "Linked",
+        "unique_id": "linked",
+        "device_id": "missing",
+        "url": "https://example.com/linked.png",
+    }
+    assert await setup.async_setup_component(
+        hass, DOMAIN, {"template": {"image": linked}}
+    )
+    await hass.async_block_till_done()
+    config = {
+        "template": {
+            "image": [
+                {"name": "Temporary", "url": "https://example.com/temporary.png"},
+                linked,
+            ]
+        }
+    }
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def restore(entity: template_image.AbstractTemplateImage) -> None:
+        if entity.unique_id is None:
+            started.set()
+            await finish.wait()
+
+    with (
+        patch(
+            "homeassistant.config.async_hass_config_yaml",
+            return_value=config,
+        ) as read_config,
+        patch.object(
+            template_image.AbstractTemplateImage,
+            "async_restore_last_state",
+            autospec=True,
+            side_effect=restore,
+        ),
+    ):
+        with patch("homeassistant.helpers.entity_platform.SLOW_SETUP_MAX_WAIT", 0.01):
+            await hass.services.async_call(
+                DOMAIN, TemplateService.RELOAD, blocking=True
+            )
+        assert started.is_set()
+        read_config.return_value = {"template": {"image": linked}}
+        task = hass.async_create_task(
+            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True),
+            eager_start=True,
+        )
+        await asyncio.wait({task}, timeout=0.1)
+        finish.set()
+        assert not task.done()
+        await task
+        await hass.async_block_till_done()
+    assert hass.states.get("image.temporary") is None
+    assert hass.states.get("image.linked") is not None
+
+
 @pytest.mark.parametrize("target_first", [False, True])
 async def test_unlink_image_in_second_section(
     hass: HomeAssistant,
