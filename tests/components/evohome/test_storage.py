@@ -13,6 +13,7 @@ from evohomeasync2.auth import (
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.evohome.const import STORAGE_VER
 from homeassistant.components.evohome.storage import (
@@ -26,14 +27,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .conftest import mock_post_request, setup_evohome
-from .const import (
-    ACCESS_TOKEN,
-    REFRESH_TOKEN,
-    SESSION_ID,
-    TOKEN_STORE_KEY,
-    USER_ID,
-    USERNAME,
-)
+from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, TOKEN_STORE_KEY, USERNAME
 
 
 class _EmptyStoreT(TypedDict):
@@ -205,6 +199,7 @@ async def test_session_id_sans_expires(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a cached session id without an expiry is reused, for 15 minutes."""
 
@@ -215,7 +210,7 @@ async def test_session_id_sans_expires(
     }
 
     token_manager = TokenManager(
-        USERNAME, "password", MagicMock(), store=token_store(hass, USER_ID)
+        USERNAME, "password", MagicMock(), store=token_store(hass, mock_config_entry)
     )
 
     assert await token_manager.get_session_id() == SESSION_ID
@@ -225,14 +220,15 @@ async def test_session_id_sans_expires(
 @pytest.mark.parametrize(
     ("get_store", "saved"),
     [
-        pytest.param(lambda hass: token_store(hass, USER_ID), True, id="with_cache"),
-        pytest.param(lambda hass: None, False, id="without_cache"),
+        pytest.param(token_store, True, id="with_cache"),
+        pytest.param(lambda hass, entry: None, False, id="without_cache"),
     ],
 )
 async def test_session_id_saved(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    get_store: Callable[[HomeAssistant], Store[_TokenStoreT] | None],
+    mock_config_entry: MockConfigEntry,
+    get_store: Callable[[HomeAssistant, MockConfigEntry], Store[_TokenStoreT] | None],
     saved: bool,
 ) -> None:
     """Test a new session id is saved to the cache, only if the cache is used."""
@@ -242,7 +238,7 @@ async def test_session_id_saved(
     }
 
     token_manager = TokenManager(
-        USERNAME, "password", MagicMock(), store=get_store(hass)
+        USERNAME, "password", MagicMock(), store=get_store(hass, mock_config_entry)
     )
 
     with patch(

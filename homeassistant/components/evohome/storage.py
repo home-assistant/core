@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from datetime import timedelta
-from typing import Any, NotRequired, TypedDict, override
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, override
 
 from evohomeasync.auth import (
     SZ_SESSION_ID,
@@ -13,11 +13,15 @@ from evohomeasync.schemas import TccFailureCode
 from evohomeasync2.auth import CREDS_USER_PASSWORD, AbstractTokenManager
 from evohomeasync2.schemas.const import OAUTH_GRANT_TYPE, TccOAuthError
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN, STORAGE_VER
+
+if TYPE_CHECKING:
+    from .coordinator import EvoConfigEntry
 
 
 class _TokenStoreT(TypedDict):
@@ -29,13 +33,39 @@ class _TokenStoreT(TypedDict):
     session_id_expires: NotRequired[str]  # dt.isoformat()  # TZ-aware
 
 
-def token_store(hass: HomeAssistant, user_id: str) -> Store[_TokenStoreT]:
-    """Return the store of the cached tokens of an account (by its user id).
+# The tokens of a config flow's login (by user id), until the entry's setup saves them
+_FLOW_TOKENS: HassKey[dict[str, _TokenStoreT]] = HassKey(f"{DOMAIN}_flow_tokens")
 
-    The key is the user id (the config entry's unique id), rather than the entry id, as
-    the config flow saves its tokens before the entry exists.
+
+def token_store(hass: HomeAssistant, entry: EvoConfigEntry) -> Store[_TokenStoreT]:
+    """Return the store of the cached tokens of a config entry.
+
+    The key is the user id of the account (the config entry's unique id).
     """
-    return Store(hass, STORAGE_VER, f"{DOMAIN}.{user_id}", private=True)
+    return Store(
+        hass, STORAGE_VER, f"{DOMAIN}.{entry.unique_id}", private=True, owner=entry
+    )
+
+
+@callback
+def async_hand_over_tokens(
+    hass: HomeAssistant, user_id: str, token_manager: TokenManager
+) -> None:
+    """Keep the tokens of a config flow's login for the setup of its entry.
+
+    The vendor limits the rate of logins, so the setup must not have to log in again.
+    """
+    hass.data.setdefault(_FLOW_TOKENS, {})[user_id] = token_manager.export_cache()
+
+
+async def async_save_flow_tokens(
+    hass: HomeAssistant, entry: EvoConfigEntry, store: Store[_TokenStoreT]
+) -> None:
+    """Save the tokens a config flow handed over for the entry, if any."""
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
+    if tokens := hass.data.get(_FLOW_TOKENS, {}).pop(entry.unique_id, None):
+        await store.async_save(tokens)
 
 
 class TokenManager(AbstractTokenManager, AbstractSessionManager):
@@ -49,9 +79,8 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
     ) -> None:
         """Initialise the token manager.
 
-        Without the account's store, the cache isn't used: the credentials are always
-        used to log in (as a config flow must check them), and the new tokens are saved
-        only by save_cache_to_store().
+        Without a store, the cache isn't used: the credentials are always used to log in
+        (as a config flow must check them), and the new tokens aren't saved.
         """
         super().__init__(*args, **kwargs)
 
@@ -125,19 +154,16 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
     async def save_access_token(self) -> None:  # an abstractmethod
         """Save the access token (and expiry dtm, refresh token) to the cache."""
         if self._store is not None:
-            await self.save_cache_to_store(self._store)
+            await self._store.async_save(self.export_cache())
 
     @override
     async def save_session_id(self) -> None:  # an abstractmethod
         """Save the session id (and expiry dtm) to the cache."""
         if self._store is not None:
-            await self.save_cache_to_store(self._store)
+            await self._store.async_save(self.export_cache())
 
-    async def save_cache_to_store(self, store: Store[_TokenStoreT]) -> None:
-        """Save the access token (and session id, if any) to the account's cache.
-
-        Assumes a single reader/writer. Writes whenever new data has been fetched.
-        """
+    def export_cache(self) -> _TokenStoreT:
+        """Return the access token (and session id, if any) as cached in the store."""
 
         cache: _TokenStoreT = {
             "username": self.client_id,
@@ -146,4 +172,4 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
         if self.session_id:
             cache.update(self.export_session_id())
 
-        await store.async_save(cache)
+        return cache

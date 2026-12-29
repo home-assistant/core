@@ -9,7 +9,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -18,7 +18,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import DOMAIN
-from .storage import TokenManager, token_store
+from .storage import TokenManager, async_hand_over_tokens
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ async def _async_log_in(
 ) -> tuple[str, TokenManager]:
     """Log in with the credentials, and return the account's user id.
 
-    The new tokens aren't cached until the flow accepts the account.
+    The new tokens aren't handed over until the flow accepts the account.
     """
 
     token_manager = TokenManager(username, password, async_get_clientsession(hass))
@@ -91,11 +91,10 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             return "unknown"
         return None
 
-    async def _async_save_tokens(self) -> None:
-        """Save the tokens of the flow's login, once it accepts the account."""
-        await self._token_manager.save_cache_to_store(
-            token_store(self.hass, self._user_id)
-        )
+    @callback
+    def _async_hand_over_tokens(self) -> None:
+        """Hand over the tokens of the flow's login, once it accepts the account."""
+        async_hand_over_tokens(self.hass, self._user_id, self._token_manager)
 
     @override
     async def async_step_user(
@@ -111,7 +110,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if error is None:
                 await self.async_set_unique_id(self._user_id)
-                await self._async_save_tokens()
+                self._async_hand_over_tokens()
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
                 )
@@ -137,7 +136,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
 
         await self.async_set_unique_id(self._user_id)
-        await self._async_save_tokens()
+        self._async_hand_over_tokens()
         return self.async_create_entry(
             title=import_data[CONF_USERNAME], data=import_data
         )
@@ -163,7 +162,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             if error is None:
                 await self.async_set_unique_id(self._user_id)
                 self._abort_if_unique_id_mismatch()
-                await self._async_save_tokens()
+                self._async_hand_over_tokens()
                 return self.async_update_reload_and_abort(
                     entry, data_updates=user_input
                 )
@@ -191,7 +190,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             if error is None:
                 await self.async_set_unique_id(self._user_id)
                 self._abort_if_unique_id_mismatch()
-                await self._async_save_tokens()
+                self._async_hand_over_tokens()
                 return self.async_update_reload_and_abort(
                     entry, title=user_input[CONF_USERNAME], data_updates=user_input
                 )

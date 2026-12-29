@@ -7,7 +7,7 @@ Note that the API used by this integration's client does not support cooling.
 """
 
 import logging
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 import evohomeasync as ec1
 import evohomeasync2 as ec2
@@ -48,7 +48,7 @@ from .coordinator import (
 )
 from .helpers import as_camel_case
 from .services import async_setup_services
-from .storage import TokenManager, token_store
+from .storage import TokenManager, async_save_flow_tokens, token_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
 
     # Remove the token cache that was shared by every account (drop this in 2027.7.0)
-    await Store(hass, STORAGE_VER, DOMAIN).async_remove()
+    await Store(hass, STORAGE_VER, DOMAIN, owner=DOMAIN).async_remove()
 
     async_setup_services(hass)
 
@@ -141,14 +141,14 @@ async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Set up evohome from a config entry."""
 
-    if TYPE_CHECKING:
-        assert entry.unique_id is not None
+    store = token_store(hass, entry)
+    await async_save_flow_tokens(hass, entry, store)
 
     token_manager = TokenManager(
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
         async_get_clientsession(hass),
-        store=token_store(hass, entry.unique_id),
+        store=store,
     )
     account_coord = EvoAccountCoordinator(
         hass,
@@ -203,6 +203,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None
 
 async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Remove the cached tokens of a deleted evohome config entry."""
-    if TYPE_CHECKING:
-        assert entry.unique_id is not None
-    await token_store(hass, entry.unique_id).async_remove()
+    await token_store(hass, entry).async_remove()

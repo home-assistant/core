@@ -107,7 +107,34 @@ async def test_user_flow(
         mock_token_request.call_count == 1
     )  # by the flow, as the setup used its tokens
     assert hass_storage[TOKEN_STORE_KEY]["data"]["username"] == USERNAME
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY]["data"] != CACHED_TOKENS["data"]
+    assert hass_storage[TOKEN_STORE_KEY]["owner"] == {
+        "domain": DOMAIN,
+        "entry_id": result["result"].entry_id,
+    }
+
+
+async def test_user_flow_does_not_save_tokens(
+    hass: HomeAssistant, hass_storage: dict[str, Any], config: ConfigType
+) -> None:
+    """Test the tokens are saved by the setup of the entry, not by the flow."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with (
+        mock_evohome_api("default"),
+        patch("homeassistant.components.evohome.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USER_ID
+    assert TOKEN_STORE_KEY not in hass_storage
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
@@ -189,7 +216,7 @@ async def test_reauth_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY]["data"] != CACHED_TOKENS["data"]
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
@@ -259,7 +286,7 @@ async def test_reconfigure_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY]["data"] != CACHED_TOKENS["data"]
 
 
 @pytest.mark.parametrize(("failure", "error"), FLOW_ERROR_TESTS)
