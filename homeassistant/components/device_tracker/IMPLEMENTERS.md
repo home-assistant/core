@@ -1,4 +1,4 @@
-# Implementors — how an integration uses the presence module
+# Implementers — how an integration uses the presence module
 
 **Status.** Draft companion to `PRESENCE_DESIGN.md`. The API described here is **not in
 Core yet** — this document narrates the target integration contract so integrators can
@@ -67,7 +67,7 @@ Five rules of the road:
 presence = MergedPresence(
     hass,
     on_tracked_device_transfer=...,  # a potential transfer — hint; you decide
-    is_referenced=...,               # your eviction predicate
+    is_referenced=...,  # your eviction predicate
 )
 hass.data[DOMAIN]["presence"] = presence
 
@@ -135,15 +135,23 @@ re-spot changes no sighting (`_direct_ownership`, `engine.py:897-927`).
 
 ```python
 def _on_tracked_device_transfer(self, transfer: TrackedDeviceTransfer) -> None:
-    device_id = transfer.tracked_device_id    # local shorthand for this example
-    if transfer.new_config_entry_id is None:              # withdraw/forget left it unreported — release
+    device_id = transfer.tracked_device_id  # local shorthand for this example
+    if (
+        transfer.new_config_entry_id is None
+    ):  # withdraw/forget left it unreported — release
         self._release(device_id)
         return
-    owner = self._registry_owner(device_id)   # resolve the CURRENT owner from the registry
-    if owner is None:                     # absent everywhere — create under transfer.new_config_entry_id
+    owner = self._registry_owner(
+        device_id
+    )  # resolve the CURRENT owner from the registry
+    if owner is None:  # absent everywhere — create under transfer.new_config_entry_id
         self._create(transfer.new_config_entry_id, device_id)
-    elif owner != transfer.new_config_entry_id:           # under another entry — re-parent, never duplicate
-        self._reparent(device_id, transfer.new_config_entry_id)  # ubus: transfer_client_device
+    elif (
+        owner != transfer.new_config_entry_id
+    ):  # under another entry — re-parent, never duplicate
+        self._reparent(
+            device_id, transfer.new_config_entry_id
+        )  # ubus: transfer_client_device
     # owner == transfer.new_config_entry_id — already there, no-op
 ```
 
@@ -183,10 +191,13 @@ seams; the example above matches it.
 presence.publish(
     entry_id=self._entry_id,
     zone_id=self._zone_id,
-    sightseer=self._router_id,          # opaque id — by convention the address; must be stable
-    at=dt_util.utcnow(),                # ONE tz-aware UTC timestamp: the end of the poll
-    window=self._consider_home,         # your effective consider_home, as timedelta
-    sightings=[Sighting(tracked_device_id=mac, attributes={"host_name": hostname}), ...],
+    sightseer=self._router_id,  # opaque id — by convention the address; must be stable
+    at=dt_util.utcnow(),  # ONE tz-aware UTC timestamp: the end of the poll
+    window=self._consider_home,  # your effective consider_home, as timedelta
+    sightings=[
+        Sighting(tracked_device_id=mac, attributes={"host_name": hostname}),
+        ...,
+    ],
 )
 ```
 
@@ -229,7 +240,9 @@ and resolves the device `unavailable` instead.
 ### 3.2 `failure` — when a poll fails
 
 ```python
-presence.failure(entry_id=self._entry_id, zone_id=self._zone_id, sightseer=self._router_id)
+presence.failure(
+    entry_id=self._entry_id, zone_id=self._zone_id, sightseer=self._router_id
+)
 ```
 
 No devices: a failed poll saw nothing. The effect is that the sightseer is marked
@@ -516,23 +529,29 @@ class MyRouterTracker:
 
     async def _async_poll(self):
         try:
-            devices = await self._router.associated_clients()   # your code
+            devices = await self._router.associated_clients()  # your code
         except RouterAuthError:
             self._presence.failure(
-                entry_id=self._entry_id, zone_id=self._zone_id, sightseer=self._router_id,
+                entry_id=self._entry_id,
+                zone_id=self._zone_id,
+                sightseer=self._router_id,
             )
             return
         self._presence.publish(
             entry_id=self._entry_id,
             zone_id=self._zone_id,
             sightseer=self._router_id,
-            at=dt_util.utcnow(),          # end of the poll — stamped after the await (§3.1)
-            window=self._consider_home,          # timedelta from your own schema
+            at=dt_util.utcnow(),  # end of the poll — stamped after the await (§3.1)
+            window=self._consider_home,  # timedelta from your own schema
             sightings=[
-                Sighting(tracked_device_id=client.mac, attributes={"host_name": client.hostname})
+                Sighting(
+                    tracked_device_id=client.mac,
+                    attributes={"host_name": client.hostname},
+                )
                 for client in devices
             ],
         )
+
 
 class MyTrackerEntity(PresenceScannerEntity):
     """Rendered by PresenceScannerEntity: state, in_zones, reporter, availability."""

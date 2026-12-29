@@ -12,7 +12,7 @@ moved on its own since this design was drafted: aioubus migration (#199226), `ge
 polling (#199859) and one-tracker-per-client ownership across entries (#199711) all landed,
 and dev ubus still carries no `consider_home` grace, so the PR's rebase target includes all
 of it. All other citations refer to Home Assistant `dev`. The integration-facing how-to — which functions
-to call, when — is drafted in the sibling `IMPLEMENTORS.md`.
+to call, when — is drafted in the sibling `IMPLEMENTERS.md`.
 
 **The proposal in one paragraph.** This PR asks Core for a new capability that scanner
 integrations cannot responsibly build for themselves: a **shared presence adjudication
@@ -311,31 +311,42 @@ the zone's.
 ```python
 class Reporter(TypedDict):
     """Where a presence claim came from — the `reporter` attribute (§6.5)."""
-    config_entry_id: str   # the config entry doing the tracking
+
+    config_entry_id: str  # the config entry doing the tracking
     reporting_device: str  # the sightseer's opaque id; by convention its address (ubus: router address)
+
 
 @dataclass(frozen=True, slots=True)
 class Sighting:
     """One device observed by one sightseer in one poll. The zone, entry,
     sightseer and timestamp are per-publish, not per-sighting (§6.2)."""
+
     tracked_device_id: str
     attributes: Mapping[str, Any] | None = None
     # JSON-serializable per-device data tied to this sighting (ubus: host_name,
     # fritz: last_time_reachable, nmap: reason) — carried and rendered by the
     # module, never interpreted (§6.5)
 
+
 @dataclass(frozen=True, slots=True)
 class Persistent:
     """Sentinel `window`: presence is report-governed (polling disabled), not
     window-governed (§6.2). One instance, exported as `PERSISTENT`."""
+
+
 PERSISTENT = Persistent()
+
 
 @dataclass(frozen=True, slots=True)
 class PresenceVerdict:
-    state: str | None    # STATE_HOME / zone friendly name / STATE_NOT_HOME / None (unavailable = available=False, not a state value)
+    state: (
+        str | None
+    )  # STATE_HOME / zone friendly name / STATE_NOT_HOME / None (unavailable = available=False, not a state value)
     available: bool
     in_zones: list[str]  # claimed zone + enclosing zones; empty when not home
-    reporter: Reporter | None  # provenance of the fresh claim (§6.5); None when aged out
+    reporter: (
+        Reporter | None
+    )  # provenance of the fresh claim (§6.5); None when aged out
     attributes: Mapping[str, Any] | None  # the active sighting's (§6.5); persists
     # through aging — only the reporter clears with the claim; rendered only when available
 ```
@@ -1144,7 +1155,9 @@ attributes = {
     },
 }
 # state: not_home — the claim is gone, but the entity is still available, so this renders:
-attributes = {"in_zones": []}          # no "reporter" key; the last sighting's attributes persist
+attributes = {
+    "in_zones": []
+}  # no "reporter" key; the last sighting's attributes persist
 # state: unavailable — available=False, so Core renders STATE_UNAVAILABLE and strips
 # attributes: none of this reaches the state machine until the device is available again
 ```
@@ -1242,7 +1255,7 @@ legacy `consider_home`** — one zone, one sightseer, finite `consider_home` red
 "home until the window elapses, then `not_home`" — platform-level grace; legacy's per-device
 and per-call tiers are not reproduced (§3) — so
 the grace-period behavior falls out as a special case, not a parallel implementation. A
-worked single-target mapping (ping-style) is in `IMPLEMENTORS.md` §5.
+worked single-target mapping (ping-style) is in `IMPLEMENTERS.md` §5.
 
 **Nothing is ripped out first.** The legacy YAML path (`legacy.py`) keeps working untouched;
 unification is neither a follow-up nor a precondition — the legacy platform and
