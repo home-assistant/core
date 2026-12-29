@@ -6023,11 +6023,10 @@ def mock_camera_capabilities(
     request: pytest.FixtureRequest, mock_camera: None
 ) -> Generator[None]:
     """Patch the camera capabilities of the demo camera."""
+    capabilities = request.param
     with patch(
         "homeassistant.components.camera.Camera.camera_capabilities",
-        new_callable=PropertyMock(
-            return_value=camera.CameraCapabilities(request.param)
-        ),
+        new_callable=PropertyMock(return_value=capabilities),
     ):
         yield
 
@@ -6039,33 +6038,69 @@ RTC_SESSION_CAPABILITY = {
     "configuration": {"isFullDuplexAudioSupported": False},
 }
 
+RTC_SESSION_CAPABILITY_FULL_DUPLEX = {
+    "type": "AlexaInterface",
+    "interface": "Alexa.RTCSessionController",
+    "version": "3",
+    "configuration": {"isFullDuplexAudioSupported": True},
+}
+
 
 @pytest.mark.parametrize(
     ("mock_camera_capabilities", "external_url", "interfaces", "rtc_capability"),
     [
         pytest.param(
-            {camera.StreamType.WEB_RTC},
+            camera.CameraCapabilities({camera.StreamType.WEB_RTC}),
             "http://nohttps.local:8123",
             ("Alexa.RTCSessionController",),
             RTC_SESSION_CAPABILITY,
             id="webrtc_only",
         ),
         pytest.param(
-            {camera.StreamType.WEB_RTC},
+            camera.CameraCapabilities({camera.StreamType.WEB_RTC}),
             "https://example.nabu.casa",
             ("Alexa.RTCSessionController",),
             RTC_SESSION_CAPABILITY,
             id="webrtc_only_https",
         ),
         pytest.param(
-            {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+            camera.CameraCapabilities(
+                {camera.StreamType.HLS, camera.StreamType.WEB_RTC}
+            ),
             "https://example.nabu.casa",
             ("Alexa.RTCSessionController", "Alexa.CameraStreamController"),
             RTC_SESSION_CAPABILITY,
             id="webrtc_and_hls",
         ),
         pytest.param(
-            {camera.StreamType.HLS},
+            camera.CameraCapabilities(
+                {camera.StreamType.WEB_RTC}, two_way_audio=True, full_duplex_audio=True
+            ),
+            "http://nohttps.local:8123",
+            ("Alexa.RTCSessionController",),
+            RTC_SESSION_CAPABILITY_FULL_DUPLEX,
+            id="webrtc_full_duplex_audio",
+        ),
+        pytest.param(
+            camera.CameraCapabilities(
+                {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+                two_way_audio=True,
+                full_duplex_audio=True,
+            ),
+            "https://example.nabu.casa",
+            ("Alexa.RTCSessionController", "Alexa.CameraStreamController"),
+            RTC_SESSION_CAPABILITY_FULL_DUPLEX,
+            id="webrtc_and_hls_full_duplex_audio",
+        ),
+        pytest.param(
+            camera.CameraCapabilities({camera.StreamType.WEB_RTC}, two_way_audio=True),
+            "http://nohttps.local:8123",
+            ("Alexa.RTCSessionController",),
+            RTC_SESSION_CAPABILITY,
+            id="webrtc_half_duplex_audio",
+        ),
+        pytest.param(
+            camera.CameraCapabilities({camera.StreamType.HLS}),
             "https://example.nabu.casa",
             ("Alexa.CameraStreamController",),
             None,
@@ -6100,7 +6135,9 @@ async def test_camera_discovery_webrtc(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_camera_discovery_webrtc_camera_off(hass: HomeAssistant) -> None:
@@ -6131,7 +6168,9 @@ async def test_camera_discovery_webrtc_camera_off(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_initiate_session_with_offer(
@@ -6222,7 +6261,9 @@ async def test_initiate_session_with_offer(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_initiate_session_with_offer_candidate_timeout(
@@ -6280,7 +6321,9 @@ async def test_initiate_session_with_offer_candidate_timeout(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.parametrize(
     "answer",
@@ -6339,7 +6382,9 @@ async def test_initiate_session_with_offer_without_ipv4_candidates(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.parametrize(
     ("messages", "answer_timeout", "error_message"),
@@ -6416,7 +6461,9 @@ async def test_initiate_session_with_offer_failure(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.parametrize(
     "messages",
@@ -6469,7 +6516,9 @@ async def test_initiate_session_with_offer_cancelled(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_initiate_session_with_offer_slow_camera(hass: HomeAssistant) -> None:
@@ -6514,7 +6563,9 @@ async def test_initiate_session_with_offer_slow_camera(hass: HomeAssistant) -> N
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.HLS}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.HLS})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_initiate_session_with_offer_unsupported(hass: HomeAssistant) -> None:
@@ -6669,7 +6720,9 @@ async def _async_negotiate_rtc_session(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_rtc_session_expires(
@@ -6699,7 +6752,9 @@ async def test_rtc_session_expires(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_rtc_session_disconnected_cancels_expiry(
@@ -6726,7 +6781,9 @@ async def test_rtc_session_disconnected_cancels_expiry(
 
 
 @pytest.mark.parametrize(
-    "mock_camera_capabilities", [{camera.StreamType.WEB_RTC}], indirect=True
+    "mock_camera_capabilities",
+    [camera.CameraCapabilities({camera.StreamType.WEB_RTC})],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_camera_capabilities")
 async def test_rtc_session_disconnected_during_negotiation(
