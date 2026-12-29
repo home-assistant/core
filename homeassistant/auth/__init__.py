@@ -5,6 +5,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from functools import partial
+from ipaddress import IPv4Address, IPv6Network
 import logging
 import time
 from typing import Any, cast, override
@@ -28,7 +29,14 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from . import auth_store, jwt_wrapper, models
-from .const import ACCESS_TOKEN_EXPIRATION, GROUP_ID_ADMIN, REFRESH_TOKEN_EXPIRATION
+from .const import (
+    ACCESS_TOKEN_EXPIRATION,
+    GROUP_ID_ADMIN,
+    LOGIN_FLOW_EXPIRATION,
+    MAX_LOGIN_FLOWS,
+    MAX_LOGIN_FLOWS_PER_SOURCE,
+    REFRESH_TOKEN_EXPIRATION,
+)
 from .mfa_modules import MultiFactorAuthModule, auth_mfa_module_from_config
 from .models import AuthFlowContext, AuthFlowResult
 from .providers import AuthProvider, LoginFlow, auth_provider_from_config
@@ -54,6 +62,10 @@ class InvalidProvider(Exception):
 
 class DuplicateCredentialsError(Exception):
     """Raised when new credentials match credentials stored in the meantime."""
+
+
+class TooManyRequestsError(Exception):
+    """Raised when too many login flows are in progress."""
 
 
 async def auth_manager_from_config(
@@ -115,6 +127,30 @@ async def auth_manager_from_config(
     return manager
 
 
+@callback
+def _async_login_flow_source(
+    context: AuthFlowContext | None,
+) -> IPv4Address | IPv6Network | None:
+    """Return the source a login flow counts toward.
+
+    IPv6 addresses are grouped by their /64 network, which a client usually has
+    all of to pick addresses from.
+    """
+    if context is None or (address := context.get("ip_address")) is None:
+        return None
+    if isinstance(address, IPv4Address):
+        return address
+    if (mapped := address.ipv4_mapped) is not None:
+        return mapped
+    return IPv6Network((address, 64), strict=False)
+
+
+@callback
+def _async_login_flow_expired(flow: LoginFlow[Any], now: float) -> bool:
+    """Return if a login flow is too old to continue."""
+    return now - flow.created_at > LOGIN_FLOW_EXPIRATION.total_seconds()
+
+
 class AuthManagerFlowManager(
     FlowManager[AuthFlowContext, AuthFlowResult, tuple[str, str]]
 ):
@@ -143,7 +179,42 @@ class AuthManagerFlowManager(
             context or AuthFlowContext()
         ):
             raise UnknownHandler
-        return await auth_provider.async_login_flow(context)
+        now = time.monotonic()
+        for flow in list(self._progress.values()):
+            if _async_login_flow_expired(cast(LoginFlow, flow), now):
+                self.async_abort(flow.flow_id)
+
+        source = _async_login_flow_source(context)
+        source_flows = [
+            flow
+            for flow in self._progress.values()
+            if cast(LoginFlow, flow).login_source == source
+        ]
+        if len(source_flows) >= MAX_LOGIN_FLOWS_PER_SOURCE:
+            # A source at its limit only pushes out its own oldest flow, so a
+            # flood from one place can't take away anybody else's login.
+            self.async_abort(source_flows[0].flow_id)
+        elif len(self._progress) >= MAX_LOGIN_FLOWS:
+            # Evicting here would let a flood from many sources push out the
+            # logins of everybody else.
+            raise TooManyRequestsError
+        login_flow = await auth_provider.async_login_flow(context)
+        # Kept, so a new flow doesn't work out the source of every other flow.
+        login_flow.login_source = source
+        return login_flow
+
+    @override
+    async def async_configure(
+        self, flow_id: str, user_input: dict | None = None
+    ) -> AuthFlowResult:
+        """Continue a login flow unless it has expired."""
+        if (flow := self._progress.get(flow_id)) is not None and (
+            _async_login_flow_expired(cast(LoginFlow, flow), time.monotonic())
+        ):
+            self.async_abort(flow_id)
+            # Answered like an expired MFA step, so it's no failed login.
+            return flow.async_abort(reason="login_expired")
+        return await super().async_configure(flow_id, user_input)
 
     @override
     async def async_finish_flow(
