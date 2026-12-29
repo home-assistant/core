@@ -166,6 +166,8 @@ async def test_play_pause_all(
 
     with (
         patch.object(playing, "async_media_play_pause") as skipped,
+        patch.object(playing, "async_update_ha_state") as skipped_refresh,
+        patch.object(paused, "async_update_ha_state") as refresh,
         patch.object(paused, "async_media_play_pause") as toggle,
     ):
         await hass.services.async_call(
@@ -175,7 +177,28 @@ async def test_play_pause_all(
             blocking=True,
         )
     skipped.assert_not_awaited()
+    skipped_refresh.assert_not_awaited()
     toggle.assert_awaited_once_with()
+    refresh.assert_awaited_once_with(True)
+
+
+async def test_sync_toggle_requires_both_features(
+    hass: HomeAssistant, toggle_players: tuple[MediaPlayerEntity, MediaPlayerEntity]
+) -> None:
+    """A native synchronous toggle does not use the state-based fallback."""
+    _, paused = toggle_players
+    paused._attr_supported_features = media_player.MediaPlayerEntityFeature.PLAY
+    with (
+        patch.object(paused, "media_play_pause", create=True) as toggle,
+        pytest.raises(ServiceNotSupported),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            {TargetKey.ENTITY_ID: paused.entity_id},
+            blocking=True,
+        )
+    toggle.assert_not_called()
 
 
 async def test_get_image_http(

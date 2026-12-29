@@ -19,6 +19,7 @@ from .const import (
     MediaPlayerState,
     RepeatMode,
 )
+from .entity import MediaPlayerEntity
 
 
 def _promote_media_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -68,7 +69,15 @@ def _rename_keys(**keys: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
 
 
 def _play_pause_features(player: Entity) -> tuple[MediaPlayerEntityFeature]:
-    """Require only the next action for players with state-dependent controls."""
+    """Only the default toggle chooses between play and pause based on state."""
+    if (
+        not isinstance(player, MediaPlayerEntity)
+        or type(player).async_media_play_pause
+        is not MediaPlayerEntity.async_media_play_pause
+        or hasattr(player, "media_play_pause")
+    ):
+        return (MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,)
+
     if player.state == MediaPlayerState.PLAYING:
         return (MediaPlayerEntityFeature.PAUSE,)
     return (MediaPlayerEntityFeature.PLAY,)
