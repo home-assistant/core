@@ -539,6 +539,7 @@ message FireEvent {
 
 message StoreLoad {
   string key = 1;
+  map<string, string> owner = 2;
 }
 
 message StoreLoadResult {
@@ -556,6 +557,7 @@ message StoreSaveResult {
 
 message StoreRemove {
   string key = 1;
+  map<string, string> owner = 2;
 }
 
 message StoreRemoveResult {

@@ -684,10 +684,19 @@ class FireEvent(_message.Message):
     def __init__(self, event_type: _Optional[str] = ..., event_data: _Optional[bytes] = ..., context_id: _Optional[str] = ...) -> None: ...
 
 class StoreLoad(_message.Message):
-    __slots__ = ("key",)
+    __slots__ = ("key", "owner")
+    class OwnerEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     KEY_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
     key: str
-    def __init__(self, key: _Optional[str] = ...) -> None: ...
+    owner: _containers.ScalarMap[str, str]
+    def __init__(self, key: _Optional[str] = ..., owner: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class StoreLoadResult(_message.Message):
     __slots__ = ("data",)
@@ -710,10 +719,19 @@ class StoreSaveResult(_message.Message):
     def __init__(self, ok: bool = ...) -> None: ...
 
 class StoreRemove(_message.Message):
-    __slots__ = ("key",)
+    __slots__ = ("key", "owner")
+    class OwnerEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     KEY_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
     key: str
-    def __init__(self, key: _Optional[str] = ...) -> None: ...
+    owner: _containers.ScalarMap[str, str]
+    def __init__(self, key: _Optional[str] = ..., owner: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class StoreRemoveResult(_message.Message):
     __slots__ = ("ok",)

@@ -1,66 +1,61 @@
-"""Channel-backed :class:`SandboxBridge` for the sandbox runtime."""
-
-import logging
-from typing import Any
+"""Store I/O for a worker's Home Assistant instance."""
 
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import json as json_helper
 from homeassistant.util.file import WriteError
+from homeassistant.util.json import JsonValueType
 
 from ._proto import sandbox_pb2 as pb
 from .channel import Channel, ChannelClosedError, ChannelRemoteError
 from .messages import MSG_STORE_LOAD, MSG_STORE_REMOVE, MSG_STORE_SAVE, decode_json_dict
 
-_LOGGER = logging.getLogger(__name__)
 
+class ChannelStoreIO:
+    """Send serialized Store envelopes to the host."""
 
-class ChannelSandboxBridge:
-    """Route ``Store`` IO to main over a :class:`Channel`."""
-
-    def __init__(self, channel: Channel) -> None:
-        """Bind the bridge to the runtime's control channel."""
+    def __init__(
+        self, channel: Channel, key: str, owner: dict[str, str] | None
+    ) -> None:
+        """Bind the Store to this worker, including writes from shutdown tasks."""
         self._channel = channel
+        self._key = key
+        self._owner = owner
 
-    async def async_store_load(self, key: str) -> Any:
-        """Fetch the wrapped envelope for ``key`` from main."""
+    async def async_load(self) -> JsonValueType:
+        """Return an empty envelope only for a missing file."""
         try:
-            result = await self._channel.call(MSG_STORE_LOAD, pb.StoreLoad(key=key))
-        except ChannelClosedError:
-            _LOGGER.warning("sandbox store[%s]: channel closed mid-load", key)
-            return None
-        except ChannelRemoteError as err:
-            # Without an error the integration would start empty and save over its data.
-            raise HomeAssistantError(f"Loading store {key} failed: {err}") from err
-        if not result.HasField("data"):
-            return None
-        return decode_json_dict(result.data)
-
-    async def async_store_save(self, key: str, data: Any) -> None:
-        """Push the wrapped payload to main instead of writing to disk.
-
-        Raises the errors that ``Store`` raises for a local file.
-        """
-        if "data_func" in data:
-            data["data"] = data.pop("data_func")()
-        _mode, json_data = json_helper.prepare_save_json(data, encoder=None)
-        json_bytes = (
-            json_data if isinstance(json_data, bytes) else json_data.encode("utf-8")
-        )
-        try:
-            await self._channel.call(
-                MSG_STORE_SAVE, pb.StoreSave(key=key, data=json_bytes)
+            result = await self._channel.call(
+                MSG_STORE_LOAD, pb.StoreLoad(key=self._key, owner=self._owner)
             )
         except (ChannelClosedError, ChannelRemoteError) as err:
-            raise WriteError(f"Saving store {key} failed: {err}") from err
+            raise HomeAssistantError(
+                f"Loading store {self._key} failed: {err}"
+            ) from err
+        return decode_json_dict(result.data)
 
-    async def async_store_remove(self, key: str) -> None:
-        """Unlink ``key`` on main, not on local disk."""
+    async def async_write(self, mode: str, json_data: str | bytes) -> None:
+        """Send the envelope prepared by Store, including its owner."""
+        data = json_data.encode() if isinstance(json_data, str) else json_data
         try:
-            await self._channel.call(MSG_STORE_REMOVE, pb.StoreRemove(key=key))
-        except ChannelClosedError:
-            _LOGGER.warning("sandbox store[%s]: channel closed mid-remove", key)
-        except ChannelRemoteError as err:
-            _LOGGER.warning("sandbox store[%s] remove failed: %s", key, err)
+            await self._channel.call(
+                MSG_STORE_SAVE, pb.StoreSave(key=self._key, data=data)
+            )
+        except (ChannelClosedError, ChannelRemoteError) as err:
+            raise WriteError(f"Saving store {self._key} failed: {err}") from err
 
+    async def async_remove(self) -> None:
+        """Ask the host to remove the matching file."""
+        try:
+            await self._channel.call(
+                MSG_STORE_REMOVE, pb.StoreRemove(key=self._key, owner=self._owner)
+            )
+        except (ChannelClosedError, ChannelRemoteError) as err:
+            raise HomeAssistantError(
+                f"Removing store {self._key} failed: {err}"
+            ) from err
 
-__all__ = ["ChannelSandboxBridge"]
+    def async_invalidate_cache(self) -> None:
+        """Only the host has a file cache."""
+
+    async def async_move_corrupt(self, postfix: str) -> str:
+        """A worker must never move a host file it cannot verify."""
+        raise HomeAssistantError(f"Cannot move remote store {self._key}")

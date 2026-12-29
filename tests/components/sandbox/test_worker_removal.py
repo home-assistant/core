@@ -15,7 +15,7 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import WORKER_DOMAIN, StartWorker
 
-STORE_PATH = ".storage/sandbox/built-in/worker_test.shared"
+STORE_PATH = ".storage/worker_test.shared"
 
 FILES = {
     "__init__.py": """
@@ -24,7 +24,7 @@ FILES = {
         from homeassistant.helpers.storage import Store
 
         def shared_store(hass):
-            return Store(hass, 1, "worker_test.shared")
+            return Store(hass, 1, "worker_test.shared", owner="worker_test")
 
         async def async_setup(hass, config):
             async def report(call):
@@ -182,7 +182,17 @@ async def test_entry_removal_starts_worker(
     data = await start_worker(FILES)
     path = Path(hass.config.path(STORE_PATH))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{}", "utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "key": "worker_test.shared",
+                "owner": {"domain": WORKER_DOMAIN},
+                "data": {},
+            }
+        ),
+        "utf-8",
+    )
     entry = MockConfigEntry(domain=WORKER_DOMAIN, sandbox="built-in")
     entry.add_to_hass(hass)
     assert data.manager.get("built-in") is None

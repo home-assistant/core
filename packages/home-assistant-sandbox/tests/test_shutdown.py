@@ -136,6 +136,7 @@ async def test_shutdown_returns_restore_state_payload(
     restore_payload = decode_json_dict(reply.restore_state)
     assert restore_payload["version"] == restore_state.STORAGE_VERSION
     assert restore_payload["key"] == restore_state.STORAGE_KEY
+    assert restore_payload["owner"] == {"domain": "homeassistant"}
     entity_ids = [item["state"]["entity_id"] for item in restore_payload["data"]]
     assert "sensor.demo" in entity_ids
     capsys.readouterr()
@@ -178,11 +179,7 @@ async def test_shutdown_flushes_pending_delay_save(
 
     main_channel.register(MSG_STORE_SAVE, _on_store_save)
 
-    # ``run()`` already set ``current_sandbox`` to the channel bridge, so a
-    # vanilla ``Store`` routes its writes to our main channel at IO time —
-    # the FINAL_WRITE flush below funnels through ``_async_write_data``,
-    # which reads the contextvar inside the shutdown handler's task context.
-    store = _storage.Store(hass, 1, "phase12_test")
+    store = _storage.Store(hass, 1, "phase12_test", owner="demo")
     store.async_delay_save(lambda: {"pending": True}, 3600)
 
     reply = await asyncio.wait_for(main_channel.call(MSG_SHUTDOWN, None), timeout=5.0)
@@ -192,6 +189,7 @@ async def test_shutdown_flushes_pending_delay_save(
     assert "phase12_test" in save_keys
     saved = next(save for save in saves if save.key == "phase12_test")
     assert decode_json_dict(saved.data)["data"] == {"pending": True}
+    assert decode_json_dict(saved.data)["owner"] == {"domain": "demo"}
     capsys.readouterr()
 
 

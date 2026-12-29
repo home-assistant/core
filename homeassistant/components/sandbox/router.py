@@ -251,15 +251,19 @@ class SandboxFlowRouter:
                     if sibling.sandbox == group
                 ],
             )
-            if (
-                self._data is not None
-                and (bridge := self._data.bridges.get(group)) is not None
-            ):
+            bridge = self._data.bridges.get(group) if self._data is not None else None
+            if bridge is not None:
                 bridge.async_prepare_entry(entry, request.entry)
-            assert sandbox.channel is not None
-            await sandbox.channel.call(
-                MSG_ENTRY_REMOVE, request, timeout=CLEANUP_TIMEOUT
-            )
+                # Core has already dropped the entry from its registry.
+                bridge.stores.removing[entry.entry_id] = entry.domain
+            try:
+                assert sandbox.channel is not None
+                await sandbox.channel.call(
+                    MSG_ENTRY_REMOVE, request, timeout=CLEANUP_TIMEOUT
+                )
+            finally:
+                if bridge is not None:
+                    del bridge.stores.removing[entry.entry_id]
         except (
             SandboxError,
             SandboxSourceError,

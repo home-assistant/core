@@ -226,19 +226,20 @@ class FlowRunner:
         hass.config_entries.subentries = _SandboxSubentryFlowManager(hass)
         hass.config_entries.options = _SandboxOptionsFlowManager(hass)
         loader.async_setup(hass)
-        # Load registries before enabling remote storage so their initial data stays local.
+        # Main owns the registries. A worker rebuilds its mirrors on every start.
+        hass.config_entries._store.set_load_empty()  # noqa: SLF001
         entity.async_setup(hass)
         frame.async_setup(hass)
         translation.async_setup(hass)
         dr.async_setup(hass)
         await asyncio.gather(
-            ar.async_load(hass),
-            cr.async_load(hass),
-            dr.async_load(hass),
-            er.async_load(hass),
-            fr.async_load(hass),
-            ir.async_load(hass),
-            lr.async_load(hass),
+            ar.async_load(hass, load_empty=True),
+            cr.async_load(hass, load_empty=True),
+            dr.async_load(hass, load_empty=True),
+            er.async_load(hass, load_empty=True),
+            fr.async_load(hass, load_empty=True),
+            ir.async_load(hass, load_empty=True),
+            lr.async_load(hass, load_empty=True),
             hass.config_entries.async_initialize(),
         )
         return cls(hass)

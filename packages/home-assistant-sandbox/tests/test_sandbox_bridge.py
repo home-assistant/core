@@ -1,7 +1,8 @@
-"""Tests for the ``current_sandbox`` contextvar store routing."""
+"""Tests for worker Store I/O."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
+from functools import partial
 import tempfile
 from typing import Any
 
@@ -10,7 +11,7 @@ from homeassistant_sandbox.channel import Channel, ChannelRemoteError
 from homeassistant_sandbox.codec_protobuf import ProtobufCodec
 from homeassistant_sandbox.flow_runner import FlowRunner
 from homeassistant_sandbox.messages import decode_json_dict, encode_json
-from homeassistant_sandbox.sandbox_bridge import ChannelSandboxBridge
+from homeassistant_sandbox.sandbox_bridge import ChannelStoreIO
 from homeassistant_sandbox.testing._jsoncodec import JsonCodec
 import probatio
 import pytest
@@ -19,33 +20,26 @@ from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import restore_state, storage as _storage
-from homeassistant.helpers.sandbox_context import current_sandbox
 from homeassistant.util.file import WriteError
 
 
 class _FakeBridge:
-    """In-memory ``SandboxBridge`` for exercising the contextvar path."""
+    """Host handling worker reads and writes."""
 
     def __init__(self) -> None:
         self.loaded: dict[str, Any] = {}
         self.load_keys: list[str] = []
         self.saved: dict[str, Any] = {}
-        self.removed: list[str] = []
 
-    async def async_store_load(self, key: str) -> Any:
-        self.load_keys.append(key)
-        return self.loaded.get(key)
+    async def async_store_load(self, msg: pb.StoreLoad) -> pb.StoreLoadResult:
+        self.load_keys.append(msg.key)
+        if msg.key in self.loaded:
+            return pb.StoreLoadResult(data=encode_json(self.loaded[msg.key]))
+        return pb.StoreLoadResult()
 
-    async def async_store_save(self, key: str, data: Any) -> None:
-        # Mirror ``ChannelSandboxBridge``: resolve a deferred ``data_func``
-        # (handed down by ``async_delay_save``) into a concrete ``data`` key
-        # before recording the envelope.
-        if "data_func" in data:
-            data["data"] = data.pop("data_func")()
-        self.saved[key] = data
-
-    async def async_store_remove(self, key: str) -> None:
-        self.removed.append(key)
+    async def async_store_save(self, msg: pb.StoreSave) -> pb.StoreSaveResult:
+        self.saved[msg.key] = decode_json_dict(msg.data)
+        return pb.StoreSaveResult(ok=True)
 
 
 def _wrap(version: int, minor_version: int, key: str, data: Any) -> dict[str, Any]:
@@ -70,14 +64,20 @@ async def _hass_runtime_fixture() -> AsyncGenerator[HomeAssistant]:
 
 
 @pytest.fixture(name="bridge")
-def _bridge_fixture() -> Generator[_FakeBridge]:
-    """Set a fake bridge on ``current_sandbox`` and reset it afterwards."""
+async def _bridge_fixture(hass_runtime: HomeAssistant) -> AsyncGenerator[_FakeBridge]:
+    """Install the worker's I/O factory for new Stores."""
     bridge = _FakeBridge()
-    token = current_sandbox.set(bridge)
+    main, sandbox = _make_channel_pair()
+    main.register("sandbox/store_load", bridge.async_store_load)
+    main.register("sandbox/store_save", bridge.async_store_save)
+    main.start()
+    sandbox.start()
+    hass_runtime.data[_storage.STORAGE_IO] = partial(ChannelStoreIO, sandbox)
     try:
         yield bridge
     finally:
-        current_sandbox.reset(token)
+        await main.close()
+        await sandbox.close()
 
 
 async def test_load_routes_to_bridge_and_unwraps(
@@ -87,7 +87,7 @@ async def test_load_routes_to_bridge_and_unwraps(
     """``Store.async_load`` reaches the bridge by key and returns unwrapped data."""
     bridge.loaded["demo"] = _wrap(1, 1, "demo", {"hello": "world"})
 
-    store = _storage.Store(hass_runtime, 1, "demo")
+    store = _storage.Store(hass_runtime, 1, "demo", owner="demo")
     loaded = await store.async_load()
 
     assert bridge.load_keys == ["demo"]
@@ -99,7 +99,7 @@ async def test_load_returns_none_when_bridge_has_no_data(
     bridge: _FakeBridge,
 ) -> None:
     """A missing key reads back as ``None`` (matching ``Store`` semantics)."""
-    store = _storage.Store(hass_runtime, 1, "missing")
+    store = _storage.Store(hass_runtime, 1, "missing", owner="demo")
     assert await store.async_load() is None
     assert bridge.load_keys == ["missing"]
 
@@ -139,7 +139,7 @@ async def test_migration_runs_through_bridge(
             ) -> dict[str, Any]:
                 return {"shape": "new", "was": old_data["shape"]}
 
-    store = _MigratingStore(hass_runtime, 2, "migrating")
+    store = _MigratingStore(hass_runtime, 2, "migrating", owner="demo")
     loaded = await store.async_load()
 
     assert loaded == {"shape": "new", "was": "old"}
@@ -151,8 +151,7 @@ async def test_migration_runs_through_bridge(
 async def test_no_sandbox_round_trip_uses_local_disk(
     hass_runtime: HomeAssistant,
 ) -> None:
-    """With ``current_sandbox`` unset, save/load hit local disk as before."""
-    assert current_sandbox.get() is None
+    """Without a worker factory, save/load hit local disk as before."""
 
     store = _storage.Store(hass_runtime, 1, "local_only")
     await store.async_save({"on": "disk"})
@@ -173,22 +172,15 @@ async def test_restore_state_warm_load_without_workaround(
     assert data.last_states_by_entity_id == {}
 
 
-async def test_contextvar_inherits_across_create_task(
+async def test_store_keeps_its_io_across_tasks(
     hass_runtime: HomeAssistant,
+    bridge: _FakeBridge,
 ) -> None:
-    """A task spawned after ``set`` inherits the contextvar and reaches the bridge."""
-    bridge = _FakeBridge()
+    """Removing the factory does not redirect an existing Store to local disk."""
     bridge.loaded["in_task"] = _wrap(1, 1, "in_task", {"from": "task"})
-    token = current_sandbox.set(bridge)
-
-    async def _load_in_task() -> Any:
-        store = _storage.Store(hass_runtime, 1, "in_task")
-        return await store.async_load()
-
-    try:
-        result = await asyncio.create_task(_load_in_task())
-    finally:
-        current_sandbox.reset(token)
+    store = _storage.Store(hass_runtime, 1, "in_task", owner="demo")
+    del hass_runtime.data[_storage.STORAGE_IO]
+    result = await asyncio.create_task(store.async_load())
 
     assert bridge.load_keys == ["in_task"]
     assert result == {"from": "task"}
@@ -199,7 +191,7 @@ async def test_delayed_save_flushes_through_bridge(
     bridge: _FakeBridge,
 ) -> None:
     """``async_delay_save`` + the FINAL_WRITE flush route through the bridge."""
-    store = _storage.Store(hass_runtime, 1, "delayed")
+    store = _storage.Store(hass_runtime, 1, "delayed", owner="demo")
     store.async_delay_save(lambda: {"foo": "bar"}, delay=0)
 
     # The FINAL_WRITE listener (armed by async_delay_save) flushes the
@@ -211,9 +203,6 @@ async def test_delayed_save_flushes_through_bridge(
     assert "delayed" in bridge.saved
     assert bridge.saved["delayed"]["key"] == "delayed"
     assert bridge.saved["delayed"]["data"] == {"foo": "bar"}
-
-
-# --- ChannelSandboxBridge wire mapping (the new sandbox_bridge.py file) ---
 
 
 class _LoopbackWriter:
@@ -256,8 +245,8 @@ def _make_json_channel_pair() -> tuple[Channel, Channel]:
     )
 
 
-async def test_channel_bridge_maps_store_rpcs() -> None:
-    """``ChannelSandboxBridge`` maps each method onto its MSG_STORE_* RPC."""
+async def test_channel_bridge_maps_store_rpcs(hass_runtime: HomeAssistant) -> None:
+    """All three requests identify the same owner."""
     main, sandbox = _make_channel_pair()
     saved: dict[str, Any] = {}
     removed: list[str] = []
@@ -267,12 +256,14 @@ async def test_channel_bridge_maps_store_rpcs() -> None:
         return pb.StoreSaveResult(ok=True)
 
     async def _on_load(msg: pb.StoreLoad) -> pb.StoreLoadResult:
+        assert dict(msg.owner) == {"domain": "demo"}
         result = pb.StoreLoadResult()
         if msg.key in saved:
             result.data = encode_json(saved[msg.key])
         return result
 
     async def _on_remove(msg: pb.StoreRemove) -> pb.StoreRemoveResult:
+        assert dict(msg.owner) == {"domain": "demo"}
         removed.append(msg.key)
         return pb.StoreRemoveResult(ok=True)
 
@@ -283,16 +274,12 @@ async def test_channel_bridge_maps_store_rpcs() -> None:
     sandbox.start()
 
     try:
-        bridge = ChannelSandboxBridge(sandbox)
-        wrapped = _wrap(1, 1, "wire", {"k": "v"})
-        await bridge.async_store_save("wire", dict(wrapped))
-
-        assert saved["wire"]["data"] == {"k": "v"}
-        # ``async_store_load`` returns a plain dict (decoded from the
-        # wrapped JSON envelope), numbers included with native types.
-        assert await bridge.async_store_load("wire") == saved["wire"]
-
-        await bridge.async_store_remove("wire")
+        hass_runtime.data[_storage.STORAGE_IO] = partial(ChannelStoreIO, sandbox)
+        store = _storage.Store(hass_runtime, 1, "wire", owner="demo")
+        await store.async_save({"k": "v"})
+        assert saved["wire"]["owner"] == {"domain": "demo"}
+        assert await store.async_load() == {"k": "v"}
+        await store.async_remove()
         assert removed == ["wire"]
     finally:
         await main.close()
@@ -309,12 +296,11 @@ async def test_failed_save_raises(hass_runtime: HomeAssistant) -> None:
     main.register("sandbox/store_save", _on_save)
     main.start()
     sandbox.start()
-    token = current_sandbox.set(ChannelSandboxBridge(sandbox))
+    hass_runtime.data[_storage.STORAGE_IO] = partial(ChannelStoreIO, sandbox)
     try:
         with pytest.raises(WriteError, match="over quota"):
-            await _storage.Store(hass_runtime, 1, "demo").async_save({})
+            await _storage.Store(hass_runtime, 1, "demo", owner="demo").async_save({})
     finally:
-        current_sandbox.reset(token)
         await main.close()
         await sandbox.close()
 

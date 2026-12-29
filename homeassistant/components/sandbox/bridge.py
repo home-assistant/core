@@ -80,7 +80,7 @@ from .service_forwarder import (
     parse_supports_response,
     translate_remote_error,
 )
-from .store import SandboxStoreServer, validate_key
+from .store import SandboxStoreServer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ class SandboxBridge:
         self._issue_domains: set[str] = set()
         self._issues: set[tuple[str, str]] = set()
 
-        self._store_server = SandboxStoreServer(hass, group)
+        self.stores = SandboxStoreServer(hass, group)
 
         # Invalidate ownership when entries or proxies change.
         self._owned_domains_cache: set[str] | None = None
@@ -695,22 +695,20 @@ class SandboxBridge:
 
     async def _handle_store_load(self, msg: pb.StoreLoad) -> pb.StoreLoadResult:
         """Serve a sandbox-side ``Store.async_load``."""
-        data = await self._store_server.async_load(validate_key(msg.key))
+        data = await self.stores.async_load(msg.key, dict(msg.owner))
         result = pb.StoreLoadResult()
         if data is not None:
-            result.data = encode_json(data)
+            result.data = data
         return result
 
     async def _handle_store_save(self, msg: pb.StoreSave) -> pb.StoreSaveResult:
         """Persist a sandbox-side ``Store.async_save`` flush."""
-        await self._store_server.async_save(
-            validate_key(msg.key), decode_json_dict(msg.data)
-        )
+        await self.stores.async_save(msg.key, msg.data)
         return pb.StoreSaveResult(ok=True)
 
     async def _handle_store_remove(self, msg: pb.StoreRemove) -> pb.StoreRemoveResult:
         """Drop the on-disk file for a sandbox-side ``Store.async_remove``."""
-        await self._store_server.async_remove(validate_key(msg.key))
+        await self.stores.async_remove(msg.key, dict(msg.owner))
         return pb.StoreRemoveResult(ok=True)
 
     async def _on_core_config_update(self, _event: Any) -> None:

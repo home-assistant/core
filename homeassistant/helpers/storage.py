@@ -9,7 +9,7 @@ from json import JSONDecodeError, JSONEncoder
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from propcache.api import cached_property
 
@@ -33,7 +33,6 @@ from homeassistant.util.file import WriteError, write_utf8_file, write_utf8_file
 from homeassistant.util.hass_dict import HassKey
 
 from . import json as json_helper
-from .sandbox_context import current_sandbox
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -47,6 +46,9 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_SEMAPHORE: HassKey[asyncio.Semaphore] = HassKey("storage_semaphore")
 STORAGE_MANAGER: HassKey[_StoreManager] = HassKey("storage_manager")
+STORAGE_IO: HassKey[Callable[[str, dict[str, str] | None], StoreIO]] = HassKey(
+    "storage_io"
+)
 
 MANAGER_CLEANUP_DELAY = 60
 
@@ -227,6 +229,25 @@ class _StoreManager:
             self._files = set(os.listdir(self._storage_path))
 
 
+class StoreIO(Protocol):
+    """Operations on a serialized Store envelope."""
+
+    async def async_load(self) -> json_util.JsonValueType:
+        """Read the envelope, returning an empty mapping if missing."""
+
+    async def async_write(self, mode: str, json_data: str | bytes) -> None:
+        """Persist the serialized envelope."""
+
+    async def async_remove(self) -> None:
+        """Remove the envelope if present."""
+
+    async def async_move_corrupt(self, postfix: str) -> str:
+        """Preserve an unreadable file for recovery."""
+
+    def async_invalidate_cache(self) -> None:
+        """Invalidate preloaded data before a write or removal."""
+
+
 class _FileStoreIO:
     """File operations and preload cache for one Store."""
 
@@ -344,7 +365,11 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             self._owner = {"domain": owner}
         elif owner is not None:
             self._owner = {"domain": owner.domain, "entry_id": owner.entry_id}
-        self._io = _FileStoreIO(hass, key, self.path, private, atomic_writes)
+        self._io: StoreIO = (
+            factory(key, self._owner)
+            if (factory := hass.data.get(STORAGE_IO)) is not None
+            else _FileStoreIO(hass, key, self.path, private, atomic_writes)
+        )
         self._data: dict[str, Any] | None = None
         self._delay_handle: asyncio.TimerHandle | None = None
         self._unsub_final_write_listener: CALLBACK_TYPE | None = None
@@ -435,11 +460,6 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             # We make a copy because code might assume it's safe to mutate loaded data
             # and we don't want that to mess with what we're trying to store.
             data = deepcopy(data)
-        elif sandbox := current_sandbox.get():
-            # Use the same migration path for remote and local storage envelopes.
-            data = await sandbox.async_store_load(self.key)
-            if data is None:
-                return None
         else:
             try:
                 data = await self._io.async_load()
@@ -679,10 +699,6 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             await self._async_write_data(save_data)
 
     async def _async_write_data(self, data: dict) -> None:
-        if sandbox := current_sandbox.get():
-            # Route here so immediate, delayed, and final writes all reach main.
-            await sandbox.async_store_save(self.key, data)
-            return
         if self._serialize_in_event_loop:
             mode, json_data = self._prepare_data(data)
         else:
@@ -712,9 +728,4 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
         async with self._write_lock:
             self._io.async_invalidate_cache()
-            if sandbox := current_sandbox.get():
-                # A sandbox runtime unlinks on main, not on local disk.
-                await sandbox.async_store_remove(self.key)
-                return
-
             await self._io.async_remove()

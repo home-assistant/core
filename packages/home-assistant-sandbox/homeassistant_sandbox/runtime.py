@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 import contextlib
+from functools import partial
 import logging
 import os
 import signal
@@ -14,9 +15,8 @@ from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
     EVENT_HOMEASSISTANT_FINAL_WRITE,
 )
-from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.helpers import json as json_helper, restore_state
-from homeassistant.helpers.sandbox_context import current_sandbox
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
+from homeassistant.helpers import json as json_helper, restore_state, storage
 from homeassistant.helpers.translation import _async_get_component_strings
 from homeassistant.loader import async_get_integrations
 from homeassistant_sandbox._proto import sandbox_pb2 as pb
@@ -38,7 +38,7 @@ from homeassistant_sandbox.messages import (
     encode_json,
 )
 from homeassistant_sandbox.restore_data import async_load as async_load_restore_data
-from homeassistant_sandbox.sandbox_bridge import ChannelSandboxBridge
+from homeassistant_sandbox.sandbox_bridge import ChannelStoreIO
 from homeassistant_sandbox.service_mirror import ServiceMirror
 
 _LOGGER = logging.getLogger(__name__)
@@ -135,14 +135,9 @@ class SandboxRuntime:
         self._issue_mirror = IssueMirror(hass)
 
         self._channel = await self._channel_factory()
-        sandbox_token: Any = None
         if self._channel is not None:
-            # Set routing before creating handlers so their tasks inherit the storage context.
-            assert current_sandbox.get() is None, (
-                "current_sandbox already set — two sandbox runtimes sharing "
-                "one event loop?"
-            )
-            sandbox_token = current_sandbox.set(ChannelSandboxBridge(self._channel))
+            # The worker's registries already have their own local Stores.
+            hass.data[storage.STORAGE_IO] = partial(ChannelStoreIO, self._channel)
             # Start the reader before restore-state loading, which calls back into main.
             self._channel.start()
             # Install handlers before readiness allows main to send entry setup calls.
@@ -189,9 +184,6 @@ class SandboxRuntime:
                     await self._entry_runner.entry_sync.async_stop()
                 await self._channel.drain_inflight()
                 await self._channel.close()
-            if sandbox_token is not None:
-                # Tidy test isolation; in prod the process exits anyway.
-                current_sandbox.reset(sandbox_token)
             await self._flow_runner.async_stop()
             if cleanup_tempdir is not None:
                 cleanup_tempdir.cleanup()
@@ -283,6 +275,7 @@ class SandboxRuntime:
                     "version": restore_state.STORAGE_VERSION,
                     "minor_version": 1,
                     "key": restore_state.STORAGE_KEY,
+                    "owner": {"domain": HOMEASSISTANT_DOMAIN},
                     "data": [item.as_dict() for item in stored],
                 }
                 _mode, json_data = json_helper.prepare_save_json(wrapped, encoder=None)
