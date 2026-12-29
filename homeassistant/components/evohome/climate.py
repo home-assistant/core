@@ -245,9 +245,13 @@ class EvoZone(EvoChild, EvoClimateEntity):
         if (until := kwargs.get(SZ_UNTIL)) is None:
             if self._evo_device.mode == EvoZoneMode.TEMPORARY_OVERRIDE:
                 until = self._evo_device.until
-            # the vendor can still report a temporary override after it has ended
-            if self._evo_device.mode == EvoZoneMode.FOLLOW_SCHEDULE or (
-                until is not None and until <= dt_util.utcnow()
+                # the vendor can still report a temporary override after it has ended
+                if until is not None and until <= dt_util.utcnow():
+                    until = None
+
+            if until is None and self._evo_device.mode in (
+                EvoZoneMode.FOLLOW_SCHEDULE,
+                EvoZoneMode.TEMPORARY_OVERRIDE,
             ):
                 await self.coordinator.async_ensure_schedule(self._evo_device)
                 until = self.setpoints.get(NEXT_SP_FROM)
