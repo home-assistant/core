@@ -241,6 +241,9 @@ def async_discover_entities(
         ):
             continue
 
+        if schema.endpoint_filter is not None and not schema.endpoint_filter(endpoint):
+            continue
+
         # FINISH all validation checks
         # all checks passed, this value belongs to an entity
 
@@ -248,9 +251,10 @@ def async_discover_entities(
         if schema.optional_attributes:
             # check optional attributes
             for optional_attribute in schema.optional_attributes:
-                if optional_attribute in attributes_to_watch:
-                    continue
-                if endpoint.has_attribute(None, optional_attribute):
+                if (
+                    optional_attribute not in attributes_to_watch
+                    and endpoint.has_attribute(None, optional_attribute)
+                ):
                     attributes_to_watch.append(optional_attribute)
 
         yield MatterEntityInfo(
