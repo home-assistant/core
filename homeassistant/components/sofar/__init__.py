@@ -34,7 +34,6 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
-    CONF_LEGACY,
     CONF_UNIT_ID,
     DOMAIN,
     FAULT_LOG,
@@ -48,8 +47,9 @@ from .coordinator import (
     SofarAnyConfigEntry,
     SofarDataUpdateCoordinator,
     SofarDevice,
-    SofarLegacyRuntimeData,
+    SofarLegacyConfigEntry,
     SofarRuntimeData,
+    is_legacy_entry,
 )
 from .entity import (
     SofarPart,
@@ -77,8 +77,6 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
-
-LEGACY_PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 LEGACY_IDENTITY_ATTEMPTS = 3
 
@@ -195,7 +193,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def _async_setup_legacy_entry(
-    hass: HomeAssistant, entry: SofarAnyConfigEntry, serial: str
+    hass: HomeAssistant, entry: SofarLegacyConfigEntry, serial: str
 ) -> None:
     """Set up an older-generation inverter: one poll, sensors only."""
     unit = async_get_unit(
@@ -245,17 +243,17 @@ async def _async_setup_legacy_entry(
     inverter = dr.async_get(hass).async_get_or_create_from_info(
         config_entry_id=entry.entry_id, device_info=readings.device_info
     )
-    entry.runtime_data = SofarLegacyRuntimeData(
-        readings, inverter.id, device.expected_components
+    entry.runtime_data = SofarRuntimeData(
+        readings, readings, readings, inverter.id, device.expected_components
     )
-    await hass.config_entries.async_forward_entry_setups(entry, LEGACY_PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Set up Sofar from a config entry."""
     serial = entry.unique_id
     assert serial is not None
-    if entry.data.get(CONF_LEGACY):
+    if is_legacy_entry(entry):
         await _async_setup_legacy_entry(hass, entry, serial)
         return
     _async_remove_stale_sensors(hass, serial)
@@ -374,11 +372,11 @@ async def async_remove_config_entry_device(
         if (DOMAIN, part_identifier(serial, SofarPart("battery", number)))
         in device_entry.identifiers
     }
-    if config_entry.state is not ConfigEntryState.LOADED:
+    if config_entry.state is not ConfigEntryState.LOADED or is_legacy_entry(
+        config_entry
+    ):
         return True
     runtime_data = config_entry.runtime_data
-    if isinstance(runtime_data, SofarLegacyRuntimeData):
-        return True
     packs = {
         place: pack
         for place, pack in runtime_data.readings.device.battery_packs.items()
@@ -403,9 +401,4 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -
 
 async def async_unload_entry(hass: HomeAssistant, entry: SofarAnyConfigEntry) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(
-        entry,
-        LEGACY_PLATFORMS
-        if isinstance(entry.runtime_data, SofarLegacyRuntimeData)
-        else PLATFORMS,
-    )
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

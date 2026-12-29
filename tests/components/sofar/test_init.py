@@ -41,10 +41,7 @@ from homeassistant.components.sofar.const import (
     SERVED_COMPONENTS,
     SETTINGS_SCAN_INTERVAL,
 )
-from homeassistant.components.sofar.coordinator import (
-    SofarLegacyRuntimeData,
-    SofarRuntimeData,
-)
+from homeassistant.components.sofar.coordinator import SofarRuntimeData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PORT, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
@@ -1689,12 +1686,14 @@ async def test_legacy_setup_and_unload(
     init_legacy_integration: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an older inverter sets up with its versions and only sensors."""
     entry = init_legacy_integration
     entry_id = entry.entry_id
     assert entry.state is ConfigEntryState.LOADED
-    assert isinstance(entry.runtime_data, SofarLegacyRuntimeData)
+    runtime_data = entry.runtime_data
+    assert runtime_data.readings is runtime_data.settings is runtime_data.packs
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, MOCK_LEGACY_SERIAL), entry_id
@@ -1707,6 +1706,11 @@ async def test_legacy_setup_and_unload(
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     assert entities
     assert {entity.domain for entity in entities} == {SENSOR_DOMAIN}
+    assert not [
+        record
+        for record in caplog.get_records("setup")
+        if record.levelno >= logging.ERROR
+    ]
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

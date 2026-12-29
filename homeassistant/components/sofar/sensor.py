@@ -54,8 +54,8 @@ from .const import DOMAIN
 from .coordinator import (
     SofarAnyConfigEntry,
     SofarDevice,
-    SofarLegacyRuntimeData,
     SofarRuntimeData,
+    is_legacy_entry,
 )
 from .entity import (
     SofarBaseEntity,
@@ -76,7 +76,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Sofar sensor platform."""
-    if isinstance(entry.runtime_data, SofarLegacyRuntimeData):
+    if is_legacy_entry(entry):
         _async_setup_legacy(entry.runtime_data, async_add_entities)
         return
     async_remove_unserved_entities(
@@ -2143,7 +2143,7 @@ LEGACY_TOTAL_SENSOR_DESCRIPTIONS: tuple[
 
 @callback
 def _async_setup_legacy(
-    runtime_data: SofarLegacyRuntimeData,
+    runtime_data: SofarRuntimeData[SofarLegacyInverter],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add an older-generation inverter's sensors."""

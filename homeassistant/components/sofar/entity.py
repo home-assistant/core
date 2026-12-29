@@ -15,10 +15,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, SERVED_COMPONENTS
 from .coordinator import (
     SofarAnyConfigEntry,
-    SofarConfigEntry,
     SofarDataUpdateCoordinator,
     SofarDevice,
-    SofarRuntime,
+    SofarRuntimeData,
 )
 
 
@@ -55,7 +54,7 @@ def battery_pack_identifier(serial: str, pack: BatteryPack) -> str:
 @callback
 def async_remove_unserved_entities(
     hass: HomeAssistant,
-    entry: SofarConfigEntry | SofarAnyConfigEntry,
+    entry: SofarAnyConfigEntry,
     platform: Platform,
     descriptions: Iterable[SofarEntityDescription],
 ) -> None:
@@ -87,7 +86,7 @@ class SofarBaseEntity[DeviceT: SofarDevice](
 
     def __init__(
         self,
-        runtime_data: SofarRuntime[DeviceT],
+        runtime_data: SofarRuntimeData[DeviceT],
         entity_description: SofarEntityDescription,
     ) -> None:
         """Initialize the entity."""

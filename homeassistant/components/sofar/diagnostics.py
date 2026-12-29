@@ -9,7 +9,7 @@ from sofar_modbus import SofarLegacyInverter
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .coordinator import SofarAnyConfigEntry, SofarLegacyRuntimeData
+from .coordinator import SofarAnyConfigEntry, is_legacy_entry
 
 TO_REDACT = {"serial_number"}
 
@@ -18,10 +18,9 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: SofarAnyConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    runtime_data = entry.runtime_data
-    if isinstance(runtime_data, SofarLegacyRuntimeData):
-        return await _async_legacy_diagnostics(runtime_data.readings.device)
-    device = runtime_data.readings.device
+    if is_legacy_entry(entry):
+        return await _async_legacy_diagnostics(entry.runtime_data.readings.device)
+    device = entry.runtime_data.readings.device
     raw = masks = read_error = None
     try:
         raw = await device.async_read_raw(redact_serial=True)
