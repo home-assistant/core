@@ -79,6 +79,9 @@ safe-outputs:
     target: "${{ needs.prepare.outputs.pr_number }}"
     # Re-runs (new commits, reopen, manual dispatch) minimize the previous run's comment.
     hide-older-comments: true
+  messages:
+    # Blank, to drop the visible footer line but keep the hidden marker.
+    footer: " "
   needs:
     - prepare
 jobs:
@@ -183,7 +186,13 @@ jobs:
           BODY="<!-- quality-scale-reviewer-not-applicable -->
           ## Quality scale review
 
-          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          ✅ LGTM.
+
+          <details><summary>Metadata</summary>
+
+          commit: ${HEAD_SHA}
+          checked: none (this pull request ${SKIP_REASON})
+          </details>"
           # One line per comment of this workflow: the ID of a not-applicable
           # comment, empty for the others (too long, agent).
           COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
@@ -408,20 +417,23 @@ drop findings, keep lower tiers first: Bronze, then Silver, Gold, Platinum.
 ## Step 7: Summary comment
 
 Post one comment with `add_comment` when you posted no finding or left a
-selected rule unchecked. Use this format; the status line names the reviewed
-commit, the domains and the number of rules checked:
+selected rule unchecked. Use this format, also when no rule was selected:
 
 ```markdown
 ## Quality scale review
 
-✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 5 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+✅ LGTM.
 
 Not checked: `async-dependency` (library source not available).
+
+<details><summary>Metadata</summary>
+
+commit: ${{ needs.prepare.outputs.head_sha }}
+checked: `config-flow`, `entity-unique-id`, `test-before-setup` (`peblar`)
+</details>
 ```
 
-Count only the rules you checked. Leave out the "Not checked" line when you
-checked every selected rule. When you posted findings, use
-`Findings at ${{ needs.prepare.outputs.head_sha }} are posted as inline comments.`
-as the status line. When no rule was selected, use
-`✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. No `done`/`exempt` rule for `peblar` concerns the changed lines.`
-instead.
+List the rules you checked on the `checked` line, one line per domain, or
+write `checked: none` when you checked no rule. Leave out the "Not checked"
+line when you checked every selected rule. When you posted findings, use
+`❌ Findings are posted as inline comments.` instead of `✅ LGTM.`.

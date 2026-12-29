@@ -9,6 +9,7 @@ from zwave_js_server.const import (
     TARGET_VALUE_PROPERTY,
     CommandClass,
 )
+from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
 from zwave_js_server.const.command_class.lock import CURRENT_MODE_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.const.command_class.window_covering import (
@@ -273,6 +274,20 @@ BASIC_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property={TARGET_VALUE_PROPERTY},
 )
 
+COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.SWITCH_COLOR},
+    property={CURRENT_COLOR_PROPERTY},
+    property_key={None},
+)
+
+CONFIG_PARAMETER_READABLE_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.CONFIGURATION}, readable=True
+)
+
+CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.CONFIGURATION}, readable=True, writeable=True
+)
+
 DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.DOOR_LOCK},
     property={CURRENT_MODE_PROPERTY},
@@ -299,16 +314,4 @@ SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
     property={TARGET_VALUE_PROPERTY},
     type={ValueType.NUMBER},
-)
-
-WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_POSITION_PROPERTY_KEYS,
-)
-
-WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_TILT_PROPERTY_KEYS,
 )

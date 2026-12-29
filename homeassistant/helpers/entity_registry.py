@@ -1415,6 +1415,7 @@ class EntityRegistry(BaseRegistry):
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
             serialize_in_event_loop=False,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self.hass.bus.async_listen(
             EVENT_DEVICE_REGISTRY_UPDATED,

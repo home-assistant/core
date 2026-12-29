@@ -505,10 +505,7 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
         entity_description=MatterNumericSwitchEntityDescription(
-            # Key kept as EveTrvChildLock for backwards compatibility: it is
-            # part of the existing unique_id of entities created before the
-            # vendor ID filter was removed.
-            key="EveTrvChildLock",
+            key="ThermostatKeypadLockout",
             entity_category=EntityCategory.CONFIG,
             translation_key="child_lock",
             device_to_ha=lambda value: None if value is None else value != 0,
@@ -675,7 +672,7 @@ DISCOVERY_SCHEMAS = [
         entity_description=MatterNumericSwitchEntityDescription(
             key="ZimiSenoaProxEnable",
             entity_category=EntityCategory.CONFIG,
-            translation_key="led_proximity_dimming",
+            translation_key="led_idle_sensing",
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.ProxEnable,),

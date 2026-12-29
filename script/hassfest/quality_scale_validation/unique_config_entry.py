@@ -25,13 +25,20 @@ def _has_abort_entries_match(module: ast.Module) -> bool:
     return _has_method_call(module, "_async_abort_entries_match")
 
 
-def _has_infrared_consumer_duplicate_check(module: ast.Module) -> bool:
-    """Test if the module relies on the infrared consumer duplicate check.
+# Consumer config flow base classes, and the method that does their duplicate check
+_CONSUMER_FLOW_DUPLICATE_CHECKS = {
+    "InfraredConsumerConfigFlow": "_async_abort_infrared_entities_match",
+    "RadioFrequencyConsumerConfigFlow": "_async_abort_rf_entities_match",
+}
 
-    The default user step of the infrared consumer config flow does the check,
-    so a module that defines its own user step must call it.
+
+def _has_consumer_duplicate_check(module: ast.Module) -> bool:
+    """Test if the module relies on the duplicate check of a consumer config flow.
+
+    The default user step of the infrared and radio frequency consumer config
+    flows does the check, so a module that defines its own user step must call it.
     """
-    if not has_base_class(module, {"InfraredConsumerConfigFlow"}):
+    if not has_base_class(module, set(_CONSUMER_FLOW_DUPLICATE_CHECKS)):
         return False
     defines_step_user = any(
         isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -40,7 +47,10 @@ def _has_infrared_consumer_duplicate_check(module: ast.Module) -> bool:
     )
     if not defines_step_user:
         return True
-    return _has_method_call(module, "_async_abort_infrared_entities_match")
+    return any(
+        _has_method_call(module, name)
+        for name in _CONSUMER_FLOW_DUPLICATE_CHECKS.values()
+    )
 
 
 def _has_abort_unique_id_configured(module: ast.Module) -> bool:
@@ -66,7 +76,7 @@ def validate(
 
     if not (
         _has_abort_entries_match(config_flow)
-        or _has_infrared_consumer_duplicate_check(config_flow)
+        or _has_consumer_duplicate_check(config_flow)
         or _has_abort_unique_id_configured(config_flow)
     ):
         return [

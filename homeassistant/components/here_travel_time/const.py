@@ -15,8 +15,6 @@ CONF_ORIGIN_LATITUDE = "origin_latitude"
 CONF_ORIGIN_LONGITUDE = "origin_longitude"
 CONF_ORIGIN_ENTITY_ID = "origin_entity_id"
 CONF_ROUTE_MODE = "route_mode"
-CONF_ARRIVAL = "arrival"
-CONF_DEPARTURE = "departure"
 CONF_ARRIVAL_TIME = "arrival_time"
 CONF_DEPARTURE_TIME = "departure_time"
 CONF_TRAFFIC_MODE = "traffic_mode"
@@ -35,8 +33,6 @@ TRAVEL_MODES = [
     TRAVEL_MODE_PUBLIC,
     TRAVEL_MODE_TRUCK,
 ]
-
-TRAVEL_MODES_VEHICLE = [TRAVEL_MODE_CAR, TRAVEL_MODE_TRUCK]
 
 ROUTE_MODE_FASTEST = "fastest"
 ROUTE_MODE_SHORTEST = "shortest"

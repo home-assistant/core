@@ -62,6 +62,7 @@
   "config_subentries": {
     "location": {
       "abort": {
+        "entry_not_loaded": "Cannot add a location while the integration is not loaded.",
         "unable_to_fetch": "[%key:component::google_air_quality::common::unable_to_fetch%]"
       },
       "entry_type": "Air quality location",
