@@ -266,6 +266,7 @@ class IcloudAccount:
         self._icloud_dir = icloud_dir
 
         self.api: PyiCloudService | None = None
+        self.available = True
         # Read by the reauth flow when api.requires_2fa cannot be trusted.
         self.requires_verification_code = False
         self._owner_fullname: str | None = None
@@ -729,6 +730,7 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
+        self.available = True
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
             # Sent once, after the scan: the platforms iterate the account's
@@ -789,6 +791,8 @@ class IcloudAccount:
 
     def _require_reauth(self):
         """Require the user to log in again."""
+        self.available = False
+        dispatcher_send(self.hass, self.signal_device_update)
         self.hass.add_job(self._config_entry.async_start_reauth, self.hass)
 
     def _determine_interval(self) -> int:

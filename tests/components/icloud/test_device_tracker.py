@@ -5,6 +5,7 @@ from datetime import timedelta
 import math
 
 from freezegun.api import FrozenDateTimeFactory
+from pyicloud.exceptions import PyiCloudFailedLoginException
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import MagicMock
@@ -16,7 +17,12 @@ from homeassistant.components.icloud.const import (
     ATTR_DEVICE_STATUS,
     DOMAIN,
 )
-from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -177,6 +183,22 @@ async def test_stale_location_cleared(
     # No coordinates and no zone, so the tracker reports that it does not
     # know where the device is rather than claiming it is away.
     assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("status")
+async def test_unavailable_after_rejected_login(
+    hass: HomeAssistant,
+    icloud_service: MagicMock,
+    setup_entry: Callable[[Platform], Awaitable[None]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that the last location is not kept once iCloud rejects the login."""
+    await setup_entry(Platform.DEVICE_TRACKER)
+
+    icloud_service.authenticate.side_effect = PyiCloudFailedLoginException("rejected")
+    await next_fetch(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
 async def test_recent_cached_location_kept(
