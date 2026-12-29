@@ -4,7 +4,6 @@ from collections.abc import Generator
 from dataclasses import dataclass
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import Value as ZwaveValue
@@ -16,13 +15,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
 from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
-from .const import (
-    BASIC_TARGET_VALUE_SCHEMA,
-    COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-    LOGGER,
-    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-)
+from .const import LOGGER
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
@@ -31,13 +24,15 @@ from .fan import (
     GENERIC_DISCOVERY_SCHEMAS as FAN_GENERIC_SCHEMAS,
 )
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
-from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
+from .light import (
+    DISCOVERY_SCHEMAS as LIGHT_SCHEMAS,
+    GENERIC_DISCOVERY_SCHEMAS as LIGHT_GENERIC_SCHEMAS,
+)
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
     BaseDiscoverySchemaDataTemplate,
     FirmwareVersionRange,
     NewZWaveDiscoverySchema,
-    ValueType,
     ZwaveDiscoveryInfo,
     ZWaveValueDiscoverySchema,
 )
@@ -78,9 +73,12 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
 }
 # Generic schemas that must be tried after all the schemas above.
 # The generic fan must win over the thermostat valve control number.
+# The generic lights must come last, since the Multilevel Switch CC light schema
+# matches any device class.
 NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     *FAN_GENERIC_SCHEMAS,
     *NUMBER_GENERIC_SCHEMAS,
+    *LIGHT_GENERIC_SCHEMAS,
 ]
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
@@ -134,54 +132,6 @@ class ZWaveDiscoverySchema:
     entity_category: EntityCategory | None = None
 
 
-# For device class mapping see:
-# https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
-DISCOVERY_SCHEMAS = [
-    # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # Handle the different combinations of Binary Switch,
-    # Multilevel Switch and Color Switch
-    # to create switches (see switch.py) and/or (colored) lights. The goal is to:
-    # - couple Color Switch CC with Multilevel Switch CC if possible
-    # - couple Color Switch CC with Binary Switch CC as the first fallback
-    # - use Color Switch CC standalone as the last fallback
-    #
-    # Multilevel Switch CC (+ Color Switch CC) -> Dimmable
-    # light with or without color support.
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Binary Switch CC and Color Switch CC ->
-    # Colored light that uses Binary Switch CC for turning on/off.
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        hint="color_onoff",
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        required_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
-    ),
-    # Colored light (legacy device) that can only be controlled through Color Switch CC.
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        hint="color_onoff",
-        primary_value=COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
-    # light for Basic CC with target
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BASIC},
-            type={ValueType.NUMBER},
-            property={CURRENT_VALUE_PROPERTY},
-        ),
-        required_values=[BASIC_TARGET_VALUE_SCHEMA],
-    ),
-]
-
-
 # Temporary workaround for new schemas
 ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...] = (
     *(
@@ -190,7 +140,6 @@ ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...
         for new_schema in _schemas
     ),
     *NEW_GENERIC_DISCOVERY_SCHEMAS,
-    *DISCOVERY_SCHEMAS,
 )
 
 _SCHEMAS_BY_COMMAND_CLASS: dict[
