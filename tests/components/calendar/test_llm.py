@@ -389,7 +389,7 @@ async def test_event_tools_errors(
     [
         pytest.param(
             {
-                "summary": " Dentist ",
+                "summary": "Dentist",
                 "start": "2027-01-05T10:00:00",
                 "end": "2027-01-05T11:00:00",
             },
@@ -400,6 +400,20 @@ async def test_event_tools_errors(
             },
             {"recurrence_id": None, "recurrence_range": None},
             id="date_time",
+        ),
+        pytest.param(
+            {
+                "summary": "",
+                "start": "2027-01-05T10:00:00-06:00",
+                "end": "2027-01-05T12:00:00-05:00",
+            },
+            {
+                "summary": "",
+                "dtstart": datetime(2027, 1, 5, 10, tzinfo=TIME_ZONE),
+                "dtend": datetime(2027, 1, 5, 11, tzinfo=TIME_ZONE),
+            },
+            {"recurrence_id": None, "recurrence_range": None},
+            id="untitled_different_offsets",
         ),
         pytest.param(
             {
@@ -450,12 +464,6 @@ async def test_update_event(
     [
         pytest.param("2027-01-05", "2027-01-06T10:00:00", None, id="mixed_types"),
         pytest.param("2027-01-05", "2027-01-04", None, id="end_before_start"),
-        pytest.param(
-            "2027-01-05T10:00:00",
-            "2027-01-05T11:00:00+01:00",
-            None,
-            id="different_offsets",
-        ),
         pytest.param("tomorrow", "2027-01-06", None, id="invalid_start"),
         pytest.param("2027-01-05", "2027-01-06", "DAILY", id="invalid_rrule"),
     ],
@@ -517,6 +525,42 @@ async def test_delete_event(
 
     assert result == llm.ToolResult(data={"success": True})
     calendar_entity.async_delete_event.assert_awaited_once_with(EVENT_UID, **recurrence)
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_args", "method"),
+    [
+        pytest.param(
+            UPDATE_EVENT_TOOL,
+            {"summary": "Trip", "start": "2027-01-05", "end": "2027-01-06"},
+            "async_update_event",
+            id="update",
+        ),
+        pytest.param(DELETE_EVENT_TOOL, {}, "async_delete_event", id="delete"),
+    ],
+)
+async def test_event_tools_recurrence_range_without_id(
+    hass: HomeAssistant,
+    calendar_entity: MockCalendarEntity,
+    tool_name: str,
+    tool_args: dict[str, Any],
+    method: str,
+) -> None:
+    """Test a recurrence range without an occurrence is rejected."""
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _async_call_tool(
+            hass,
+            tool_name,
+            {
+                "entity_id": CALENDAR_1,
+                "uid": EVENT_UID,
+                "recurrence_range": "THISANDFUTURE",
+                **tool_args,
+            },
+        )
+
+    assert str(exc_info.value) == "recurrence_range needs a recurrence_id."
+    getattr(calendar_entity, method).assert_not_awaited()
 
 
 @pytest.mark.parametrize(

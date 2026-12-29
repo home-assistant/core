@@ -43,6 +43,8 @@ _MAX_EVENTS = 100
 _DEFAULT_SPAN = timedelta(days=7)
 
 _NON_EMPTY_STRING = probatio.All(str, probatio.Strip, probatio.NonEmpty())
+# The event schema rejects a start and an end with different UTC offsets.
+_EVENT_TIME = probatio.Any(cv.date, probatio.All(cv.datetime, dt_util.as_local))
 _OPTIONAL_EVENT_FIELDS = (
     "uid",
     "recurrence_id",
@@ -86,6 +88,12 @@ def _get_entity(
     return entity
 
 
+def _check_recurrence(args: dict[str, Any]) -> None:
+    """Raise if the recurrence range has no occurrence to start from."""
+    if "recurrence_range" in args and "recurrence_id" not in args:
+        raise HomeAssistantError("recurrence_range needs a recurrence_id.")
+
+
 def _format_time(value: date | datetime) -> str:
     """Return a date, or a date and time in local time."""
     if isinstance(value, datetime):
@@ -123,7 +131,7 @@ class ListEventsTool(Tool):
         "shorter time span."
     )
     annotations = ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
+        read_only=True, destructive=False, idempotent=True, open_world=True
     )
     integration = DOMAIN
     parameters = probatio.Schema(
@@ -208,7 +216,7 @@ class UpdateEventTool(Tool):
     parameters = probatio.Schema(
         {
             **_EVENT_ID_PARAMETERS,
-            probatio.Required("summary"): _NON_EMPTY_STRING,
+            probatio.Required("summary"): str,
             probatio.Required(
                 "start",
                 description=(
@@ -219,9 +227,8 @@ class UpdateEventTool(Tool):
             probatio.Required(
                 "end",
                 description=(
-                    "The exclusive end, of the same type and with the same UTC "
-                    "offset as start. An all-day event ends on the day after its "
-                    "last day."
+                    "The exclusive end, of the same type as start. An all-day "
+                    "event ends on the day after its last day."
                 ),
             ): str,
             probatio.Optional("description"): str,
@@ -239,13 +246,14 @@ class UpdateEventTool(Tool):
     ) -> ToolResult:
         """Update the event."""
         args = self.parameters(tool_input.tool_args)
+        _check_recurrence(args)
         entity = _get_entity(
             hass, args["entity_id"], CalendarEntityFeature.UPDATE_EVENT
         )
         event: dict[str, Any] = {
             EVENT_SUMMARY: args["summary"],
-            EVENT_START: args["start"],
-            EVENT_END: args["end"],
+            EVENT_START: _EVENT_TIME(args["start"]),
+            EVENT_END: _EVENT_TIME(args["end"]),
         }
         for field in (EVENT_DESCRIPTION, EVENT_LOCATION, EVENT_RRULE):
             if field in args:
@@ -286,6 +294,7 @@ class DeleteEventTool(Tool):
     ) -> ToolResult:
         """Delete the event."""
         args = self.parameters(tool_input.tool_args)
+        _check_recurrence(args)
         entity = _get_entity(
             hass, args["entity_id"], CalendarEntityFeature.DELETE_EVENT
         )

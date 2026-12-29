@@ -46,7 +46,7 @@
       'annotations': dict({
         'destructive': False,
         'idempotent': True,
-        'open_world': False,
+        'open_world': True,
         'read_only': True,
       }),
       'description': "List the events of a calendar in a time span, with the 'uid' that calendar__update_event and calendar__delete_event need. 'can_update_events' and 'can_delete_events' tell if the calendar supports these tools. Each occurrence of a recurring event has the same 'uid' and its own 'recurrence_id'. 'end' is exclusive: an all-day event ends on the day after its last day. Returns at most 100 events. When truncated is set, use a shorter time span.",
@@ -88,7 +88,7 @@
             'type': 'string',
           }),
           'end': dict({
-            'description': 'The exclusive end, of the same type and with the same UTC offset as start. An all-day event ends on the day after its last day.',
+            'description': 'The exclusive end, of the same type as start. An all-day event ends on the day after its last day.',
             'type': 'string',
           }),
           'entity_id': dict({
@@ -119,7 +119,6 @@
             'type': 'string',
           }),
           'summary': dict({
-            'format': 'strip',
             'type': 'string',
           }),
           'uid': dict({
