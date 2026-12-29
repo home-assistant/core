@@ -21,9 +21,7 @@
     "start_time_description": "The time this schedule begins, e.g. 01:05 for 1:05 AM.",
     "vehicle": "Vehicle",
     "vehicle_to_remove_schedule": "Vehicle to remove schedule from.",
-    "vehicle_to_schedule": "Vehicle to schedule.",
-    "wake_up_failed": "Failed to wake up vehicle: {message}",
-    "wake_up_timeout": "Timed out trying to wake up vehicle"
+    "vehicle_to_schedule": "Vehicle to schedule."
   },
   "config": {
     "abort": {
@@ -761,6 +759,9 @@
       "consumer_energy_imported_from_solar": {
         "name": "Consumer imported from solar"
       },
+      "country": {
+        "name": "Country"
+      },
       "credit_balance": {
         "name": "Teslemetry command credits",
         "unit_of_measurement": "credits"
@@ -913,6 +914,9 @@
       "di_vbat_rer": {
         "name": "Rear right drive inverter battery voltage"
       },
+      "distributor": {
+        "name": "Distributor"
+      },
       "drive_state_active_route_destination": {
         "name": "Destination"
       },
@@ -969,6 +973,9 @@
       },
       "gps_heading": {
         "name": "GPS heading"
+      },
+      "grid_code": {
+        "name": "Grid code"
       },
       "grid_energy_exported_from_battery": {
         "name": "Grid exported from battery"
@@ -1150,8 +1157,19 @@
           "none": "None"
         }
       },
+      "pv_power": {
+        "name": "PV power"
+      },
       "pv_string_a_current": {
         "name": "PV string A current"
+      },
+      "pv_string_a_state": {
+        "name": "PV string A state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "Active (parallel)",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_a_voltage": {
         "name": "PV string A voltage"
@@ -1159,11 +1177,27 @@
       "pv_string_b_current": {
         "name": "PV string B current"
       },
+      "pv_string_b_state": {
+        "name": "PV string B state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_b_voltage": {
         "name": "PV string B voltage"
       },
       "pv_string_c_current": {
         "name": "PV string C current"
+      },
+      "pv_string_c_state": {
+        "name": "PV string C state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_c_voltage": {
         "name": "PV string C voltage"
@@ -1171,17 +1205,41 @@
       "pv_string_d_current": {
         "name": "PV string D current"
       },
+      "pv_string_d_state": {
+        "name": "PV string D state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_d_voltage": {
         "name": "PV string D voltage"
       },
       "pv_string_e_current": {
         "name": "PV string E current"
       },
+      "pv_string_e_state": {
+        "name": "PV string E state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
       "pv_string_e_voltage": {
         "name": "PV string E voltage"
       },
       "pv_string_f_current": {
         "name": "PV string F current"
+      },
+      "pv_string_f_state": {
+        "name": "PV string F state",
+        "state": {
+          "active": "[%key:common::state::active%]",
+          "active_parallel": "[%key:component::teslemetry::entity::sensor::pv_string_a_state::state::active_parallel%]",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "pv_string_f_voltage": {
         "name": "PV string F voltage"
@@ -1458,12 +1516,6 @@
     },
     "update_failed_missing_scopes": {
       "message": "Tesla authorization is missing the permissions to read vehicle data"
-    },
-    "wake_up_failed": {
-      "message": "Failed to wake up vehicle: {message}"
-    },
-    "wake_up_timeout": {
-      "message": "Timed out trying to wake up vehicle"
     }
   },
   "issues": {
@@ -1617,6 +1669,13 @@
         "tuesday": "[%key:common::time::tuesday%]",
         "wednesday": "[%key:common::time::wednesday%]"
       }
+    },
+    "navigation_order": {
+      "options": {
+        "append": "Add as last stop",
+        "prepend": "Add as next stop",
+        "replace": "Replace trip"
+      }
     }
   },
   "services": {
@@ -1730,7 +1789,7 @@
           "name": "Location"
         },
         "order": {
-          "description": "Order for this destination if specifying multiple destinations.",
+          "description": "Where to put this destination in the current trip.",
           "name": "Order"
         }
       },

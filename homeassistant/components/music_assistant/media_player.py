@@ -899,14 +899,17 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         media_content_id: str | None = None,
     ) -> BrowseMedia:
         """Implement the websocket media browsing helper."""
-        return await async_browse_media(
-            self.hass,
-            self.mass,
-            media_content_id,
-            media_content_type,
-            self.player_id,
-            user_from_context(self._context),
-        )
+        try:
+            return await async_browse_media(
+                self.hass,
+                self.mass,
+                media_content_id,
+                media_content_type,
+                self.player_id,
+                user_from_context(self._context),
+            )
+        except MusicAssistantError as err:
+            raise BrowseError(str(err)) from err
 
     @override
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:

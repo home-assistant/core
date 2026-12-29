@@ -36,6 +36,7 @@ from ..entity import (
     async_firewall_policy_id_of_device,
 )
 from .connection import ACCOUNT_ERRORS, LOGIN_ERRORS, NOT_READY_ERRORS, REQUEST_TIMEOUT
+from .wlan_id_helper import UnifiWlanIdHelper
 
 if TYPE_CHECKING:
     from .hub import UnifiHub
@@ -111,6 +112,7 @@ class UnifiEntityLoader:
         Keyed by entity ID, as a disabled entity only reports its removal
         through the entity registry.
         """
+        self._wlan_id_helper = UnifiWlanIdHelper(hub)
         hub.config.entry.async_on_unload(
             hub.hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
@@ -161,6 +163,8 @@ class UnifiEntityLoader:
                 ]
             ),
         )
+        # Subscribes before the platforms, so that they skip a renumbered WLAN
+        self._wlan_id_helper.initialize()
         # Pruning removes the entities of clients that weren't restored, so
         # restore must run first
         self._restore_inactive_clients()
@@ -391,7 +395,10 @@ class UnifiEntityLoader:
     @callback
     def is_known(self, description: UnifiEntityDescription, obj_id: str) -> bool:
         """Return if the object has an entity, loaded or disabled."""
-        return (description.key, obj_id) in self.known_objects
+        return (
+            self._wlan_id_helper.is_renumbered(obj_id)
+            or (description.key, obj_id) in self.known_objects
+        )
 
     @callback
     def _async_disabled_entity_filter(

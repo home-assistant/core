@@ -1808,6 +1808,82 @@ async def test_remove_config_entry_device(
     assert hass.states.get(entity_id) is not None
 
 
+@pytest.mark.usefixtures("zone_entities")
+async def test_remove_device_connected_to_other_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client another entry sees connected cannot be removed.
+
+    The guard is engine-wide (§9, R8): removal is refused while any loaded
+    zone holds a fresh claim — including when the sighting comes from the
+    entry that does not own the device.
+    """
+    for entry in (mock_config_entry, mock_ap_entry):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    connection = (dr.CONNECTION_NETWORK_MAC, MAC_PHONE)
+    device_entry = device_registry.async_get_device_by_connection(
+        connection, mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+
+    # The main entry drops the phone while the access point sees it: the
+    # hand-off moves the device to the reporting entry, and the removal is
+    # refused while the access point's claim is fresh.
+    mock_ubus_client.return_value.get_presence.return_value = wifi_presence(
+        {MAC_LAPTOP: "my-laptop"}
+    )
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert not response["success"]
+    assert device_registry.async_get(device_entry.id)
+
+    # The access point drops the phone: the retained view keeps it listed
+    # through the grace period, so the claim holds and the removal is still
+    # refused (§8 rule 1: listed AND fresh).
+    mock_ap_client.get_presence.return_value = wifi_presence({})
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert not response["success"]
+    assert device_registry.async_get(device_entry.id)
+
+    # The claim ages out: the removal succeeds and the device is gone.
+    freezer.tick(timedelta(seconds=DEFAULT_CONSIDER_HOME + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert response["success"]
+    assert not device_registry.async_get(device_entry.id)
+
+    # The entry which sees the client next tracks it again.
+    mock_ap_client.get_presence.return_value = wifi_presence({MAC_PHONE: None})
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_connection(
+        connection, mock_ap_entry.entry_id
+    )
+
+
 async def test_remove_config_entry_device_rejects_child_device(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

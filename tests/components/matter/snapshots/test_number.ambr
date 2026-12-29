@@ -4133,7 +4133,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4156,7 +4156,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-on_level-8-17',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-1-on_level-8-17',
     'unit_of_measurement': None,
   })
 # ---
@@ -4192,7 +4192,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4215,7 +4215,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-6-on_level-8-17',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-6-on_level-8-17',
     'unit_of_measurement': None,
   })
 # ---
@@ -4251,7 +4251,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4274,7 +4274,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_off_transition_time',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-on_off_transition_time-8-16',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-1-on_off_transition_time-8-16',
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
@@ -4311,7 +4311,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4334,7 +4334,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_off_transition_time',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-6-on_off_transition_time-8-16',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-6-on_off_transition_time-8-16',
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
@@ -4371,7 +4371,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4394,7 +4394,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_on_color_temperature',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-6-power_on_color_temperature-768-16400',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-6-power_on_color_temperature-768-16400',
     'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
   })
 # ---
@@ -4431,7 +4431,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4454,7 +4454,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-power_on_level-8-16384',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-1-power_on_level-8-16384',
     'unit_of_measurement': None,
   })
 # ---
@@ -4490,7 +4490,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4513,7 +4513,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-6-power_on_level-8-16384',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-6-power_on_level-8-16384',
     'unit_of_measurement': None,
   })
 # ---
@@ -4549,7 +4549,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4572,7 +4572,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'off_transition_time',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-off_transition_time-8-19',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-off_transition_time-8-19',
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
@@ -4609,7 +4609,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4632,7 +4632,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-on_level-8-17',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-on_level-8-17',
     'unit_of_measurement': None,
   })
 # ---
@@ -4668,7 +4668,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4691,7 +4691,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-2-on_level-8-17',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-2-on_level-8-17',
     'unit_of_measurement': None,
   })
 # ---
@@ -4727,7 +4727,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4750,7 +4750,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_off_transition_time',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-2-on_off_transition_time-8-16',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-2-on_off_transition_time-8-16',
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
@@ -4787,7 +4787,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4810,7 +4810,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'on_transition_time',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-on_transition_time-8-18',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-on_transition_time-8-18',
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
@@ -4847,7 +4847,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4870,7 +4870,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-power_on_level-8-16384',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-1-power_on_level-8-16384',
     'unit_of_measurement': None,
   })
 # ---
@@ -4906,7 +4906,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000059-MatterNodeDevice'), ('matter', 'serial_serial_89')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
@@ -4929,7 +4929,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-2-power_on_level-8-16384',
+    'unique_id': '00000000000004D2-0000000000000059-MatterNodeDevice-2-power_on_level-8-16384',
     'unit_of_measurement': None,
   })
 # ---

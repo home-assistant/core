@@ -26,10 +26,10 @@ cryptography==51.0.1
 fnv-hash-fast==2.0.3
 gazetteer-matcher==1.1.0
 ha-ffmpeg==3.2.2
-hass-nabucasa==2.11.0
+hass-nabucasa==2.11.1
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
-home-assistant-intents==2026.12.1
+home-assistant-intents==2026.12.28
 httpx2==2.18.1
 ifaddr==0.2.0
 infrared-protocols==10.11.0

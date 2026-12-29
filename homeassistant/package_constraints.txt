@@ -38,11 +38,11 @@ gazetteer-matcher==1.1.0
 go2rtc-client==0.4.0
 ha-ffmpeg==3.2.2
 habluetooth==10.0.1
-hass-nabucasa==2.11.0
+hass-nabucasa==2.11.1
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
-home-assistant-frontend==20261125.7
-home-assistant-intents==2026.12.1
+home-assistant-frontend==20261223.0
+home-assistant-intents==2026.12.28
 httpx2==2.18.1
 ifaddr==0.2.0
 Jinja2==3.1.6
@@ -278,6 +278,11 @@ pypasser<1.0.0
 # srptools 2.0.0 made the private key a keyword-only argument, which pyatv passes positionally
 # https://github.com/home-assistant/core/issues/189315
 srptools<2
+
+# jsonpickle 5.0.0 removed the backend argument from encode()/decode(),
+# which jaraco.net (used by jaraco.abode==6.4.0) still passes
+# https://github.com/home-assistant/core/issues/200226
+jsonpickle<5.0.0
 
 # Pin dependencies with '.pth' files to exact versions, only update manually!
 # https://github.com/Azure/azure-kusto-python/ -> '.pth' files removed with >=5.0.5
