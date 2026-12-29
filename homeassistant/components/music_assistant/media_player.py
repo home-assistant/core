@@ -959,7 +959,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             host = (artwork.host or "").rstrip(".")
         except ValueError:
             return False
-        if not is_local(remote):
+        # A local reverse proxy may hide the browser's address behind loopback.
+        if not is_local(remote) or is_loopback(remote):
             return False
 
         # TLS may terminate at a trusted proxy without a forwarded scheme.
