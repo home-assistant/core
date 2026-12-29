@@ -1163,7 +1163,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "dsmr_reader",
     "dunehd",
     "duotecno",
-    "dwd_weather_warnings",
     "dweet",
     "dynalite",
     "eafm",
