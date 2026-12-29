@@ -14,10 +14,11 @@ from homeassistant.components.climate import (
     PRESET_BOOST,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -125,8 +126,7 @@ async def async_setup_entry(
         [
             FibaroThermostat(device, controller)
             for device in controller.fibaro_devices[Platform.CLIMATE]
-        ],
-        True,
+        ]
     )
 
 
@@ -264,7 +264,9 @@ class FibaroThermostat(FibaroEntity, ClimateEntity):
         siblings = self.controller.get_siblings(self.fibaro_device)
         for device in siblings:
             if device != self.fibaro_device:
-                self.controller.register(device.fibaro_id, self._update_callback)
+                self.async_on_remove(
+                    self.controller.register(device.fibaro_id, self._update_callback)
+                )
 
     @property
     @override
@@ -425,7 +427,7 @@ class FibaroThermostat(FibaroEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         target = self._target_temp_device
         if target is not None and temperature is not None:
             if "setThermostatSetpoint" in target.actions:

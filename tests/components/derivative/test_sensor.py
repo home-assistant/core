@@ -18,15 +18,15 @@ from pytest_homeassistant.common import (
 from homeassistant import config as hass_config, core as ha
 from homeassistant.components.derivative.const import DOMAIN
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfDataRate,
     UnitOfEnergy,
     UnitOfPower,
@@ -212,7 +212,10 @@ async def setup_tests(
     assert state is not None
 
     assert round(float(state.state), config["sensor"]["round"]) == expected_state
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
 
     return state
 
@@ -878,7 +881,9 @@ async def test_total_increasing_reset(hass: HomeAssistant) -> None:
             hass.states.async_set(
                 entity_id,
                 value,
-                {ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING},
+                {
+                    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING
+                },
             )
             await hass.async_block_till_done()
 
@@ -936,7 +941,9 @@ async def test_total_increasing_reset_while_unavailable(
             hass.states.async_set(
                 entity_id,
                 value,
-                {ATTR_STATE_CLASS: SensorStateClass.TOTAL_INCREASING},
+                {
+                    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING
+                },
             )
             await hass.async_block_till_done()
 
@@ -1159,7 +1166,7 @@ async def test_unavailable_boot(
     assert state is not None
     # Sensor is unavailable as source is unavailable
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == "power"
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == "power"
 
     base = dt_util.utcnow()
     with freeze_time(base) as freezer:

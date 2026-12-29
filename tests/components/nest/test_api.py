@@ -8,6 +8,8 @@ for token refresh and for testing:
 The tests below exercise both cases during integration setup.
 """
 
+from collections.abc import Generator
+from datetime import UTC
 import time
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -30,6 +32,16 @@ def subscriber() -> Mock | None:
     return None
 
 
+@pytest.fixture
+def system_timezone(monkeypatch: pytest.MonkeyPatch, timezone: str) -> Generator[None]:
+    """Set the system time zone."""
+    with monkeypatch.context() as context:
+        context.setenv("TZ", timezone)
+        time.tzset()
+        yield
+    time.tzset()
+
+
 # This tests needs to be adjusted to remove lingering tasks
 @pytest.mark.parametrize("expected_lingering_tasks", [True])
 @pytest.mark.parametrize(
@@ -37,6 +49,8 @@ def subscriber() -> Mock | None:
     [time.time() + 7 * 86400],
     ids=["expires-in-future"],
 )
+@pytest.mark.parametrize("timezone", ["UTC", "America/Phoenix", "Asia/Tokyo"])
+@pytest.mark.usefixtures("system_timezone")
 async def test_auth(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -80,7 +94,11 @@ async def test_auth(
     creds = captured_creds
     assert creds.token == FAKE_TOKEN
     assert creds.refresh_token == FAKE_REFRESH_TOKEN
-    assert int(creds.expiry.timestamp()) == int(token_expiration_time)
+    # google-auth expects a naive datetime in UTC
+    assert creds.expiry.tzinfo is None
+    assert int(creds.expiry.replace(tzinfo=UTC).timestamp()) == int(
+        token_expiration_time
+    )
     assert creds.valid
     assert not creds.expired
     assert creds.token_uri == OAUTH2_TOKEN

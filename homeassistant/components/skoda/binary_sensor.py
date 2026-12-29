@@ -8,6 +8,7 @@ from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
     LockState,
+    MovementState,
     OnOffState,
     OpenCloseState,
     PlugConnectionState,
@@ -98,6 +99,14 @@ def _charging_cable_value(vehicle: VehicleObject) -> bool | None:
     return _PLUG_CONNECTED_MAP.get(plug_state)
 
 
+def _charging_cable_lock_value(vehicle: VehicleObject) -> bool | None:
+    if vehicle.charging is None or vehicle.charging.status is None:
+        return None
+    if (lock_state := vehicle.charging.status.plug_lock_state) is None:
+        return None
+    return _UNLOCKED_MAP.get(lock_state)
+
+
 def _air_conditioning_value(vehicle: VehicleObject) -> bool | None:
     if vehicle.air_conditioning is None:
         return None
@@ -108,6 +117,14 @@ def _auxiliary_heating_value(vehicle: VehicleObject) -> bool | None:
     if vehicle.auxiliary_heating is None:
         return None
     return _AUXILIARY_HEATING_RUNNING_MAP.get(vehicle.auxiliary_heating.state)
+
+
+def _moving_value(vehicle: VehicleObject) -> bool | None:
+    if (parking_position := vehicle.parking_position) is None:
+        return None
+    if parking_position.state is MovementState.UNKNOWN:
+        return None
+    return parking_position.state is MovementState.IN_MOTION
 
 
 BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
@@ -173,6 +190,15 @@ BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
         is_on_fn=_charging_cable_value,
     ),
     SkodaBinarySensorEntityDescription(
+        key="charging_cable_lock",
+        translation_key="charging_cable_lock",
+        device_class=BinarySensorDeviceClass.LOCK,
+        # Can report unlocked when no cable is connected
+        entity_registry_enabled_default=False,
+        required_capabilities=frozenset({VehicleCapability.CHARGING}),
+        is_on_fn=_charging_cable_lock_value,
+    ),
+    SkodaBinarySensorEntityDescription(
         key="air_conditioning",
         translation_key="air_conditioning",
         device_class=BinarySensorDeviceClass.RUNNING,
@@ -185,6 +211,12 @@ BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.RUNNING,
         required_capabilities=frozenset({VehicleCapability.AUXILIARY_HEATING}),
         is_on_fn=_auxiliary_heating_value,
+    ),
+    SkodaBinarySensorEntityDescription(
+        key="moving",
+        device_class=BinarySensorDeviceClass.MOVING,
+        required_capabilities=frozenset({VehicleCapability.PARKING_POSITION}),
+        is_on_fn=_moving_value,
     ),
 )
 

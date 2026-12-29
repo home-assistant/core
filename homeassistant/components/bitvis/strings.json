@@ -9,7 +9,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_mac": "The device did not provide a valid MAC address. Update the Power Hub to the latest firmware and try again.",
+      "invalid_mac": "[%key:component::bitvis::config::abort::invalid_mac%]",
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]"
     },
     "step": {

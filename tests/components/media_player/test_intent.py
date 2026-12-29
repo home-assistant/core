@@ -1167,6 +1167,41 @@ async def test_volume_relative_media_player_intent(
         )
 
 
+@pytest.mark.parametrize("direction", ["up", "down"])
+async def test_volume_relative_step_only_player(
+    hass: HomeAssistant, direction: str
+) -> None:
+    """Test a player with volume buttons and no volume level."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await media_player_intent.async_setup_intents(hass)
+
+    class StepMediaPlayer(MediaPlayerEntity):
+        _attr_name = "Amplifier"
+        _attr_state = MediaPlayerState.ON
+        _attr_supported_features = MediaPlayerEntityFeature.VOLUME_STEP
+
+    player = StepMediaPlayer()
+    component: EntityComponent[MediaPlayerEntity] = hass.data[DOMAIN]
+    await component.async_add_entities([player])
+
+    slots = {"name": {"value": "Amplifier"}, "volume_step": {"value": direction}}
+    with patch.object(player, f"async_volume_{direction}") as volume_button:
+        response = await intent.async_handle(
+            hass, "test", media_player_intent.INTENT_SET_VOLUME_RELATIVE, slots
+        )
+    volume_button.assert_awaited_once_with()
+    assert [target.id for target in response.success_results] == [player.entity_id]
+
+    with pytest.raises(intent.MatchFailedError) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            media_player_intent.INTENT_SET_VOLUME_RELATIVE,
+            {**slots, "volume_step": {"value": 10}},
+        )
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.FEATURE
+
+
 async def test_volume_relative_multiple_media_players_report_all_success(
     hass: HomeAssistant,
 ) -> None:

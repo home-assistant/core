@@ -9,8 +9,8 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -63,11 +63,21 @@ async def test_fans(
     for speed, percent in (1, 25), (2, 50), (3, 75), (4, 100):
         await light_ws_data({"state": {"speed": speed}})
         assert hass.states.get("fan.ceiling_fan").state == STATE_ON
-        assert hass.states.get("fan.ceiling_fan").attributes[ATTR_PERCENTAGE] == percent
+        assert (
+            hass.states.get("fan.ceiling_fan").attributes[
+                FanEntityStateAttribute.PERCENTAGE
+            ]
+            == percent
+        )
 
     await light_ws_data({"state": {"speed": 0}})
     assert hass.states.get("fan.ceiling_fan").state == STATE_OFF
-    assert hass.states.get("fan.ceiling_fan").attributes[ATTR_PERCENTAGE] == 0
+    assert (
+        hass.states.get("fan.ceiling_fan").attributes[
+            FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 0
+    )
 
     # Test service calls
 
@@ -122,4 +132,6 @@ async def test_fans(
 
     await light_ws_data({"state": {"speed": 5}})
     assert hass.states.get("fan.ceiling_fan").state == STATE_ON
-    assert not hass.states.get("fan.ceiling_fan").attributes[ATTR_PERCENTAGE]
+    assert not hass.states.get("fan.ceiling_fan").attributes[
+        FanEntityStateAttribute.PERCENTAGE
+    ]

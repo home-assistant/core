@@ -1,6 +1,6 @@
 """Define test fixtures for IQVIA."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import patch
 
@@ -9,7 +9,6 @@ from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixtur
 
 from homeassistant.components.iqvia.const import CONF_ZIP_CODE, DOMAIN
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
 
 
@@ -78,10 +77,8 @@ def data_disease_index_fixture() -> JsonObjectType:
     return load_json_object_fixture("disease_index_data.json", "iqvia")
 
 
-@pytest.fixture(name="setup_iqvia")
-async def setup_iqvia_fixture(
-    hass: HomeAssistant,
-    config: dict[str, Any],
+@pytest.fixture(name="patch_iqvia")
+def patch_iqvia_fixture(
     data_allergy_forecast: JsonObjectType,
     data_allergy_index: JsonObjectType,
     data_allergy_outlook: JsonObjectType,
@@ -89,8 +86,8 @@ async def setup_iqvia_fixture(
     data_asthma_index: JsonObjectType,
     data_disease_forecast: JsonObjectType,
     data_disease_index: JsonObjectType,
-) -> AsyncGenerator[None]:
-    """Define a fixture to set up IQVIA."""
+) -> Generator[None]:
+    """Patch the IQVIA library."""
     with (
         patch(
             "pyiqvia.allergens.Allergens.extended", return_value=data_allergy_forecast
@@ -103,6 +100,13 @@ async def setup_iqvia_fixture(
         patch("pyiqvia.disease.Disease.current", return_value=data_disease_index),
         patch("homeassistant.components.iqvia.PLATFORMS", []),
     ):
-        assert await async_setup_component(hass, DOMAIN, config)
-        await hass.async_block_till_done()
         yield
+
+
+@pytest.fixture(name="setup_iqvia")
+async def setup_iqvia_fixture(
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_iqvia: None
+) -> None:
+    """Define a fixture to set up IQVIA."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()

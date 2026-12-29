@@ -3,9 +3,10 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
+from pyvesync.const import DryingModes, HumidifierFeatures
 from pyvesync.device_container import DeviceContainer
 
 from homeassistant.components.binary_sensor import (
@@ -17,8 +18,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_air_fryer, rgetattr
-from .const import VS_DEVICES, VS_DISCOVERY
+from .common import is_air_fryer, is_humidifier, rgetattr
+from .const import VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -31,8 +32,8 @@ PARALLEL_UPDATES = 0
 class VeSyncBinarySensorEntityDescription(BinarySensorEntityDescription):
     """A class that describes custom binary sensor entities."""
 
-    is_on: Callable[[VeSyncBaseDevice], bool]
-    exists_fn: Callable[[VeSyncBaseDevice], bool] = lambda _: True
+    is_on: Callable[[VeSyncBaseDevice[Any]], bool]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool] = lambda _: True
 
 
 SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
@@ -58,6 +59,15 @@ SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
         is_on=lambda device: device.state.sync_chambers,
         exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
     ),
+    VeSyncBinarySensorEntityDescription(
+        key="drying",
+        translation_key="drying",
+        is_on=lambda device: device.state.drying_mode_status == DryingModes.RUNNING,
+        device_class=BinarySensorDeviceClass.RUNNING,
+        exists_fn=lambda device: (
+            is_humidifier(device) and HumidifierFeatures.DRYING_MODE in device.features
+        ),
+    ),
 )
 
 
@@ -71,12 +81,14 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -86,7 +98,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
@@ -101,14 +113,14 @@ def _setup_entities(
     )
 
 
-class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity):
+class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity[VeSyncBaseDevice[Any]]):
     """Vesync binary sensor class."""
 
     entity_description: VeSyncBinarySensorEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncBinarySensorEntityDescription,
         coordinator: VeSyncDataCoordinator,
     ) -> None:

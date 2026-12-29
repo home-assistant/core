@@ -10,11 +10,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_BOOST,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -771,7 +770,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: climate_entity_livingroom,
-            ATTR_PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.now() + timedelta(days=10)
             ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -802,7 +801,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_BOOST,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_BOOST,
                 NetatmoServiceArgument.END_DATETIME: (
                     dt_util.now() + timedelta(days=10)
                 ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -818,7 +817,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_AWAY,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             },
             blocking=True,
         )
@@ -1213,7 +1212,7 @@ async def test_thermostat_hvac_action_boiler_and_cooler_status(
 
     state = hass.states.get("climate.corridor_corridor")
     assert state is not None
-    assert state.attributes[ATTR_HVAC_ACTION] == expected
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected
 
 
 @pytest.mark.parametrize(
@@ -1276,7 +1275,7 @@ async def test_thermostat_update_with_cooling_setpoint(
     state = hass.states.get("climate.livingroom_livingroom")
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
     assert state.attributes["temperature"] == setpoint_temperature
 
 

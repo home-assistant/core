@@ -1,6 +1,7 @@
 """Tests for the IPP integration."""
 
 import logging
+from ssl import SSLContext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -13,14 +14,20 @@ from pyipp import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.ipp.const import REQUEST_TIMEOUT
+from homeassistant.components.ipp.const import CONF_LEGACY_TLS, REQUEST_TIMEOUT
 from homeassistant.components.ipp.coordinator import (
     SCAN_INTERVAL,
     IPPDataUpdateCoordinator,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.util.ssl import (
+    SSL_ALPN_HTTP11,
+    SSLCipherList,
+    client_context,
+    client_context_no_verify,
+)
 
 
 @patch(
@@ -64,6 +71,39 @@ async def test_request_timeout(
     coordinator = IPPDataUpdateCoordinator(hass, mock_config_entry)
 
     assert coordinator.ipp.request_timeout == REQUEST_TIMEOUT
+
+
+@pytest.mark.parametrize(
+    ("data", "context"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param(
+            {CONF_LEGACY_TLS: True},
+            client_context(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11),
+            id="legacy_verify",
+        ),
+        pytest.param(
+            {CONF_LEGACY_TLS: True, CONF_VERIFY_SSL: False},
+            client_context_no_verify(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11),
+            id="legacy_no_verify",
+        ),
+    ],
+)
+async def test_ssl_context(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    data: dict[str, bool],
+    context: SSLContext | None,
+) -> None:
+    """Test only printers that need it get the older cipher suites."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, **data}
+    )
+
+    coordinator = IPPDataUpdateCoordinator(hass, mock_config_entry)
+
+    assert coordinator.ipp.ssl_context is context
 
 
 @pytest.mark.parametrize(

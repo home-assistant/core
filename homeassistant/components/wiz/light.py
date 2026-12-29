@@ -7,14 +7,10 @@ from pywizlight.bulblibrary import BulbClass, BulbType, Features
 from pywizlight.scenes import get_id_from_scene_name
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -28,22 +24,26 @@ RGB_WHITE_CHANNELS_COLOR_MODE = {1: ColorMode.RGBW, 2: ColorMode.RGBWW}
 
 def _async_pilot_builder(**kwargs: Any) -> PilotBuilder:
     """Create the PilotBuilder for turn on."""
-    brightness = kwargs.get(ATTR_BRIGHTNESS)
+    brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
 
-    if ATTR_RGBWW_COLOR in kwargs:
-        return PilotBuilder(brightness=brightness, rgbww=kwargs[ATTR_RGBWW_COLOR])
-
-    if ATTR_RGBW_COLOR in kwargs:
-        return PilotBuilder(brightness=brightness, rgbw=kwargs[ATTR_RGBW_COLOR])
-
-    if ATTR_COLOR_TEMP_KELVIN in kwargs:
+    if LightServiceArgument.RGBWW_COLOR in kwargs:
         return PilotBuilder(
-            brightness=brightness,
-            colortemp=kwargs[ATTR_COLOR_TEMP_KELVIN],
+            brightness=brightness, rgbww=kwargs[LightServiceArgument.RGBWW_COLOR]
         )
 
-    if ATTR_EFFECT in kwargs:
-        scene_id = get_id_from_scene_name(kwargs[ATTR_EFFECT])
+    if LightServiceArgument.RGBW_COLOR in kwargs:
+        return PilotBuilder(
+            brightness=brightness, rgbw=kwargs[LightServiceArgument.RGBW_COLOR]
+        )
+
+    if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+        return PilotBuilder(
+            brightness=brightness,
+            colortemp=kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+        )
+
+    if LightServiceArgument.EFFECT in kwargs:
+        scene_id = get_id_from_scene_name(kwargs[LightServiceArgument.EFFECT])
         if scene_id == 1000:  # rhythm
             return PilotBuilder()
         return PilotBuilder(brightness=brightness, scene=scene_id)
