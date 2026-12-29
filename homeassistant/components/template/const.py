@@ -26,13 +26,9 @@ class LinkedTemplateEntity:
     entity: ReferenceType[AbstractTemplateEntity]
     removed: bool = False
 
-    async def async_wait_for_removal(self) -> None:
-        """Join an ongoing removal, skipping aborted adds."""
-        if (
-            self.removed
-            and (entity := self.entity()) is not None
-            and entity.platform is not None
-        ):
+    async def async_remove(self) -> None:
+        """Remove the live instance or join its ongoing removal."""
+        if (entity := self.entity()) is not None and entity.platform is not None:
             await entity.async_remove()
 
 

@@ -615,6 +615,7 @@ class Entity(
     __capabilities_updated_at: deque[float]
     __capabilities_updated_at_reported: bool = False
     __remove_future: asyncio.Future[None] | None = None
+    __linked_add_done: asyncio.Event | None = None
 
     # Entity Properties
     _attr_assumed_state: bool = False
@@ -1494,6 +1495,9 @@ class Entity(
         """Abort adding an entity to a platform."""
 
         self._platform_state = EntityPlatformState.REMOVED
+        if self.__linked_add_done is not None:
+            self.__linked_add_done.set()
+            self.__linked_add_done = None
         self._call_on_remove_callbacks()
 
         self.hass = None  # type: ignore[assignment]
@@ -1502,10 +1506,26 @@ class Entity(
 
     async def add_to_platform_finish(self) -> None:
         """Finish adding an entity to a platform."""
+        if (
+            self.supports_existing_device_link
+            and self.platform.config_entry is None
+            and self.device_entry is not None
+        ):
+            self.__linked_add_done = asyncio.Event()
         await self.async_internal_added_to_hass()
         await self.async_added_to_hass()
+        if self.__linked_add_done is not None:
+            self.__linked_add_done.set()
+            self.__linked_add_done = None
+            if self.__remove_future is not None:
+                return
         self._platform_state = EntityPlatformState.ADDED
         self.async_write_ha_state()
+
+    @property
+    def removal_started(self) -> bool:
+        """Return whether removal has started, including while an add finishes."""
+        return self.__remove_future is not None
 
     @final
     async def async_remove(self, *, force_remove: bool = False) -> None:
@@ -1524,6 +1544,11 @@ class Entity(
 
         self.__remove_future = self.hass.loop.create_future()
         try:
+            if self.__linked_add_done is not None:
+                await self.__linked_add_done.wait()
+                if self._platform_state is EntityPlatformState.REMOVED:
+                    self.__remove_future.set_result(None)
+                    return
             await self.__async_remove_impl(force_remove)
         except BaseException as ex:
             self.__remove_future.set_exception(ex)

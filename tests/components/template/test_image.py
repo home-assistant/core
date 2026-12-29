@@ -169,14 +169,77 @@ async def test_yaml_image_reload_during_cache_save(
         async with asyncio.timeout(5):
             while hass.data[DATA_LINKED_ENTITIES]:
                 await asyncio.sleep(0)
+        second_reload = hass.async_create_task(
+            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True),
+            eager_start=True,
+        )
+        await asyncio.sleep(0)
         reload_platforms.assert_not_called()
         finish.set()
-        await reload_task
-        reload_platforms.assert_awaited_once()
+        await asyncio.gather(reload_task, second_reload)
+        assert reload_platforms.await_count == 2
         await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state is not None
     assert not state.attributes.get(EntityStateAttribute.RESTORED)
+    assert "Entity id already exists" not in caplog.text
+
+
+async def test_yaml_image_disable_during_restore(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Finish a pending image add before replacing it on a second enable."""
+    owner = MockConfigEntry()
+    owner.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "camera")}
+    )
+    config = {
+        "template": {
+            "image": {
+                "name": "Camera",
+                "unique_id": "camera",
+                "device_id": device.id,
+                "url": "https://example.com/image.png",
+            }
+        }
+    }
+    assert await setup.async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(image.DOMAIN, DOMAIN, "camera")
+    assert entity_id is not None
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def slow_restore() -> None:
+        started.set()
+        await finish.wait()
+
+    with patch.object(
+        template_image.AbstractTemplateImage,
+        "async_restore_last_state",
+        side_effect=slow_restore,
+    ) as restore:
+        device_registry.async_update_device(device.id, disabled_by=None)
+        await started.wait()
+        device_registry.async_update_device(
+            device.id, disabled_by=dr.DeviceEntryDisabler.USER
+        )
+        device_registry.async_update_device(device.id, disabled_by=None)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        finish.set()
+        restore.assert_awaited_once()
+        await hass.async_block_till_done()
+        assert restore.await_count == 2
+    assert hass.states.get(entity_id) is not None
     assert "Entity id already exists" not in caplog.text
 
 

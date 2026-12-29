@@ -1,5 +1,7 @@
 """Services for the template integration."""
 
+import asyncio
+
 from homeassistant import config as conf_util
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -38,9 +40,9 @@ async def _async_reload_config(call: ServiceCall) -> None:
     if linked := hass.data.get(DATA_LINKED_ENTITIES):
         previous = list(linked.values())
         linked.clear()
-        # Removing entities have already left the platform's entity map.
+        # Include entities already removed from the platform's entity map.
         for tracked in previous:
-            await tracked.async_wait_for_removal()
+            await tracked.async_remove()
     await async_reload_integration_platforms(hass, DOMAIN, PLATFORMS)
 
     if DOMAIN in conf:
@@ -52,6 +54,11 @@ async def _async_reload_config(call: ServiceCall) -> None:
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the template services."""
-    async_register_admin_service(
-        hass, DOMAIN, TemplateService.RELOAD, _async_reload_config
-    )
+    reload_lock = asyncio.Lock()
+
+    async def async_reload(call: ServiceCall) -> None:
+        """Serialize reloads so they share the same teardown barrier."""
+        async with reload_lock:
+            await _async_reload_config(call)
+
+    async_register_admin_service(hass, DOMAIN, TemplateService.RELOAD, async_reload)

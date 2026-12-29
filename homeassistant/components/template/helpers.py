@@ -146,9 +146,12 @@ def _async_linked_entities(hass: HomeAssistant) -> LinkedEntities:
         ):
             return
         key = (entry.domain, entry.unique_id)
-        if (tracked := linked.get(key)) is None or not tracked.removed:
+        if (tracked := linked.get(key)) is None:
             return
-        await tracked.async_wait_for_removal()
+        current = tracked.entity()
+        if not tracked.removed and not (current and current.removal_started):
+            return
+        await tracked.async_remove()
         # The entity may have been renamed during teardown.
         entry = er.async_get(hass).async_get(entry.id)
         if linked.get(key) is not tracked or entry is None or entry.disabled:
