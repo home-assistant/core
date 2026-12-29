@@ -7,7 +7,8 @@ import logging
 import time
 from typing import cast, override
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, RequestInfo
+from multidict import MultiMapping
 from volvocarsapi.auth import AccessTokenManager
 from volvocarsapi.models import VolvoApiException
 
@@ -25,8 +26,9 @@ from homeassistant.helpers.redact import async_redact_data
 from .const import DATA_REFRESH_FORBIDDEN
 
 # Volvo sometimes rejects a valid refresh token with 403 Forbidden for a while.
-# Retry with a doubling delay and only ask for reauthentication when the next
-# retry would fall outside the grace period.
+# Retry with a doubling delay, scheduled from the first 403 so a late retry
+# doesn't push back the next ones, and only ask for reauthentication when the
+# next retry would fall outside the grace period.
 TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY = timedelta(minutes=2)
 TOKEN_REFRESH_FORBIDDEN_GRACE = timedelta(minutes=65)
 
@@ -42,7 +44,9 @@ class ForbiddenRefresh:
     first_forbidden: float
     next_attempt: float
     retry_delay: float
-    error: OAuth2TokenRequestReauthError
+    request_info: RequestInfo
+    headers: MultiMapping[str] | None
+    message: str
 
 
 class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
@@ -88,7 +92,7 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
             forbidden = None
 
         if forbidden is not None and now < forbidden.next_attempt:
-            raise self._transient_error(forbidden.error, forbidden.next_attempt - now)
+            raise self._transient_error(forbidden, forbidden.next_attempt - now)
 
         try:
             new_token = await self._implementation.async_refresh_token(token)
@@ -96,20 +100,24 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
             if err.status != HTTPStatus.FORBIDDEN:
                 raise
 
+            # The response may have taken a while
+            now = time.monotonic()
+
             if forbidden is None:
                 forbidden = ForbiddenRefresh(
                     refresh_token=refresh_token,
                     first_forbidden=now,
                     next_attempt=now,
                     retry_delay=TOKEN_REFRESH_FORBIDDEN_FIRST_RETRY.total_seconds(),
-                    error=err,
+                    request_info=err.request_info,
+                    headers=err.headers,
+                    message=err.message,
                 )
                 self._forbidden[self._entry_id] = forbidden
             else:
                 forbidden.retry_delay *= 2
 
-            forbidden.error = err
-            next_attempt = now + forbidden.retry_delay
+            next_attempt = forbidden.next_attempt + forbidden.retry_delay
 
             if (
                 next_attempt - forbidden.first_forbidden
@@ -118,11 +126,11 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
                 raise
 
             forbidden.next_attempt = next_attempt
+            retry_after = max(next_attempt - now, 0)
             _LOGGER.debug(
-                "Token refresh forbidden, retrying in %s seconds",
-                forbidden.retry_delay,
+                "Token refresh forbidden, retrying in %s seconds", retry_after
             )
-            raise self._transient_error(err, forbidden.retry_delay) from err
+            raise self._transient_error(forbidden, retry_after) from err
 
         self._forbidden.pop(self._entry_id, None)
         _LOGGER.debug("Token refreshed: %s", async_redact_data(new_token, _TO_REDACT))
@@ -130,15 +138,14 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
         return new_token
 
     def _transient_error(
-        self, err: OAuth2TokenRequestReauthError, retry_after: float
+        self, forbidden: ForbiddenRefresh, retry_after: float
     ) -> OAuth2TokenRequestTransientError:
         # pylint: disable-next=home-assistant-exception-not-translated
         transient = OAuth2TokenRequestTransientError(
-            request_info=err.request_info,
-            history=err.history,
-            status=err.status,
-            message=err.message,
-            headers=err.headers,
+            request_info=forbidden.request_info,
+            status=HTTPStatus.FORBIDDEN,
+            message=forbidden.message,
+            headers=forbidden.headers,
             domain=self.service_domain,
         )
         # Keeps setup retries in line with the backoff

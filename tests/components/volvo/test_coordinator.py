@@ -5,13 +5,17 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from http import HTTPStatus
 import logging
+import time
 from typing import Any
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from volvocarsapi.api import VolvoCarsApi
 from volvocarsapi.auth import VOLVOID_SERVER
 from volvocarsapi.models import (
@@ -19,6 +23,7 @@ from volvocarsapi.models import (
     VolvoAuthException,
     VolvoCarsValueField,
 )
+from yarl import URL
 
 from homeassistant.components.volvo.const import DOMAIN
 from homeassistant.components.volvo.coordinator import (
@@ -500,6 +505,47 @@ async def test_token_refresh_forbidden_is_retried(
     await hass.async_block_till_done()
     assert aioclient_mock.call_count == 1
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+@pytest.mark.usefixtures("mock_api")
+async def test_token_refresh_forbidden_slow_response(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test slow responses and late retries don't shorten the grace period."""
+    assert await setup_integration()
+
+    attempts: list[float] = []
+
+    async def _slow_forbidden(
+        method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        freezer.tick(timedelta(seconds=50))
+        attempts.append(time.monotonic())
+        return AiohttpClientMockResponse(method, url, status=HTTPStatus.FORBIDDEN)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, side_effect=_slow_forbidden)
+
+    async def _poll(minutes: int) -> None:
+        for _ in range(minutes):
+            freezer.tick(timedelta(minutes=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Each retry runs almost a minute late, which mustn't drop the last one
+    await _poll(58)
+    assert len(attempts) == 5
+    assert not hass.config_entries.flow.async_progress()
+
+    await _poll(5)
+    assert attempts[5] - attempts[0] >= timedelta(minutes=62).total_seconds()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
