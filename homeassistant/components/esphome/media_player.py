@@ -16,22 +16,21 @@ from aioesphomeapi import (
     MediaPlayerSupportedFormat,
 )
 
-from homeassistant.components import media_source
+from homeassistant.components import media_source, tts
+from homeassistant.components.assist_satellite import SPEECH_GAIN_DB
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
     async_process_play_media_url,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
@@ -48,6 +47,8 @@ from .ffmpeg_proxy import async_create_proxy_url
 PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
+
+_TTS_MEDIA_SOURCE_PREFIX = f"{media_source.URI_SCHEME}{tts.DOMAIN}/"
 
 _STATES: EsphomeEnumMapper[EspMediaPlayerState, MediaPlayerState] = EsphomeEnumMapper(
     {
@@ -145,7 +146,7 @@ class EsphomeMediaPlayer(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
         """Send the play command with media url to the media player."""
-        enqueue = kwargs.get(ATTR_MEDIA_ENQUEUE)
+        enqueue = kwargs.get(MediaPlayerServiceArgument.ENQUEUE)
         # The device can only append to its playlist or replace it
         if enqueue in (MediaPlayerEnqueue.NEXT, MediaPlayerEnqueue.PLAY):
             raise ServiceValidationError(
@@ -153,6 +154,13 @@ class EsphomeMediaPlayer(
                 translation_key="enqueue_mode_not_supported",
                 translation_placeholders={"enqueue": enqueue},
             )
+        announcement = kwargs.get(MediaPlayerServiceArgument.ANNOUNCE)
+        # Only speech gets the gain. Other announcement media keeps its level.
+        gain_db = (
+            SPEECH_GAIN_DB
+            if announcement is True and _needs_speech_gain(self.hass, media_id)
+            else None
+        )
         if media_source.is_media_source_id(media_id):
             sourced_media = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
@@ -160,8 +168,9 @@ class EsphomeMediaPlayer(
             media_id = sourced_media.url
 
         media_id = async_process_play_media_url(self.hass, media_id)
-        announcement = kwargs.get(ATTR_MEDIA_ANNOUNCE)
-        bypass_proxy = kwargs.get(ATTR_MEDIA_EXTRA, {}).get(ATTR_BYPASS_PROXY)
+        bypass_proxy = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get(
+            ATTR_BYPASS_PROXY
+        )
         supported_formats = self._entry_data.media_player_formats.get(self)
 
         if (
@@ -170,7 +179,7 @@ class EsphomeMediaPlayer(
             and _is_url(media_id)
             and (
                 proxy_url := self._get_proxy_url(
-                    supported_formats, media_id, announcement is True
+                    supported_formats, media_id, announcement is True, gain_db
                 )
             )
         ):
@@ -200,6 +209,7 @@ class EsphomeMediaPlayer(
         supported_formats: list[MediaPlayerSupportedFormat],
         url: str,
         announcement: bool,
+        gain_db: float | None = None,
     ) -> str | None:
         """Get URL for ffmpeg proxy."""
         # Choose the first default or announcement supported format
@@ -249,6 +259,7 @@ class EsphomeMediaPlayer(
             rate=rate,
             channels=channels,
             width=width,
+            gain_db=gain_db,
         )
 
         # Resolve URL
@@ -393,6 +404,24 @@ def _is_url(url: str) -> bool:
     """Validate the URL can be parsed and at least has scheme + netloc."""
     result = urlparse(url)
     return all([result.scheme, result.netloc])
+
+
+def _needs_speech_gain(hass: HomeAssistant, media_id: str) -> bool:
+    """Return if the media is speech without a gain in its own options."""
+    if not media_id.startswith(_TTS_MEDIA_SOURCE_PREFIX):
+        return False
+    parsed = tts.parse_media_source_id(media_id.removeprefix(_TTS_MEDIA_SOURCE_PREFIX))
+    options: dict | None
+    if "stream" in parsed:
+        stream = tts.async_get_stream(
+            hass,
+            parsed["stream"],  # type: ignore[typeddict-item]
+        )
+        options = stream.options if stream else None
+    else:
+        options = parsed["options"]["options"]
+    # Text-to-speech applies a gain from the options itself
+    return tts.TextToSpeechCommonOption.PREFERRED_GAIN not in (options or {})
 
 
 async_setup_entry = partial(

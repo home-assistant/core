@@ -7,10 +7,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.wake_on_lan.const import DOMAIN
-from homeassistant.components.wake_on_lan.services import SERVICE_SEND_MAGIC_PACKET
+from homeassistant.components.wake_on_lan.services import WakeOnLanService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 
 async def test_unload_entry(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:
@@ -22,6 +21,7 @@ async def test_unload_entry(hass: HomeAssistant, loaded_entry: MockConfigEntry) 
     assert loaded_entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.usefixtures("loaded_entry")
 async def test_send_magic_packet(hass: HomeAssistant) -> None:
     """Test of send magic packet service call."""
     with patch(
@@ -32,11 +32,9 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         bc_ip = "192.168.255.255"
         bc_port = 999
 
-        await async_setup_component(hass, DOMAIN, {})
-
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SEND_MAGIC_PACKET,
+            WakeOnLanService.SEND_MAGIC_PACKET,
             {"mac": mac, "broadcast_address": bc_ip, "broadcast_port": bc_port},
             blocking=True,
         )
@@ -48,7 +46,7 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         mocked_wakeonlan.reset_mock()
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SEND_MAGIC_PACKET,
+            WakeOnLanService.SEND_MAGIC_PACKET,
             {
                 "mac": mac,
                 "secureon_password": secureon_password,
@@ -65,7 +63,7 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         mocked_wakeonlan.reset_mock()
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SEND_MAGIC_PACKET,
+            WakeOnLanService.SEND_MAGIC_PACKET,
             {"mac": mac, "broadcast_address": bc_ip},
             blocking=True,
         )
@@ -77,7 +75,7 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         mocked_wakeonlan.reset_mock()
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SEND_MAGIC_PACKET,
+            WakeOnLanService.SEND_MAGIC_PACKET,
             {"mac": mac, "broadcast_port": bc_port},
             blocking=True,
         )
@@ -90,7 +88,7 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
         with pytest.raises(probatio.Invalid):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_SEND_MAGIC_PACKET,
+                WakeOnLanService.SEND_MAGIC_PACKET,
                 {"broadcast_address": bc_ip},
                 blocking=True,
             )
@@ -98,7 +96,7 @@ async def test_send_magic_packet(hass: HomeAssistant) -> None:
 
         mocked_wakeonlan.reset_mock()
         await hass.services.async_call(
-            DOMAIN, SERVICE_SEND_MAGIC_PACKET, {"mac": mac}, blocking=True
+            DOMAIN, WakeOnLanService.SEND_MAGIC_PACKET, {"mac": mac}, blocking=True
         )
         assert len(mocked_wakeonlan.mock_calls) == 1
         assert mocked_wakeonlan.mock_calls[0][1][0] == mac

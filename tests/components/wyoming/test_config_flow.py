@@ -1,6 +1,7 @@
 """Test the Wyoming config flow."""
 
 from ipaddress import IPv4Address
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,8 +11,10 @@ from wyoming.info import Info
 
 from homeassistant import config_entries
 from homeassistant.components.wyoming.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -341,6 +344,143 @@ async def test_zeroconf_discovery_already_configured(
     assert entry.unique_id == "test_zeroconf_name._wyoming._tcp.local._Test Satellite"
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param({"host": "192.168.1.5", "port": 12345}, id="new_host"),
+        pytest.param({"host": "127.0.0.1", "port": 10300}, id="new_port"),
+    ],
+)
+async def test_zeroconf_discovery_updates_host(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> None:
+    """Test discovery moves a configured service to its new address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=data,
+        unique_id="test_zeroconf_name._wyoming._tcp.local._Test Satellite",
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=SATELLITE_INFO,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=ZEROCONF_DISCOVERY,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert entry.data == {"host": "127.0.0.1", "port": 12345}
+
+
+async def test_zeroconf_discovery_keeps_host_used_by_other_entry(
+    hass: HomeAssistant,
+) -> None:
+    """Test discovery doesn't move an entry onto another entry's address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.1.5", "port": 12345},
+        unique_id="test_zeroconf_name._wyoming._tcp.local._Test Satellite",
+    )
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, data={"host": "127.0.0.1", "port": 12345}
+    )
+    other_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=SATELLITE_INFO,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=ZEROCONF_DISCOVERY,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert entry.data == {"host": "192.168.1.5", "port": 12345}
+    assert other_entry.data == {"host": "127.0.0.1", "port": 12345}
+    assert other_entry.unique_id is None
+
+
+async def test_zeroconf_discovery_updates_host_of_loaded_entry(
+    hass: HomeAssistant,
+    stt_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test discovery of a loaded entry leaves the reload to its update listener."""
+    hass.config_entries.async_update_entry(
+        stt_config_entry, unique_id="test_zeroconf_name._wyoming._tcp.local._Test ASR"
+    )
+    await hass.config_entries.async_setup(stt_config_entry.entry_id)
+    update_listener = AsyncMock()
+    stt_config_entry.add_update_listener(update_listener)
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=ZEROCONF_DISCOVERY,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+        await hass.async_block_till_done()
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert stt_config_entry.data == {"host": "127.0.0.1", "port": 12345}
+    assert stt_config_entry.state is ConfigEntryState.LOADED
+    assert len(update_listener.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 1
+    assert "has an update listener" not in caplog.text
+
+
+async def test_zeroconf_discovery_retries_entry_at_new_host(
+    hass: HomeAssistant,
+    stt_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test discovery of an entry in setup retry reloads it at the new address."""
+    hass.config_entries.async_update_entry(
+        stt_config_entry, unique_id="test_zeroconf_name._wyoming._tcp.local._Test ASR"
+    )
+    hosts: list[tuple[str, int]] = []
+
+    async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        hosts.append((entry.data["host"], entry.data["port"]))
+        if entry.data["host"] == "1.2.3.4":
+            raise ConfigEntryNotReady
+
+    mock_setup_entry.side_effect = setup_entry
+    await hass.config_entries.async_setup(stt_config_entry.entry_id)
+    assert stt_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=ZEROCONF_DISCOVERY,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+        await hass.async_block_till_done()
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert stt_config_entry.data == {"host": "127.0.0.1", "port": 12345}
+    assert stt_config_entry.state is ConfigEntryState.LOADED
+    assert hosts == [("1.2.3.4", 1234), ("127.0.0.1", 12345)]
+
+
 async def test_bad_config_entry(hass: HomeAssistant) -> None:
     """Test we can continue if a config entry is missing info."""
     entry = MockConfigEntry(
@@ -368,3 +508,155 @@ async def test_bad_config_entry(hass: HomeAssistant) -> None:
             context={"source": config_entries.SOURCE_ZEROCONF},
         )
         assert result.get("type") is FlowResultType.FORM
+
+
+@pytest.mark.parametrize(
+    "user_input",
+    [
+        pytest.param({"host": "1.1.1.1", "port": 4321}, id="new_host_port"),
+        pytest.param({"host": "1.2.3.4", "port": 1234}, id="unchanged"),
+    ],
+)
+async def test_reconfigure(
+    hass: HomeAssistant,
+    stt_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    user_input: dict[str, Any],
+) -> None:
+    """Test reconfiguring the host and port of an entry that is not loaded."""
+    result = await stt_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert stt_config_entry.data == user_input
+    assert stt_config_entry.state is ConfigEntryState.LOADED
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_reconfigure_with_update_listener(
+    hass: HomeAssistant,
+    stt_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test reconfiguring a loaded entry leaves the reload to its update listener."""
+    await hass.config_entries.async_setup(stt_config_entry.entry_id)
+    update_listener = AsyncMock()
+    stt_config_entry.add_update_listener(update_listener)
+
+    result = await stt_config_entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "1.1.1.1", "port": 4321}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert stt_config_entry.data == {"host": "1.1.1.1", "port": 4321}
+    assert stt_config_entry.state is ConfigEntryState.LOADED
+    assert len(update_listener.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 1
+    assert "has an update listener" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("info", "error"),
+    [
+        pytest.param(None, "cannot_connect", id="cannot_connect"),
+        pytest.param(EMPTY_INFO, "no_services", id="no_services"),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant,
+    stt_config_entry: MockConfigEntry,
+    info: Info | None,
+    error: str,
+) -> None:
+    """Test errors during reconfiguration and recovering from them."""
+    result = await stt_config_entry.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=info,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "1.1.1.1", "port": 4321}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "1.1.1.1", "port": 4321}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert stt_config_entry.data == {"host": "1.1.1.1", "port": 4321}
+
+
+async def test_reconfigure_already_configured(
+    hass: HomeAssistant, stt_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring to the endpoint of another entry aborts."""
+    MockConfigEntry(domain=DOMAIN, data={"host": "1.1.1.1", "port": 4321}).add_to_hass(
+        hass
+    )
+
+    result = await stt_config_entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=STT_INFO,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "1.1.1.1", "port": 4321}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert stt_config_entry.data == {"host": "1.2.3.4", "port": 1234}
+
+
+async def test_reconfigure_already_configured_during_connect(
+    hass: HomeAssistant, stt_config_entry: MockConfigEntry
+) -> None:
+    """Test an entry claiming the endpoint during the connection check aborts."""
+
+    async def add_entry_and_load_info(*args: Any, **kwargs: Any) -> Info:
+        # Simulates a concurrent flow saving the same endpoint while we connect
+        MockConfigEntry(
+            domain=DOMAIN, data={"host": "1.1.1.1", "port": 4321}
+        ).add_to_hass(hass)
+        return STT_INFO
+
+    result = await stt_config_entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        side_effect=add_entry_and_load_info,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "1.1.1.1", "port": 4321}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert stt_config_entry.data == {"host": "1.2.3.4", "port": 1234}

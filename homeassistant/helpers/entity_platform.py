@@ -1150,6 +1150,9 @@ class EntityPlatform:
                     original_device_class=entity.device_class,
                     original_icon=entity.icon,
                     original_name=entity_name,
+                    original_unit_of_measurement=(
+                        entity.internal_original_unit_of_measurement
+                    ),
                     suggested_object_id=suggested_object_id,
                     supported_features=entity.supported_features,
                     translation_key=entity.translation_key,
@@ -1215,9 +1218,6 @@ class EntityPlatform:
         """
         self.async_cancel_retry_setup()
         self._entity_limit_warned = False
-
-        if not self.entities:
-            return
 
         # Removals are awaited in series since in most
         # cases calling async_remove will not yield control
@@ -1346,10 +1346,11 @@ class EntityPlatform:
                 # If we know we will update sequentially, we want to avoid scheduling
                 # the coroutines as tasks that will wait on the semaphore lock.
                 for entity in list(self.entities.values()):
-                    # If the entity is removed from hass during the previous
-                    # entity being updated, we need to skip updating the
-                    # entity.
-                    if entity.should_poll and entity.hass:
+                    # Skip entities removed while a previous entity was updating
+                    if (
+                        entity.should_poll
+                        and self.entities.get(entity.entity_id) is entity
+                    ):
                         await entity.async_update_ha_state(True)
                 return
 

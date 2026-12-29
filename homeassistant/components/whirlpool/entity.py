@@ -39,12 +39,10 @@ class WhirlpoolEntity(Entity):
     async def async_added_to_hass(self) -> None:
         """Register attribute updates callback."""
         self._appliance.register_attr_callback(self._async_attr_callback)
+        self.async_on_remove(
+            lambda: self._appliance.unregister_attr_callback(self._async_attr_callback)
+        )
         self._async_attr_callback()
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Unregister attribute updates callback."""
-        self._appliance.unregister_attr_callback(self._async_attr_callback)
 
     @callback
     def _async_attr_callback(self) -> None:
@@ -82,7 +80,7 @@ class WhirlpoolOvenEntity(WhirlpoolEntity):
         if oven.get_oven_cavity_exists(
             OvenCavity.Upper
         ) and oven.get_oven_cavity_exists(OvenCavity.Lower):
-            return "_upper" if cavity == OvenCavity.Upper else "_lower"
+            return "_upper" if cavity is OvenCavity.Upper else "_lower"
         return ""
 
     def __init__(

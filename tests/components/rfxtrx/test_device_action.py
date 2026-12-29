@@ -1,6 +1,7 @@
 """The tests for RFXCOM RFXtrx device actions."""
 
 from typing import Any, NamedTuple
+from unittest.mock import Mock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_get_device_automations
@@ -13,6 +14,7 @@ from homeassistant.components.rfxtrx import DOMAIN, device_action
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.template import Template
 from homeassistant.setup import async_setup_component
 
 from .conftest import create_rfx_test_entry, get_device_identifier
@@ -163,6 +165,39 @@ async def test_action(
     await hass.async_block_till_done()
 
     rfxtrx.transport.send.assert_called_once_with(bytearray.fromhex(expected))
+
+
+async def test_action_templated_enabled(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    rfxtrx: Mock,
+) -> None:
+    """Test calling a validated action which has a templated enabled option."""
+    device = DEVICE_LIGHTING_1
+
+    mock_entry = await setup_entry(hass, {device.code: {}})
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        get_device_identifier(mock_entry, device.device_identifier[1]),
+        mock_entry.entry_id,
+    )
+    assert device_entry
+
+    # Validation turns a templated enabled option into a Template object
+    await device_action.async_call_action_from_config(
+        hass,
+        {
+            "domain": DOMAIN,
+            "device_id": device_entry.id,
+            "type": "send_command",
+            "subtype": "On",
+            "enabled": Template("{{ true }}", hass),
+        },
+        {},
+        None,
+    )
+
+    rfxtrx.transport.send.assert_called_once_with(bytearray.fromhex("0710000045050100"))
 
 
 async def test_get_actions_missing_identifier(

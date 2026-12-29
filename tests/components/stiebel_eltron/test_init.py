@@ -20,6 +20,7 @@ from homeassistant.components.stiebel_eltron.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 CLIMATE_ENTITY_ID = "climate.stiebel_eltron_lwz"
 
@@ -92,6 +93,24 @@ async def test_async_setup_entry_conflicting_link_settings(
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_config_entry.reason is not None
     assert "different link settings" in mock_config_entry.reason
+
+
+async def test_async_setup_entry_unrelated_error_has_no_reason(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only the dedicated error is reported as conflicting link settings."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.stiebel_eltron.async_get_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert result is False
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason is None
 
 
 async def test_async_setup_entry_modbus_error(

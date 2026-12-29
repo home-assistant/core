@@ -15,13 +15,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import select
 from homeassistant.components.ecovacs.const import DOMAIN
 from homeassistant.components.ecovacs.controller import EcovacsController
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_OPTION,
-    SERVICE_SELECT_OPTION,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.components.select import SelectService, SelectServiceArgument
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -172,8 +167,8 @@ async def test_selects_change(
     device._execute_command.reset_mock()
     await hass.services.async_call(
         select.DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: set_state},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: set_state},
         blocking=True,
     )
     device._execute_command.assert_called_with(command)

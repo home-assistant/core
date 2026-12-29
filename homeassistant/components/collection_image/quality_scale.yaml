@@ -5,9 +5,7 @@ rules:
     status: exempt
     comment: Integration does not poll.
   brands: done
-  common-modules:
-    status: exempt
-    comment: No common modules exist, only a single platform.
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
@@ -51,9 +49,7 @@ rules:
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates:
-    status: exempt
-    comment: Does not communicate with a device or external service, so no limit is necessary.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Does not authenticate.
@@ -70,7 +66,9 @@ rules:
   discovery:
     status: exempt
     comment: Nothing to discover.
-  docs-data-update: todo
+  docs-data-update:
+    status: exempt
+    comment: Integration does not poll any device or receive updates.
   docs-examples: todo
   docs-known-limitations:
     status: exempt
@@ -81,20 +79,24 @@ rules:
   docs-supported-functions:
     status: exempt
     comment: Integration does not support physical devices.
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: Integration does not support physical devices.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations: todo
+  entity-translations:
+    status: exempt
+    comment: Entity name is provided by the user and cannot be translated.
   exception-translations: done
   icon-translations:
     status: exempt
     comment: No meaningful icon translations for an image entity.
-  reconfiguration-flow: done
+  reconfiguration-flow:
+    status: exempt
+    comment: The options flow handles all editable integration settings.
   repair-issues:
     status: exempt
     comment: Nothing to repair.

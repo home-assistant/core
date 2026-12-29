@@ -4,12 +4,14 @@ from collections.abc import Collection
 from datetime import timedelta
 
 from openwrt_luci_rpc import OpenWrtRpc
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.device_tracker.legacy import (
     YAML_DEVICES,
     async_load_config,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -18,8 +20,12 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import (
     DEFAULT_SSL,
@@ -55,6 +61,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LuciConfigEntry) -> None
     except (ConnectionError, RequestsConnectionError) as err:
         raise ConfigEntryNotReady(
             f"Cannot connect to router at {entry.data[CONF_HOST]}"
+        ) from err
+    except PageNotFoundError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="luci_mod_rpc_missing",
+            translation_placeholders={"host": entry.data[CONF_HOST]},
         ) from err
 
     coordinator = LuciCoordinator(hass, entry, router)
@@ -131,3 +143,27 @@ async def _async_check_legacy_known_devices(
 async def async_unload_entry(hass: HomeAssistant, entry: LuciConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: LuciConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing a client device while the client is not connected."""
+    if not isinstance(device_entry, dr.DeviceEntry):
+        # This integration does not create child devices.
+        return False
+    if entry.state is not ConfigEntryState.LOADED:
+        return True
+    coordinator = entry.runtime_data
+    device_macs = {
+        mac
+        for connection_type, mac in device_entry.connections
+        if connection_type == dr.CONNECTION_NETWORK_MAC
+    }
+    if any(dr.format_mac(mac) in device_macs for mac in coordinator.data):
+        return False
+    # Forget the client, so it is added again when it reconnects
+    coordinator.tracked_macs -= {
+        mac for mac in coordinator.tracked_macs if dr.format_mac(mac) in device_macs
+    }
+    return True

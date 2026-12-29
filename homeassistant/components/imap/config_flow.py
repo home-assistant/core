@@ -4,17 +4,11 @@ from collections.abc import Mapping
 import ssl
 from typing import Any, override
 
-from aioimaplib import AioImapException
+from aioimaplib import IMAP4_SSL, AioImapException
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import (
-    CONF_NAME,
-    CONF_PASSWORD,
-    CONF_PORT,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
-)
+from homeassistant.const import CONF_PASSWORD, CONF_PORT, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import config_validation as cv
@@ -123,6 +117,7 @@ async def validate_input(
     }:
         return errors
 
+    imap_client: IMAP4_SSL | None = None
     try:
         imap_client = await connect_to_server(user_input)
         result, lines = await imap_client.search(
@@ -144,6 +139,9 @@ async def validate_input(
                 errors[CONF_CHARSET] = "invalid_charset"
             else:
                 errors[CONF_SEARCH] = "invalid_search"
+    finally:
+        if imap_client:
+            imap_client.protocol.transport.close()
 
     return errors
 
@@ -198,8 +196,8 @@ class IMAPConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             description_placeholders={
-                CONF_USERNAME: reauth_entry.data[CONF_USERNAME],
-                CONF_NAME: reauth_entry.title,
+                "username": reauth_entry.data[CONF_USERNAME],
+                "name": reauth_entry.title,
             },
             step_id="reauth_confirm",
             data_schema=probatio.Schema(

@@ -5,44 +5,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, override
 
-from homematicip.base.enums import FunctionalChannelType, ValveState
-from homematicip.base.functionalChannels import (
-    FloorTerminalBlockMechanicChannel,
-    FunctionalChannel,
-)
-from homematicip.device import (
-    Device,
-    EnergySensorsInterface,
-    FloorTerminalBlock6,
-    FloorTerminalBlock10,
-    FloorTerminalBlock12,
-    HeatingThermostat,
-    HeatingThermostatCompact,
-    HeatingThermostatEvo,
-    HomeControlAccessPoint,
-    LightSensor,
-    MotionDetectorIndoor,
-    MotionDetectorOutdoor,
-    MotionDetectorSwitchOutdoor,
-    PassageDetector,
-    PresenceDetectorIndoor,
-    RoomControlDeviceAnalog,
-    RotaryHandleSensor,
-    SmokeDetector,
-    SoilMoistureSensorInterface,
-    TemperatureDifferenceSensor2,
-    TemperatureHumiditySensorDisplay,
-    TemperatureHumiditySensorOutdoor,
-    TemperatureHumiditySensorWithoutDisplay,
-    TiltVibrationSensor,
-    UltrasonicDistanceSensor,
-    WateringActuator,
-    WaterSupplyStop,
-    WeatherSensor,
-    WeatherSensorPlus,
-    WeatherSensorPro,
-    WiredFloorTerminalBlock12,
-)
+from homematicip.base.enums import FunctionalChannelType, UserRole, ValveState
+from homematicip.base.functionalChannels import FunctionalChannel
+from homematicip.client import Client
+from homematicip.device import Device, SmokeDetector
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -53,6 +19,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     DEGREE,
     LIGHT_LUX,
+    EntityCategory,
     UnitOfDensity,
     UnitOfEnergy,
     UnitOfLength,
@@ -68,11 +35,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
+from .const import HMIPC_HAPID
 from .entity import HomematicipGenericEntity
 from .hap import HomematicIPConfigEntry, HomematicipHAP
 from .helpers import (
-    get_channel_index_by_type,
     get_channels_from_device,
+    get_own_client,
     smoke_detector_channel_data_exists,
 )
 
@@ -141,18 +109,18 @@ SMOKE_DETECTOR_SENSORS: tuple[HmipSmokeDetectorSensorDescription, ...] = (
 
 
 @dataclass(frozen=True, kw_only=True)
-class HmipSensorDescription[_DeviceT: Device](SensorEntityDescription):
-    """Describe a simple HomematicIP sensor."""
+class HmipSensorDescription(SensorEntityDescription):
+    """Describe a simple HomematicIP sensor on a functional channel."""
 
-    value_fn: Callable[[_DeviceT], StateType] = lambda _: None
-    # for values that live on the channel instead of the device
-    channel_value_fn: Callable[[FunctionalChannel], StateType] | None = None
-    exists_fn: Callable[[_DeviceT], bool] = lambda _: True
-    extra_attrs_fn: Callable[[_DeviceT], dict[str, Any]] | None = None
-    icon_fn: Callable[[_DeviceT], str] | None = None
-    channel: int
-    # for devices whose channel does not sit at the position `channel` names
-    channel_type: FunctionalChannelType | None = None
+    value_fn: Callable[[FunctionalChannel], StateType]
+    exists_fn: Callable[[FunctionalChannel], bool] = lambda _: True
+    extra_attrs_fn: Callable[[FunctionalChannel], dict[str, Any]] | None = None
+    icon_fn: Callable[[FunctionalChannel], str] | None = None
+    # sensors that predate the lookup by channel type keep the fixed channel of
+    # their unique id, even where the channel sits at another index
+    unique_id_channel: int | None = None
+    # one sensor per channel, told apart by the channel label in the name
+    name_by_channel: bool = False
 
 
 ATTR_ACCELERATION_SENSOR_NEUTRAL_POSITION = "acceleration_sensor_neutral_position"
@@ -175,6 +143,12 @@ CARBON_DIOXIDE_CHANNELS = (
     FunctionalChannelType.WALL_MOUNTED_THERMOSTAT_WITH_CARBON_CHANNEL,
 )
 
+FLOOR_TERMINAL_BLOCK_VALVE_CHANNELS = (
+    FunctionalChannelType.FLOOR_TERMINAL_BLOCK_MECHANIC_CHANNEL,
+    FunctionalChannelType.FLOOR_TERMINAL_BLOCK_CHANNEL,
+    FunctionalChannelType.FLOOR_TERMINAL_BLOCK_LOCAL_PUMP_CHANNEL,
+)
+
 ESI_TYPE_UNKNOWN = "UNKNOWN"
 ESI_CONNECTED_SENSOR_TYPE_IEC = "ES_IEC"
 ESI_CONNECTED_SENSOR_TYPE_GAS = "ES_GAS"
@@ -194,93 +168,94 @@ ILLUMINATION_DEVICE_ATTRIBUTES = {
 }
 
 TILT_STATE_VALUES = ["neutral", "tilted", "non_neutral"]
+VALVE_STATE_VALUES = [valve_state.name.lower() for valve_state in ValveState]
 WINDOW_STATE_VALUES = ["open", "closed", "tilted"]
 
 
-def _temperature_value(device: Device) -> float | None:
-    if hasattr(device, "valveActualTemperature"):
-        return device.valveActualTemperature
-    return getattr(device, "actualTemperature", None)
+def _temperature_value(channel: FunctionalChannel) -> float | None:
+    if hasattr(channel, "valveActualTemperature"):
+        return channel.valveActualTemperature
+    return getattr(channel, "actualTemperature", None)
 
 
-def _temperature_extras(device: Device) -> dict[str, Any]:
-    offset = getattr(device, "temperatureOffset", None)
+def _temperature_extras(channel: FunctionalChannel) -> dict[str, Any]:
+    offset = getattr(channel, "temperatureOffset", None)
     if offset is not None:
         return {ATTR_TEMPERATURE_OFFSET: offset}
     return {}
 
 
-def _illuminance_value(device: Device) -> float | None:
-    if hasattr(device, "averageIllumination"):
-        return device.averageIllumination
-    return getattr(device, "illumination", None)
+def _illuminance_value(channel: FunctionalChannel) -> float | None:
+    if hasattr(channel, "averageIllumination"):
+        return channel.averageIllumination
+    return getattr(channel, "illumination", None)
 
 
-def _illuminance_extras(device: Device) -> dict[str, Any]:
+def _illuminance_extras(channel: FunctionalChannel) -> dict[str, Any]:
     return {
         attr_key: value
         for attr, attr_key in ILLUMINATION_DEVICE_ATTRIBUTES.items()
-        if (value := getattr(device, attr, None)) is not None
+        if (value := getattr(channel, attr, None)) is not None
     }
 
 
-def _absolute_humidity_value(device: Device) -> float | None:
-    value = getattr(device, "vaporAmount", None)
+def _absolute_humidity_value(channel: FunctionalChannel) -> float | None:
+    value = getattr(channel, "vaporAmount", None)
     if value is None or value == "":
         return None
     return value
 
 
-def _windspeed_extras(device: Device) -> dict[str, Any]:
+def _windspeed_extras(channel: FunctionalChannel) -> dict[str, Any]:
     extras: dict[str, Any] = {}
-    wind_direction = getattr(device, "windDirection", None)
+    wind_direction = getattr(channel, "windDirection", None)
     if wind_direction is not None:
         extras[ATTR_WIND_DIRECTION] = _get_wind_direction(wind_direction)
-    wind_direction_variation = getattr(device, "windDirectionVariation", None)
+    wind_direction_variation = getattr(channel, "windDirectionVariation", None)
     if wind_direction_variation is not None:
         extras[ATTR_WIND_DIRECTION_VARIATION] = wind_direction_variation
     return extras
 
 
-def _heating_valve_value(device: Device) -> int | None:
-    if device.valveState != ValveState.ADAPTION_DONE:
+def _heating_valve_value(channel: FunctionalChannel) -> int | None:
+    if channel.valveState != ValveState.ADAPTION_DONE:
         return None
-    return round(device.valvePosition * 100)
+    return round(channel.valvePosition * 100)
 
 
-def _heating_valve_icon(device: Device) -> str:
-    if device.valveState != ValveState.ADAPTION_DONE:
+def _heating_valve_icon(channel: FunctionalChannel) -> str:
+    if channel.valveState != ValveState.ADAPTION_DONE:
         return "mdi:alert"
     return "mdi:radiator"
 
 
-def _passage_counter_extras(device: Device) -> dict[str, Any]:
+def _passage_counter_extras(channel: FunctionalChannel) -> dict[str, Any]:
     return {
-        ATTR_LEFT_COUNTER: device.leftCounter,
-        ATTR_RIGHT_COUNTER: device.rightCounter,
+        ATTR_LEFT_COUNTER: channel.leftCounter,
+        ATTR_RIGHT_COUNTER: channel.rightCounter,
     }
 
 
-TEMPERATURE_DESC = HmipSensorDescription[Device](
+TEMPERATURE_DESC = HmipSensorDescription(
     key="temperature",
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=_temperature_value,
     extra_attrs_fn=_temperature_extras,
-    channel=1,
+    unique_id_channel=1,
 )
 
-HUMIDITY_DESC = HmipSensorDescription[Device](
+HUMIDITY_DESC = HmipSensorDescription(
     key="humidity",
     device_class=SensorDeviceClass.HUMIDITY,
     native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.humidity,
-    channel=1,
+    value_fn=lambda channel: channel.humidity,
+    unique_id_channel=1,
 )
 
-ABSOLUTE_HUMIDITY_DESC = HmipSensorDescription[Device](
+ABSOLUTE_HUMIDITY_DESC = HmipSensorDescription(
     key="absolute_humidity",
     device_class=SensorDeviceClass.ABSOLUTE_HUMIDITY,
     native_unit_of_measurement=UnitOfDensity.GRAMS_PER_CUBIC_METER,
@@ -288,237 +263,225 @@ ABSOLUTE_HUMIDITY_DESC = HmipSensorDescription[Device](
     suggested_unit_of_measurement=UnitOfDensity.MILLIGRAMS_PER_CUBIC_METER,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=_absolute_humidity_value,
-    channel=1,
+    unique_id_channel=1,
 )
 
-ILLUMINANCE_DESC = HmipSensorDescription[Device](
+ILLUMINANCE_DESC = HmipSensorDescription(
     key="illuminance",
     device_class=SensorDeviceClass.ILLUMINANCE,
     native_unit_of_measurement=LIGHT_LUX,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=_illuminance_value,
     extra_attrs_fn=_illuminance_extras,
-    channel=1,
+    unique_id_channel=1,
 )
 
-MOTION_SWITCH_ILLUMINANCE_DESC = HmipSensorDescription[Device](
-    key="illuminance",
-    device_class=SensorDeviceClass.ILLUMINANCE,
-    native_unit_of_measurement=LIGHT_LUX,
-    state_class=SensorStateClass.MEASUREMENT,
-    channel_value_fn=lambda channel: channel.illumination,
-    channel=1,
-    channel_type=FunctionalChannelType.MOTION_DETECTION_CHANNEL,
-)
-
-POWER_DESC = HmipSensorDescription[Device](
+POWER_DESC = HmipSensorDescription(
     key="power",
     device_class=SensorDeviceClass.POWER,
     native_unit_of_measurement=UnitOfPower.WATT,
     state_class=SensorStateClass.MEASUREMENT,
-    channel_value_fn=lambda channel: channel.currentPowerConsumption,
-    channel=1,
-    channel_type=FunctionalChannelType.SWITCH_MEASURING_CHANNEL,
+    value_fn=lambda channel: channel.currentPowerConsumption,
 )
 
-ENERGY_DESC = HmipSensorDescription[Device](
+ENERGY_DESC = HmipSensorDescription(
     key="energy",
     device_class=SensorDeviceClass.ENERGY,
     native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
     state_class=SensorStateClass.TOTAL_INCREASING,
-    channel_value_fn=lambda channel: channel.energyCounter,
-    channel=1,
-    channel_type=FunctionalChannelType.SWITCH_MEASURING_CHANNEL,
+    value_fn=lambda channel: channel.energyCounter,
 )
 
-WIND_SPEED_DESC = HmipSensorDescription[Device](
+WIND_SPEED_DESC = HmipSensorDescription(
     key="wind_speed",
     device_class=SensorDeviceClass.WIND_SPEED,
     native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.windSpeed,
+    value_fn=lambda channel: channel.windSpeed,
     extra_attrs_fn=_windspeed_extras,
-    channel=1,
+    unique_id_channel=1,
 )
 
-TODAY_RAIN_DESC = HmipSensorDescription[Device](
+TODAY_RAIN_DESC = HmipSensorDescription(
     key="today_rain",
     translation_key="today_rain",
     device_class=SensorDeviceClass.PRECIPITATION,
     native_unit_of_measurement=UnitOfPrecipitationDepth.MILLIMETERS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: round(d.todayRainCounter, 2),
-    channel=1,
+    value_fn=lambda channel: round(channel.todayRainCounter, 2),
+    unique_id_channel=1,
 )
 
-TEMPERATURE_EXTERNAL_CH1_DESC = HmipSensorDescription[Device](
+TEMPERATURE_EXTERNAL_CH1_DESC = HmipSensorDescription(
     key="temperature_external_ch1",
     translation_key="channel_1_temperature",
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.temperatureExternalOne,
-    channel=1,
+    value_fn=lambda channel: channel.temperatureExternalOne,
+    unique_id_channel=1,
 )
 
-TEMPERATURE_EXTERNAL_CH2_DESC = HmipSensorDescription[Device](
+TEMPERATURE_EXTERNAL_CH2_DESC = HmipSensorDescription(
     key="temperature_external_ch2",
     translation_key="channel_2_temperature",
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.temperatureExternalTwo,
-    channel=1,
+    value_fn=lambda channel: channel.temperatureExternalTwo,
+    unique_id_channel=1,
 )
 
-TEMPERATURE_EXTERNAL_DELTA_DESC = HmipSensorDescription[Device](
+TEMPERATURE_EXTERNAL_DELTA_DESC = HmipSensorDescription(
     key="temperature_external_delta",
     translation_key="delta_temperature",
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.temperatureExternalDelta,
-    channel=1,
+    value_fn=lambda channel: channel.temperatureExternalDelta,
+    unique_id_channel=1,
 )
 
-DUTY_CYCLE_DESC = HmipSensorDescription[Device](
+DUTY_CYCLE_DESC = HmipSensorDescription(
     key="duty_cycle",
     translation_key="duty_cycle",
     native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     state_class=SensorStateClass.MEASUREMENT,
     icon="mdi:access-point-network",
-    value_fn=lambda d: d.dutyCycleLevel,
-    channel=0,
+    value_fn=lambda channel: channel.dutyCycleLevel,
+    unique_id_channel=0,
 )
 
-VALVE_POSITION_DESC = HmipSensorDescription[Device](
+VALVE_POSITION_DESC = HmipSensorDescription(
     key="valve_position",
     translation_key="heating",
     native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     value_fn=_heating_valve_value,
     icon_fn=_heating_valve_icon,
-    channel=1,
+    unique_id_channel=1,
 )
 
-PASSAGE_COUNTER_DESC = HmipSensorDescription[Device](
+VALVE_STATE_DESC = HmipSensorDescription(
+    key="ftb_valve_state",
+    translation_key="valve_state",
+    device_class=SensorDeviceClass.ENUM,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    options=VALVE_STATE_VALUES,
+    value_fn=lambda channel: (
+        channel.valveState.name.lower() if channel.valveState is not None else None
+    ),
+    exists_fn=lambda channel: getattr(channel, "valveState", None) is not None,
+    name_by_channel=True,
+)
+
+PASSAGE_COUNTER_DESC = HmipSensorDescription(
     key="passage_counter",
-    value_fn=lambda d: d.leftRightCounterDelta,
+    value_fn=lambda channel: channel.leftRightCounterDelta,
     extra_attrs_fn=_passage_counter_extras,
-    channel=1,
+    unique_id_channel=1,
 )
 
-TILT_ANGLE_DESC = HmipSensorDescription[Device](
+TILT_ANGLE_DESC = HmipSensorDescription(
     key="tilt_angle",
     translation_key="tilt_angle",
     native_unit_of_measurement=DEGREE,
     state_class=SensorStateClass.MEASUREMENT_ANGLE,
-    channel_value_fn=lambda channel: getattr(channel, "absoluteAngle", None),
-    channel=1,
-    channel_type=FunctionalChannelType.TILT_VIBRATION_SENSOR_CHANNEL,
+    value_fn=lambda channel: getattr(channel, "absoluteAngle", None),
 )
 
 # Only the ELV-SH-TACO carries a temperature channel next to the tilt channel.
-TILT_TEMPERATURE_DESC = HmipSensorDescription[Device](
+TILT_TEMPERATURE_DESC = HmipSensorDescription(
     key="temperature",
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=_temperature_value,
     extra_attrs_fn=_temperature_extras,
-    exists_fn=lambda d: hasattr(d, "actualTemperature"),
-    channel=1,
-    channel_type=FunctionalChannelType.TEMPERATURE_SENSOR_CHANNEL,
 )
 
-DISTANCE_DESC = HmipSensorDescription[Device](
+DISTANCE_DESC = HmipSensorDescription(
     key="distance",
     device_class=SensorDeviceClass.DISTANCE,
     native_unit_of_measurement=UnitOfLength.CENTIMETERS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.distance,
-    channel=1,
+    value_fn=lambda channel: channel.distance,
+    unique_id_channel=1,
 )
 
-HEIGHT_DESC = HmipSensorDescription[Device](
+HEIGHT_DESC = HmipSensorDescription(
     key="height",
     translation_key="height",
     device_class=SensorDeviceClass.DISTANCE,
     native_unit_of_measurement=UnitOfLength.CENTIMETERS,
     state_class=SensorStateClass.MEASUREMENT,
-    value_fn=lambda d: d.calculatedHeight,
-    channel=1,
+    value_fn=lambda channel: channel.calculatedHeight,
+    unique_id_channel=1,
 )
 
 
-WATER_FLOW_DESC = HmipSensorDescription[Device](
+WATER_FLOW_DESC = HmipSensorDescription(
     key="water_flow",
     translation_key="water_flow",
     device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
     native_unit_of_measurement=UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
     state_class=SensorStateClass.MEASUREMENT,
     suggested_display_precision=1,
-    channel_value_fn=lambda channel: channel.waterFlow,
-    channel=1,
-    channel_type=FunctionalChannelType.WATER_SUPPLY_STOP_CHANNEL,
+    value_fn=lambda channel: channel.waterFlow,
 )
 
 
-# Keys must not subclass each other so each device matches one key; the setup
-# loop breaks after the first match (enforced by
-# test_simple_sensor_descriptions_no_overlap).
-SENSOR_DESCRIPTIONS_BY_DEVICE: dict[
-    type[Device], tuple[HmipSensorDescription[Device], ...]
+# Keyed by channel type, so devices without a class in the library get these too.
+SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
+    FunctionalChannelType, tuple[HmipSensorDescription, ...]
 ] = {
-    HomeControlAccessPoint: (DUTY_CYCLE_DESC,),
-    HeatingThermostat: (VALVE_POSITION_DESC, TEMPERATURE_DESC),
-    HeatingThermostatCompact: (VALVE_POSITION_DESC, TEMPERATURE_DESC),
-    HeatingThermostatEvo: (VALVE_POSITION_DESC, TEMPERATURE_DESC),
-    TemperatureHumiditySensorDisplay: (
+    FunctionalChannelType.ACCESS_CONTROLLER_CHANNEL: (DUTY_CYCLE_DESC,),
+    FunctionalChannelType.HEATING_THERMOSTAT_CHANNEL: (
+        VALVE_POSITION_DESC,
+        TEMPERATURE_DESC,
+    ),
+    FunctionalChannelType.FLOOR_TERMINAL_BLOCK_MECHANIC_CHANNEL: (VALVE_STATE_DESC,),
+    FunctionalChannelType.WALL_MOUNTED_THERMOSTAT_PRO_CHANNEL: (
         TEMPERATURE_DESC,
         HUMIDITY_DESC,
         ABSOLUTE_HUMIDITY_DESC,
     ),
-    TemperatureHumiditySensorWithoutDisplay: (
+    FunctionalChannelType.WALL_MOUNTED_THERMOSTAT_WITHOUT_DISPLAY_CHANNEL: (
         TEMPERATURE_DESC,
         HUMIDITY_DESC,
         ABSOLUTE_HUMIDITY_DESC,
     ),
-    TemperatureHumiditySensorOutdoor: (
+    FunctionalChannelType.WALL_MOUNTED_THERMOSTAT_WITH_CARBON_CHANNEL: (
         TEMPERATURE_DESC,
         HUMIDITY_DESC,
         ABSOLUTE_HUMIDITY_DESC,
     ),
-    RoomControlDeviceAnalog: (TEMPERATURE_DESC,),
-    LightSensor: (ILLUMINANCE_DESC,),
-    MotionDetectorIndoor: (ILLUMINANCE_DESC,),
-    MotionDetectorOutdoor: (ILLUMINANCE_DESC,),
-    MotionDetectorSwitchOutdoor: (MOTION_SWITCH_ILLUMINANCE_DESC,),
-    PresenceDetectorIndoor: (ILLUMINANCE_DESC,),
-    PassageDetector: (PASSAGE_COUNTER_DESC,),
-    TemperatureDifferenceSensor2: (
+    FunctionalChannelType.CLIMATE_SENSOR_CHANNEL: (
+        TEMPERATURE_DESC,
+        HUMIDITY_DESC,
+        ABSOLUTE_HUMIDITY_DESC,
+    ),
+    FunctionalChannelType.ANALOG_ROOM_CONTROL_CHANNEL: (TEMPERATURE_DESC,),
+    FunctionalChannelType.LIGHT_SENSOR_CHANNEL: (ILLUMINANCE_DESC,),
+    FunctionalChannelType.MOTION_DETECTION_CHANNEL: (ILLUMINANCE_DESC,),
+    FunctionalChannelType.PRESENCE_DETECTION_CHANNEL: (ILLUMINANCE_DESC,),
+    FunctionalChannelType.PASSAGE_DETECTOR_CHANNEL: (PASSAGE_COUNTER_DESC,),
+    FunctionalChannelType.TEMPERATURE_SENSOR_2_EXTERNAL_DELTA_CHANNEL: (
         TEMPERATURE_EXTERNAL_CH1_DESC,
         TEMPERATURE_EXTERNAL_CH2_DESC,
         TEMPERATURE_EXTERNAL_DELTA_DESC,
     ),
-    TiltVibrationSensor: (TILT_ANGLE_DESC, TILT_TEMPERATURE_DESC),
-    UltrasonicDistanceSensor: (DISTANCE_DESC, HEIGHT_DESC),
-    WaterSupplyStop: (WATER_FLOW_DESC,),
-    WeatherSensor: (
+    FunctionalChannelType.TILT_VIBRATION_SENSOR_CHANNEL: (TILT_ANGLE_DESC,),
+    FunctionalChannelType.TEMPERATURE_SENSOR_CHANNEL: (TILT_TEMPERATURE_DESC,),
+    FunctionalChannelType.DISTANCE_SENSOR_CHANNEL: (DISTANCE_DESC, HEIGHT_DESC),
+    FunctionalChannelType.WATER_SUPPLY_STOP_CHANNEL: (WATER_FLOW_DESC,),
+    FunctionalChannelType.WEATHER_SENSOR_CHANNEL: (
         TEMPERATURE_DESC,
         HUMIDITY_DESC,
         ILLUMINANCE_DESC,
         WIND_SPEED_DESC,
         ABSOLUTE_HUMIDITY_DESC,
     ),
-    WeatherSensorPlus: (
-        TEMPERATURE_DESC,
-        HUMIDITY_DESC,
-        ILLUMINANCE_DESC,
-        WIND_SPEED_DESC,
-        TODAY_RAIN_DESC,
-        ABSOLUTE_HUMIDITY_DESC,
-    ),
-    WeatherSensorPro: (
+    FunctionalChannelType.WEATHER_SENSOR_PLUS_CHANNEL: (
         TEMPERATURE_DESC,
         HUMIDITY_DESC,
         ILLUMINANCE_DESC,
@@ -526,92 +489,102 @@ SENSOR_DESCRIPTIONS_BY_DEVICE: dict[
         TODAY_RAIN_DESC,
         ABSOLUTE_HUMIDITY_DESC,
     ),
-}
-
-# Keyed by channel type, so devices without a class in the library get these too.
-SENSOR_DESCRIPTIONS_BY_CHANNEL: dict[
-    FunctionalChannelType, tuple[HmipSensorDescription[Device], ...]
-] = {
+    FunctionalChannelType.WEATHER_SENSOR_PRO_CHANNEL: (
+        TEMPERATURE_DESC,
+        HUMIDITY_DESC,
+        ILLUMINANCE_DESC,
+        WIND_SPEED_DESC,
+        TODAY_RAIN_DESC,
+        ABSOLUTE_HUMIDITY_DESC,
+    ),
     FunctionalChannelType.SWITCH_MEASURING_CHANNEL: (POWER_DESC, ENERGY_DESC),
 }
 
 
-def get_device_handlers(hap: HomematicipHAP) -> dict[type, Callable]:
-    """Return a mapping of device types to handler functions.
-
-    Covers multi-channel and special-setup sensor entities only;
-    ``SENSOR_DESCRIPTIONS_BY_DEVICE`` handles all simple non-multi-channel sensors.
-    """
-    return {
-        RotaryHandleSensor: lambda device: [
-            HomematicipWindowStateSensor(hap, device),
-        ],
-        TiltVibrationSensor: lambda device: [
-            HomematicipTiltStateSensor(hap, device),
-        ],
-        WateringActuator: lambda device: [
-            entity
-            for ch in device.functionalChannels
-            if ch.functionalChannelType
-            == FunctionalChannelType.WATERING_ACTUATOR_CHANNEL
-            for entity in (
+def _create_channel_sensors(
+    hap: HomematicipHAP, device: Device, channel: FunctionalChannel
+) -> list[HomematicipGenericEntity]:
+    """Create the sensors of a channel that need their own class."""
+    index = channel.index
+    match channel.functionalChannelType:
+        case FunctionalChannelType.ROTARY_HANDLE_CHANNEL:
+            return [HomematicipWindowStateSensor(hap, device, index)]
+        case FunctionalChannelType.TILT_VIBRATION_SENSOR_CHANNEL:
+            return [HomematicipTiltStateSensor(hap, device, index)]
+        case FunctionalChannelType.WATERING_ACTUATOR_CHANNEL:
+            return [
                 HomematicipWaterFlowSensor(
-                    hap, device, channel=ch.index, post="currentWaterFlow"
+                    hap, device, channel=index, post="currentWaterFlow"
                 ),
                 HomematicipWaterVolumeSensor(
                     hap,
                     device,
-                    channel=ch.index,
+                    channel=index,
                     post="waterVolume",
                     attribute="waterVolume",
                 ),
-                HomematicipWaterVolumeSinceOpenSensor(
-                    hap,
-                    device,
-                    channel=ch.index,
-                ),
-            )
-        ],
-        EnergySensorsInterface: lambda device: _handle_energy_sensor_interface(
-            hap, device
-        ),
-        SoilMoistureSensorInterface: lambda device: [
-            HomematicipSoilMoistureSensor(hap, device),
-            HomematicipSoilTemperatureSensor(hap, device),
-        ],
-    }
+                HomematicipWaterVolumeSinceOpenSensor(hap, device, channel=index),
+            ]
+        case FunctionalChannelType.ENERGY_SENSORS_INTERFACE_CHANNEL:
+            return _create_energy_sensors(hap, device, channel)
+        case FunctionalChannelType.SOIL_MOISTURE_SENSOR_INTERFACE_CHANNEL:
+            return [
+                HomematicipSoilMoistureSensor(hap, device, index),
+                HomematicipSoilTemperatureSensor(hap, device, index),
+            ]
+    return []
 
 
-def _handle_energy_sensor_interface(
-    hap: HomematicipHAP, device: Device
+def _create_energy_sensors(
+    hap: HomematicipHAP, device: Device, ch: FunctionalChannel
 ) -> list[HomematicipGenericEntity]:
-    """Handle energy sensor interface devices."""
+    """Create the sensors of an energy sensors interface channel."""
+    index = ch.index
     result: list[HomematicipGenericEntity] = []
-    for ch in get_channels_from_device(
-        device, FunctionalChannelType.ENERGY_SENSORS_INTERFACE_CHANNEL
-    ):
-        if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_IEC:
-            if ch.currentPowerConsumption is not None:
-                result.append(HmipEsiIecPowerConsumption(hap, device))
-            if ch.energyCounterOneType != ESI_TYPE_UNKNOWN:
-                result.append(HmipEsiIecEnergyCounterHighTariff(hap, device))
-            if ch.energyCounterTwoType != ESI_TYPE_UNKNOWN:
-                result.append(HmipEsiIecEnergyCounterLowTariff(hap, device))
-            if ch.energyCounterThreeType != ESI_TYPE_UNKNOWN:
-                result.append(HmipEsiIecEnergyCounterInputSingleTariff(hap, device))
+    if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_IEC:
+        if ch.currentPowerConsumption is not None:
+            result.append(HmipEsiIecPowerConsumption(hap, device, index))
+        if ch.energyCounterOneType != ESI_TYPE_UNKNOWN:
+            result.append(HmipEsiIecEnergyCounterHighTariff(hap, device, index))
+        if ch.energyCounterTwoType != ESI_TYPE_UNKNOWN:
+            result.append(HmipEsiIecEnergyCounterLowTariff(hap, device, index))
+        if ch.energyCounterThreeType != ESI_TYPE_UNKNOWN:
+            result.append(HmipEsiIecEnergyCounterInputSingleTariff(hap, device, index))
 
-        if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_GAS:
-            if ch.currentGasFlow is not None:
-                result.append(HmipEsiGasCurrentGasFlow(hap, device))
-            if ch.gasVolume is not None:
-                result.append(HmipEsiGasGasVolume(hap, device))
+    if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_GAS:
+        if ch.currentGasFlow is not None:
+            result.append(HmipEsiGasCurrentGasFlow(hap, device, index))
+        if ch.gasVolume is not None:
+            result.append(HmipEsiGasGasVolume(hap, device, index))
 
-        if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_LED:
-            if ch.currentPowerConsumption is not None:
-                result.append(HmipEsiLedCurrentPowerConsumption(hap, device))
-            result.append(HmipEsiLedEnergyCounterHighTariff(hap, device))
+    if ch.connectedEnergySensorType == ESI_CONNECTED_SENSOR_TYPE_LED:
+        if ch.currentPowerConsumption is not None:
+            result.append(HmipEsiLedCurrentPowerConsumption(hap, device, index))
+        result.append(HmipEsiLedEnergyCounterHighTariff(hap, device, index))
 
     return result
+
+
+def _create_simple_sensors(
+    hap: HomematicipHAP, device: Device
+) -> list[HomematicipGenericEntity]:
+    """Create the described sensors for the channels of a device."""
+    entities: list[HomematicipGenericEntity] = []
+    keys: set[str] = set()
+    for channel in sorted(device.functionalChannels, key=lambda ch: ch.index):
+        for description in SENSOR_DESCRIPTIONS_BY_CHANNEL.get(
+            channel.functionalChannelType, ()
+        ):
+            if not description.exists_fn(channel):
+                continue
+            # a second channel with the fixed channel would repeat its unique id
+            entities.append(
+                HomematicipSensor(
+                    hap, device, channel, description, description.key not in keys
+                )
+            )
+            keys.add(description.key)
+    return entities
 
 
 async def async_setup_entry(
@@ -624,50 +597,22 @@ async def async_setup_entry(
     entities: list[HomematicipGenericEntity] = []
 
     for device in hap.home.devices:
-        for device_class, descriptions in SENSOR_DESCRIPTIONS_BY_DEVICE.items():
-            if not isinstance(device, device_class):
-                continue
-            entities.extend(
-                HomematicipSensor(hap, device, description)
-                for description in descriptions
-                if description.exists_fn(device)
-            )
-            # Each device matches at most one map key (enforced by
-            # test_simple_sensor_descriptions_no_overlap), so further
-            # iteration cannot add entities.
-            break
-        for channel_type, descriptions in SENSOR_DESCRIPTIONS_BY_CHANNEL.items():
-            if get_channel_index_by_type(device, channel_type) is None:
-                continue
-            entities.extend(
-                HomematicipSensor(hap, device, description)
-                for description in descriptions
-                if description.exists_fn(device)
-            )
+        entities.extend(_create_simple_sensors(hap, device))
 
-    device_handlers = get_device_handlers(hap)
-
-    # Process all devices
-    for device in hap.home.devices:
-        for device_class, handler in device_handlers.items():
-            if isinstance(device, device_class):
-                entities.extend(handler(device))
-
-    # Handle floor terminal blocks separately
-    floor_terminal_blocks = (
-        FloorTerminalBlock6,
-        FloorTerminalBlock10,
-        FloorTerminalBlock12,
-        WiredFloorTerminalBlock12,
+    entities.extend(
+        entity
+        for device in hap.home.devices
+        for channel in device.functionalChannels
+        for entity in _create_channel_sensors(hap, device, channel)
     )
+
     entities.extend(
         HomematicipFloorTerminalBlockMechanicChannelValve(
             hap, device, channel=channel.index
         )
         for device in hap.home.devices
-        if isinstance(device, floor_terminal_blocks)
         for channel in device.functionalChannels
-        if isinstance(channel, FloorTerminalBlockMechanicChannel)
+        if channel.functionalChannelType in FLOOR_TERMINAL_BLOCK_VALVE_CHANNELS
         and getattr(channel, "valvePosition", None) is not None
     )
 
@@ -688,7 +633,47 @@ async def async_setup_entry(
         if getattr(channel, "carbonDioxideConcentration", None) is not None
     )
 
+    if client := get_own_client(config_entry):
+        entities.extend(
+            HomematicipClientRoleSensor(hap, device, client)
+            for device in hap.home.devices
+            if device.id == config_entry.data[HMIPC_HAPID]
+        )
     async_add_entities(entities)
+
+
+class HomematicipClientRoleSensor(HomematicipGenericEntity, SensorEntity):
+    """Role of the Home Assistant client in the HomematicIP user management."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_options = [role.name.lower() for role in UserRole]
+    _attr_translation_key = "client_role"
+
+    def __init__(self, hap: HomematicipHAP, device: Device, client: Client) -> None:
+        """Initialize the client role sensor."""
+        super().__init__(
+            hap, device, feature_id="client_role", use_description_name=True
+        )
+        self._client = client
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register callbacks."""
+        await super().async_added_to_hass()
+        # a role change updates the client, not the access point
+        self._client.on_update(self._async_device_changed)
+        self.async_on_remove(
+            lambda: self._client.remove_callback(self._async_device_changed)
+        )
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the role of this client."""
+        if self._client.userRole is None:
+            return None
+        return self._client.userRole.name.lower()
 
 
 class HomematicipCarbonDioxideSensor(HomematicipGenericEntity, SensorEntity):
@@ -733,6 +718,7 @@ class HomematicipWaterFlowSensor(HomematicipGenericEntity, SensorEntity):
             device,
             post=post,
             channel=channel,
+            channel_real_index=channel,
             is_multi_channel=True,
             feature_id="water_flow",
         )
@@ -766,6 +752,7 @@ class HomematicipWaterVolumeSensor(HomematicipGenericEntity, SensorEntity):
             device,
             post=post,
             channel=channel,
+            channel_real_index=channel,
             is_multi_channel=True,
             feature_id=feature_id,
         )
@@ -803,16 +790,14 @@ class HomematicipTiltStateSensor(HomematicipGenericEntity, SensorEntity):
     _attr_options = TILT_STATE_VALUES
     _attr_translation_key = "tilt_state"
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the tilt sensor device."""
         super().__init__(
             hap,
             device,
             post="Tilt State",
             feature_id="tilt_state",
-            channel_real_index=get_channel_index_by_type(
-                device, FunctionalChannelType.TILT_VIBRATION_SENSOR_CHANNEL
-            ),
+            channel_real_index=channel,
         )
 
     @property
@@ -848,17 +833,21 @@ class HomematicipWindowStateSensor(HomematicipGenericEntity, SensorEntity):
     _attr_options = WINDOW_STATE_VALUES
     _attr_translation_key = "window_state"
 
-    def __init__(self, hap: HomematicipHAP, device: RotaryHandleSensor) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the window state sensor."""
         super().__init__(
-            hap, device, feature_id="window_state", use_description_name=True
+            hap,
+            device,
+            channel_real_index=channel,
+            feature_id="window_state",
+            use_description_name=True,
         )
 
     @property
     @override
     def native_value(self) -> str | None:
         """Return the state."""
-        window_state = getattr(self._device, "windowState", None)
+        window_state = getattr(self.functional_channel, "windowState", None)
         return window_state.lower() if window_state is not None else None
 
 
@@ -879,7 +868,10 @@ class HomematicipFloorTerminalBlockMechanicChannelValve(
             device,
             channel=channel,
             is_multi_channel=is_multi_channel,
-            post="Valve Position",
+            # the channels are listed as 0, 1, 10, 11, 12, 2, ...
+            channel_real_index=channel,
+            # only used for channels without a label, which would share one name
+            post=f"Valve Position {channel}",
             feature_id="ftb_valve_position",
         )
 
@@ -889,12 +881,7 @@ class HomematicipFloorTerminalBlockMechanicChannelValve(
         """Return the icon."""
         if super().icon:
             return super().icon
-        channel = next(
-            channel
-            for channel in self._device.functionalChannels
-            if channel.index == self._channel
-        )
-        if channel.valveState != ValveState.ADAPTION_DONE:
+        if self._adaption_pending():
             return "mdi:alert"
         return "mdi:heating-coil"
 
@@ -902,14 +889,23 @@ class HomematicipFloorTerminalBlockMechanicChannelValve(
     @override
     def native_value(self) -> int | None:
         """Return the floor terminal block valve position."""
-        channel = next(
+        if self._adaption_pending():
+            return None
+        if (valve_position := self._valve_channel().valvePosition) is None:
+            return None
+        return round(valve_position * 100)
+
+    def _valve_channel(self) -> FunctionalChannel:
+        return next(
             channel
             for channel in self._device.functionalChannels
             if channel.index == self._channel
         )
-        if channel.valveState != ValveState.ADAPTION_DONE:
-            return None
-        return round(channel.valvePosition * 100)
+
+    def _adaption_pending(self) -> bool:
+        # thermal actuator channels report no valveState, they need no adaption
+        valve_state = getattr(self._valve_channel(), "valveState", None)
+        return valve_state is not None and valve_state != ValveState.ADAPTION_DONE
 
 
 class HmipEsiSensorEntity(HomematicipGenericEntity, SensorEntity):
@@ -923,12 +919,14 @@ class HmipEsiSensorEntity(HomematicipGenericEntity, SensorEntity):
         value_fn: Callable[[FunctionalChannel], StateType],
         type_fn: Callable[[FunctionalChannel], str],
         feature_id: str,
+        channel: int,
     ) -> None:
         """Initialize Sensor Entity."""
         super().__init__(
             hap=hap,
             device=device,
-            channel=1,
+            channel=channel,
+            channel_real_index=channel,
             post=key,
             is_multi_channel=False,
             feature_id=feature_id,
@@ -960,7 +958,7 @@ class HmipEsiIecPowerConsumption(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the  device."""
         super().__init__(
             hap,
@@ -969,6 +967,7 @@ class HmipEsiIecPowerConsumption(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.currentPowerConsumption,
             type_fn=lambda channel: "CurrentPowerConsumption",
             feature_id="esi_iec_power",
+            channel=channel,
         )
 
 
@@ -979,7 +978,7 @@ class HmipEsiIecEnergyCounterHighTariff(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the  device."""
         super().__init__(
             hap,
@@ -988,6 +987,7 @@ class HmipEsiIecEnergyCounterHighTariff(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.energyCounterOne,
             type_fn=lambda channel: channel.energyCounterOneType,
             feature_id="esi_iec_energy_high",
+            channel=channel,
         )
 
 
@@ -998,7 +998,7 @@ class HmipEsiIecEnergyCounterLowTariff(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the  device."""
         super().__init__(
             hap,
@@ -1007,6 +1007,7 @@ class HmipEsiIecEnergyCounterLowTariff(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.energyCounterTwo,
             type_fn=lambda channel: channel.energyCounterTwoType,
             feature_id="esi_iec_energy_low",
+            channel=channel,
         )
 
 
@@ -1017,7 +1018,7 @@ class HmipEsiIecEnergyCounterInputSingleTariff(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the device."""
         super().__init__(
             hap,
@@ -1026,6 +1027,7 @@ class HmipEsiIecEnergyCounterInputSingleTariff(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.energyCounterThree,
             type_fn=lambda channel: channel.energyCounterThreeType,
             feature_id="esi_iec_energy_input",
+            channel=channel,
         )
 
 
@@ -1035,8 +1037,9 @@ class HmipEsiGasCurrentGasFlow(HmipEsiSensorEntity):
     _attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
     _attr_native_unit_of_measurement = UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the device."""
         super().__init__(
             hap,
@@ -1045,6 +1048,7 @@ class HmipEsiGasCurrentGasFlow(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.currentGasFlow,
             type_fn=lambda channel: "CurrentGasFlow",
             feature_id="esi_gas_flow",
+            channel=channel,
         )
 
 
@@ -1055,7 +1059,7 @@ class HmipEsiGasGasVolume(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the device."""
         super().__init__(
             hap,
@@ -1064,6 +1068,7 @@ class HmipEsiGasGasVolume(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.gasVolume,
             type_fn=lambda channel: "GasVolume",
             feature_id="esi_gas_volume",
+            channel=channel,
         )
 
 
@@ -1074,7 +1079,7 @@ class HmipEsiLedCurrentPowerConsumption(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the device."""
         super().__init__(
             hap,
@@ -1083,6 +1088,7 @@ class HmipEsiLedCurrentPowerConsumption(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.currentPowerConsumption,
             type_fn=lambda channel: "CurrentPowerConsumption",
             feature_id="esi_led_power",
+            channel=channel,
         )
 
 
@@ -1093,7 +1099,7 @@ class HmipEsiLedEnergyCounterHighTariff(HmipEsiSensorEntity):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device, channel: int) -> None:
         """Initialize the device."""
         super().__init__(
             hap,
@@ -1102,6 +1108,7 @@ class HmipEsiLedEnergyCounterHighTariff(HmipEsiSensorEntity):
             value_fn=lambda channel: channel.energyCounterOne,
             type_fn=lambda channel: ESI_TYPE_ENERGY_COUNTER_USAGE_HIGH_TARIFF,
             feature_id="esi_led_energy_high",
+            channel=channel,
         )
 
 
@@ -1134,42 +1141,51 @@ class HmipSmokeDetectorSensor(HomematicipGenericEntity, SensorEntity):
         return self.entity_description.value_fn(self._device)
 
 
-class HomematicipSensor[_DeviceT: Device](HomematicipGenericEntity, SensorEntity):
+class HomematicipSensor(HomematicipGenericEntity, SensorEntity):
     """A description-driven HomematicIP sensor."""
 
-    entity_description: HmipSensorDescription[_DeviceT]
+    entity_description: HmipSensorDescription
 
     def __init__(
         self,
         hap: HomematicipHAP,
-        device: _DeviceT,
-        description: HmipSensorDescription[_DeviceT],
+        device: Device,
+        channel: FunctionalChannel,
+        description: HmipSensorDescription,
+        keep_unique_id_channel: bool = True,
     ) -> None:
         """Initialize the described sensor."""
-        channel_real_index = (
-            get_channel_index_by_type(device, description.channel_type)
-            if description.channel_type is not None
-            else None
-        )
         super().__init__(
             hap,
             device,
+            channel=channel.index,
+            channel_real_index=channel.index,
             feature_id=description.key,
-            channel=description.channel,
-            channel_real_index=channel_real_index,
             use_description_name=True,
         )
         self.entity_description = description
+        self._unique_id_channel = (
+            description.unique_id_channel if keep_unique_id_channel else None
+        )
+        if description.name_by_channel:
+            self._attr_translation_placeholders = {
+                "channel": channel.label or str(channel.index)
+            }
+
+    @property
+    @override
+    def unique_id(self) -> str:
+        """Return a unique ID."""
+        if self._unique_id_channel is None:
+            return super().unique_id
+        return f"{self._device.id}_{self._unique_id_channel}_{self._feature_id}"
 
     @property
     @override
     def native_value(self) -> StateType:
         """Return the sensor value."""
-        description = self.entity_description
-        if description.channel_value_fn is not None:
-            channel = self.functional_channel
-            return description.channel_value_fn(channel) if channel else None
-        return description.value_fn(self._device)
+        channel = self.functional_channel
+        return self.entity_description.value_fn(channel) if channel else None
 
     @property
     @override
@@ -1177,8 +1193,10 @@ class HomematicipSensor[_DeviceT: Device](HomematicipGenericEntity, SensorEntity
         """Return the icon."""
         if (parent_icon := super().icon) is not None:
             return parent_icon
-        if self.entity_description.icon_fn is not None:
-            return self.entity_description.icon_fn(self._device)
+        if self.entity_description.icon_fn is not None and (
+            channel := self.functional_channel
+        ):
+            return self.entity_description.icon_fn(channel)
         return self.entity_description.icon
 
     @property
@@ -1186,8 +1204,10 @@ class HomematicipSensor[_DeviceT: Device](HomematicipGenericEntity, SensorEntity
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
         state_attr = super().extra_state_attributes
-        if self.entity_description.extra_attrs_fn is not None:
-            state_attr.update(self.entity_description.extra_attrs_fn(self._device))
+        if self.entity_description.extra_attrs_fn is not None and (
+            channel := self.functional_channel
+        ):
+            state_attr.update(self.entity_description.extra_attrs_fn(channel))
         return state_attr
 
 
@@ -1198,13 +1218,14 @@ class HomematicipSoilMoistureSensor(HomematicipGenericEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfRatio.PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the soil moisture sensor device."""
         super().__init__(
             hap,
             device,
             post="Soil Moisture",
-            channel=1,
+            channel=channel,
+            channel_real_index=channel,
             is_multi_channel=True,
             feature_id="soil_moisture",
         )
@@ -1225,13 +1246,14 @@ class HomematicipSoilTemperatureSensor(HomematicipGenericEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, hap: HomematicipHAP, device) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the soil temperature sensor device."""
         super().__init__(
             hap,
             device,
             post="Soil Temperature",
-            channel=1,
+            channel=channel,
+            channel_real_index=channel,
             is_multi_channel=True,
             feature_id="soil_temperature",
         )

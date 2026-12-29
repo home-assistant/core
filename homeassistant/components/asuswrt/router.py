@@ -12,7 +12,6 @@ from homeassistant.components.device_tracker import (
     DEFAULT_CONSIDER_HOME,
     DOMAIN as TRACKER_DOMAIN,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
@@ -24,7 +23,7 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.util import dt as dt_util, slugify
+from homeassistant.util import dt as dt_util
 
 from .bridge import AsusWrtBridge, WrtDevice
 from .const import (
@@ -54,24 +53,14 @@ SENSORS_TYPE_COUNT = "sensors_count"
 _LOGGER = logging.getLogger(__name__)
 
 
-def get_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
+def unnamed_client_name(mac: str) -> str:
+    """Return the tracker name of a client without a name."""
+    return mac.replace(":", "_")
+
+
+def get_device_identifier(entry: AsusWrtConfigEntry) -> tuple[str, str]:
     """Return the device registry identifier of the router."""
     return (DOMAIN, entry.unique_id or "AsusWRT")
-
-
-_ENTITY_MIGRATION_ID = {
-    "sensor_connected_device": "Devices Connected",
-    "sensor_rx_bytes": "Download",
-    "sensor_tx_bytes": "Upload",
-    "sensor_rx_rates": "Download Speed",
-    "sensor_tx_rates": "Upload Speed",
-    "sensor_load_avg1": "Load Avg (1m)",
-    "sensor_load_avg5": "Load Avg (5m)",
-    "sensor_load_avg15": "Load Avg (15m)",
-    "2.4GHz": "2.4GHz Temperature",
-    "5.0GHz": "5GHz Temperature",
-    "CPU": "CPU Temperature",
-}
 
 
 class AsusWrtSensorDataHandler:
@@ -141,8 +130,11 @@ class AsusWrtDevInfo:
         """Update AsusWrt device info."""
         utc_point_in_time = dt_util.utcnow()
         if dev_info:
-            if not self._name:
-                self._name = dev_info.name or self._mac.replace(":", "_")
+            # AsusRouter reports the MAC address of a client the router has no name for
+            if dev_info.name and (
+                not self._name or format_mac(dev_info.name) != self._mac
+            ):
+                self._name = dev_info.name
             self._ip_address = dev_info.ip
             self._last_activity = utc_point_in_time
             self._connected = True
@@ -184,7 +176,7 @@ class AsusWrtDevInfo:
 class AsusWrtRouter:
     """Representation of a AsusWrt router."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: AsusWrtConfigEntry) -> None:
         """Initialize a AsusWrt router."""
         self.hass = hass
         self._entry = entry
@@ -204,34 +196,11 @@ class AsusWrtRouter:
             CONF_REQUIRE_IP: True,
         }
         self._options.update(entry.options)
+        self._data = dict(entry.data)
 
         self._api: AsusWrtBridge = AsusWrtBridge.get_bridge(
             self.hass, dict(self._entry.data), self._options
         )
-
-    def _migrate_entities_unique_id(self) -> None:
-        """Migrate router entities to new unique id format."""
-        entity_reg = er.async_get(self.hass)
-        router_entries = er.async_entries_for_config_entry(
-            entity_reg, self._entry.entry_id
-        )
-
-        migrate_entities: dict[str, str] = {}
-        for entry in router_entries:
-            if entry.domain == TRACKER_DOMAIN:
-                continue
-            old_unique_id = entry.unique_id
-            if not old_unique_id.startswith(DOMAIN):
-                continue
-            for new_id, old_id in _ENTITY_MIGRATION_ID.items():
-                if old_unique_id.endswith(old_id):
-                    migrate_entities[entry.entity_id] = slugify(
-                        f"{self.unique_id}_{new_id}"
-                    )
-                    break
-
-        for entity_id, unique_id in migrate_entities.items():
-            entity_reg.async_update_entity(entity_id, new_unique_id=unique_id)
 
     async def setup(self) -> None:
         """Set up a AsusWrt router."""
@@ -250,27 +219,11 @@ class AsusWrtRouter:
         for entry in track_entries:
             if entry.domain != TRACKER_DOMAIN:
                 continue
-            device_mac = format_mac(entry.unique_id)
-
-            # migrate entity unique ID if wrong formatted
-            if device_mac != entry.unique_id:
-                existing_entity_id = entity_reg.async_get_entity_id(
-                    TRACKER_DOMAIN, DOMAIN, device_mac
-                )
-                if existing_entity_id:
-                    # entity with uniqueid properly formatted already
-                    # exists in the registry, we delete this duplicate
-                    entity_reg.async_remove(entry.entity_id)
-                    continue
-
-                entity_reg.async_update_entity(
-                    entry.entity_id, new_unique_id=device_mac
-                )
-
-            self._devices[device_mac] = AsusWrtDevInfo(device_mac, entry.original_name)
-
-        # Migrate entities to new unique id format
-        self._migrate_entities_unique_id()
+            device_mac = entry.unique_id
+            name = entry.original_name
+            if name == unnamed_client_name(device_mac):
+                name = None
+            self._devices[device_mac] = AsusWrtDevInfo(device_mac, name)
 
         # Update devices
         await self.update_devices()
@@ -373,6 +326,12 @@ class AsusWrtRouter:
         self._on_close.clear()
 
     @callback
+    def async_forget_device(self, mac: str) -> None:
+        """Stop tracking a client until it connects again."""
+        if self._devices.pop(mac, None) is not None:
+            async_dispatcher_send(self.hass, self.signal_device_removed, mac)
+
+    @callback
     def async_on_close(self, func: CALLBACK_TYPE) -> None:
         """Add a function to call when router is closed."""
         self._on_close.append(func)
@@ -389,6 +348,10 @@ class AsusWrtRouter:
 
         self._options.update(new_options)
         return req_reload
+
+    def data_changed(self, new_data: Mapping[str, Any]) -> bool:
+        """Return if the connection data differs from the data used at setup."""
+        return new_data != self._data
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -418,6 +381,11 @@ class AsusWrtRouter:
     def signal_device_update(self) -> str:
         """Event specific per AsusWrt entry to signal updates in devices."""
         return f"{DOMAIN}-device-update"
+
+    @property
+    def signal_device_removed(self) -> str:
+        """Event specific per AsusWrt entry to signal a removed device."""
+        return f"{DOMAIN}-device-removed-{self._entry.entry_id}"
 
     @property
     def host(self) -> str:

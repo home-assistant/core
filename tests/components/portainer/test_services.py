@@ -19,7 +19,7 @@ from homeassistant.components.portainer.services import (
     _async_get_device_and_entry,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -28,7 +28,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers.device_registry import DeviceRegistry
 
-from . import setup_integration
+from . import mock_container_images, setup_integration
 from .conftest import TEST_CONTAINER_ID, TEST_CONTAINER_NAME, TEST_ENTRY
 
 TEST_ENDPOINT_ID = 1
@@ -56,7 +56,7 @@ async def test_services(
         DOMAIN,
         PortainerService.PRUNE_IMAGES,
         {
-            ATTR_DEVICE_ID: device.id,
+            CommonServiceArgument.DEVICE_ID: device.id,
             PortainerServiceArgument.UNTIL: timedelta(hours=24),
         },
         blocking=True,
@@ -107,7 +107,7 @@ async def test_service_prune_images(
     await hass.services.async_call(
         DOMAIN,
         PortainerService.PRUNE_IMAGES,
-        {ATTR_DEVICE_ID: device.id, **call_arguments},
+        {CommonServiceArgument.DEVICE_ID: device.id, **call_arguments},
         blocking=True,
     )
     mock_portainer_client.images_prune.assert_called_once_with(
@@ -156,7 +156,7 @@ async def test_service_prune_build_cache(
     await hass.services.async_call(
         DOMAIN,
         PortainerService.PRUNE_BUILD_CACHE,
-        {ATTR_DEVICE_ID: device.id, **call_arguments},
+        {CommonServiceArgument.DEVICE_ID: device.id, **call_arguments},
         blocking=True,
     )
     mock_portainer_client.prune_build_cache.assert_called_once_with(
@@ -196,7 +196,7 @@ async def test_service_prune_build_cache_portainer_exceptions(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_BUILD_CACHE,
-            {ATTR_DEVICE_ID: device.id},
+            {CommonServiceArgument.DEVICE_ID: device.id},
             blocking=True,
         )
 
@@ -235,7 +235,7 @@ async def test_service_requires_admin(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_DEVICE_ID: device.id},
+            {CommonServiceArgument.DEVICE_ID: device.id},
             blocking=True,
             context=Context(user_id=hass_read_only_user.id),
         )
@@ -338,6 +338,34 @@ async def test_service_recreate_container_portainer_exceptions(
     mock_portainer_client.container_recreate.assert_called_once()
 
 
+async def test_service_recreate_portainer_container(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the recreate container service refuses Portainer's agent."""
+    mock_container_images(
+        mock_portainer_client, "portainer/agent:2.21.0", "portainer/agent:2.21.0"
+    )
+    await setup_integration(hass, mock_config_entry)
+    container = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_CONTAINER_DEVICE_IDENTIFIER), mock_config_entry.entry_id
+    )
+    assert container is not None
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            PortainerService.RECREATE_CONTAINER,
+            {PortainerServiceArgument.CONTAINER_DEVICE_ID: container.id},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "recreate_portainer_container"
+    mock_portainer_client.container_recreate.assert_not_called()
+
+
 async def test_service_validation_errors(
     hass: HomeAssistant,
     device_registry: DeviceRegistry,
@@ -370,7 +398,7 @@ async def test_service_validation_errors(
             DOMAIN,
             PortainerService.PRUNE_IMAGES,
             {
-                ATTR_DEVICE_ID: device.id,
+                CommonServiceArgument.DEVICE_ID: device.id,
                 PortainerServiceArgument.UNTIL: timedelta(seconds=30),
             },
             blocking=True,
@@ -382,7 +410,7 @@ async def test_service_validation_errors(
             DOMAIN,
             PortainerService.PRUNE_BUILD_CACHE,
             {
-                ATTR_DEVICE_ID: device.id,
+                CommonServiceArgument.DEVICE_ID: device.id,
                 PortainerServiceArgument.UNTIL: timedelta(seconds=30),
             },
             blocking=True,
@@ -393,7 +421,7 @@ async def test_service_validation_errors(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_BUILD_CACHE,
-            {ATTR_DEVICE_ID: container.id},
+            {CommonServiceArgument.DEVICE_ID: container.id},
             blocking=True,
         )
     mock_portainer_client.prune_build_cache.assert_not_called()
@@ -402,7 +430,7 @@ async def test_service_validation_errors(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_IMAGES,
-            {ATTR_DEVICE_ID: "invalid_device_id"},
+            {CommonServiceArgument.DEVICE_ID: "invalid_device_id"},
             blocking=True,
         )
     mock_portainer_client.images_prune.assert_not_called()
@@ -446,7 +474,7 @@ async def test_service_validation_errors(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_IMAGES,
-            {ATTR_DEVICE_ID: container.id},
+            {CommonServiceArgument.DEVICE_ID: container.id},
             blocking=True,
         )
     mock_portainer_client.images_prune.assert_not_called()
@@ -504,7 +532,7 @@ async def test_service_portainer_exceptions(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_IMAGES,
-            {ATTR_DEVICE_ID: device.id},
+            {CommonServiceArgument.DEVICE_ID: device.id},
             blocking=True,
         )
     mock_portainer_client.images_prune.assert_called_once()
@@ -530,7 +558,7 @@ async def test_service_invalid_auth_starts_reauth(
         await hass.services.async_call(
             DOMAIN,
             PortainerService.PRUNE_IMAGES,
-            {ATTR_DEVICE_ID: device.id},
+            {CommonServiceArgument.DEVICE_ID: device.id},
             blocking=True,
         )
     await hass.async_block_till_done()

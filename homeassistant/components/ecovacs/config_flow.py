@@ -53,7 +53,7 @@ def _validate_url(
     field_name: str,
     schema_list: set[str],
 ) -> dict[str, str]:
-    """Validate an URL and return error dictionary."""
+    """Validate a URL and return error dictionary."""
     if urlparse(value).scheme not in schema_list:
         return {field_name: f"invalid_url_schema_{field_name}"}
     try:
@@ -371,7 +371,7 @@ class EcovacsConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 suggested_values=user_input,
             ),
-            description_placeholders={CONF_USERNAME: self._input[CONF_USERNAME]},
+            description_placeholders={"username": self._input[CONF_USERNAME]},
             errors=errors,
         )
 
@@ -397,7 +397,7 @@ class EcovacsConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 suggested_values=user_input,
             ),
-            description_placeholders={CONF_USERNAME: self._input[CONF_USERNAME]},
+            description_placeholders={"username": self._input[CONF_USERNAME]},
             errors=errors,
         )
 

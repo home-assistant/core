@@ -8,7 +8,7 @@ import aiohttp
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.device_registry import format_mac
@@ -20,7 +20,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
-async def fetch_mac_and_title(hass: HomeAssistant, host):
+async def fetch_mac_and_title(hass: HomeAssistant, host: str) -> dict[str, str]:
     """Validate the user input allows us to connect."""
     session = aiohttp_client.async_get_clientsession(hass)
     emonitor = Emonitor(host, session)
@@ -105,12 +105,12 @@ class EmonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="confirm",
             description_placeholders={
-                CONF_HOST: self.discovered_ip,
-                CONF_NAME: self.discovered_info["title"],
+                "host": self.discovered_ip,
+                "name": self.discovered_info["title"],
             },
         )
 
 
-def short_mac(mac):
+def short_mac(mac: str) -> str:
     """Short version of the mac."""
     return "".join(mac.split(":")[3:]).upper()

@@ -92,6 +92,9 @@
       "build_cache_prune": {
         "name": "Prune build cache"
       },
+      "check_image_updates": {
+        "name": "Check for image updates"
+      },
       "images_prune": {
         "name": "Prune unused images"
       },
@@ -103,6 +106,9 @@
       },
       "pause_container": {
         "name": "Pause container"
+      },
+      "pull_image": {
+        "name": "Pull image"
       },
       "recreate_container": {
         "name": "Recreate container"
@@ -155,6 +161,9 @@
       },
       "container_disk_usage_total_size": {
         "name": "Container disk usage total size"
+      },
+      "container_exit_code": {
+        "name": "Last exit code"
       },
       "container_health_state": {
         "name": "Health",
@@ -246,6 +255,9 @@
         "name": "Containers",
         "unit_of_measurement": "containers"
       },
+      "stack_last_deployed": {
+        "name": "Last deployed"
+      },
       "stack_type": {
         "name": "Type",
         "state": {
@@ -285,6 +297,15 @@
     "cannot_connect": {
       "message": "An error occurred while trying to connect to the Portainer instance."
     },
+    "endpoints_unavailable": {
+      "message": "None of the Portainer environments are available."
+    },
+    "image_pull_failed": {
+      "message": "Failed to pull image {image}. If the image is in a private registry, recreate the container instead."
+    },
+    "image_pull_timeout": {
+      "message": "Pulling the image took too long."
+    },
     "instance_id_failed": {
       "message": "Failed to fetch the Portainer instance ID."
     },
@@ -293,6 +314,9 @@
     },
     "invalid_target": {
       "message": "Invalid device targeted."
+    },
+    "recreate_portainer_container": {
+      "message": "Portainer can't recreate its own container or its agent, as that cuts it off from the environment. Update this container outside of Portainer."
     },
     "timeout_connect": {
       "message": "A timeout occurred while trying to connect to the Portainer instance."

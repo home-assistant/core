@@ -6,13 +6,11 @@ from typing import Any, override
 import switchbot
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_SPEED,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
     CoverEntityStateAttribute,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -69,9 +67,21 @@ class SwitchBotCurtainEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
         """Initialize the Switchbot."""
         super().__init__(coordinator)
         self._attr_is_closed = None
-        # Only the Curtain 3 honours the speed byte; expose cover speeds
-        # (e.g. silent mode) for that model only.
-        if self._device.data.get("modelFriendlyName") == CURTAIN_3_MODEL_FRIENDLY_NAME:
+        self._async_update_speed_support()
+
+    @callback
+    def _async_update_speed_support(self) -> None:
+        """Expose cover speeds once the device is identified as a Curtain 3.
+
+        Only the Curtain 3 honours the speed byte. An advertisement without
+        service data is parsed as the configured model, so a Curtain 3 added
+        as a curtain may only be identified by a later advertisement.
+        """
+        if (
+            not self.supported_features & CoverEntityFeature.SPEED
+            and self._device.data.get("modelFriendlyName")
+            == CURTAIN_3_MODEL_FRIENDLY_NAME
+        ):
             self._attr_supported_features |= CoverEntityFeature.SPEED
             self._attr_supported_speeds = list(CURTAIN_SPEED_TO_VALUE)
 
@@ -82,7 +92,7 @@ class SwitchBotCurtainEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
         A speed passed to the action takes precedence; otherwise the speed
         configured in the options flow is used.
         """
-        if (speed := kwargs.get(ATTR_SPEED)) is not None:
+        if (speed := kwargs.get(CoverServiceArgument.SPEED)) is not None:
             # The cover entity validated the speed against _attr_supported_speeds.
             return CURTAIN_SPEED_TO_VALUE[speed]
         return int(
@@ -148,7 +158,7 @@ class SwitchBotCurtainEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover shutter to a specific position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
 
         _LOGGER.debug("Switchbot to move at %d %s", position, self._address)
         speed = self._get_curtain_speed(kwargs)
@@ -161,6 +171,7 @@ class SwitchBotCurtainEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
     @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
+        self._async_update_speed_support()
         self._attr_is_closing = self._device.is_closing()
         self._attr_is_opening = self._device.is_opening()
         self._attr_current_cover_position = self.parsed_data["position"]
@@ -180,6 +191,8 @@ class SwitchBotBlindTiltEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
         | CoverEntityFeature.STOP_TILT
         | CoverEntityFeature.SET_TILT_POSITION
     )
+    _attr_tilt_start_angle = -90
+    _attr_tilt_end_angle = 90
     _attr_name = None
     _attr_translation_key = "cover"
     CLOSED_UP_THRESHOLD = 80
@@ -242,7 +255,7 @@ class SwitchBotBlindTiltEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        position = kwargs.get(ATTR_TILT_POSITION)
+        position = kwargs.get(CoverServiceArgument.TILT_POSITION)
 
         _LOGGER.debug("Switchbot to move at %d %s", position, self._address)
         self._last_run_success = bool(await self._device.set_position(position))
@@ -289,7 +302,7 @@ class SwitchBotRollerShadeEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
         """Return the motor mode for the requested speed."""
         # The cover entity validated the speed against _attr_supported_speeds.
         return ROLLER_SHADE_SPEED_TO_MODE[
-            kwargs.get(ATTR_SPEED, ROLLER_SHADE_SPEED_PERFORMANCE)
+            kwargs.get(CoverServiceArgument.SPEED, ROLLER_SHADE_SPEED_PERFORMANCE)
         ]
 
     @override
@@ -350,7 +363,7 @@ class SwitchBotRollerShadeEntity(SwitchbotEntity, CoverEntity, RestoreEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
 
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         _LOGGER.debug("Switchbot to move at %d %s", position, self._address)
         self._last_run_success = bool(
             await self._device.set_position(position, self._motor_mode(kwargs))

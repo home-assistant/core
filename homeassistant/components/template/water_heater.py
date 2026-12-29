@@ -15,7 +15,12 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_NAME, CONF_TEMPERATURE_UNIT, PRECISION_TENTHS
+from homeassistant.const import (
+    CONF_NAME,
+    CONF_TEMPERATURE_UNIT,
+    PRECISION_TENTHS,
+    Platform,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import (
@@ -27,7 +32,7 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import validators as tcv
-from .const import CONF_TURN_OFF, CONF_TURN_ON, DOMAIN
+from .const import CONF_TURN_OFF, CONF_TURN_ON, DEFAULT_NAMES, DOMAIN
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .helpers import (
@@ -43,7 +48,7 @@ from .schemas import (
 from .template_entity import TemplateEntity
 from .trigger_entity import TriggerEntity
 
-DEFAULT_NAME = "Template Water Heater"
+DEFAULT_NAME = DEFAULT_NAMES[Platform.WATER_HEATER]
 
 CONF_AWAY_MODE = "away_mode"
 CONF_CURRENT_TEMPERATURE = "current_temperature"
@@ -425,10 +430,22 @@ class AbstractTemplateWaterHeater(
     def restore_extra_data(self, extra_data: WaterHeaterExtraStoredData) -> None:
         """Restore the extra data."""
         self._attr_current_operation = extra_data.current_operation
-        self._attr_native_current_temperature = extra_data.current_temperature
-        self._attr_is_away_mode_on = extra_data.is_away_mode_on
         self._attr_operation_list = extra_data.operation_list or []
-        self._attr_native_target_temperature = extra_data.target_temperature
+        for option, attribute, value in (
+            (
+                CONF_CURRENT_TEMPERATURE,
+                "_attr_native_current_temperature",
+                extra_data.current_temperature,
+            ),
+            (CONF_AWAY_MODE, "_attr_is_away_mode_on", extra_data.is_away_mode_on),
+            (
+                CONF_TARGET_TEMPERATURE,
+                "_attr_native_target_temperature",
+                extra_data.target_temperature,
+            ),
+        ):
+            if self.option_restorable(option):
+                setattr(self, attribute, value)
 
 
 class StateWaterHeaterEntity(TemplateEntity, AbstractTemplateWaterHeater):

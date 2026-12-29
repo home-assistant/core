@@ -16,9 +16,9 @@ from grandstream_home_api import (
 import probatio
 
 from homeassistant import config_entries
+from homeassistant.components.webhook import async_generate_id
 from homeassistant.config_entries import ConfigFlow
 from homeassistant.const import (
-    ATTR_SW_VERSION,
     CONF_HOST,
     CONF_MODEL,
     CONF_PASSWORD,
@@ -26,12 +26,13 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WEBHOOK_ID,
 )
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import DOMAIN
+from .const import CONF_SW_VERSION, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class GrandstreamConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Grandstream Home."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -138,7 +140,7 @@ class GrandstreamConfigFlow(ConfigFlow, domain=DOMAIN):
         # Prepare updates
         updates = {CONF_HOST: self._host, CONF_PORT: self._port}
         if self._firmware_version:
-            updates[ATTR_SW_VERSION] = self._firmware_version
+            updates[CONF_SW_VERSION] = self._firmware_version
 
         self._abort_if_unique_id_configured(updates=updates)
 
@@ -240,7 +242,8 @@ class GrandstreamConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_VERIFY_SSL: verify_ssl,
                 CONF_TYPE: self._device_model,
                 CONF_MODEL: self._product_model,
-                ATTR_SW_VERSION: self._firmware_version,
+                CONF_SW_VERSION: self._firmware_version,
+                CONF_WEBHOOK_ID: async_generate_id(),
             },
         )
 

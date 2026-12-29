@@ -28,40 +28,44 @@ from homeassistant.components.homekit.type_switches import (
 )
 from homeassistant.components.input_number import (
     DOMAIN as INPUT_NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as INPUT_NUMBER_SERVICE_SET_VALUE,
+    InputNumberService,
 )
+from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
-    SERVICE_DOCK,
-    SERVICE_START_MOWING,
     LawnMowerActivity,
     LawnMowerEntityFeature,
+    LawnMowerService,
 )
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
-from homeassistant.components.select import ATTR_OPTIONS
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectService,
+)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_START,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     VacuumActivity,
     VacuumEntityFeature,
+    VacuumService,
 )
+from homeassistant.components.valve import ValveService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
+    ATTR_SERVICE,
     CONF_TYPE,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_SELECT_OPTION,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
+    CommonServiceArgument,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
@@ -98,14 +102,14 @@ async def test_outlet_set_state(
     acc.char_on.client_update_value(True)
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
     acc.char_on.client_update_value(False)
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -152,14 +156,14 @@ async def test_switch_set_state(
     acc.char_on.client_update_value(True)
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
     acc.char_on.client_update_value(False)
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -215,14 +219,14 @@ async def test_valve_switch_set_state(
     assert acc.char_in_use.value == 0
 
     # Set from HomeKit
-    call_turn_on = async_mock_service(hass, "switch", SERVICE_TURN_ON)
-    call_turn_off = async_mock_service(hass, "switch", SERVICE_TURN_OFF)
+    call_turn_on = async_mock_service(hass, "switch", SwitchService.TURN_ON)
+    call_turn_off = async_mock_service(hass, "switch", SwitchService.TURN_OFF)
 
     acc.char_active.client_update_value(1)
     await hass.async_block_till_done()
     assert acc.char_in_use.value == 1
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -230,7 +234,7 @@ async def test_valve_switch_set_state(
     await hass.async_block_till_done()
     assert acc.char_in_use.value == 0
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -266,14 +270,14 @@ async def test_valve_set_state(
     assert acc.char_in_use.value == 0
 
     # Set from HomeKit
-    call_turn_on = async_mock_service(hass, "valve", SERVICE_OPEN_VALVE)
-    call_turn_off = async_mock_service(hass, "valve", SERVICE_CLOSE_VALVE)
+    call_turn_on = async_mock_service(hass, "valve", ValveService.OPEN)
+    call_turn_off = async_mock_service(hass, "valve", ValveService.CLOSE)
 
     acc.char_active.client_update_value(1)
     await hass.async_block_till_done()
     assert acc.char_in_use.value == 1
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -281,7 +285,7 @@ async def test_valve_set_state(
     await hass.async_block_till_done()
     assert acc.char_in_use.value == 0
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -329,7 +333,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         None,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -347,7 +351,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         VacuumActivity.CLEANING,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -358,7 +362,7 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
         entity_id,
         VacuumActivity.DOCKED,
         {
-            ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
+            EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME
             | VacuumEntityFeature.START
         },
     )
@@ -366,16 +370,16 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
     assert acc.char_on.value == 0
 
     # Set from HomeKit
-    call_start = async_mock_service(hass, VACUUM_DOMAIN, SERVICE_START)
+    call_start = async_mock_service(hass, VACUUM_DOMAIN, VacuumService.START)
     call_return_to_base = async_mock_service(
-        hass, VACUUM_DOMAIN, SERVICE_RETURN_TO_BASE
+        hass, VACUUM_DOMAIN, VacuumService.RETURN_TO_BASE
     )
 
     acc.char_on.client_update_value(1)
     await hass.async_block_till_done()
     assert acc.char_on.value == 1
     assert call_start
-    assert call_start[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_start[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -383,18 +387,22 @@ async def test_vacuum_set_state_with_returnhome_and_start_support(
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
     assert call_return_to_base
-    assert call_return_to_base[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_return_to_base[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
 
-async def test_vacuum_set_state_without_returnhome_and_start_support(
+async def test_vacuum_set_state_without_returnhome_support(
     hass: HomeAssistant, hk_driver, events: list[Event]
 ) -> None:
-    """Test if Vacuum accessory and HA are updated accordingly."""
+    """Test a Vacuum accessory without return home support stops the vacuum."""
     entity_id = "vacuum.roomba"
+    attrs = {
+        EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START
+        | VacuumEntityFeature.STOP
+    }
 
-    hass.states.async_set(entity_id, None)
+    hass.states.async_set(entity_id, VacuumActivity.IDLE, attrs)
     await hass.async_block_till_done()
 
     acc = Vacuum(hass, hk_driver, "Vacuum", entity_id, 2, None)
@@ -405,31 +413,31 @@ async def test_vacuum_set_state_without_returnhome_and_start_support(
 
     assert acc.char_on.value == 0
 
-    hass.states.async_set(entity_id, STATE_ON)
+    hass.states.async_set(entity_id, VacuumActivity.CLEANING, attrs)
     await hass.async_block_till_done()
     assert acc.char_on.value == 1
 
-    hass.states.async_set(entity_id, STATE_OFF)
+    hass.states.async_set(entity_id, VacuumActivity.IDLE, attrs)
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
 
     # Set from HomeKit
-    call_turn_on = async_mock_service(hass, VACUUM_DOMAIN, SERVICE_TURN_ON)
-    call_turn_off = async_mock_service(hass, VACUUM_DOMAIN, SERVICE_TURN_OFF)
+    call_start = async_mock_service(hass, VACUUM_DOMAIN, VacuumService.START)
+    call_stop = async_mock_service(hass, VACUUM_DOMAIN, VacuumService.STOP)
 
     acc.char_on.client_update_value(1)
     await hass.async_block_till_done()
     assert acc.char_on.value == 1
-    assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_start
+    assert call_start[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
     acc.char_on.client_update_value(0)
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
-    assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_stop
+    assert call_stop[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -444,7 +452,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         None,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -462,7 +470,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         LawnMowerActivity.MOWING,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -473,7 +481,7 @@ async def test_lawn_mower_set_state(
         entity_id,
         LawnMowerActivity.DOCKED,
         {
-            ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
+            EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK
             | LawnMowerEntityFeature.START_MOWING
         },
     )
@@ -481,14 +489,16 @@ async def test_lawn_mower_set_state(
     assert acc.char_on.value == 0
 
     # Set from HomeKit
-    call_turn_on = async_mock_service(hass, LAWN_MOWER_DOMAIN, SERVICE_START_MOWING)
-    call_turn_off = async_mock_service(hass, LAWN_MOWER_DOMAIN, SERVICE_DOCK)
+    call_turn_on = async_mock_service(
+        hass, LAWN_MOWER_DOMAIN, LawnMowerService.START_MOWING
+    )
+    call_turn_off = async_mock_service(hass, LAWN_MOWER_DOMAIN, LawnMowerService.DOCK)
 
     acc.char_on.client_update_value(1)
     await hass.async_block_till_done()
     assert acc.char_on.value == 1
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[CommonServiceArgument.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -496,7 +506,7 @@ async def test_lawn_mower_set_state(
     await hass.async_block_till_done()
     assert acc.char_on.value == 0
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[CommonServiceArgument.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -524,7 +534,7 @@ async def test_reset_switch(
     await hass.async_block_till_done()
     assert acc.char_on.value is True
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -593,18 +603,100 @@ async def test_script_switch(
     assert len(events) == 1
 
 
+async def test_script_switch_renamed_entity(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+    events: list[Event],
+) -> None:
+    """Test a script still runs after its entity ID was changed."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {SCRIPT_DOMAIN: {"original": {"sequence": [{"action": "test.script"}]}}},
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "script.renamed"
+    entity_registry.async_update_entity("script.original", new_entity_id=entity_id)
+    await hass.async_block_till_done()
+
+    acc = Switch(hass, hk_driver, "Switch", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    acc.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert len(events) == 1
+    assert events[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert events[-1].data[ATTR_SERVICE] == "original"
+
+
+async def test_script_switch_reused_entity_id(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the right script runs when another script takes over an entity ID."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                key: {"sequence": [{"action": "test.script", "data": {"key": key}}]}
+                for key in ("first", "second")
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    before = Switch(hass, hk_driver, "Before", "script.first", 2, None)
+    before.run()
+
+    entity_registry.async_update_entity("script.first", new_entity_id="script.renamed")
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("script.second", new_entity_id="script.first")
+    await hass.async_block_till_done()
+
+    # An accessory from before the change still runs its own script.
+    before.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first"]
+
+    # An accessory created after the change runs the script that has the ID now.
+    after = Switch(hass, hk_driver, "After", "script.first", 3, None)
+    after.run()
+    after.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first", "second"]
+
+
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_input_select_switch(
-    hass: HomeAssistant, hk_driver, events: list[Event], domain
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test if select switch accessory is handled correctly."""
     entity_id = f"{domain}.test"
 
     hass.states.async_set(
-        entity_id, "option1", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option1",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 2, None)
@@ -619,7 +711,7 @@ async def test_input_select_switch(
     assert acc.select_chars["option2"].value is False
     assert acc.select_chars["option3"].value is False
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["option2"].client_update_value(True)
     await hass.async_block_till_done()
 
@@ -629,7 +721,9 @@ async def test_input_select_switch(
     assert events[-1].data[ATTR_VALUE] is None
 
     hass.states.async_set(
-        entity_id, "option2", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option2",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -637,7 +731,9 @@ async def test_input_select_switch(
     assert acc.select_chars["option3"].value is False
 
     hass.states.async_set(
-        entity_id, "option3", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "option3",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -645,7 +741,9 @@ async def test_input_select_switch(
     assert acc.select_chars["option3"].value is True
 
     hass.states.async_set(
-        entity_id, "invalid", {ATTR_OPTIONS: ["option1", "option2", "option3"]}
+        entity_id,
+        "invalid",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
     )
     await hass.async_block_till_done()
     assert acc.select_chars["option1"].value is False
@@ -654,17 +752,28 @@ async def test_input_select_switch(
 
 
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_select_switch_with_options_needing_name_cleanup(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event], domain: str
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test select options altered by HomeKit name cleanup still sync state."""
     entity_id = f"{domain}.test"
     options = ["always_on", "always on"]
 
-    hass.states.async_set(entity_id, "always_on", {ATTR_OPTIONS: options})
+    hass.states.async_set(
+        entity_id, "always_on", {SelectEntityCapabilityAttribute.OPTIONS: options}
+    )
     await hass.async_block_till_done()
     acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 2, None)
     acc.run()
@@ -684,14 +793,16 @@ async def test_select_switch_with_options_needing_name_cleanup(
         "always on": False,
     }
 
-    hass.states.async_set(entity_id, "always on", {ATTR_OPTIONS: options})
+    hass.states.async_set(
+        entity_id, "always on", {SelectEntityCapabilityAttribute.OPTIONS: options}
+    )
     await hass.async_block_till_done()
     assert {option: char.value for option, char in acc.select_chars.items()} == {
         "always_on": False,
         "always on": True,
     }
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["always_on"].client_update_value(True)
     await hass.async_block_till_done()
 
@@ -729,7 +840,7 @@ async def test_button_switch(
     await hass.async_block_till_done()
     assert acc.char_on.value is True
     assert len(call_press) == 1
-    assert call_press[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_press[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -763,8 +874,8 @@ async def test_valve_switch_with_set_duration_characteristic(
     await hass.async_block_till_done()
 
     # Mock switch services to prevent errors
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_ON)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
 
     acc = ValveSwitch(
         hass,
@@ -782,7 +893,7 @@ async def test_valve_switch_with_set_duration_characteristic(
 
     # Simulate setting duration from HomeKit
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
     acc.char_set_duration.client_update_value(300)
     await hass.async_block_till_done()
@@ -817,8 +928,8 @@ async def test_valve_switch_with_remaining_duration_characteristic(
     await hass.async_block_till_done()
 
     # Mock switch services to prevent errors
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_ON)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
 
     acc = ValveSwitch(
         hass,
@@ -867,11 +978,11 @@ async def test_valve_switch_with_duration_characteristics(
     await hass.async_block_till_done()
 
     # Mock switch services to prevent errors
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
-    async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_ON)
+    async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
     # Mock input_number service for set_duration calls
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
 
     acc = ValveSwitch(
@@ -997,9 +1108,7 @@ async def test_valve_with_duration_characteristics(
     assert acc.char_set_duration.properties["maxValue"] == 10800
     assert acc.char_set_duration.properties["minStep"] == 60
 
-    call_set_value = async_mock_service(
-        hass, NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
-    )
+    call_set_value = async_mock_service(hass, NUMBER_DOMAIN, NumberService.SET_VALUE)
     acc.char_set_duration.client_update_value(300)
     await hass.async_block_till_done()
     assert call_set_value[0].data == {

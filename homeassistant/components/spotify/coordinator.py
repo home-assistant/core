@@ -15,6 +15,7 @@ from spotifyaio import (
     SpotifyConnectionError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,
+    SpotifyRateLimitError,
     UserProfile,
 )
 
@@ -106,7 +107,6 @@ class SpotifyCoordinator(DataUpdateCoordinator[SpotifyCoordinatorData]):
                 issue_domain=DOMAIN,
                 severity=IssueSeverity.ERROR,
                 translation_key="user_not_premium",
-                translation_placeholders={"entry_title": self.config_entry.title},
                 learn_more_url=FREE_API_BLOGPOST,
             )
             raise ConfigEntryError(
@@ -167,7 +167,12 @@ class SpotifyCoordinator(DataUpdateCoordinator[SpotifyCoordinatorData]):
                             context.uri,
                         )
                         self._playlist = None
-                    except SpotifyConnectionError, InvalidFieldValue, MissingField:
+                    except (
+                        SpotifyConnectionError,
+                        SpotifyRateLimitError,
+                        InvalidFieldValue,
+                        MissingField,
+                    ):
                         _LOGGER.debug(
                             "Unable to load spotify playlist '%s'. "
                             "Continuing without playlist data",

@@ -27,7 +27,7 @@ from gazetteer_matcher import (
 )
 
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
-from homeassistant.const import ATTR_DEVICE_CLASS
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -129,7 +129,7 @@ def async_build_home(hass: HomeAssistant) -> Home:
                 else None
             ),
         }
-        if device_class := state.attributes.get(ATTR_DEVICE_CLASS):
+        if device_class := state.attributes.get(EntityStateAttribute.DEVICE_CLASS):
             spec["device_class"] = device_class
         entities[state.entity_id] = spec
 
@@ -226,16 +226,15 @@ class GazetteerFallback:
             previous_targets=self._previous_targets.get(conversation_id, ()),
         )
 
-        try:
-            result = await self.hass.async_add_executor_job(
-                partial(interpret, context_area=area.id if area else None)
-            )
-        except ValueError:
-            # The registries moved on from the snapshot mid-request. The sentence is
-            # still worth trying unplaced; shapes needing a room refuse anyway.
-            result = await self.hass.async_add_executor_job(interpret)
+        def _interpret() -> Interpretation:
+            try:
+                return interpret(context_area=area.id if area else None)
+            except ValueError:
+                # The registries moved on from the snapshot mid-request. The sentence
+                # is still worth trying unplaced; shapes needing a room refuse anyway.
+                return interpret()
 
-        return matcher, result
+        return matcher, await self.hass.async_add_executor_job(_interpret)
 
     @callback
     def async_remember(

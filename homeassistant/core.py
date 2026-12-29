@@ -17,6 +17,7 @@ from collections.abc import (
     ValuesView,
 )
 import concurrent.futures
+from contextlib import suppress
 from dataclasses import dataclass
 import datetime as dt
 import enum
@@ -53,7 +54,6 @@ from typing_extensions import Sentinel as sentinel
 from . import util
 from .const import (
     ATTR_DOMAIN,
-    ATTR_FRIENDLY_NAME,
     ATTR_SERVICE,
     ATTR_SERVICE_DATA,
     COMPRESSED_STATE_ATTRIBUTES,
@@ -78,6 +78,7 @@ from .const import (
     MAX_LENGTH_EVENT_EVENT_TYPE,
     MAX_LENGTH_STATE_STATE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     __version__,
 )
 from .exceptions import (
@@ -250,7 +251,7 @@ def verify_event_loop_thread[**_P, _R](
 
         def resolve_get_hass(obj: Any) -> HomeAssistant:
             nonlocal get_hass
-            if isinstance(obj, HomeAssistant):
+            if isinstance(obj, _HomeAssistantType):
                 get_hass = _get_hass_identity
             elif hasattr(obj, "hass"):
                 get_hass = _get_hass_public
@@ -1345,6 +1346,10 @@ class HomeAssistant:
             _LOGGER.warning("Shutdown stage '%s': still running: %s", stage, task)
 
 
+# Tests patch HomeAssistant, so the decorator keeps the real class.
+_HomeAssistantType = HomeAssistant
+
+
 class Context:
     """The context that triggered something."""
 
@@ -2023,9 +2028,9 @@ class State:
     @under_cached_property
     def name(self) -> str:
         """Name of this state."""
-        return self.attributes.get(ATTR_FRIENDLY_NAME) or self.object_id.replace(
-            "_", " "
-        )
+        return self.attributes.get(
+            EntityStateAttribute.FRIENDLY_NAME
+        ) or self.object_id.replace("_", " ")
 
     @under_cached_property
     def last_changed_timestamp(self) -> float:
@@ -2752,7 +2757,9 @@ class ServiceRegistry:
         the context. Will return NONE if the service does not exist as there is
         other error handling when calling the service if it does not exist.
         """
-        if not (handler := self._services[domain.lower()][service.lower()]):
+        if (
+            handler := self._services.get(domain.lower(), {}).get(service.lower())
+        ) is None:
             return SupportsResponse.NONE
         return handler.supports_response
 
@@ -2911,18 +2918,41 @@ class ServiceRegistry:
 
         See description of async_call for details.
         """
-        return asyncio.run_coroutine_threadsafe(
-            self.async_call(
-                domain,
-                service,
-                service_data,
-                blocking,
-                context,
-                target,
-                return_response,
-            ),
-            self._hass.loop,
-        ).result()
+
+        async def async_call() -> ServiceResponse:
+            try:
+                return await self.async_call(
+                    domain,
+                    service,
+                    service_data,
+                    blocking,
+                    context,
+                    target,
+                    return_response,
+                )
+            except Exception as err:
+                # A translated message can only be rendered in the event loop,
+                # so render every one a traceback of the error would format,
+                # walking it as the traceback module does (causes, contexts
+                # and exception group members), before the error reaches the
+                # calling thread. A message that fails to render is left as it
+                # is, for the traceback to show as it would have, and never
+                # replaces the service's error
+                seen: set[int] = set()
+                stack: list[BaseException | None] = [err]
+                while stack:
+                    if (exc := stack.pop()) is None or id(exc) in seen:
+                        continue
+                    seen.add(id(exc))
+                    if isinstance(exc, HomeAssistantError):
+                        with suppress(Exception):
+                            str(exc)
+                    stack += (exc.__cause__, exc.__context__)
+                    if isinstance(exc, BaseExceptionGroup):
+                        stack += exc.exceptions
+                raise
+
+        return asyncio.run_coroutine_threadsafe(async_call(), self._hass.loop).result()
 
     async def async_call(
         self,

@@ -12,7 +12,6 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.setup import async_setup_component
 
 HOST = "1.2.3.4"
 PASSWORD = "123456"
@@ -116,11 +115,12 @@ def patch_setup(mocked_plug: MagicMock):
 
 async def mock_setup_integration(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry,
     mocked_plug: MagicMock,
 ) -> None:
     """Set up the D-Link integration in Home Assistant."""
     with patch_setup(mocked_plug):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
 
@@ -133,7 +133,7 @@ async def setup_integration(
     """Set up the D-Link integration in Home Assistant."""
 
     async def func() -> None:
-        await mock_setup_integration(hass, mocked_plug)
+        await mock_setup_integration(hass, config_entry_with_uid, mocked_plug)
 
     return func
 
@@ -147,6 +147,6 @@ async def setup_integration_legacy(
     """Set up the D-Link integration in Home Assistant with different data."""
 
     async def func() -> None:
-        await mock_setup_integration(hass, mocked_plug_legacy)
+        await mock_setup_integration(hass, config_entry_with_uid, mocked_plug_legacy)
 
     return func

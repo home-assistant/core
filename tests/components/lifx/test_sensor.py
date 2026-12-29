@@ -7,18 +7,21 @@ import pytest
 
 from homeassistant.components import lifx
 from homeassistant.components.lifx.sensor import LIFXRssiSensor
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     SIGNAL_STRENGTH_DECIBELS,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import SERIAL, async_setup_lifx_entry, async_trigger_update
-from .helpers import create_mock_light
+from .helpers import create_mock_light, set_connectivity
 
 
 @pytest.mark.parametrize(
@@ -55,9 +58,15 @@ async def test_rssi_sensor(
     state = hass.states.get("sensor.my_group_my_bulb_rssi")
     assert state
     assert state.state == "-60"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SIGNAL_STRENGTH
-    assert state.attributes["state_class"] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.SIGNAL_STRENGTH
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert device.fetch_radio_info is False
@@ -70,7 +79,7 @@ async def test_rssi_signal_is_not_read_while_the_sensor_is_disabled(
 ) -> None:
     """Test the signal is left out of the poll until the sensor is enabled."""
     device = create_mock_light()
-    device.connectivity = connectivity
+    set_connectivity(device, connectivity)
 
     await async_setup_lifx_entry(hass, device)
 
@@ -92,7 +101,7 @@ async def test_thread_rssi_sensor(
         suggested_object_id="my_group_my_bulb_rssi",
     )
     device = create_mock_light()
-    device.connectivity = Connectivity.THREAD
+    set_connectivity(device, Connectivity.THREAD)
     device.state.wifi_info = WifiInfo(0.00001, FirmwareInfo(0, 2, 77))
 
     entry = await async_setup_lifx_entry(hass, device)
@@ -101,7 +110,8 @@ async def test_thread_rssi_sensor(
     assert state
     assert state.state == "unknown"
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT] == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
     assert device.fetch_radio_info is True
 
@@ -120,10 +130,17 @@ async def test_thread_rssi_sensor(
     assert state
     assert state.state == "-60"
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT] == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SIGNAL_STRENGTH
-    assert state.attributes["state_class"] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.SIGNAL_STRENGTH
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert device.fetch_radio_info is False

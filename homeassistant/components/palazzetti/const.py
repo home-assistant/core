@@ -9,13 +9,8 @@ from homeassistant.helpers.typing import StateType
 DOMAIN: Final = "palazzetti"
 PALAZZETTI: Final = "Palazzetti"
 LOGGER = logging.getLogger(__package__)
-SCAN_INTERVAL = timedelta(seconds=30)
-ON_OFF_NOT_AVAILABLE = "on_off_not_available"
-ERROR_INVALID_FAN_MODE = "invalid_fan_mode"
-ERROR_INVALID_TARGET_TEMPERATURE = "invalid_target_temperature"
-ERROR_CANNOT_CONNECT = "cannot_connect"
+SCAN_INTERVAL = timedelta(seconds=60)
 
-FAN_SILENT: Final = "silent"
 FAN_HIGH: Final = "high"
 FAN_AUTO: Final = "auto"
 FAN_MODES: Final = ["0", "1", "2", "3", "4", "5", FAN_HIGH, FAN_AUTO]

@@ -58,7 +58,7 @@ async def test_sensors(
     [
         ("sensor.test_battery_level", "77", "77"),
         ("sensor.test_outside_temperature", "30", "30"),
-        ("sensor.test_time_to_arrival", "2024-01-01T00:00:06+00:00", STATE_UNAVAILABLE),
+        ("sensor.test_time_to_arrival", "2024-01-01T00:00:06+00:00", STATE_UNKNOWN),
     ],
 )
 async def test_sensors_restore(

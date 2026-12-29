@@ -4,7 +4,7 @@ import asyncio
 import json
 from typing import Any, override
 
-from aiohttp.client_exceptions import ClientConnectorError
+from aiohttp import ClientError
 from fullykiosk import FullyKiosk
 from fullykiosk.exceptions import FullyKioskError
 import probatio
@@ -42,7 +42,7 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Any:
         async with asyncio.timeout(15):
             device_info = await fully.getDeviceInfo()
     except (
-        ClientConnectorError,
+        ClientError,
         FullyKioskError,
         TimeoutError,
     ) as error:
@@ -131,7 +131,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle dhcp discovery."""
         mac = format_mac(discovery_info.macaddress)
 
-        for entry in self._async_current_entries():
+        for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_MAC] == mac:
                 self.hass.config_entries.async_update_entry(
                     entry,
@@ -156,7 +156,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
 
         placeholders = {
             "name": self._discovered_device_info["deviceName"],
-            CONF_HOST: self.host,
+            "host": self.host,
         }
         self.context["title_placeholders"] = placeholders
         return self.async_show_form(
@@ -178,7 +178,11 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by MQTT discovery."""
         device_info: dict[str, Any] = json.loads(discovery_info.payload)
-        device_id: str = device_info["deviceId"]
+        device_id: str | None = device_info.get("deviceId") or device_info.get(
+            "deviceID"
+        )
+        if device_id is None:
+            return self.async_abort(reason="invalid_discovery_info")
         await self.async_set_unique_id(device_id)
         self._abort_if_unique_id_configured()
 

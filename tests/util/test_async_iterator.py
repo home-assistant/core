@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 import gc
-import logging
 import threading
 
 import pytest
@@ -76,6 +75,28 @@ async def test_async_iterator_reader_empty_chunk(hass: HomeAssistant) -> None:
 
     reader = AsyncIteratorReader(hass.loop, async_gen())
     assert await hass.async_add_executor_job(_read_all, reader) == b"helloworld"
+
+
+async def test_async_iterator_reader_read_across_small_chunks(
+    hass: HomeAssistant,
+) -> None:
+    """Test read(n) gathers the full n bytes across multiple small chunks."""
+
+    async def async_gen() -> AsyncIterator[bytes]:
+        yield b"ab"
+        yield b"cdef"
+        yield b"ghi"
+
+    reader = AsyncIteratorReader(hass.loop, async_gen())
+
+    def _read_exact_chunks() -> tuple[bytes, bytes, bytes]:
+        return reader.read(4), reader.read(4), reader.read(4)
+
+    assert await hass.async_add_executor_job(_read_exact_chunks) == (
+        b"abcd",
+        b"efgh",
+        b"i",
+    )
 
 
 async def test_async_iterator_reader_abort_early(hass: HomeAssistant) -> None:
@@ -271,8 +292,7 @@ async def test_async_close_iterator_error(caplog: pytest.LogCaptureFixture) -> N
     stream = async_gen()
     assert await anext(stream) == b"hello"
 
-    with caplog.at_level(logging.DEBUG):
-        await async_close_iterator(stream)
+    await async_close_iterator(stream)
     assert "Error closing" in caplog.text
     assert "Boom!" in caplog.text
 

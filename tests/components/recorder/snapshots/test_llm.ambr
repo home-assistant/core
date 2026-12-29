@@ -1,0 +1,432 @@
+# serializer version: 1
+# name: test_get_database_usage[all]
+  dict({
+    'entities': dict({
+      'bytes': 75000,
+      'count': 5,
+      'items': list([
+        dict({
+          'attributes_bytes': 1000,
+          'bytes': 26000,
+          'entity_id': 'sensor.power',
+          'recorded': True,
+          'states': 500,
+          'states_bytes': 25000,
+        }),
+        dict({
+          'attributes_bytes': 9000,
+          'bytes': 24000,
+          'entity_id': 'device_tracker.phone',
+          'recorded': True,
+          'states': 300,
+          'states_bytes': 15000,
+        }),
+        dict({
+          'attributes_bytes': 12000,
+          'bytes': 17000,
+          'entity_id': 'device_tracker.tablet',
+          'recorded': True,
+          'states': 100,
+          'states_bytes': 5000,
+        }),
+        dict({
+          'attributes_bytes': 2700,
+          'bytes': 7200,
+          'entity_id': None,
+          'recorded': None,
+          'states': 90,
+          'states_bytes': 4500,
+        }),
+        dict({
+          'attributes_bytes': 300,
+          'bytes': 800,
+          'entity_id': 'device_tracker.watch',
+          'recorded': True,
+          'states': 10,
+          'states_bytes': 500,
+        }),
+      ]),
+      'rows': 1000,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'tables': list([
+      dict({
+        'bytes': 50000,
+        'table': 'states',
+      }),
+      dict({
+        'bytes': 25000,
+        'table': 'state_attributes',
+      }),
+      dict({
+        'bytes': 20000,
+        'table': 'statistics',
+      }),
+    ]),
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_get_database_usage[limit]
+  dict({
+    'entities': dict({
+      'bytes': 67800,
+      'count': 4,
+      'items': list([
+        dict({
+          'attributes_bytes': 1000,
+          'bytes': 26000,
+          'entity_id': 'sensor.power',
+          'recorded': True,
+          'states': 500,
+          'states_bytes': 25000,
+        }),
+        dict({
+          'attributes_bytes': 9000,
+          'bytes': 24000,
+          'entity_id': 'device_tracker.phone',
+          'recorded': True,
+          'states': 300,
+          'states_bytes': 15000,
+        }),
+      ]),
+      'rows': 910,
+      'truncated': True,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'tables': list([
+      dict({
+        'bytes': 50000,
+        'table': 'states',
+      }),
+      dict({
+        'bytes': 25000,
+        'table': 'state_attributes',
+      }),
+      dict({
+        'bytes': 20000,
+        'table': 'statistics',
+      }),
+    ]),
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_get_database_usage[pattern]
+  dict({
+    'entities': dict({
+      'bytes': 41800,
+      'count': 3,
+      'items': list([
+        dict({
+          'attributes_bytes': 9000,
+          'bytes': 24000,
+          'entity_id': 'device_tracker.phone',
+          'recorded': True,
+          'states': 300,
+          'states_bytes': 15000,
+        }),
+        dict({
+          'attributes_bytes': 12000,
+          'bytes': 17000,
+          'entity_id': 'device_tracker.tablet',
+          'recorded': True,
+          'states': 100,
+          'states_bytes': 5000,
+        }),
+        dict({
+          'attributes_bytes': 300,
+          'bytes': 800,
+          'entity_id': 'device_tracker.watch',
+          'recorded': True,
+          'states': 10,
+          'states_bytes': 500,
+        }),
+      ]),
+      'rows': 410,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'tables': list([
+      dict({
+        'bytes': 50000,
+        'table': 'states',
+      }),
+      dict({
+        'bytes': 25000,
+        'table': 'state_attributes',
+      }),
+      dict({
+        'bytes': 20000,
+        'table': 'statistics',
+      }),
+    ]),
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_get_database_usage[statistics]
+  dict({
+    'entities': dict({
+      'bytes': 75000,
+      'count': 5,
+      'items': list([
+        dict({
+          'attributes_bytes': 1000,
+          'bytes': 26000,
+          'entity_id': 'sensor.power',
+          'recorded': True,
+          'states': 500,
+          'states_bytes': 25000,
+        }),
+        dict({
+          'attributes_bytes': 9000,
+          'bytes': 24000,
+          'entity_id': 'device_tracker.phone',
+          'recorded': True,
+          'states': 300,
+          'states_bytes': 15000,
+        }),
+        dict({
+          'attributes_bytes': 12000,
+          'bytes': 17000,
+          'entity_id': 'device_tracker.tablet',
+          'recorded': True,
+          'states': 100,
+          'states_bytes': 5000,
+        }),
+        dict({
+          'attributes_bytes': 2700,
+          'bytes': 7200,
+          'entity_id': None,
+          'recorded': None,
+          'states': 90,
+          'states_bytes': 4500,
+        }),
+        dict({
+          'attributes_bytes': 300,
+          'bytes': 800,
+          'entity_id': 'device_tracker.watch',
+          'recorded': True,
+          'states': 10,
+          'states_bytes': 500,
+        }),
+      ]),
+      'rows': 1000,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'statistics': dict({
+      'bytes': 20500,
+      'count': 2,
+      'items': list([
+        dict({
+          'bytes': 20000,
+          'source': 'recorder',
+          'statistic_id': 'sensor.power',
+          'statistics': 100,
+          'statistics_short_term': 300,
+        }),
+        dict({
+          'bytes': 500,
+          'source': 'test',
+          'statistic_id': 'test:external',
+          'statistics': 10,
+          'statistics_short_term': 0,
+        }),
+      ]),
+      'rows': 410,
+    }),
+    'tables': list([
+      dict({
+        'bytes': 50000,
+        'table': 'states',
+      }),
+      dict({
+        'bytes': 25000,
+        'table': 'state_attributes',
+      }),
+      dict({
+        'bytes': 20000,
+        'table': 'statistics',
+      }),
+    ]),
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_get_database_usage[statistics_pattern]
+  dict({
+    'entities': dict({
+      'bytes': 26000,
+      'count': 1,
+      'items': list([
+        dict({
+          'attributes_bytes': 1000,
+          'bytes': 26000,
+          'entity_id': 'sensor.power',
+          'recorded': True,
+          'states': 500,
+          'states_bytes': 25000,
+        }),
+      ]),
+      'rows': 500,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'statistics': dict({
+      'bytes': 20000,
+      'count': 1,
+      'items': list([
+        dict({
+          'bytes': 20000,
+          'source': 'recorder',
+          'statistic_id': 'sensor.power',
+          'statistics': 100,
+          'statistics_short_term': 300,
+        }),
+      ]),
+      'rows': 400,
+    }),
+    'tables': list([
+      dict({
+        'bytes': 50000,
+        'table': 'states',
+      }),
+      dict({
+        'bytes': 25000,
+        'table': 'state_attributes',
+      }),
+      dict({
+        'bytes': 20000,
+        'table': 'statistics',
+      }),
+    ]),
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_get_database_usage[without_bytes]
+  dict({
+    'entities': dict({
+      'bytes': None,
+      'count': 5,
+      'items': list([
+        dict({
+          'attributes_bytes': None,
+          'bytes': None,
+          'entity_id': 'sensor.power',
+          'recorded': True,
+          'states': 500,
+          'states_bytes': None,
+        }),
+        dict({
+          'attributes_bytes': None,
+          'bytes': None,
+          'entity_id': 'device_tracker.phone',
+          'recorded': True,
+          'states': 300,
+          'states_bytes': None,
+        }),
+        dict({
+          'attributes_bytes': None,
+          'bytes': None,
+          'entity_id': 'device_tracker.tablet',
+          'recorded': True,
+          'states': 100,
+          'states_bytes': None,
+        }),
+        dict({
+          'attributes_bytes': None,
+          'bytes': None,
+          'entity_id': None,
+          'recorded': None,
+          'states': 90,
+          'states_bytes': None,
+        }),
+        dict({
+          'attributes_bytes': None,
+          'bytes': None,
+          'entity_id': 'device_tracker.watch',
+          'recorded': True,
+          'states': 10,
+          'states_bytes': None,
+        }),
+      ]),
+      'rows': 1000,
+    }),
+    'free_bytes': 4096,
+    'generated_at': '2026-01-01T12:00:00+00:00',
+    'statistics': dict({
+      'bytes': None,
+      'count': 2,
+      'items': list([
+        dict({
+          'bytes': None,
+          'source': 'recorder',
+          'statistic_id': 'sensor.power',
+          'statistics': 100,
+          'statistics_short_term': 300,
+        }),
+        dict({
+          'bytes': None,
+          'source': 'test',
+          'statistic_id': 'test:external',
+          'statistics': 10,
+          'statistics_short_term': 0,
+        }),
+      ]),
+      'rows': 410,
+    }),
+    'tables': None,
+    'total_bytes': 100000,
+    'wal_bytes': 1024,
+  })
+# ---
+# name: test_tool_exposure_and_schema
+  dict({
+    'recorder__get_database_usage': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': True,
+      }),
+      'description': "Report the space the recorder database uses: its size, the size of each table, and the rows and estimated bytes of each entity and statistic, the largest first. Use this to answer which entities fill the database, or how much a group of entities uses, and to suggest recorder settings that save space. 'settings' gives the recorder options, which are set in YAML. 'recorded' is false for entities the recorder no longer records: their rows stay until they are purged. 'count', 'rows' and 'bytes' of 'entities' and 'statistics' sum all matching items, also those left out by the limit. An entity_id or statistic_id of null holds rows without a known ID. Byte figures are estimates, approximate on MySQL and MariaDB, and null when the database cannot report table sizes. The report can be up to an hour old: 'generated_at' gives its time.",
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'entity_id': dict({
+            'description': "Only report entities and statistics with IDs that match one of these patterns. '*' matches any text, like 'device_tracker.*' or 'sensor.*_power'.",
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'type': 'array',
+          }),
+          'include_statistics': dict({
+            'default': False,
+            'description': 'Also report the long-term and short-term statistics.',
+            'type': 'boolean',
+          }),
+          'limit': dict({
+            'default': 50,
+            'description': 'The largest entities and statistics to list.',
+            'maximum': 500,
+            'minimum': 1,
+            'type': 'integer',
+          }),
+          'refresh': dict({
+            'default': False,
+            'description': 'Analyze the database again instead of using the last report. This can take minutes on a large database. Only use it when the user asks for current figures.',
+            'type': 'boolean',
+          }),
+        }),
+        'type': 'object',
+      }),
+      'title': 'Get database usage',
+    }),
+  })
+# ---

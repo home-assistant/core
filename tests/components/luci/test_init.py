@@ -5,8 +5,10 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
@@ -16,7 +18,11 @@ from homeassistant.components.luci.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PLATFORM, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_DEVICE_1, MOCK_DEVICE_2, MOCK_DEVICE_3
@@ -65,6 +71,23 @@ async def test_setup_entry_cannot_connect(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_entry_luci_mod_rpc_missing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_luci_client: MagicMock,
+) -> None:
+    """Test setup fails without retry when the router has no luci-mod-rpc."""
+    mock_luci_client.is_logged_in.side_effect = PageNotFoundError("404")
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "luci_mod_rpc_missing"
+    assert not hass.config_entries.flow.async_progress()
+
+
 async def test_setup_entry_invalid_auth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -103,19 +126,34 @@ async def test_yaml_import_invalid_auth(
     assert issue.translation_placeholders == {"host": "192.168.1.1"}
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "issue_id"),
+    [
+        pytest.param(
+            RequestsConnectionError, "yaml_import_cannot_connect", id="cannot_connect"
+        ),
+        pytest.param(
+            PageNotFoundError("404"),
+            "yaml_import_luci_mod_rpc_missing",
+            id="luci_mod_rpc_missing",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_device_tracker_conf")
-async def test_yaml_import_cannot_connect(
+async def test_yaml_import_connect_error(
     hass: HomeAssistant,
     mock_luci_client: MagicMock,
     issue_registry: ir.IssueRegistry,
+    side_effect: Exception | type[Exception],
+    issue_id: str,
 ) -> None:
-    """Test importing YAML config creates an issue on connection failure."""
-    mock_luci_client.is_logged_in.side_effect = RequestsConnectionError
+    """Test importing YAML config creates an issue when the router fails."""
+    mock_luci_client.is_logged_in.side_effect = side_effect
 
     assert await async_setup_component(hass, DEVICE_TRACKER_DOMAIN, YAML_CONFIG)
     await hass.async_block_till_done()
 
-    issue = issue_registry.async_get_issue(DOMAIN, "yaml_import_cannot_connect")
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.severity == ir.IssueSeverity.ERROR
     assert issue.translation_placeholders == {"host": "192.168.1.1"}
@@ -356,4 +394,133 @@ async def test_legacy_known_devices_issue_per_entry(
     }
     assert (
         issue_registry.async_get_issue(DOMAIN, _issue_id(other_entry.entry_id)) is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("mac", "removable"),
+    [
+        pytest.param(MOCK_DEVICE_1.mac, False, id="connected"),
+        pytest.param(MOCK_DEVICE_3.mac, True, id="stale"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_luci_client")
+async def test_remove_config_entry_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    mac: str,
+    removable: bool,
+) -> None:
+    """Test only client devices which are not connected can be removed."""
+    mock_config_entry.add_to_hass(hass)
+    # A client device left over from before the router stopped reporting it
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MOCK_DEVICE_3.mac)},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await async_setup_component(hass, "config", {})
+
+    connection = (dr.CONNECTION_NETWORK_MAC, mac)
+    device = device_registry.async_get_device_by_connection(
+        connection, mock_config_entry.entry_id
+    )
+    assert device is not None
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+
+    assert response["success"] is removable
+    assert (
+        device_registry.async_get_device_by_connection(
+            connection, mock_config_entry.entry_id
+        )
+        is None
+    ) is removable
+
+
+async def test_remove_config_entry_device_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_luci_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test client devices can be removed while the entry is not loaded."""
+    mock_luci_client.is_logged_in.side_effect = RequestsConnectionError
+    mock_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MOCK_DEVICE_1.mac)},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert await async_setup_component(hass, "config", {})
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+
+    assert response["success"]
+    assert device_registry.async_get(device.id) is None
+
+
+async def test_remove_departed_client_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_luci_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a departed client's device is removable and re-created on reconnect."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await async_setup_component(hass, "config", {})
+    connection = (dr.CONNECTION_NETWORK_MAC, MOCK_DEVICE_1.mac)
+    unique_id = f"{mock_config_entry.entry_id}_{MOCK_DEVICE_1.mac}"
+
+    mock_luci_client.get_all_connected_devices.return_value = [MOCK_DEVICE_2]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device = device_registry.async_get_device_by_connection(
+        connection, mock_config_entry.entry_id
+    )
+    assert device is not None
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert response["success"]
+    assert (
+        device_registry.async_get_device_by_connection(
+            connection, mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, unique_id)
+        is None
+    )
+
+    mock_luci_client.get_all_connected_devices.return_value = [
+        MOCK_DEVICE_1,
+        MOCK_DEVICE_2,
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    device = device_registry.async_get_device_by_connection(
+        connection, mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == MOCK_DEVICE_1.hostname
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, unique_id)
+        is not None
     )

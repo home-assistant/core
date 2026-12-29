@@ -7,14 +7,14 @@ from aiocomelit import ComelitDeviceObject
 from aiocomelit.const import COVER, STATE_COVER, STATE_OFF, STATE_ON
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -78,6 +78,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self._movement_start: datetime | None = None
         self._movement_start_position = 0
         self._movement_target_position = 0
+        self._movement_start_observed = True
         self._position_timer: CALLBACK_TYPE | None = None
 
     def _current_action(self, action: str) -> bool:
@@ -120,6 +121,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self._movement_start_position = start
         self._movement_target_position = target
         self._movement_start = dt_util.utcnow()
+        self._movement_start_observed = True
 
     def _end_movement(self) -> None:
         """Freeze the estimated position at the end of a cover movement."""
@@ -166,6 +168,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         """Return if the cover is opening."""
         return self._current_action("opening")
 
+    @callback
     @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
@@ -176,9 +179,10 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             # Movement started or reversed outside HA (wall switch, Comelit app)
             self._start_movement(100 if self.is_opening else 0)
         elif not is_moving and self._movement_start is not None:
+            # The relay outlasts the travel time, so an earlier stop is a manual one
             self._end_movement()
-            if self._movement_target_position in (0, 100):
-                # Stopped on its own during full travel: end stop reached
+            if not self._movement_start_observed:
+                # Already moving at setup: elapsed time is unknown, assume end stop
                 self._position = self._movement_target_position
         self._update_cover_position()
         super()._handle_coordinator_update()
@@ -235,7 +239,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        target = kwargs[ATTR_POSITION]
+        target = kwargs[CoverServiceArgument.POSITION]
 
         # Let the motor end stop finish full travel instead of the timer
         if target == 0:
@@ -271,7 +275,11 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self.async_on_remove(self._cancel_position_timer)
 
         if (state := await self.async_get_last_state()) is not None:
-            if (position := state.attributes.get(ATTR_CURRENT_POSITION)) is not None:
+            if (
+                position := state.attributes.get(
+                    CoverEntityStateAttribute.CURRENT_POSITION
+                )
+            ) is not None:
                 self._position = position
             elif state.state == CoverState.CLOSED:
                 self._position = 0
@@ -279,3 +287,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
                 self._position = 100
 
             self._update_cover_position()
+
+        if self.is_opening or self.is_closing:
+            self._start_movement(100 if self.is_opening else 0)
+            self._movement_start_observed = False

@@ -167,7 +167,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlexConfigEntry) -> None
     )
     server_id = plex_server.machine_identifier
 
-    entry.add_update_listener(async_options_updated)
+    entry.async_on_unload(entry.add_update_listener(async_options_updated))
 
     dispatchers = [
         async_dispatcher_connect(
