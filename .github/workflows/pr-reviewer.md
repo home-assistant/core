@@ -248,7 +248,7 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
     - A person other than the PR author resolved it. Bots, such as Copilot, don't count.
     - Another workflow started it: its first comment is by `github-actions[bot]` with `ours: false`.
   - At most one reply per thread in each review. When several threads raise the same point, reply in only one, yours if it isn't off-limits.
-  - No reply when a comment in the thread, also one of yours, already says what is still missing, unless a later comment there wrongly claims the point is fixed.
+  - Don't repeat an explanation of what is still missing unless a later comment wrongly claims the point is fixed. This doesn't prevent answering a new question in the thread.
 - Then `submit_pull_request_review` with event `COMMENT`. Every review ends with it, also one without findings. This body:
   - Open it with the heading `## Core Reviewer`.
   - Wherever it lists an open concern: when a thread says what is missing, also in a reply you post now, give only a short label linked to the `url` of its first comment. Otherwise say what is missing.
