@@ -273,13 +273,21 @@ async def test_saving_with_owner(
 
 
 @pytest.fixture
-async def loaded_entry(hass: HomeAssistant) -> AsyncGenerator[MockConfigEntry]:
+def mock_setup_entry() -> AsyncMock:
+    """Return the mock that sets up the config entry of loaded_entry."""
+    return AsyncMock(return_value=None)
+
+
+@pytest.fixture
+async def loaded_entry(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock
+) -> AsyncGenerator[MockConfigEntry]:
     """Return a loaded config entry that can be unloaded."""
     mock_integration(
         hass,
         MockModule(
             "test",
-            async_setup_entry=AsyncMock(return_value=None),
+            async_setup_entry=mock_setup_entry,
             async_unload_entry=AsyncMock(return_value=None),
         ),
     )
@@ -295,18 +303,26 @@ async def loaded_entry(hass: HomeAssistant) -> AsyncGenerator[MockConfigEntry]:
 async def test_delay_save_flushed_on_config_entry_unload(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    mock_setup_entry: AsyncMock,
     loaded_entry: MockConfigEntry,
 ) -> None:
     """Test each reload of the owner writes pending data, which is not written again."""
     old_store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
+    loaded_in_setup = []
+
+    async def _setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=entry)
+        loaded_in_setup.append(await store.async_load())
+
+    mock_setup_entry.side_effect = _setup_entry
 
     for data in (MOCK_DATA, MOCK_DATA2):
         old_store.async_delay_save(lambda data=data: data, 10)
         assert await hass.config_entries.async_reload(loaded_entry.entry_id)
-        assert hass_storage[MOCK_KEY]["data"] == data
+
+    assert loaded_in_setup == [MOCK_DATA, MOCK_DATA2]
 
     new_store = storage.Store(hass, MOCK_VERSION, MOCK_KEY, owner=loaded_entry)
-    assert await new_store.async_load() == MOCK_DATA2
     await new_store.async_save({"new": "data"})
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
