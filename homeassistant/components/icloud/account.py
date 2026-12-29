@@ -921,6 +921,7 @@ class IcloudAccount:
                 if self.requires_verification_code and _is_setup_mfa_challenge(err):
                     # The user is entering a code for the session held by the
                     # flow. Keep it and let polling resume after they finish.
+                    self._require_reauth()
                     self._fetch_interval = self._max_interval
                     return
                 raise

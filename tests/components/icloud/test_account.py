@@ -2687,6 +2687,7 @@ async def test_a_challenge_under_an_active_flow_keeps_the_session(
     assert account.api is service
     assert account.requires_verification_code
     assert account.fetch_interval == account.max_interval
+    assert not account.available
 
 
 @pytest.mark.parametrize(
