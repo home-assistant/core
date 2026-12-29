@@ -7,17 +7,7 @@ from homeassistant.const import CONF_TIMEOUT
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import BROADLINK_DATA
-
-DAY_ID_TO_NAME = {
-    1: "monday",
-    2: "tuesday",
-    3: "wednesday",
-    4: "thursday",
-    5: "friday",
-    6: "saturday",
-    7: "sunday",
-}
+from .const import BROADLINK_DATA, DAY_ID_TO_NAME
 
 
 async def async_get_config_entry_diagnostics(
