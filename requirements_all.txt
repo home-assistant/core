@@ -2460,7 +2460,7 @@ pykulersky==0.5.8
 pykwb==0.0.8
 
 # homeassistant.components.lacrosse
-pylacrosse==0.4
+pylacrosse==0.7.1
 
 # homeassistant.components.lamarzocco
 pylamarzocco==2.6.3
