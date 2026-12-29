@@ -350,11 +350,15 @@ async def test_counter_reported_later(
     """Test a counter without readings gets statistics once it is reported."""
     fake_api.keys = {"energy", "volume"}
     await _setup(hass, config_entry)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
     discovergy.meter_readings.reset_mock()
 
-    await _next_poll(hass, freezer, timedelta(hours=1))
+    freezer.tick(timedelta(hours=1))
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await _wait_import(hass)
 
-    # The counter does not restart the backfill, only the last hour is fetched again
+    # The counter does not restart the backfill after a restart, only the last
+    # imported hour is fetched again
     assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 14, tzinfo=dt_util.UTC)]
     stats = await _statistics(hass, NOW - timedelta(hours=2))
     assert set(stats) == {ENERGY, VOLUME}

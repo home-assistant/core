@@ -1,6 +1,6 @@
 """DataUpdateCoordinator for the Discovergy integration."""
 
-from collections.abc import Iterable
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -166,7 +166,6 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
         self.discovergy_client = discovergy_client
         self._descriptions = STATISTIC_DESCRIPTIONS[meter.measurement_type]
         self._field_names = [description.key for description in self._descriptions]
-        self._scan_start: datetime | None = None
 
         super().__init__(
             hass,
@@ -235,28 +234,37 @@ class DiscovergyStatisticsCoordinator(DataUpdateCoordinator[None]):
                 ) from err
             for description in self._descriptions:
                 self._add_statistics(description, states[description.key], readings)
-            if readings:
-                self._scan_start = readings[-1].time
             start = end
 
-    def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
+    def _fetch_start(
+        self, states: Collection[_CounterState], now: datetime
+    ) -> datetime:
         """Return the time of the oldest hourly reading still needed."""
-        first_import = (
-            now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
-        )
         if (
-            first_measurement := self.meter.additional.get("firstMeasurementTime")
-        ) is not None:
-            first_import = max(
-                first_import,
-                dt_util.utc_from_timestamp(first_measurement / 1000).replace(
-                    minute=0, second=0, microsecond=0
-                ),
+            newest := max(
+                (state.last_start for state in states if state.last_start is not None),
+                default=None,
             )
+        ) is not None:
+            # Counters without statistics use the reading that closed the newest
+            # imported hour of the meter as baseline
+            baseline = newest + timedelta(hours=1)
+        else:
+            baseline = (
+                now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
+            )
+            if (
+                first_measurement := self.meter.additional.get("firstMeasurementTime")
+            ) is not None:
+                baseline = max(
+                    baseline,
+                    dt_util.utc_from_timestamp(first_measurement / 1000).replace(
+                        minute=0, second=0, microsecond=0
+                    ),
+                )
         # The statistic of an hour needs the reading at the end of that hour
-        # Counters without statistics refetch the newest reading as baseline
         return min(
-            (self._scan_start or first_import)
+            baseline
             if state.last_start is None
             else state.last_start + timedelta(hours=2)
             for state in states
