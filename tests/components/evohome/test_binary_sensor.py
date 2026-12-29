@@ -1,6 +1,6 @@
 """The tests for the binary sensor platform of evohome."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from copy import deepcopy
 from typing import Any
 from unittest.mock import patch
@@ -20,7 +20,7 @@ from .conftest import location_status_fixture
 
 
 @pytest.fixture
-def binary_sensor_only() -> Iterator[None]:
+def binary_sensor_only() -> Generator[None]:
     """Set up only the binary sensor platform."""
     with patch("homeassistant.components.evohome.PLATFORMS", [Platform.BINARY_SENSOR]):
         yield
