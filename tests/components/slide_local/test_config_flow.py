@@ -508,7 +508,7 @@ async def test_zeroconf(
     ("response", "error"),
     [
         pytest.param(None, "unknown", id="no-response"),
-        pytest.param(AuthenticationFailed, "invalid_auth", id="invalid-auth"),
+        pytest.param(DigestAuthCalcError, "invalid_auth", id="invalid-auth"),
     ],
 )
 @DISCOVERY_PARAMS
