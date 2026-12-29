@@ -1164,6 +1164,58 @@ async def test_migrate_skips_when_new_unique_id_already_exists(
     assert state.state == STATE_ON
 
 
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_migrate_removes_overlapping_legacy_entry_when_target_exists(
+    hass: HomeAssistant,
+    fc_class_mock: MagicMock,
+    entity_registry: EntityRegistry,
+) -> None:
+    """Test overlapping legacy main entry is not reused by the guest switch."""
+    fc_class_mock.return_value.override_services(
+        wifi_services_with_ssids("Guest", "GuestNet")
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    # Main SSID "Guest" produces legacy ID matching the guest switch's target ID.
+    legacy_main_unique_id = f"{MOCK_SERIAL_NUMBER}-{slugify('Wi-Fi Guest')}"
+    new_main_unique_id = f"{MOCK_SERIAL_NUMBER}-wi_fi_main_2_4ghz"
+
+    legacy_main_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=legacy_main_unique_id,
+        suggested_object_id="legacy_main_wifi",
+        config_entry=entry,
+        disabled_by=None,
+    )
+    existing_main_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=new_main_unique_id,
+        config_entry=entry,
+        disabled_by=None,
+    )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(legacy_main_entity.entity_id) is None
+    assert (
+        existing_entry := entity_registry.async_get(existing_main_entity.entity_id)
+    )
+    assert existing_entry.unique_id == new_main_unique_id
+    assert (state := hass.states.get(existing_main_entity.entity_id))
+    assert state.state == STATE_ON
+
+    guest_entity_id = entity_registry.async_get_entity_id(
+        Platform.SWITCH, DOMAIN, legacy_main_unique_id
+    )
+    assert guest_entity_id is not None
+    assert guest_entity_id != legacy_main_entity.entity_id
+
+
 @pytest.mark.parametrize(
     ("wifi_index", "wifi_count", "expected_name"),
     [
