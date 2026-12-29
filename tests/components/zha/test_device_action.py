@@ -564,17 +564,40 @@ async def test_get_actions_zha_not_loaded(
 
 
 @pytest.mark.parametrize(
-    "action_type",
-    ["squawk", "warn", "issue_all_led_effect", "issue_individual_led_effect"],
+    ("action_type", "extra_config"),
+    [
+        pytest.param("squawk", {}, id="squawk"),
+        pytest.param("warn", {}, id="warn"),
+        pytest.param(
+            "issue_all_led_effect",
+            {"effect_type": "Clear", "color": 200, "level": 100, "duration": 255},
+            id="all_leds",
+        ),
+        pytest.param(
+            "issue_individual_led_effect",
+            {
+                "effect_type": "Clear",
+                "color": 200,
+                "level": 100,
+                "duration": 255,
+                "led_number": 1,
+            },
+            id="individual_led",
+        ),
+    ],
 )
 async def test_action_zha_not_loaded(
-    hass: HomeAssistant, unloaded_siren_device_id: str, action_type: str
+    hass: HomeAssistant,
+    unloaded_siren_device_id: str,
+    action_type: str,
+    extra_config: dict[str, int | str],
 ) -> None:
     """Test the actions fail with a Home Assistant error while ZHA is not loaded."""
     config = {
         "device_id": unloaded_siren_device_id,
         "domain": DOMAIN,
         "type": action_type,
+        **extra_config,
     }
 
     with pytest.raises(HomeAssistantError) as exc_info:
