@@ -90,7 +90,7 @@ async def test_integration_entities(
 async def test_integration_entities_not_added_yet(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Test registered entities are returned before the integration adds them."""
+    """Test registered entities are tracked, but not returned, until they are added."""
     entity_entry = entity_registry.async_get_or_create("update", "mock", "enabled")
     entity_registry.async_get_or_create(
         "update", "mock", "disabled", disabled_by=er.RegistryEntryDisabler.USER
@@ -98,13 +98,11 @@ async def test_integration_entities_not_added_yet(
     entity_registry.async_get_or_create("update", "other", "other")
 
     info = render_to_info(hass, "{{ integration_entities('mock') }}")
-    assert_result_info(info, [entity_entry.entity_id])
+    assert_result_info(info, [], entities=[entity_entry.entity_id])
     assert info.rate_limit is None
 
-    # The entity is not returned twice once it is added
     platform = MockEntityPlatform(hass, domain="update", platform_name="mock")
     await platform.async_add_entities([MockEntity(unique_id="enabled")])
-    assert entity_entry.entity_id in entity.entity_sources(hass)
     info = render_to_info(hass, "{{ integration_entities('mock') }}")
     assert_result_info(info, [entity_entry.entity_id])
 
@@ -123,9 +121,7 @@ async def test_integration_entities_tracks_entities_not_added_yet(
     ) -> None:
         results.append(updates[0].result)
 
-    template = Template(
-        "{{ integration_entities('mock') | select('has_value') | list | count }}", hass
-    )
+    template = Template("{{ integration_entities('mock') | count }}", hass)
     track_info = async_track_template_result(
         hass, [TrackTemplate(template, None)], template_result
     )
@@ -134,9 +130,7 @@ async def test_integration_entities_tracks_entities_not_added_yet(
     assert results == [0]
 
     platform = MockEntityPlatform(hass, domain="update", platform_name="mock")
-    mock_entity = MockEntity(unique_id="test")
-    mock_entity._attr_state = "on"
-    await platform.async_add_entities([mock_entity])
+    await platform.async_add_entities([MockEntity(unique_id="test")])
     await hass.async_block_till_done()
     assert results == [0, 1]
 
