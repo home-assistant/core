@@ -9,7 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.event import ATTR_EVENT_TYPE
+from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -166,7 +166,7 @@ async def test_sound_classification(
 
     state = hass.states.get(CLASSIFIED_ENTITY_ID)
     assert state.state == TRIGGERED_AT
-    assert state.attributes[ATTR_EVENT_TYPE] == classification
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == classification
 
 
 @pytest.mark.parametrize("classification", ["sneeze", None])
