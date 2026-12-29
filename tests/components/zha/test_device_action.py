@@ -516,3 +516,68 @@ async def test_client_unique_id_suffix_stripped(
 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert len(service_calls) == 1
+
+
+@pytest.fixture
+async def unloaded_siren_device_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> str:
+    """Return the device registry id of a siren whose ZHA config entry is unloaded."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id, security.IasWd.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.IAS_WARNING_DEVICE,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        }
+    )
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    reg_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(zigpy_device.ieee)), config_entry.entry_id
+    )
+    assert reg_device is not None
+    return reg_device.id
+
+
+async def test_get_actions_zha_not_loaded(
+    hass: HomeAssistant, unloaded_siren_device_id: str
+) -> None:
+    """Test the entity actions are still listed while ZHA is not loaded."""
+    actions = await async_get_device_automations(
+        hass, DeviceAutomationType.ACTION, unloaded_siren_device_id
+    )
+    assert {action["domain"] for action in actions} == {Platform.SELECT}
+
+
+@pytest.mark.parametrize(
+    "action_type",
+    ["squawk", "warn", "issue_all_led_effect", "issue_individual_led_effect"],
+)
+async def test_action_zha_not_loaded(
+    hass: HomeAssistant, unloaded_siren_device_id: str, action_type: str
+) -> None:
+    """Test the actions fail with a Home Assistant error while ZHA is not loaded."""
+    config = {
+        "device_id": unloaded_siren_device_id,
+        "domain": DOMAIN,
+        "type": action_type,
+    }
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert exc_info.value.translation_key == "no_gateway"
