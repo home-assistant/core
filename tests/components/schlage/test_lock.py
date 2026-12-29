@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -1130,13 +1131,26 @@ async def test_add_code_service_validation_before_refresh(
             "schlage_start_after_end",
             id="start_equals_end",
         ),
+        pytest.param(
+            {
+                "start_datetime": datetime(
+                    2026, 11, 1, 1, 15, 0, tzinfo=ZoneInfo("America/New_York"), fold=1
+                ),
+                "end_datetime": datetime(
+                    2026, 11, 1, 1, 45, 0, tzinfo=ZoneInfo("America/New_York"), fold=0
+                ),
+            },
+            "Start datetime must be before end datetime",
+            "schlage_start_after_end",
+            id="start_after_end_across_dst_fold",
+        ),
     ],
 )
 async def test_add_code_service_invalid_datetime(
     hass: HomeAssistant,
     mock_lock: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
-    service_data: dict[str, str],
+    service_data: dict[str, str | datetime],
     match: str,
     translation_key: str,
 ) -> None:

@@ -166,7 +166,7 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
                     translation_domain=DOMAIN,
                     translation_key="schlage_invalid_schedule_timezone",
                 ) from ex
-            if start_aware >= end_aware:
+            if dt_util.as_utc(start_aware) >= dt_util.as_utc(end_aware):
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="schlage_start_after_end",
