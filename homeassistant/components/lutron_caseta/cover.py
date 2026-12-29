@@ -188,6 +188,7 @@ class LutronCasetaOpenCloseStopCover(LutronCasetaUpdatableEntity, CoverEntity):
 
 PYLUTRON_TYPE_TO_CLASSES = {
     "SerenaTiltOnlyWoodBlind": LutronCasetaTiltOnlyBlind,
+    "TriathlonTiltOnlyWoodBlind": LutronCasetaTiltOnlyBlind,
     "Tilt": LutronCasetaTiltOnlyBlind,
     "SerenaHoneycombShade": LutronCasetaShade,
     "SerenaRollerShade": LutronCasetaShade,

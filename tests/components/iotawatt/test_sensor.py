@@ -6,20 +6,23 @@ from unittest.mock import MagicMock
 from freezegun.api import FrozenDateTimeFactory
 from iotawattpy.sensor import Sensor
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
-    ATTR_LAST_RESET,
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfEnergy,
-    UnitOfPower,
     UnitOfReactivePower,
 )
 from homeassistant.core import HomeAssistant
@@ -30,6 +33,8 @@ from . import INPUT_SENSOR, OUTPUT_SENSOR, VAR_OUTPUT_SENSOR
 
 async def test_sensor_type_input(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     freezer: FrozenDateTimeFactory,
     mock_iotawatt: MagicMock,
     entry: MockConfigEntry,
@@ -48,15 +53,7 @@ async def test_sensor_type_input(
 
     assert len(hass.states.async_entity_ids()) == 1
 
-    state = hass.states.get("sensor.test_device_my_sensor")
-    assert state is not None
-    assert state.state == "23"
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test Device My Sensor"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes["channel"] == "1"
-    assert state.attributes["type"] == "Input"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     mock_iotawatt.getSensors.return_value["sensors"].pop("my_sensor_key")
     freezer.tick(timedelta(seconds=30))
@@ -84,10 +81,18 @@ async def test_sensor_type_output(
     state = hass.states.get("sensor.my_watthour_sensor")
     assert state is not None
     assert state.state == "243"
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "My WattHour Sensor"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.WATT_HOUR
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL
+    )
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "My WattHour Sensor"
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.WATT_HOUR
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    )
     assert state.attributes["type"] == "Output"
 
     mock_iotawatt.getSensors.return_value["sensors"].pop("my_watthour_sensor_key")
@@ -125,7 +130,9 @@ async def test_last_reset_set_on_first_state(
 
     state = hass.states.get("sensor.my_watthour_sensor")
     assert state is not None
-    assert state.attributes[ATTR_LAST_RESET] == "2026-11-14T00:00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET] == "2026-11-14T00:00:00"
+    )
 
 
 async def test_last_reset_follows_new_period(
@@ -149,7 +156,9 @@ async def test_last_reset_follows_new_period(
     state = hass.states.get("sensor.my_watthour_sensor")
     assert state is not None
     assert state.state == "5"
-    assert state.attributes[ATTR_LAST_RESET] == "2026-11-15T00:00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET] == "2026-11-15T00:00:00"
+    )
 
 
 async def test_output_sensor_not_attached_to_device(
@@ -197,9 +206,76 @@ async def test_sensor_type_output_reactive_power(
     state = hass.states.get("sensor.my_var_sensor")
     assert state is not None
     assert state.state == "500"
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfReactivePower.VOLT_AMPERE_REACTIVE
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.REACTIVE_POWER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.REACTIVE_POWER
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_state"),
+    [
+        pytest.param(0.5, "50.0", id="value"),
+        pytest.param(None, STATE_UNKNOWN, id="no_value"),
+    ],
+)
+async def test_sensor_power_factor(
+    hass: HomeAssistant,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
+    value: float | None,
+    expected_state: str,
+) -> None:
+    """Test power factor is reported as a percentage, or unknown without a value."""
+    mock_iotawatt.getSensors.return_value["sensors"]["my_pf_sensor_key"] = Sensor(
+        channel="N/A",
+        base_name="My PF Sensor",
+        suffix=None,
+        io_type="Output",
+        unit="PF",
+        value=value,
+        begin="",
+        mac_addr="mock-mac",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.my_pf_sensor")
+    assert state is not None
+    assert state.state == expected_state
+
+
+async def test_sensor_recreated_after_temporary_removal(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
+) -> None:
+    """Test a removed sensor is recreated if it reappears in later updates."""
+    mock_iotawatt.getSensors.return_value["sensors"]["my_sensor_key"] = INPUT_SENSOR
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is not None
+
+    mock_iotawatt.getSensors.return_value["sensors"].pop("my_sensor_key")
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is None
+
+    mock_iotawatt.getSensors.return_value["sensors"]["my_sensor_key"] = INPUT_SENSOR
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is not None

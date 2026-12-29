@@ -59,6 +59,7 @@ class MealieServiceArgument(StrEnum):
     NOTE = "note"
     NOTE_TEXT = "note_text"
     NOTE_TITLE = "note_title"
+    PAGE = "page"
     QUANTITY = "quantity"
     RECIPE_ID = "recipe_id"
     RESULT_LIMIT = "result_limit"
@@ -95,6 +96,9 @@ SERVICE_GET_RECIPES_SCHEMA = probatio.Schema(
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
         probatio.Optional(MealieServiceArgument.SEARCH_TERMS): str,
         probatio.Optional(MealieServiceArgument.RESULT_LIMIT): int,
+        probatio.Optional(MealieServiceArgument.PAGE): probatio.All(
+            int, probatio.Range(min=1)
+        ),
     }
 )
 
@@ -236,9 +240,12 @@ async def _async_get_recipes(call: ServiceCall) -> ServiceResponse:
     )
     search_terms = call.data.get(MealieServiceArgument.SEARCH_TERMS)
     result_limit = call.data.get(MealieServiceArgument.RESULT_LIMIT, 10)
+    page = call.data.get(MealieServiceArgument.PAGE, None)
     client = entry.runtime_data.client
     try:
-        recipes = await client.get_recipes(search=search_terms, per_page=result_limit)
+        recipes = await client.get_recipes(
+            search=search_terms, per_page=result_limit, page=page
+        )
     except MealieConnectionError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -249,7 +256,7 @@ async def _async_get_recipes(call: ServiceCall) -> ServiceResponse:
             translation_domain=DOMAIN,
             translation_key="no_recipes_found",
         ) from err
-    return {"recipes": {"items": [asdict(recipe) for recipe in recipes.items]}}
+    return {"recipes": asdict(recipes)}
 
 
 async def _async_import_recipe(call: ServiceCall) -> ServiceResponse:

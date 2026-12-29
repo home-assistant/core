@@ -32,14 +32,13 @@ from homeassistant.components.homekit.type_sensors import (
     VolatileOrganicCompoundsSensor,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_HOMEASSISTANT_START,
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, HomeAssistant
@@ -64,19 +63,25 @@ async def test_temperature(hass: HomeAssistant, hk_driver) -> None:
         assert acc.char_temp.properties[key] == value
 
     hass.states.async_set(
-        entity_id, STATE_UNKNOWN, {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     assert acc.char_temp.value == 0.0
 
     hass.states.async_set(
-        entity_id, "20", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        entity_id,
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     assert acc.char_temp.value == 20
 
     hass.states.async_set(
-        entity_id, "0", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        entity_id,
+        "0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     assert acc.char_temp.value == 0
@@ -84,7 +89,9 @@ async def test_temperature(hass: HomeAssistant, hk_driver) -> None:
     # The UOM changes, the accessory should reload itself
     with patch.object(acc, "async_reload") as mock_reload:
         hass.states.async_set(
-            entity_id, "75.2", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT}
+            entity_id,
+            "75.2",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
         )
         await hass.async_block_till_done()
         assert mock_reload.called
@@ -387,7 +394,9 @@ async def test_gas_concentration_sensor(
     """Test ozone and sulphur dioxide accessories convert units and map levels."""
     entity_id = "sensor.air_quality_gas"
 
-    hass.states.async_set(entity_id, STATE_UNKNOWN, {ATTR_UNIT_OF_MEASUREMENT: unit})
+    hass.states.async_set(
+        entity_id, STATE_UNKNOWN, {EntityStateAttribute.UNIT_OF_MEASUREMENT: unit}
+    )
     await hass.async_block_till_done()
     acc = accessory_cls(hass, hk_driver, "Air Quality", entity_id, 2, None)
     acc.run()
@@ -398,7 +407,9 @@ async def test_gas_concentration_sensor(
     assert acc.char_density.value == 0
     assert acc.char_quality.value == 0
 
-    hass.states.async_set(entity_id, state, {ATTR_UNIT_OF_MEASUREMENT: unit})
+    hass.states.async_set(
+        entity_id, state, {EntityStateAttribute.UNIT_OF_MEASUREMENT: unit}
+    )
     await hass.async_block_till_done()
     assert acc.char_density.value == density
     assert acc.char_quality.value == air_quality
@@ -572,7 +583,9 @@ async def test_binary(hass: HomeAssistant, hk_driver) -> None:
     """Test if accessory is updated after state change."""
     entity_id = "binary_sensor.opening"
 
-    hass.states.async_set(entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: "opening"})
+    hass.states.async_set(
+        entity_id, STATE_UNKNOWN, {EntityStateAttribute.DEVICE_CLASS: "opening"}
+    )
     await hass.async_block_till_done()
 
     acc = BinarySensor(hass, hk_driver, "Window Opening", entity_id, 2, None)
@@ -584,19 +597,27 @@ async def test_binary(hass: HomeAssistant, hk_driver) -> None:
 
     assert acc.char_detected.value == 0
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_DEVICE_CLASS: "opening"})
+    hass.states.async_set(
+        entity_id, STATE_ON, {EntityStateAttribute.DEVICE_CLASS: "opening"}
+    )
     await hass.async_block_till_done()
     assert acc.char_detected.value == 1
 
-    hass.states.async_set(entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: "opening"})
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.DEVICE_CLASS: "opening"}
+    )
     await hass.async_block_till_done()
     assert acc.char_detected.value == 0
 
-    hass.states.async_set(entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: "opening"})
+    hass.states.async_set(
+        entity_id, STATE_UNKNOWN, {EntityStateAttribute.DEVICE_CLASS: "opening"}
+    )
     await hass.async_block_till_done()
     assert acc.char_detected.value == 0
 
-    hass.states.async_set(entity_id, STATE_UNAVAILABLE, {ATTR_DEVICE_CLASS: "opening"})
+    hass.states.async_set(
+        entity_id, STATE_UNAVAILABLE, {EntityStateAttribute.DEVICE_CLASS: "opening"}
+    )
     await hass.async_block_till_done()
     assert acc.char_detected.value == 0
 
@@ -610,7 +631,9 @@ async def test_motion_uses_bool(hass: HomeAssistant, hk_driver) -> None:
     entity_id = "binary_sensor.motion"
 
     hass.states.async_set(
-        entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
 
@@ -624,19 +647,25 @@ async def test_motion_uses_bool(hass: HomeAssistant, hk_driver) -> None:
     assert acc.char_detected.value is False
 
     hass.states.async_set(
-        entity_id, STATE_ON, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        entity_id,
+        STATE_ON,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert acc.char_detected.value is True
 
     hass.states.async_set(
-        entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        entity_id,
+        STATE_OFF,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert acc.char_detected.value is False
 
     hass.states.async_set(
-        entity_id, STATE_UNKNOWN, {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION}
+        entity_id,
+        STATE_UNKNOWN,
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert acc.char_detected.value is False
@@ -644,7 +673,7 @@ async def test_motion_uses_bool(hass: HomeAssistant, hk_driver) -> None:
     hass.states.async_set(
         entity_id,
         STATE_UNAVAILABLE,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
     await hass.async_block_till_done()
     assert acc.char_detected.value is False
@@ -660,7 +689,9 @@ async def test_binary_device_classes(hass: HomeAssistant, hk_driver) -> None:
     aid = 1
 
     for device_class, (service, char, _) in BINARY_SENSOR_SERVICE_MAP.items():
-        hass.states.async_set(entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: device_class})
+        hass.states.async_set(
+            entity_id, STATE_OFF, {EntityStateAttribute.DEVICE_CLASS: device_class}
+        )
         await hass.async_block_till_done()
 
         aid += 1

@@ -631,7 +631,7 @@ async def test_options_flow(
     mock_client: MagicMock,
 ) -> None:
     """Test config flow options."""
-    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry = MockConfigEntry(domain=DOMAIN, minor_version=2)
     config_entry.add_to_hass(hass)
 
     assert config_entry.options == {}
@@ -667,7 +667,7 @@ async def test_setting_codec(
     codec: str,
 ) -> None:
     """Test setting the audio_codec."""
-    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry = MockConfigEntry(domain=DOMAIN, minor_version=2)
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)

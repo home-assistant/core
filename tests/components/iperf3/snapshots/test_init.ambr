@@ -1,0 +1,18 @@
+# serializer version: 1
+# name: test_import_error
+  dict({
+    'config': '''
+      iperf3:
+        hosts:
+        - host: speedtest.example.com
+          port: 5201
+          duration: 10
+          parallel: 1
+          protocol: tcp
+  
+    ''',
+    'domain': 'iperf3',
+    'integration_title': 'Iperf3',
+    'url': '/config/integrations/dashboard/add?domain=iperf3',
+  })
+# ---

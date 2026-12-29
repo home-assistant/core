@@ -238,12 +238,8 @@ class RpcShellyCover(ShellyRpcAttributeEntity, CoverEntity):
         self._attr_name = get_rpc_channel_name(coordinator.device, key)
         self._attr_unique_id: str = f"{coordinator.mac}-{key}"
         self._update_task: asyncio.Task | None = None
-        self._positioning: bool = self.status["pos_control"]
-        # Without position control the direction it last travelled in is all
-        # there is, and that says nothing about where it stopped
-        self._attr_assumed_state = not self._positioning
-        if self._positioning:
-            self._attr_supported_features |= CoverEntityFeature.SET_POSITION
+        self._positioning: bool
+        self._update_position_control()
         if coordinator.device.config[key].get("slat", {}).get("enable"):
             self._attr_supported_features |= (
                 CoverEntityFeature.OPEN_TILT
@@ -251,6 +247,17 @@ class RpcShellyCover(ShellyRpcAttributeEntity, CoverEntity):
                 | CoverEntityFeature.STOP_TILT
                 | CoverEntityFeature.SET_TILT_POSITION
             )
+
+    def _update_position_control(self) -> None:
+        """Update position support, which changes when the cover is calibrated."""
+        self._positioning = self.status["pos_control"]
+        # Without position control the direction it last travelled in is all
+        # there is, and that says nothing about where it stopped
+        self._attr_assumed_state = not self._positioning
+        if self._positioning:
+            self._attr_supported_features |= CoverEntityFeature.SET_POSITION
+        else:
+            self._attr_supported_features &= ~CoverEntityFeature.SET_POSITION
 
     @property
     @override
@@ -323,6 +330,8 @@ class RpcShellyCover(ShellyRpcAttributeEntity, CoverEntity):
     @override
     def _update_callback(self) -> None:
         """Handle device update. Use a task when opening/closing is in progress."""
+        if self.coordinator.device.initialized:
+            self._update_position_control()
         super()._update_callback()
         if not self.coordinator.device.initialized:
             return

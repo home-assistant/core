@@ -30,7 +30,6 @@ from . import HomeAssistantSkyConnectConfigEntry
 from .const import (
     DESCRIPTION,
     DEVICE,
-    DOCS_WEB_FLASHER_URL,
     DOMAIN,
     FIRMWARE,
     FIRMWARE_VERSION,
@@ -77,18 +76,6 @@ class SkyConnectFirmwareMixin(ConfigEntryBaseFlow, FirmwareInstallFlowProtocol):
 
     ZIGBEE_BAUDRATE = 115200
     _flasher_type = FlasherType.ZBT1
-
-    @override
-    def _get_translation_placeholders(self) -> dict[str, str]:
-        """Shared translation placeholders."""
-        placeholders = {
-            **super()._get_translation_placeholders(),
-            "docs_web_flasher_url": DOCS_WEB_FLASHER_URL,
-        }
-
-        self.context["title_placeholders"] = placeholders
-
-        return placeholders
 
     async def async_step_install_zigbee_firmware(
         self, user_input: dict[str, Any] | None = None
@@ -230,15 +217,6 @@ class HomeAssistantSkyConnectMultiPanOptionsFlowHandler(
             baudrate="115200",
             flow_control=True,
         )
-
-    @override
-    async def _async_zha_physical_discovery(self) -> dict[str, Any]:
-        """Return ZHA discovery data when multiprotocol FW is not used.
-
-        Passed to ZHA do determine if the ZHA config entry is connected to the radio
-        being migrated.
-        """
-        return {"usb": get_usb_service_info(self.config_entry)}
 
     @property
     def _hw_variant(self) -> HardwareVariant:

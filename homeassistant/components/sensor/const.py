@@ -1,6 +1,7 @@
 """Constants for sensor."""
 
 from enum import StrEnum
+from functools import partial
 from typing import Final
 
 import probatio
@@ -40,6 +41,12 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
     UnitOfVolumetricFlux,
 )
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.unit_conversion import (
     ApparentPowerConverter,
     AreaConverter,
@@ -78,10 +85,6 @@ from homeassistant.util.unit_conversion import (
 DOMAIN: Final = "sensor"
 
 CONF_STATE_CLASS: Final = "state_class"
-
-ATTR_LAST_RESET: Final = "last_reset"
-ATTR_STATE_CLASS: Final = "state_class"
-ATTR_OPTIONS: Final = "options"
 
 UPTIME_DEFAULT_TOLERANCE_SECONDS: Final = 60
 UPTIME_MIN_TOLERANCE_SECONDS: Final = 5
@@ -920,3 +923,20 @@ AMBIGUOUS_UNITS: dict[str | None, str] = {
     "VArh": UnitOfReactiveEnergy.VOLT_AMPERE_REACTIVE_HOUR,
     "kVArh": UnitOfReactiveEnergy.KILO_VOLT_AMPERE_REACTIVE_HOUR,
 }
+
+
+_DEPRECATED_ATTR_LAST_RESET = DeprecatedConstantEnum(
+    SensorEntityStateAttribute.LAST_RESET, "2028.2.0"
+)
+_DEPRECATED_ATTR_OPTIONS = DeprecatedConstantEnum(
+    SensorEntityCapabilityAttribute.OPTIONS, "2028.2.0"
+)
+_DEPRECATED_ATTR_STATE_CLASS = DeprecatedConstantEnum(
+    SensorEntityCapabilityAttribute.STATE_CLASS, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

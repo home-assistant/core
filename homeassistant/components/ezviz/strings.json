@@ -190,6 +190,9 @@
       "infrared_light": {
         "name": "Infrared light"
       },
+      "local_rtsp": {
+        "name": "Local RTSP"
+      },
       "motion_tracking": {
         "name": "Motion tracking"
       },

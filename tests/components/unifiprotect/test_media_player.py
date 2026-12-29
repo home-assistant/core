@@ -13,21 +13,19 @@ from uiprotect.data.devices import Hotplug
 from uiprotect.exceptions import BadRequest, NotAuthorized, StreamError
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
 )
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_IDLE,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
@@ -124,7 +122,7 @@ async def _play(hass: HomeAssistant, media_id: str = "http://example.com/test.mp
         "media_player",
         "play_media",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             "media_content_id": media_id,
             "media_content_type": "music",
         },
@@ -219,10 +217,15 @@ async def test_media_player_setup(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_IDLE
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == features
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == "music"
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == volume
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == features
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == "music"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL)
+        == volume
+    )
 
 
 @pytest.mark.parametrize(
@@ -306,7 +309,7 @@ async def test_media_player_hybrid_volume_state(
     await _set_private_volume(hass, ufp, doorbell, 30)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.3
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.3
     assert state.state == STATE_IDLE
 
 
@@ -335,7 +338,10 @@ async def test_media_player_hybrid_set_volume(
         camera, "set_speaker_volume", new_callable=AsyncMock
     ) as mock_method:
         await hass.services.async_call(
-            "media_player", service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+            "media_player",
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
+            blocking=True,
         )
 
     mock_method.assert_awaited_once_with(expected)
@@ -359,7 +365,7 @@ async def test_media_player_hybrid_set_volume_error(
         await hass.services.async_call(
             "media_player",
             "volume_set",
-            {ATTR_ENTITY_ID: ENTITY_ID, "volume_level": 0.5},
+            {TargetKey.ENTITY_ID: ENTITY_ID, "volume_level": 0.5},
             blocking=True,
         )
 
@@ -383,7 +389,7 @@ async def test_media_player_public_only_no_volume(
         await hass.services.async_call(
             "media_player",
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
 
@@ -530,7 +536,7 @@ async def test_media_player_stop_while_playing(
     await hass.services.async_call(
         "media_player",
         "media_stop",
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     # Written by the stop itself; playback is still awaiting completion.
@@ -552,7 +558,7 @@ async def test_media_player_stop_when_idle(
     await hass.services.async_call(
         "media_player",
         "media_stop",
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -609,7 +615,7 @@ async def test_media_player_play_invalid(
             "media_player",
             "play_media",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 "media_content_id": "/test.png",
                 "media_content_type": "image",
             },

@@ -1,8 +1,6 @@
 rules:
   # Bronze
-  action-setup:
-    status: todo
-    comment: kodi.add_to_playlist raises RuntimeError or ValueError for invalid input, and a name that matches nothing adds the first item of the library or only logs a warning, instead of raising ServiceValidationError.
+  action-setup: done
   appropriate-polling: done
   brands: done
   common-modules: done
@@ -23,9 +21,7 @@ rules:
     comment: There is no prerequisites section. The page only mentions the web interface, for discovery, and not the Kodi settings Allow remote control via HTTP and Allow remote control from applications on other systems.
   docs-removal-instructions: todo
   docs-triggers: done
-  entity-event-setup:
-    status: todo
-    comment: The media player does not remove its WebSocket callbacks and its start listener.
+  entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
@@ -40,10 +36,8 @@ rules:
   # Silver
   action-exceptions:
     status: todo
-    comment: Failed entity commands and kodi.call_method are logged instead of raised, kodi.add_to_playlist lets library errors through, the notify service lets ProtocolError through, and invalid input or a missing player raises RuntimeError or ValueError instead of ServiceValidationError.
-  config-entry-unloading:
-    status: todo
-    comment: The start listener of the media player is not removed, so an entry that is unloaded before Home Assistant has started connects again once it starts and keeps its 10 second watchdog running.
+    comment: kodi.call_method logs a failed call instead of raising, and the legacy notify service lets ProtocolError through.
+  config-entry-unloading: done
   docs-configuration-parameters:
     status: exempt
     comment: The integration has no options flow.
@@ -66,9 +60,7 @@ rules:
     comment: The tests cover browse_media.py, media_player.py and notify.py for less than 95 percent.
 
   # Gold
-  devices:
-    status: todo
-    comment: The software version is only set when the WebSocket connects.
+  devices: done
   diagnostics: done
   discovery-update-info:
     status: todo
@@ -102,10 +94,8 @@ rules:
   icon-translations:
     status: exempt
     comment: The media player has no icon of its own.
-  reconfiguration-flow: todo
-  repair-issues:
-    status: exempt
-    comment: The integration has no situation where a repair issue is needed.
+  reconfiguration-flow: done
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: Each config entry has a single, fixed device.

@@ -120,6 +120,27 @@ async def test_pending_restart_survives_a_reload(
     assert repository.pending_restart
 
 
+async def test_dashboard_restart_repair_survives_update_after_reload(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reload does not start serving a newly created www directory."""
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    await plugin.async_install_repository()
+    issue_id = f"restart_required_{REPOSITORY_PLUGIN_ID}_{plugin.ref}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    await _async_reload(hass, marketplace)
+
+    plugin = get_marketplace(hass).repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    await plugin.async_install_repository(ref="2.0.0")
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"restart_required_{REPOSITORY_PLUGIN_ID}_{plugin.ref}"
+    )
+
+
 async def test_new_install_gets_its_pre_release_switch(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
@@ -362,6 +383,7 @@ async def test_restart_repair_follows_a_new_repository_id(
 ) -> None:
     """Test the repair a reload reads the pending restart from moves along."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
     with patch(KNOWN_TO_THE_LOADER):
         await repository.async_install_repository()
     old_issue = f"restart_required_{REPOSITORY_INTEGRATION_ID}_{repository.ref}"
@@ -370,6 +392,39 @@ async def test_restart_repair_follows_a_new_repository_id(
     marketplace.async_set_repository_id(repository, "999999")
 
     assert issue_registry.async_get_issue(DOMAIN, old_issue) is None
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"restart_required_999999_{repository.ref}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "restart_required_update"
+
+
+async def test_restart_repair_moves_during_update(
+    marketplace: MarketplaceManager,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ID change during loader discovery leaves only the new repair."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    async def reload_components() -> set[str]:
+        marketplace.async_set_repository_id(repository, "999999")
+        return set()
+
+    with patch(KNOWN_TO_THE_LOADER):
+        await repository.async_install_repository(ref="1.0.0")
+        previous_ref = repository.ref
+        assert issue_registry.async_get_issue(
+            DOMAIN, f"restart_required_{REPOSITORY_INTEGRATION_ID}_{previous_ref}"
+        )
+        with patch.object(repository, "reload_custom_components", reload_components):
+            await repository.async_install_repository(ref="2.0.0")
+
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"restart_required_999999_{previous_ref}"
+        )
+        is None
+    )
     assert issue_registry.async_get_issue(
         DOMAIN, f"restart_required_999999_{repository.ref}"
     )

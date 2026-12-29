@@ -8,7 +8,27 @@
       "invalid_country": "MeteoAlarm has no warnings feed for this country."
     },
     "step": {
-      "user": {
+      "location": {
+        "data": {
+          "country": "[%key:common::config_flow::data::country%]",
+          "language": "[%key:common::config_flow::data::language%]",
+          "location": "[%key:common::config_flow::data::location%]"
+        },
+        "data_description": {
+          "country": "[%key:component::meteoalarm::config::step::region::data_description::country%]",
+          "language": "[%key:component::meteoalarm::config::step::region::data_description::language%]",
+          "location": "The place to get warnings for, your home by default. Warnings are shown for the areas that contain it."
+        },
+        "description": "Get weather warnings for the areas that contain a location."
+      },
+      "outside_country": {
+        "description": "This location seems to be outside the country you picked. Only that country's MeteoAlarm feed is read, so you may get no warnings for it.",
+        "menu_options": {
+          "add_anyway": "Add it anyway",
+          "location": "Change the country or location"
+        }
+      },
+      "region": {
         "data": {
           "country": "[%key:common::config_flow::data::country%]",
           "language": "[%key:common::config_flow::data::language%]",
@@ -19,8 +39,20 @@
           "language": "The language for the warning texts. Warnings not available in this language are shown in the first language the feed has.",
           "province": "The region's name as MeteoAlarm shows it, or its EMMA_ID code. You can find both on meteoalarm.org."
         },
-        "description": "Get weather warnings for a region from MeteoAlarm."
+        "description": "Get weather warnings for a region, by its name or code."
+      },
+      "user": {
+        "description": "Get weather warnings from MeteoAlarm for a location or a region.",
+        "menu_options": {
+          "location": "A location",
+          "region": "A region name or code"
+        }
       }
+    }
+  },
+  "exceptions": {
+    "warnings_unknown": {
+      "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."
     }
   },
   "issues": {
@@ -31,6 +63,39 @@
     "deprecated_yaml_import_issue_invalid_country": {
       "description": "Configuring MeteoAlarm using YAML is being removed, but your configuration for {province} ({country}) could not be imported because MeteoAlarm has no feed for that country.\n\nCorrect the country in your YAML configuration and restart Home Assistant, or remove the `meteoalarm` binary sensor from your configuration.yaml and add the integration in the UI.",
       "title": "[%key:component::meteoalarm::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "partial_province": {
+      "fix_flow": {
+        "abort": {
+          "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+          "entry_removed": "This MeteoAlarm region has been removed."
+        },
+        "step": {
+          "pick_area": {
+            "data": {
+              "province": "Area"
+            },
+            "data_description": {
+              "province": "The area to get warnings for."
+            },
+            "description": "MeteoAlarm now matches a region by its whole area name or EMMA_ID code. No area named exactly {province} has had a warning yet, but {province} is part of the names of areas that have.\n\nUntil you pick one, {title} also shows the warnings for those areas. From Home Assistant {version}, it will only show warnings for an area named exactly {province}.\n\nPick the area you mean, or pick {province} to keep the name as it is.",
+            "title": "Pick the area for {title}"
+          }
+        }
+      },
+      "title": "MeteoAlarm region {province} may be only part of an area name"
+    }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Gets every current weather warning for a location or region, most severe first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The location or region to get the warnings for.",
+          "name": "Location or region"
+        }
+      },
+      "name": "Get warnings"
     }
   }
 }

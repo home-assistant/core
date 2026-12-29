@@ -51,6 +51,7 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from . import (
     CIRCULATOR_FAN_PRO_SERVICE_INFO,
     HUB4_SERVICE_INFO,
+    KEYPAD_SERVICE_INFO,
     LOCK_ULTRA_MAX_SERVICE_INFO,
     NOT_SWITCHBOT_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
@@ -116,6 +117,7 @@ def test_oauth_production_configuration() -> None:
     [
         pytest.param(WOHAND_SERVICE_INFO, "Bot EEFF", "bot", id="bot"),
         pytest.param(HUB4_SERVICE_INFO, "Hub4 EEFF", "hub4", id="hub4"),
+        pytest.param(KEYPAD_SERVICE_INFO, "Keypad EEFF", "keypad", id="keypad"),
     ],
 )
 async def test_bluetooth_discovery(
