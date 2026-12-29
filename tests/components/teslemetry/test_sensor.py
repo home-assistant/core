@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -24,6 +24,7 @@ from homeassistant.components.teslemetry.const import (
     DOMAIN,
     ENERGY_HISTORY_FIELDS,
     STREAM_DISCONNECT_GRACE,
+    SUBENTRY_TYPE_ENERGY_SITE,
 )
 from homeassistant.components.teslemetry.coordinator import (
     LOCAL_COMPONENTS_INTERVAL,
@@ -1856,6 +1857,22 @@ async def test_local_config_sensors_unpaired(
     await setup_platform(hass, [Platform.SENSOR])
 
     mock_powerwall_config.assert_not_called()
+    assert not _local_config_entity_ids(entity_registry)
+
+
+async def test_local_config_sensors_removed_with_subentry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test unpairing the gateway removes the local config sensors."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    assert _local_config_entity_ids(entity_registry).keys() == set(LOCAL_CONFIG_KEYS)
+
+    subentry_id = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
+    with patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]):
+        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await hass.async_block_till_done()
+
     assert not _local_config_entity_ids(entity_registry)
 
 

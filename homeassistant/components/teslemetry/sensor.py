@@ -41,13 +41,14 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from .const import ENERGY_HISTORY_FIELDS
+from .const import DOMAIN, ENERGY_HISTORY_FIELDS
 from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
 from .entity import (
     TeslemetryEnergyHistoryEntity,
@@ -1939,6 +1940,17 @@ async def async_setup_entry(
         if config_coordinator.data is None
         or description.value_fn(config_coordinator.data) is not None
     )
+
+    entity_registry = er.async_get(hass)
+    for energysite in entry.runtime_data.energysites:
+        # A paired site keeps its subentry while its gateway is unreachable.
+        if energysite.subentry_id is not None:
+            continue
+        for config_description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS:
+            if entity_id := entity_registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{energysite.id}-{config_description.key}"
+            ):
+                entity_registry.async_remove(entity_id)
 
     if entry.runtime_data.stream is not None:
         entities.extend(
