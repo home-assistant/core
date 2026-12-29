@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, override
 import probatio
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.components.llm import LLMTools, flow as llm_flow
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
@@ -1541,6 +1542,89 @@ class ListRefreshTokensTool(Tool):
         return ToolResult(data=result)
 
 
+class DeleteRefreshTokensTool(Tool):
+    """LLM Tool to sign out sessions and delete long-lived access tokens."""
+
+    name = "config__delete_refresh_tokens"
+    title = "Sign out sessions and delete tokens"
+    description = (
+        "Sign out one login session or delete one long-lived access token with "
+        "token_id, or sign out all login sessions of a user with user_id. Give "
+        "exactly one of the two. config__list_refresh_tokens gives the token "
+        "IDs. The browser, app or script that uses the session or token loses "
+        "access at once: a user must log in again, and a deleted long-lived "
+        "access token cannot be restored. With user_id, the long-lived access "
+        "tokens of the user stay. This does not work for the user who talks to "
+        "you, because it could end this conversation: that user manages their "
+        "sessions and tokens on their profile page. Only call this when the "
+        "user asks for it."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "token_id",
+                description="The ID of the session or token to remove.",
+            ): _NON_EMPTY_STRING,
+            probatio.Optional(
+                "user_id",
+                description=(
+                    "Sign out all login sessions of this user. "
+                    "config__list_users gives the user IDs."
+                ),
+            ): _NON_EMPTY_STRING,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Remove sessions and tokens."""
+        args = self.parameters(tool_input.tool_args)
+        token_id: str | None = args.get("token_id")
+        user_id: str | None = args.get("user_id")
+        if (token_id is None) == (user_id is None):
+            raise HomeAssistantError("Give either token_id or user_id.")
+
+        if user_id is None:
+            if (token := hass.auth.async_get_refresh_token(args["token_id"])) is None:
+                raise HomeAssistantError(f"Session or token '{token_id}' not found.")
+            user = token.user
+            tokens = [token]
+        elif (found := await hass.auth.async_get_user(user_id)) is None:
+            raise HomeAssistantError(f"User '{user_id}' not found.")
+        else:
+            user = found
+            tokens = [
+                token
+                for token in user.refresh_tokens.values()
+                if token.token_type == TOKEN_TYPE_NORMAL
+            ]
+        if user.system_generated:
+            raise HomeAssistantError(
+                "Home Assistant made this user for itself. Its tokens cannot be "
+                "removed."
+            )
+        if llm_context.context and llm_context.context.user_id == user.id:
+            raise HomeAssistantError(
+                "The sessions and tokens of the user who talks to you cannot be "
+                "removed here. The user removes them on their profile page."
+            )
+
+        for token in tokens:
+            hass.auth.async_remove_refresh_token(token)
+        return ToolResult(
+            data={
+                "user_id": user.id,
+                "removed": list[JsonValueType](token.id for token in tokens),
+            }
+        )
+
+
 class GetEntitySettingsTool(Tool):
     """LLM Tool to get the settings of an entity."""
 
@@ -2683,6 +2767,7 @@ def async_get_tools(
             UpdateCoreConfigTool(),
             ListUsersTool(),
             ListRefreshTokensTool(),
+            DeleteRefreshTokensTool(),
             GetEntitySettingsTool(),
             UpdateEntitySettingsTool(),
             RemoveEntityTool(),
