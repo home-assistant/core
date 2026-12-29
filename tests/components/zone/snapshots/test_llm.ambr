@@ -110,7 +110,7 @@
         'open_world': False,
         'read_only': False,
       }),
-      'description': 'Delete an editable zone. Use search__search first to find the automations and scripts that use it.',
+      'description': 'Delete an editable zone.',
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -132,7 +132,7 @@
         'open_world': False,
         'read_only': True,
       }),
-      'description': 'List the zones, sorted by name, with their location, radius in meters, and the persons in each zone. A disabled zone has disabled set to true and never has persons. Only editable zones can be changed with the zone tools. The home zone follows the location of the home in the core config. Other zones that are not editable come from configuration.yaml.',
+      'description': 'List the zones, sorted by name, with their location, radius in meters, and the persons in each zone. A zone that is disabled, or that is enabled again but not loaded until Home Assistant restarts, has no persons. Only editable zones can be changed with the zone tools. The home zone follows the location of the home in the core config. Other zones that are not editable come from configuration.yaml.',
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({

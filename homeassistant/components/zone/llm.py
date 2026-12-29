@@ -28,7 +28,6 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import ENTITY_ID_HOME
 from .const import CONF_PASSIVE, DATA_ZONE, DOMAIN, ZoneEntityStateAttribute
 
 _ZONE_SETTINGS = {
@@ -64,9 +63,11 @@ def _get_zone_id(hass: HomeAssistant, entity_id: str) -> str:
     """Return the zone ID of a zone made in the UI."""
     if zone_id := _stored_zone_ids(hass).get(entity_id):
         return zone_id
-    if hass.states.get(entity_id) is None:
+    if (zone := hass.data[DATA_ZONE].component.get_entity(entity_id)) is None:
         raise HomeAssistantError(f"Zone '{entity_id}' not found.")
-    if entity_id == ENTITY_ID_HOME:
+    # A YAML zone named Home replaces the home zone, which is the only other
+    # editable zone.
+    if zone.editable:
         raise HomeAssistantError(
             "The home zone follows the location of the home. Use "
             "config__update_core_config to change it."
@@ -108,10 +109,11 @@ class ListZonesTool(Tool):
     title = "List zones"
     description = (
         "List the zones, sorted by name, with their location, radius in meters, and "
-        "the persons in each zone. A disabled zone has disabled set to true and "
-        "never has persons. Only editable zones can be changed with the zone "
-        "tools. The home zone follows the location of the home in the core "
-        "config. Other zones that are not editable come from configuration.yaml."
+        "the persons in each zone. A zone that is disabled, or that is enabled "
+        "again but not loaded until Home Assistant restarts, has no persons. Only "
+        "editable zones can be changed with the zone tools. The home zone follows "
+        "the location of the home in the core config. Other zones that are not "
+        "editable come from configuration.yaml."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -124,21 +126,29 @@ class ListZonesTool(Tool):
     ) -> ToolResult:
         """Return the zones."""
         stored = _stored_zone_ids(hass)
+        zone_data = hass.data[DATA_ZONE]
+        ent_reg = er.async_get(hass)
+        # Skip the placeholder state of a zone that is not loaded.
         zones = [
             _format_zone(state, state.entity_id in stored)
             for state in hass.states.async_all(DOMAIN)
+            if zone_data.component.get_entity(state.entity_id)
         ]
-        # A disabled zone has no state
-        items = hass.data[DATA_ZONE].storage_collection.data
+        # A zone made in the UI is not loaded when it is disabled, or until a
+        # restart after it is enabled again.
         zones.extend(
             {
-                **_format_stored_zone(entity_id, items[zone_id]),
+                **_format_stored_zone(
+                    entity_id, zone_data.storage_collection.data[zone_id]
+                ),
                 "persons": [],
                 "editable": True,
-                "disabled": True,
+                "disabled": bool(
+                    (entry := ent_reg.async_get(entity_id)) and entry.disabled
+                ),
             }
             for entity_id, zone_id in stored.items()
-            if hass.states.get(entity_id) is None
+            if zone_data.component.get_entity(entity_id) is None
         )
         zones.sort(key=lambda zone: (str(zone["name"]).casefold(), zone["entity_id"]))
         return ToolResult(data={"zones": list[JsonValueType](zones)})
@@ -227,10 +237,7 @@ class DeleteZoneTool(Tool):
 
     name = "zone__delete_zone"
     title = "Delete zone"
-    description = (
-        "Delete an editable zone. Use search__search first to find the "
-        "automations and scripts that use it."
-    )
+    description = "Delete an editable zone."
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
     )

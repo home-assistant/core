@@ -134,6 +134,30 @@ async def test_list_zones(
     assert await _call(llm_api, "zone__list_zones") == snapshot
 
 
+async def test_list_zone_enabled_again(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, llm_api: llm.APIInstance
+) -> None:
+    """Test a zone that is enabled again but not loaded is listed from storage."""
+    entity_registry.async_update_entity("zone.gym", disabled_by=None)
+    await hass.async_block_till_done()
+    # The entity registry writes a placeholder state without a location.
+    assert hass.states.get("zone.gym").attributes["restored"] is True
+
+    zones = (await _call(llm_api, "zone__list_zones"))["zones"]
+
+    assert zones[0] == {
+        "entity_id": "zone.gym",
+        "name": "Gym",
+        "latitude": 52.35,
+        "longitude": 4.87,
+        "radius": 50.0,
+        "passive": False,
+        "persons": [],
+        "editable": True,
+        "disabled": False,
+    }
+
+
 async def test_create_zone(hass: HomeAssistant, llm_api: llm.APIInstance) -> None:
     """Test creating a zone with the default settings."""
     assert await _call(
@@ -247,3 +271,23 @@ async def test_zone_not_editable(
             llm.ToolInput(tool_name, {"entity_id": entity_id, **tool_args})
         )
     assert hass.states.get(entity_id) == state
+
+
+async def test_yaml_home_zone_not_editable(
+    hass: HomeAssistant, hass_admin_user: MockUser, llm_context: llm.LLMContext
+) -> None:
+    """Test a YAML zone named Home is reported as a YAML zone."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"name": "Home", "latitude": 1, "longitude": 2}}
+    )
+    assert await async_setup_component(hass, "llm", {})
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    llm_api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="^Zone 'zone.home' comes from configuration.yaml and cannot be changed.$",
+    ):
+        await llm_api.async_call_tool(
+            llm.ToolInput("zone__delete_zone", {"entity_id": "zone.home"})
+        )
