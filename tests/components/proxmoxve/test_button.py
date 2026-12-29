@@ -426,7 +426,7 @@ async def test_buttons_added_when_permissions_grow(
     change_permissions(mock_proxmox_client, MERGED_PERMISSIONS)
     freezer.tick(STATUS_UPDATE_INTERVAL)
     async_fire_time_changed(hass)
-    # The timed refresh, and the reload it schedules, run as background tasks
+    # The timed coordinator refresh runs as a background task.
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_proxmox_client.connect.await_count == 2
