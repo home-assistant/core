@@ -851,7 +851,7 @@ class SetExposeNewEntitiesTool(Tool):
         "homeassistant__get_exposed_entities before and after to see what "
         "changes. 'conversation' is Assist. 'cloud.alexa' and "
         "'cloud.google_assistant' are Alexa and Google Assistant through Home "
-        "Assistant Cloud. Returns the assistants that changed."
+        "Assistant Link. Returns the assistants that changed."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=True

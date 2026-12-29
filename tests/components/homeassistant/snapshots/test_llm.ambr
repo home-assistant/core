@@ -117,7 +117,7 @@
       'open_world': True,
       'read_only': False,
     }),
-    'description': "Set if Home Assistant exposes new entities of common types, like lights and switches, to voice assistants. This also changes all entities that were never exposed or hidden on purpose, not only new entities, so only change it when the user asks for it. Use homeassistant__get_exposed_entities before and after to see what changes. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Cloud. Returns the assistants that changed.",
+    'description': "Set if Home Assistant exposes new entities of common types, like lights and switches, to voice assistants. This also changes all entities that were never exposed or hidden on purpose, not only new entities, so only change it when the user asks for it. Use homeassistant__get_exposed_entities before and after to see what changes. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the assistants that changed.",
     'parameters': dict({
       'additionalProperties': False,
       'properties': dict({
