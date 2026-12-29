@@ -12,7 +12,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DEFAULT_CHANNEL, DOMAIN
+from .const import DEFAULT_CHANNEL, DOMAIN, MAX_CHANNEL, MIN_CHANNEL
 from .dataset_store import async_add_dataset, async_get_store
 
 
@@ -214,11 +214,10 @@ async def async_set_network(
             translation_domain=DOMAIN, translation_key="unknown_dataset"
         )
     # A router can't run a network with less, and a reset can't be undone
-    if not entry.dataset.keys() >= {
-        MeshcopTLVType.CHANNEL,
-        MeshcopTLVType.NETWORKKEY,
-        MeshcopTLVType.PANID,
-    }:
+    if not (
+        entry.dataset.keys() >= {MeshcopTLVType.NETWORKKEY, MeshcopTLVType.PANID}
+        and entry.channel in range(MIN_CHANNEL, MAX_CHANNEL + 1)
+    ):
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="invalid_dataset"
         )
@@ -229,7 +228,10 @@ async def async_set_network(
     border_agent_id, extended_address = await _async_get_preferred_border_agent(
         border_router
     )
-    if extended_address and (
+    # The dataset can be deleted while the router is set up
+    if extended_address is None or (entry := store.async_get(dataset_id)) is None:
+        return
+    if (
         entry.preferred_extended_address is None
         or entry.preferred_border_agent_id == old_border_agent_id
     ):

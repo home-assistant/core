@@ -22,10 +22,10 @@ from .border_router import (
     async_get_border_routers,
     async_set_network,
 )
-from .const import DEFAULT_CHANNEL
+from .const import DEFAULT_CHANNEL, MAX_CHANNEL, MIN_CHANNEL
 
 BORDER_AGENT_ID_SCHEMA = probatio.All(str, bytes.fromhex)
-CHANNEL_SCHEMA = probatio.All(int, probatio.Range(min=11, max=26))
+CHANNEL_SCHEMA = probatio.All(int, probatio.Range(min=MIN_CHANNEL, max=MAX_CHANNEL))
 
 _LOGGER = logging.getLogger(__name__)
 
