@@ -2023,12 +2023,26 @@ def test_format_short_ids(
             datetime(2026, 12, 29, 18, tzinfo=UTC),
             id="local_time",
         ),
-        pytest.param("2026-12-29T25:00:00", None, id="invalid_time"),
-        pytest.param("yesterday", None, id="not_a_datetime"),
     ],
 )
 async def test_parse_datetime_as_utc(
-    hass: HomeAssistant, value: str, expected: datetime | None
+    hass: HomeAssistant, value: str, expected: datetime
 ) -> None:
     """Test a tool argument is parsed as a datetime in UTC."""
-    assert llm.parse_datetime_as_utc(value) == expected
+    result = llm.parse_datetime_as_utc(value)
+
+    assert result == expected
+    # Equal aware datetimes can still have different offsets
+    assert result.tzinfo is UTC
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("2026-12-29T25:00:00", id="invalid_time"),
+        pytest.param("yesterday", id="not_a_datetime"),
+    ],
+)
+async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) -> None:
+    """Test an invalid tool argument is not parsed."""
+    assert llm.parse_datetime_as_utc(value) is None
