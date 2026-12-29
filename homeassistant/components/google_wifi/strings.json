@@ -34,17 +34,11 @@
   },
   "entity": {
     "sensor": {
-      "current_version": {
-        "name": "Current version"
-      },
       "last_restart": {
         "name": "Last restart"
       },
       "local_ip": {
         "name": "Local IP"
-      },
-      "new_version": {
-        "name": "New version"
       },
       "status": {
         "name": "Status"

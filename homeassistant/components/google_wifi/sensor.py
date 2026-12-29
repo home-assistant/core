@@ -31,10 +31,8 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import GoogleWifiConfigEntry
 from .const import (
-    ATTR_CURRENT_VERSION,
     ATTR_LAST_RESTART,
     ATTR_LOCAL_IP,
-    ATTR_NEW_VERSION,
     ATTR_STATUS,
     ATTR_UPTIME,
     DEFAULT_HOST,
@@ -54,22 +52,6 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
-    GoogleWifiSensorEntityDescription(
-        key=ATTR_CURRENT_VERSION,
-        translation_key=ATTR_CURRENT_VERSION,
-        icon="mdi:checkbox-marked-circle-outline",
-        value_fn=lambda status: status.software.software_version,
-    ),
-    GoogleWifiSensorEntityDescription(
-        key=ATTR_NEW_VERSION,
-        translation_key=ATTR_NEW_VERSION,
-        icon="mdi:update",
-        value_fn=lambda status: (
-            "Latest"
-            if status.software.update_new_version == "0.0.0.0"
-            else status.software.update_new_version
-        ),
-    ),
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
     GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
