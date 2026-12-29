@@ -966,18 +966,18 @@ class ChatLog:
         if llm_api:
             prompt_parts.append(llm_api.api_prompt)
 
-        # Append current date and time to the prompt if the
+        # Append the current date to the prompt, and also the time if the
         # corresponding tool is not provided
         llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
-        if not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
-            prompt_parts.append(
-                await self._async_expand_prompt_template(
-                    llm_context,
-                    llm.DATE_TIME_PROMPT,
-                    llm_context.language,
-                    user_name,
-                )
+        has_time_tool = any(tool.name.endswith("GetDateTime") for tool in llm_tools)
+        prompt_parts.append(
+            await self._async_expand_prompt_template(
+                llm_context,
+                llm.DATE_PROMPT if has_time_tool else llm.DATE_TIME_PROMPT,
+                llm_context.language,
+                user_name,
             )
+        )
 
         if extra_system_prompt := (
             # Take new system prompt if one was given
