@@ -1011,12 +1011,14 @@ class DynamicServiceIntentHandler(IntentHandler):
         description: str | None = None,
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
+        require_target: bool = False,
     ) -> None:
         """Create Service Intent Handler."""
         self.intent_type = intent_type
         self.required_domains = required_domains
         self.required_features = required_features
         self.required_states = required_states
+        self.require_target = require_target
         self.description = description
         self.platforms = platforms
         self.device_classes = device_classes
@@ -1135,6 +1137,20 @@ class DynamicServiceIntentHandler(IntentHandler):
 
         if "device_class" in slots:
             device_classes = set(slots["device_class"]["value"])
+
+        # required_domains, required_features and required_states make the
+        # constraints non-empty, so the check below does not see a call that
+        # names no target.
+        if self.require_target and not (
+            entity_name
+            or area_id
+            or floor_id
+            or (domain_slot and domain_slot["value"])
+            or device_classes
+        ):
+            raise IntentHandleError(
+                "Cannot target all devices: give a name, area or floor"
+            )
 
         match_constraints = MatchTargetsConstraints(
             name=entity_name,
@@ -1321,6 +1337,7 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
         description: str | None = None,
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
+        require_target: bool = False,
     ) -> None:
         """Create service handler."""
         super().__init__(
@@ -1333,6 +1350,7 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
             description=description,
             platforms=platforms,
             device_classes=device_classes,
+            require_target=require_target,
         )
         self.domain = domain
         self.service = service
