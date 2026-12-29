@@ -191,6 +191,8 @@ async def test_legacy_event_entity(
     await trigger_switch_event(hass, matter_client, matter_node, event_id, event_data)
     state = hass.states.get(entity_id)
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
+    # the press_count of the new entity must not end up in the shared event data
+    assert EventEntityStateAttribute.PRESS_COUNT not in state.attributes
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_generic_switch"])
@@ -264,13 +266,14 @@ async def test_generic_switch_multi_node(
     state = hass.states.get("event.mock_generic_switch_button_1")
     assert state.state == "unknown"
 
-    # trigger firing a MultiPressComplete event from the device
+    # trigger firing a MultiPressComplete event from the device,
+    # the count is not capped at 8 like the legacy event types
     await trigger_switch_event(
-        hass, matter_client, matter_node, 6, {"totalNumberOfPressesCounted": 3}
+        hass, matter_client, matter_node, 6, {"totalNumberOfPressesCounted": 10}
     )
     state = hass.states.get("event.mock_generic_switch_button_1")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
-    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 10
 
     # a MultiPressComplete event with a single press is a single_press
     await trigger_switch_event(
