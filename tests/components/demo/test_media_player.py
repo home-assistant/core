@@ -573,7 +573,7 @@ async def test_media_image_proxy(
         def detach(self):
             """Test websession detach."""
 
-    hass.data[DATA_CLIENTSESSION] = {_make_key(): MockWebsession()}
+    hass.data[DATA_CLIENTSESSION] = {(*_make_key(), True): MockWebsession()}
 
     state = hass.states.get(TEST_ENTITY_ID)
     assert state.state == STATE_PLAYING
