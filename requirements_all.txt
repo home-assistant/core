@@ -279,7 +279,7 @@ aioemonitor==1.0.5
 aioengiebelgium==0.19.1
 
 # homeassistant.components.esphome
-aioesphomeapi==46.34.0
+aioesphomeapi==46.35.1
 
 # homeassistant.components.mijn_farmad_apotheek
 aiofarmad==0.6.8
