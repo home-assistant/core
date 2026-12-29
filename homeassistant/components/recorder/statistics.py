@@ -1035,20 +1035,12 @@ def async_update_statistics_metadata(
     new_unit_class: str | Undefined | None = Undefined,
     new_unit_of_measurement: str | Undefined | None = Undefined,
     on_done: Callable[[], None] | None = None,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Update statistics metadata for a statistic_id."""
     if new_unit_of_measurement is not Undefined and new_unit_class is Undefined:
-        if not _called_from_ws_api:
-            raise HomeAssistantError(
-                "new_unit_class must be specified with new_unit_of_measurement"
-            )
-
-        unit = new_unit_of_measurement
-        if unit in STATISTIC_UNIT_TO_UNIT_CONVERTER:
-            new_unit_class = STATISTIC_UNIT_TO_UNIT_CONVERTER[unit].UNIT_CLASS
-        else:
-            new_unit_class = None
+        raise HomeAssistantError(
+            "new_unit_class must be specified with new_unit_of_measurement"
+        )
 
     if TYPE_CHECKING:
         # After the above check, new_unit_class is guaranteed to not be Undefined
@@ -1161,8 +1153,6 @@ def _flatten_list_statistic_ids_metadata_result(
         {
             "statistic_id": _id,
             "display_unit_of_measurement": info["display_unit_of_measurement"],
-            "has_mean": info["mean_type"]
-            == StatisticMeanType.ARITHMETIC,  # Can be removed with 2026.4
             "mean_type": info["mean_type"],
             "has_sum": info["has_sum"],
             "name": info.get("name"),
@@ -1700,7 +1690,7 @@ def _get_oldest_sum_statistic(
         table: type[StatisticsBase],
         metadata_id: int,
     ) -> float | None:
-        """Return the oldest non-NULL sum during the period."""
+        """Return the non-NULL sum the period's change is measured from."""
         stmt = lambda_stmt(
             lambda: (
                 select(table.sum)
@@ -1719,6 +1709,24 @@ def _get_oldest_sum_statistic(
                 period = start_time.replace(minute=0, second=0, microsecond=0)
             prev_period = period - table.duration
             prev_period_ts = prev_period.timestamp()
+            # Not for short-term: its data may stop while imported long-term
+            # rows continue, so an older short-term sum would be stale
+            if table == Statistics:
+                newest_before_stmt = lambda_stmt(
+                    lambda: (
+                        select(table.sum)
+                        .filter(table.metadata_id == metadata_id)
+                        .filter(table.sum.is_not(None))
+                        .filter(table.start_ts <= prev_period_ts)
+                        .order_by(table.start_ts.desc())
+                        .limit(1)
+                    )
+                )
+                if stats := cast(
+                    Sequence[Row],
+                    execute_stmt_lambda_element(session, newest_before_stmt),
+                ):
+                    return cast(float, stats[0].sum)
             stmt += lambda q: q.filter(table.start_ts >= prev_period_ts)
         stats = cast(Sequence[Row], execute_stmt_lambda_element(session, stmt))
         return stats[0].sum if stats else None
@@ -1951,7 +1959,9 @@ def statistic_during_period(
                 types,
             )
 
-        if "change" in types:
+        if "change" in types and not metadata[1]["has_sum"]:
+            result["change"] = None
+        elif "change" in types:
             oldest_sum: float | None
             if start_time is None:
                 oldest_sum = 0.0
@@ -2774,12 +2784,8 @@ def update_statistics_issues(hass: HomeAssistant) -> None:
                 )
 
 
-def _validate_metadata_keys(
-    metadata: StatisticMetaData, called_from_ws_api: bool
-) -> None:
+def _validate_metadata_keys(metadata: StatisticMetaData) -> None:
     """Raise if the metadata misses mean_type or unit_class."""
-    if called_from_ws_api:
-        return
     for key in ("mean_type", "unit_class"):
         if key not in metadata:
             raise HomeAssistantError(f"Statistics metadata must specify {key}")
@@ -2792,24 +2798,6 @@ def _async_import_statistics(
     statistics: Iterable[StatisticData],
 ) -> None:
     """Validate timestamps and insert an import_statistics job in the queue."""
-    if "mean_type" not in metadata:
-        metadata["mean_type"] = (  # type: ignore[unreachable]
-            StatisticMeanType.ARITHMETIC
-            if metadata.pop("has_mean", False)
-            else StatisticMeanType.NONE
-        )
-
-    # If unit class is not set, we try to set it based on the unit of measurement
-    # Note: This can't happen from the type checker's perspective, but we need
-    # to guard against custom integrations that have not been updated to set
-    # the unit_class.
-    if "unit_class" not in metadata:
-        unit = metadata["unit_of_measurement"]  # type: ignore[unreachable]
-        if unit in STATISTIC_UNIT_TO_UNIT_CONVERTER:
-            metadata["unit_class"] = STATISTIC_UNIT_TO_UNIT_CONVERTER[unit].UNIT_CLASS
-        else:
-            metadata["unit_class"] = None
-
     if (unit_class := metadata["unit_class"]) is not None:
         if (converter := UNIT_CLASS_TO_UNIT_CONVERTER.get(unit_class)) is None:
             raise HomeAssistantError(f"Unsupported unit_class: '{unit_class}'")
@@ -2852,8 +2840,6 @@ def async_import_statistics(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
-    *,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Import hourly statistics from an internal source.
 
@@ -2866,7 +2852,7 @@ def async_import_statistics(
     if not metadata["source"] or metadata["source"] != DOMAIN:
         raise HomeAssistantError("Invalid source")
 
-    _validate_metadata_keys(metadata, _called_from_ws_api)
+    _validate_metadata_keys(metadata)
 
     _async_import_statistics(hass, metadata, statistics)
 
@@ -2876,8 +2862,6 @@ def async_add_external_statistics(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
-    *,
-    _called_from_ws_api: bool = False,
 ) -> None:
     """Add hourly statistics from an external source.
 
@@ -2892,7 +2876,7 @@ def async_add_external_statistics(
     if not metadata["source"] or metadata["source"] != domain:
         raise HomeAssistantError("Invalid source")
 
-    _validate_metadata_keys(metadata, _called_from_ws_api)
+    _validate_metadata_keys(metadata)
 
     _async_import_statistics(hass, metadata, statistics)
 

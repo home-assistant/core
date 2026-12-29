@@ -1,15 +1,25 @@
 """Fixtures for component testing."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Coroutine, Generator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    Mapping,
+)
+from copy import deepcopy
 from functools import lru_cache
 from importlib.util import find_spec
 import inspect
 from ipaddress import IPv4Address, IPv4Network
+import logging
 import os
 from pathlib import Path
 import re
 import string
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -50,6 +60,7 @@ from aiohasupervisor.models import (
 from aiohasupervisor.mounts import MountsClient
 from aiohasupervisor.network import NetworkClient
 from aiohasupervisor.os import OSClient
+from aiohasupervisor.plugins import PluginsClient
 from aiohasupervisor.resolution import ResolutionClient
 from aiohasupervisor.store import StoreClient
 from aiohasupervisor.supervisor import SupervisorManagementClient
@@ -60,15 +71,20 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import components, loader
-from homeassistant.components import repairs
+from homeassistant.components import device_automation, repairs, system_health
+from homeassistant.components.device_automation import (
+    DeviceAutomationType,
+    helpers as device_automation_helpers,
+)
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
+    SOURCE_REAUTH,
     ConfigEntriesFlowManager,
     ConfigSubentryFlowManager,
     FlowResult,
     OptionsFlowManager,
 )
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import CONF_NAME, STATE_OFF, STATE_ON
 from homeassistant.core import (
     Context,
     EntityServiceResponse,
@@ -88,9 +104,15 @@ from homeassistant.data_entry_flow import (
     section,
 )
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.condition import async_validate_conditions_config
+from homeassistant.helpers.script import async_validate_actions_config
 from homeassistant.helpers.translation import async_get_translations
-from homeassistant.helpers.typing import VolSchemaType
+from homeassistant.helpers.trigger import (
+    async_initialize_triggers,
+    async_validate_trigger_config,
+)
+from homeassistant.helpers.typing import ConfigType, VolSchemaType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
 
@@ -791,6 +813,7 @@ def supervisor_client() -> Generator[AsyncMock]:
     )
     supervisor_client.network = AsyncMock(spec=NetworkClient)
     supervisor_client.os = AsyncMock(spec=OSClient)
+    supervisor_client.plugins = AsyncMock(spec=PluginsClient)
     supervisor_client.resolution = AsyncMock(spec=ResolutionClient)
     supervisor_client.supervisor = AsyncMock(spec=SupervisorManagementClient)
     supervisor_client.store = AsyncMock(spec=StoreClient)
@@ -838,6 +861,10 @@ def supervisor_client() -> Generator[AsyncMock]:
         ),
         patch(
             "homeassistant.components.hassio.update_helper.get_supervisor_client",
+            return_value=supervisor_client,
+        ),
+        patch(
+            "homeassistant.components.hassio.llm.get_supervisor_client",
             return_value=supervisor_client,
         ),
         patch(
@@ -978,6 +1005,53 @@ async def _validate_translation(
     )
 
 
+async def _validate_unused_translation_placeholders(
+    hass: HomeAssistant,
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+    category: str,
+    component: str,
+    key: str,
+    placeholders: Mapping[str, str] | None,
+    *,
+    exempt: frozenset[str] = frozenset(),
+) -> None:
+    """Raise if a placeholder is passed that no translation of the category uses.
+
+    Placeholders are often built once and shared by several steps, errors or
+    issues, so a placeholder counts as used when any text of the category uses it.
+    """
+    if not placeholders or component in ignore_translations_for_mock_domains:
+        return
+    translations = await async_get_translations(hass, "en", category, [component])
+    if not translations:
+        # Mostly mock integrations, which have no translations at all
+        return
+    used = {
+        placeholder
+        for translation in translations.values()
+        for _, placeholder, _, _ in string.Formatter().parse(translation)
+        if placeholder is not None
+    }
+    if not (unused := placeholders.keys() - used - exempt):
+        return
+    full_key = f"component.{component}.{category}.{key}"
+    if full_key not in translation_errors:
+        for k in translation_errors:
+            if k.endswith(".") and f"{full_key}.".startswith(k):
+                full_key = k
+                break
+    if (current := translation_errors.get(full_key)) is not None:
+        if current in {"used", "unused"}:
+            # This translation key is in the ignore list, mark it as used
+            translation_errors[full_key] = "used"
+        return
+    translation_errors[full_key] = (
+        f"Placeholder(s) {', '.join(f'`{p}`' for p in sorted(unused))} passed to "
+        f"{full_key}, but no {category} translation of {component} uses them"
+    )
+
+
 async def _validate_abort_translation_not_duplicated(
     hass: HomeAssistant,
     translation_errors: dict[str, str],
@@ -1113,7 +1187,9 @@ async def _check_step_or_section_translations(
                 integration,
                 f"{translation_prefix}.{header}.{data_key}",
                 description_placeholders,
-                translation_required=(iqs_config_flow == "done"),
+                translation_required=iqs_config_flow == "done"
+                # Several subentry flows don't describe all their fields yet
+                and (category, header) != ("config_subentries", "data_description"),
             )
 
 
@@ -1123,9 +1199,12 @@ async def _check_config_flow_result_translations(
     result: FlowResult[FlowContext, str],
     translation_errors: dict[str, str],
     ignore_translations_for_mock_domains: set[str],
+    repair_issue: ir.IssueEntry | None = None,
 ) -> None:
-    if result["type"] is FlowResultType.CREATE_ENTRY:
-        # No need to check translations for a completed flow
+    if result["type"] is FlowResultType.CREATE_ENTRY and not result.get(
+        "description_placeholders"
+    ):
+        # The description of a completed flow is optional
         return
 
     key_prefix = ""
@@ -1139,8 +1218,11 @@ async def _check_config_flow_result_translations(
     elif isinstance(manager, repairs.RepairsFlowManager):
         category = "issues"
         integration = flow.handler
-        issue_id = flow.issue_id
-        issue = ir.async_get(flow.hass).async_get_issue(integration, issue_id)
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            # Completing the flow deleted the issue
+            issue = repair_issue
+        else:
+            issue = ir.async_get(flow.hass).async_get_issue(integration, flow.issue_id)
         if issue is None:
             # Issue was deleted mid-flow (e.g., config entry removed), skip check
             return
@@ -1152,26 +1234,13 @@ async def _check_config_flow_result_translations(
             **(description_placeholders or {}),
         }
     elif isinstance(manager, ConfigSubentryFlowManager):
-        # Subentry flows are only checked for duplicated shared abort translations
-        if (
-            result["type"] is FlowResultType.ABORT
-            and (abort_domain := result.get("translation_domain")) is not None
-            and (entry := flow.hass.config_entries.async_get_entry(flow.handler[0]))
-            and abort_domain != entry.domain
-        ):
-            # The frontend resolves a shared subentry abort from the config section
-            await _validate_abort_translation_not_duplicated(
-                flow.hass,
-                translation_errors,
-                ignore_translations_for_mock_domains,
-                "config_subentries",
-                entry.domain,
-                abort_domain,
-                f"{flow.handler[1]}.abort.{result['reason']}",
-                shared_category="config",
-                shared_key=f"abort.{result['reason']}",
-            )
-        return
+        entry_id, subentry_type = flow.handler
+        if (entry := flow.hass.config_entries.async_get_entry(entry_id)) is None:
+            # Entry was removed mid-flow, skip check
+            return
+        category = "config_subentries"
+        integration = entry.domain
+        key_prefix = f"{subentry_type}."
     else:
         return
 
@@ -1203,10 +1272,52 @@ async def _check_config_flow_result_translations(
                     f"{key_prefix}error.{error}",
                     description_placeholders,
                 )
+
+        if step_id:
+            await _validate_unused_translation_placeholders(
+                flow.hass,
+                translation_errors,
+                ignore_translations_for_mock_domains,
+                category,
+                integration,
+                f"{key_prefix}step.{step_id}",
+                result.get("description_placeholders"),
+                # ConfigFlow.async_show_form passes the entry title as name
+                exempt=frozenset({CONF_NAME})
+                if flow.source == SOURCE_REAUTH
+                else frozenset(),
+            )
+        return
+
+    if result["type"] in (
+        FlowResultType.CREATE_ENTRY,
+        FlowResultType.EXTERNAL_STEP,
+        FlowResultType.MENU,
+        FlowResultType.SHOW_PROGRESS,
+    ):
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            key = f"create_entry.{result.get('description') or 'default'}"
+        elif result["type"] is FlowResultType.SHOW_PROGRESS:
+            key = f"progress.{result['progress_action']}"
+        else:
+            key = f"step.{result.get('step_id')}"
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            result.get("translation_domain") or integration,
+            f"{key_prefix}{key}",
+            result.get("description_placeholders"),
+        )
         return
 
     if result["type"] is FlowResultType.ABORT:
         abort_domain = result.get("translation_domain")
+        shared_category, shared_prefix = category, key_prefix
+        if category == "config_subentries":
+            # The frontend resolves a shared subentry abort from the config section
+            shared_category, shared_prefix = "config", ""
         if abort_domain is not None and abort_domain != integration:
             await _validate_abort_translation_not_duplicated(
                 flow.hass,
@@ -1216,6 +1327,8 @@ async def _check_config_flow_result_translations(
                 integration,
                 abort_domain,
                 f"{key_prefix}abort.{result['reason']}",
+                shared_category=shared_category,
+                shared_key=f"{shared_prefix}abort.{result['reason']}",
             )
         # We don't need translations for a discovery flow which immediately
         # aborts, since such flows won't be seen by users
@@ -1223,6 +1336,7 @@ async def _check_config_flow_result_translations(
             return
         if abort_domain is not None:
             integration = abort_domain
+            category, key_prefix = shared_category, shared_prefix
         await _validate_translation(
             flow.hass,
             translation_errors,
@@ -1231,6 +1345,15 @@ async def _check_config_flow_result_translations(
             integration,
             f"{key_prefix}abort.{result['reason']}",
             description_placeholders,
+        )
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            integration,
+            f"{key_prefix}abort.{result['reason']}",
+            result.get("description_placeholders"),
         )
 
 
@@ -1267,6 +1390,18 @@ async def _check_create_issue_translations(
             f"{issue.translation_key}.description",
             issue.translation_placeholders,
         )
+    if issue.translation_key in ir.FRONTEND_HANDLED_ISSUES.get(issue.domain, ()):
+        # The frontend uses the placeholders with its own translations
+        return
+    await _validate_unused_translation_placeholders(
+        issue_registry.hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "issues",
+        issue.domain,
+        issue.translation_key,
+        issue.translation_placeholders,
+    )
 
 
 def _get_request_quality_scale(
@@ -1297,6 +1432,15 @@ async def _check_exception_translation(
             )
         return
     await _validate_translation(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "exceptions",
+        exception.translation_domain,
+        f"{exception.translation_key}.message",
+        exception.translation_placeholders,
+    )
+    await _validate_unused_translation_placeholders(
         hass,
         translation_errors,
         ignore_translations_for_mock_domains,
@@ -1342,6 +1486,15 @@ async def _check_service_registration_translation(
         f"{service_name}.",
         description_placeholders,
     )
+    await _validate_unused_translation_placeholders(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "services",
+        domain,
+        service_name,
+        description_placeholders,
+    )
     # Service `name` and `description` should be compulsory
     # unless for specific domains where the services are dynamically created
     if domain not in _DYNAMIC_SERVICE_DOMAINS:
@@ -1358,6 +1511,31 @@ async def _check_service_registration_translation(
             )
 
 
+async def _check_system_health_info_translations(
+    hass: HomeAssistant,
+    domain: str,
+    keys: tuple[str, ...],
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+) -> None:
+    for key in keys:
+        # A trailing dot would turn the lookup into a prefix match
+        if key.endswith("."):
+            translation_errors[f"component.{domain}.system_health.info.{key}"] = (
+                f"Invalid system health info key for {domain}: `{key}`"
+            )
+            continue
+        await _validate_translation(
+            hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            "system_health",
+            domain,
+            f"info.{key}",
+            None,
+        )
+
+
 @pytest.fixture(autouse=True)
 async def check_translations(
     ignore_missing_translations: str | list[str],
@@ -1367,11 +1545,13 @@ async def check_translations(
     """Check that translation requirements are met.
 
     Current checks:
-    - data entry flow results (ConfigFlow/OptionsFlow/RepairFlow)
+    - data entry flow results (ConfigFlow/OptionsFlow/ConfigSubentryFlow/RepairFlow)
     - data entry flow aborts translated by another domain are not duplicated locally
-      (also for ConfigSubentryFlow)
     - issue registry entries
     - action (service) exceptions
+    - system health info keys
+    - placeholders passed to any of the above that no translation of the
+      integration's category uses
     """
     if not isinstance(ignore_missing_translations, list):
         ignore_missing_translations = [ignore_missing_translations]
@@ -1392,14 +1572,22 @@ async def check_translations(
     _original_service_registry_async_call = ServiceRegistry.async_call
     _original_service_registry_async_register = ServiceRegistry.async_register
     _original_service_registry_register = ServiceRegistry.register
+    _original_system_health_process_platform = (
+        system_health._process_system_health_platform
+    )
 
     # Prepare override functions
     async def _flow_manager_async_handle_step(
         self: FlowManager, flow: FlowHandler, *args
     ) -> FlowResult:
+        repair_issue = None
+        if isinstance(self, repairs.RepairsFlowManager):
+            repair_issue = ir.async_get(self.hass).async_get_issue(
+                flow.handler, flow.issue_id
+            )
         result = await _original_flow_manager_async_handle_step(self, flow, *args)
         await _check_config_flow_result_translations(
-            self, flow, result, translation_errors, ignored_domains
+            self, flow, result, translation_errors, ignored_domains, repair_issue
         )
         return result
 
@@ -1533,6 +1721,34 @@ async def check_translations(
             self, domain, service, service_func, schema, supports_response
         )
 
+    @callback
+    def _system_health_process_platform(
+        hass: HomeAssistant, integration_domain: str, platform: Any
+    ) -> system_health.SystemHealthRegistration:
+        registration = _original_system_health_process_platform(
+            hass, integration_domain, platform
+        )
+        if (info_callback := registration.info_callback) is None:
+            return registration
+
+        # The frontend translates the keys with the integration domain, which
+        # the platform can not override
+        async def _info_callback(hass: HomeAssistant) -> dict:
+            info = await info_callback(hass)
+            translation_coros.add(
+                _check_system_health_info_translations(
+                    hass,
+                    integration_domain,
+                    tuple(info),
+                    translation_errors,
+                    ignored_domains,
+                )
+            )
+            return info
+
+        registration.info_callback = _info_callback
+        return registration
+
     # Use override functions
     with (
         patch(
@@ -1555,6 +1771,11 @@ async def check_translations(
             "homeassistant.core.ServiceRegistry.register",
             _service_registry_register,
         ),
+        patch.object(
+            system_health,
+            "_process_system_health_platform",
+            _system_health_process_platform,
+        ),
     ):
         yield
 
@@ -1571,3 +1792,200 @@ async def check_translations(
     for description in translation_errors.values():
         if description != "used":
             pytest.fail(description)
+
+
+_DEVICE_AUTOMATION_VALIDATORS: dict[
+    DeviceAutomationType,
+    tuple[
+        Callable[[list[ConfigType]], list[ConfigType]],
+        Callable[[HomeAssistant, list[ConfigType]], Coroutine[Any, Any, Any]],
+    ],
+] = {
+    DeviceAutomationType.TRIGGER: (cv.TRIGGER_SCHEMA, async_validate_trigger_config),
+    DeviceAutomationType.CONDITION: (
+        cv.CONDITIONS_SCHEMA,
+        async_validate_conditions_config,
+    ),
+    DeviceAutomationType.ACTION: (cv.SCRIPT_SCHEMA, async_validate_actions_config),
+}
+
+# variables and a templated enabled are converted by validation, and the result
+# is rejected if it is validated again
+_DEVICE_AUTOMATION_BASE_KEYS: dict[DeviceAutomationType, dict[str, Any]] = {
+    DeviceAutomationType.TRIGGER: {
+        "alias": "Alias",
+        "id": "trigger_id",
+        "enabled": "{{ true }}",
+        "variables": {"a": 1, "b": "{{ 2 }}"},
+    },
+    DeviceAutomationType.CONDITION: {"alias": "Alias", "enabled": "{{ true }}"},
+    DeviceAutomationType.ACTION: {"alias": "Alias", "enabled": "{{ true }}"},
+}
+
+
+async def _async_device_automation_action(*args: Any, **kwargs: Any) -> None:
+    """Do nothing when a trigger attached by the base keys check fires."""
+
+
+async def _async_set_up_device_automation(
+    hass: HomeAssistant, automation_type: DeviceAutomationType, automation: ConfigType
+) -> str | None:
+    """Validate a device automation like an automation does, return the error.
+
+    A trigger is also attached, and detached again.
+    """
+    schema, async_validate = _DEVICE_AUTOMATION_VALIDATORS[automation_type]
+    errors: list[str] = []
+
+    def log_error(level: int, msg: str, **kwargs: Any) -> None:
+        if level >= logging.ERROR:
+            errors.append(
+                ": ".join(str(part) for part in (msg, kwargs.get("exc_info")) if part)
+            )
+
+    try:
+        validated = await async_validate(hass, schema([automation]))
+        if automation_type is DeviceAutomationType.TRIGGER and (
+            detach := await async_initialize_triggers(
+                hass,
+                validated,
+                _async_device_automation_action,
+                "test",
+                "test",
+                log_error,
+            )
+        ):
+            detach()
+    except Exception as err:  # noqa: BLE001
+        # Mocked platforms can raise anything
+        return f"{type(err).__name__}: {err}"
+    return errors[0] if errors else None
+
+
+@pytest.fixture(autouse=True)
+def check_device_automation_base_keys() -> Generator[list[str]]:
+    """Check that listed device automations work with base keys added.
+
+    Every trigger, condition and action can have the base keys alias and
+    enabled, and a trigger also id and variables. Validation converts variables
+    and a templated enabled, and the base schemas reject the converted values.
+    A device automation platform, or core, which validates an already validated
+    config again therefore breaks a valid automation.
+
+    Each automation a test lists is validated as listed and with the base keys
+    added, the way an automation validates it. Triggers are attached too. An
+    automation which works as listed must work with the base keys too. An
+    automation which doesn't work as listed, for example because it needs extra
+    fields, is not checked.
+    """
+    violations: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    original_get_device_automations = device_automation.async_get_device_automations
+
+    async def _async_get_device_automations(
+        hass: HomeAssistant,
+        automation_type: DeviceAutomationType,
+        device_ids: Iterable[str] | None = None,
+    ) -> Mapping[str, list[dict[str, Any]]]:
+        automations = await original_get_device_automations(
+            hass, automation_type, device_ids
+        )
+        base_keys = _DEVICE_AUTOMATION_BASE_KEYS[automation_type]
+        for device_automations in automations.values():
+            for automation in device_automations:
+                # Validation mutates the config, pass copies
+                if (
+                    await _async_set_up_device_automation(
+                        hass, automation_type, deepcopy(automation)
+                    )
+                    is not None
+                ):
+                    continue
+                error = await _async_set_up_device_automation(
+                    hass, automation_type, deepcopy(automation) | deepcopy(base_keys)
+                )
+                platform = f"{automation['domain']}.{automation_type.value.section}"
+                if error is None or (platform, error) in seen:
+                    continue
+                seen.add((platform, error))
+                violations.append(
+                    f"{platform} lists {automation}, which works as listed, but not "
+                    f"with the base keys {base_keys} added: {error}. Validate a "
+                    "config only once: validation converts the base keys, and "
+                    "rejects the converted values"
+                )
+        return automations
+
+    with patch.object(
+        device_automation,
+        "async_get_device_automations",
+        _async_get_device_automations,
+    ):
+        yield violations
+
+    if violations:
+        pytest.fail("\n".join(violations))
+
+
+@pytest.fixture(autouse=True)
+def check_device_automation_static_schema() -> Generator[list[str]]:
+    """Check that static device automation schemas accept what the validators do.
+
+    A device automation platform's static schema (TRIGGER_SCHEMA, CONDITION_SCHEMA
+    or ACTION_SCHEMA) is used alone when the dynamic validator can't run, so it
+    must accept every config the platform's dynamic validator
+    (async_validate_trigger_config, async_validate_condition_config or
+    async_validate_action_config) accepts.
+
+    Start the dynamic validator by applying the static schema, and apply it only
+    once; keep checks which need runtime data out of the static schema.
+    """
+    violations: list[str] = []
+    original_get_platform = (
+        device_automation_helpers.async_get_device_automation_platform
+    )
+
+    async def _async_get_platform(
+        hass: HomeAssistant, domain: str, automation_type: DeviceAutomationType
+    ) -> Any:
+        platform = await original_get_platform(hass, domain, automation_type)
+        static_name = device_automation_helpers.STATIC_VALIDATOR[automation_type]
+        dynamic_name = device_automation_helpers.DYNAMIC_VALIDATOR[automation_type]
+        # Platforms mocked with Mock objects are not checked, a mocked validator
+        # accepts anything
+        if (
+            not isinstance(platform, ModuleType)
+            or not hasattr(platform, static_name)
+            or not hasattr(platform, dynamic_name)
+        ):
+            return platform
+
+        async def _async_validate(hass: HomeAssistant, config: ConfigType) -> Any:
+            raw_config = deepcopy(config)
+            validated_config = await getattr(platform, dynamic_name)(hass, config)
+            try:
+                getattr(platform, static_name)(raw_config)
+            except probatio.Invalid as err:
+                violations.append(
+                    f"{static_name} of {platform.__name__} rejects a config which "
+                    f"{dynamic_name} accepts: {raw_config}: {err}. The static schema "
+                    "must accept every config the dynamic validator accepts"
+                )
+            return validated_config
+
+        return SimpleNamespace(
+            **{
+                static_name: getattr(platform, static_name),
+                dynamic_name: _async_validate,
+            }
+        )
+
+    with patch.object(
+        device_automation_helpers,
+        "async_get_device_automation_platform",
+        _async_get_platform,
+    ):
+        yield violations
+
+    if violations:
+        pytest.fail("\n".join(dict.fromkeys(violations)))

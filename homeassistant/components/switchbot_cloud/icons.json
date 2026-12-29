@@ -1,11 +1,25 @@
 {
   "entity": {
+    "binary_sensor": {
+      "over_temperature": {
+        "default": "mdi:thermometer-alert"
+      },
+      "overload": {
+        "default": "mdi:flash-alert"
+      }
+    },
     "button": {
       "art_frame_next_picture": {
         "default": "mdi:chevron-right-box"
       },
       "art_frame_previous_picture": {
         "default": "mdi:chevron-left-box"
+      },
+      "bot_custom_mode_off": {
+        "default": "mdi:power-off"
+      },
+      "bot_custom_mode_on": {
+        "default": "mdi:power-on"
       }
     },
     "climate": {
@@ -48,6 +62,76 @@
               "medium": "mdi:water",
               "quiet": "mdi:volume-off",
               "target_humidity": "mdi:target"
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "color_light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "mdi:alarm-light",
+              "cherry_blossom": "mdi:flower-outline",
+              "christmas": "mdi:string-lights",
+              "dream": "mdi:sleep",
+              "dynamic": "mdi:palette",
+              "film": "mdi:popcorn",
+              "fireworks": "mdi:firework",
+              "game": "mdi:gamepad-variant-outline",
+              "halloween": "mdi:halloween",
+              "heartthrob": "mdi:heart-pulse",
+              "lightning": "mdi:flash-outline",
+              "meditation": "mdi:meditation",
+              "mystery": "mdi:alien-outline",
+              "new_year": "mdi:glass-wine",
+              "party": "mdi:party-popper",
+              "rainbow": "mdi:looks",
+              "rock": "mdi:guitar-electric",
+              "romance": "mdi:heart-outline",
+              "sleep": "mdi:power-sleep",
+              "starlight": "mdi:creation",
+              "starlit_sky": "mdi:weather-night",
+              "sunrise": "mdi:weather-sunset-up",
+              "sunset": "mdi:weather-sunset",
+              "valentine_day": "mdi:emoticon-kiss-outline",
+              "vitality": "mdi:parachute",
+              "waves": "mdi:waves"
+            }
+          }
+        }
+      },
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "mdi:alarm-light",
+              "cherry_blossom": "mdi:flower-outline",
+              "christmas": "mdi:string-lights",
+              "dream": "mdi:sleep",
+              "dynamic": "mdi:palette",
+              "film": "mdi:popcorn",
+              "fireworks": "mdi:firework",
+              "game": "mdi:gamepad-variant-outline",
+              "halloween": "mdi:halloween",
+              "heartthrob": "mdi:heart-pulse",
+              "lightning": "mdi:flash-outline",
+              "meditation": "mdi:meditation",
+              "mystery": "mdi:alien-outline",
+              "new_year": "mdi:glass-wine",
+              "party": "mdi:party-popper",
+              "rainbow": "mdi:looks",
+              "rock": "mdi:guitar-electric",
+              "romance": "mdi:heart-outline",
+              "sleep": "mdi:power-sleep",
+              "starlight": "mdi:creation",
+              "starlit_sky": "mdi:weather-night",
+              "sunrise": "mdi:weather-sunset-up",
+              "sunset": "mdi:weather-sunset",
+              "valentine_day": "mdi:emoticon-kiss-outline",
+              "vitality": "mdi:parachute",
+              "waves": "mdi:waves"
             }
           }
         }

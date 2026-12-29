@@ -9,6 +9,7 @@ from aioamazondevices.structures import AmazonDevice
 
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
+    SwitchDeviceClass,
     SwitchEntity,
     SwitchEntityDescription,
 )
@@ -47,6 +48,55 @@ def _update_communication_state(
     )
 
 
+def _feature_is_on(
+    coordinator: AmazonDevicesCoordinator,
+    serial_num: str,
+    entity_description_key: str,
+) -> bool:
+    """Return the feature sensor state."""
+    return coordinator.sensors[serial_num][entity_description_key].value == "ON"
+
+
+def _feature_is_available(
+    coordinator: AmazonDevicesCoordinator,
+    serial_num: str,
+    entity_description_key: str,
+) -> bool:
+    """Return if the feature sensor has a valid value."""
+    return (
+        sensor := coordinator.device_sensor(serial_num, entity_description_key)
+    ) is not None and sensor.error is False
+
+
+async def _set_feature_state(
+    coordinator: AmazonDevicesCoordinator,
+    device: AmazonDevice,
+    entity_description_key: str,
+    state: bool,
+) -> None:
+    """Turn the feature on or off."""
+    sensor = coordinator.sensors[device.serial_number][entity_description_key]
+    await coordinator.api.call_feature_operation(
+        device,
+        sensor.feature_name,
+        "turnOn" if state else "turnOff",
+        command_payload=None,
+        instance=sensor.instance or None,
+    )
+
+
+def _update_feature_state(
+    coordinator: AmazonDevicesCoordinator,
+    serial_num: str,
+    entity_description_key: str,
+    state: bool,
+) -> None:
+    """Optimistically update the feature sensor state until Amazon pushes it."""
+    coordinator.sensors[serial_num][entity_description_key].value = (
+        "ON" if state else "OFF"
+    )
+
+
 def _has_feature_sensor(device: AmazonDevice, sensor_key: str) -> bool:
     """Return if a supported feature of the device provides the sensor."""
     return any(
@@ -65,7 +115,9 @@ class AmazonSwitchEntityDescription(SwitchEntityDescription):
     method: Callable[
         [AmazonDevicesCoordinator, AmazonDevice, str, bool], Awaitable[None]
     ]
-    update_state_fn: Callable[[AmazonDevicesCoordinator, str, str, bool], None]
+    update_state_fn: (
+        Callable[[AmazonDevicesCoordinator, str, str, bool], None] | None
+    ) = None
 
 
 DND_SWITCH: Final = AmazonSwitchEntityDescription(
@@ -79,9 +131,6 @@ DND_SWITCH: Final = AmazonSwitchEntityDescription(
     ),
     method=lambda coordinator, device, _, state: coordinator.api.set_do_not_disturb(
         device, state
-    ),
-    update_state_fn=lambda coordinator, serial_num, _, state: coordinator.set_dnd_state(
-        serial_num, state
     ),
 )
 COMMUNICATION_SWITCHES: Final = (
@@ -119,26 +168,19 @@ FEATURE_SWITCHES: Final = (
         key="aqm_led",
         translation_key="aqm_led",
         entity_category=EntityCategory.CONFIG,
-        is_on_fn=lambda coordinator, serial_num, key: (
-            coordinator.sensors[serial_num][key].value == "ON"
-        ),
-        is_available_fn=lambda coordinator, serial_num, key: (
-            (sensor := coordinator.device_sensor(serial_num, key)) is not None
-            and sensor.error is False
-        ),
-        method=lambda coordinator, device, key, state: (
-            coordinator.api.call_feature_operation(
-                device,
-                (sensor := coordinator.sensors[device.serial_number][key]).feature_name,
-                "turnOn" if state else "turnOff",
-                command_payload=None,
-                instance=sensor.instance or None,
-            )
-        ),
-        # Optimistic until Amazon pushes the new state
-        update_state_fn=lambda coordinator, serial_num, key, state: setattr(
-            coordinator.sensors[serial_num][key], "value", "ON" if state else "OFF"
-        ),
+        is_on_fn=_feature_is_on,
+        is_available_fn=_feature_is_available,
+        method=_set_feature_state,
+        update_state_fn=_update_feature_state,
+    ),
+    AmazonSwitchEntityDescription(
+        key="plug_power",
+        name=None,
+        device_class=SwitchDeviceClass.OUTLET,
+        is_on_fn=_feature_is_on,
+        is_available_fn=_feature_is_available,
+        method=_set_feature_state,
+        update_state_fn=_update_feature_state,
     ),
 )
 
@@ -220,12 +262,13 @@ class AmazonSwitchEntity(AmazonEntity, SwitchEntity):
             await self.entity_description.method(
                 self.coordinator, self.device, self.entity_description.key, state
             )
-        self.entity_description.update_state_fn(
-            self.coordinator,
-            self.device.serial_number,
-            self.entity_description.key,
-            state,
-        )
+        if (update_state_fn := self.entity_description.update_state_fn) is not None:
+            update_state_fn(
+                self.coordinator,
+                self.device.serial_number,
+                self.entity_description.key,
+                state,
+            )
         self.async_write_ha_state()
 
     @override

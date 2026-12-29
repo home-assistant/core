@@ -32,7 +32,11 @@ class DomainData:
         return self._stores.setdefault(
             entry.entry_id,
             ESPHomeStorage(
-                hass, STORAGE_VERSION, f"esphome.{entry.entry_id}", encoder=JSONEncoder
+                hass,
+                STORAGE_VERSION,
+                f"esphome.{entry.entry_id}",
+                encoder=JSONEncoder,
+                owner=entry,
             ),
         )
 

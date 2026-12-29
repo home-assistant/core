@@ -5,12 +5,14 @@ control of RFLink cover devices.
 
 """
 
+from unittest.mock import MagicMock
+
 import pytest
 from pytest_homeassistant.common import mock_restore_cache
 
-from homeassistant.components.cover import CoverState
+from homeassistant.components.cover import CoverService, CoverState
 from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_CLOSE_COVER, SERVICE_OPEN_COVER
+from homeassistant.const import TargetKey
 from homeassistant.core import CoreState, HomeAssistant, State, callback
 
 from .test_init import mock_rflink
@@ -90,7 +92,7 @@ async def test_default_setup(
 
     # test changing state from HA propagates to RFLink
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == CoverState.CLOSED
@@ -98,11 +100,57 @@ async def test_default_setup(
     assert protocol.send_command_ack.call_args_list[0][0][1] == "DOWN"
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == CoverState.OPEN
     assert protocol.send_command_ack.call_args_list[1][0][1] == "UP"
+
+
+async def test_deprecated_config(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_create_issue: MagicMock,
+) -> None:
+    """Test that deprecated config creates an issue."""
+
+    CONFIG_DEPRECATED = {
+        "rflink": {
+            "port": "/dev/ttyABC0",
+            "ignore_devices": ["ignore_wildcard_*", "ignore_cover"],
+        },
+        DOMAIN: {
+            "platform": "rflink",
+            "devices": {
+                "protocol_0_0": {"name": "test", "aliases": ["test_alias_0_0"]},
+                "cover_0_0": {"name": "dim_test"},
+                "cover_0_1": {"name": "cover_test"},
+            },
+        },
+    }
+
+    _, _, _, _ = await mock_rflink(
+        hass, CONFIG_DEPRECATED, DOMAIN, monkeypatch, old_yaml=True
+    )
+
+    mock_create_issue.assert_called_once_with(
+        hass,
+        "rflink",
+        DOMAIN,
+        yaml_config_under_integration_supported=True,
+        learn_more_url="https://www.home-assistant.io/integrations/rflink/#migrating-from-legacy-configuration-format",
+    )
+
+
+async def test_supported_config(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_create_issue: MagicMock,
+) -> None:
+    """Test that supported config creates an issue."""
+    _, _, _, _ = await mock_rflink(hass, CONFIG, DOMAIN, monkeypatch)
+
+    mock_create_issue.assert_not_called()
 
 
 async def test_firing_bus_event(
@@ -165,7 +213,7 @@ async def test_signal_repetitions(
 
     # test if signal repetition is performed according to configuration
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
 
     # wait for commands and repetitions to finish
@@ -175,7 +223,7 @@ async def test_signal_repetitions(
 
     # test if default apply to configured devices
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     # wait for commands and repetitions to finish
@@ -204,10 +252,10 @@ async def test_signal_repetitions_alternation(
     _, _, protocol, _ = await mock_rflink(hass, config, DOMAIN, monkeypatch)
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     await hass.async_block_till_done()
@@ -235,11 +283,11 @@ async def test_signal_repetitions_cancelling(
     _, _, protocol, _ = await mock_rflink(hass, config, DOMAIN, monkeypatch)
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
 
     await hass.async_block_till_done()
@@ -626,8 +674,8 @@ async def test_inverted_cover(
     # that has its type set to 'standard'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_standard"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_standard"},
     )
 
     await hass.async_block_till_done()
@@ -641,8 +689,8 @@ async def test_inverted_cover(
     # that has its type set to 'standard'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_standard"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_standard"},
     )
 
     await hass.async_block_till_done()
@@ -655,7 +703,7 @@ async def test_inverted_cover(
     # in an 'DOWN' command sent to a non-newkaku device
     # that has its type not specified.
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_none"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_none"}
     )
 
     await hass.async_block_till_done()
@@ -668,7 +716,7 @@ async def test_inverted_cover(
     # in an 'UP' command sent to a non-newkaku device
     # that has its type not specified.
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_none"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_none"}
     )
 
     await hass.async_block_till_done()
@@ -682,8 +730,8 @@ async def test_inverted_cover(
     # that has its type set to 'inverted'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_inverted"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_inverted"},
     )
 
     await hass.async_block_till_done()
@@ -697,8 +745,8 @@ async def test_inverted_cover(
     # that has its type set to 'inverted'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.nonkaku_type_inverted"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.nonkaku_type_inverted"},
     )
 
     await hass.async_block_till_done()
@@ -712,8 +760,8 @@ async def test_inverted_cover(
     # that has its type set to 'standard'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_standard"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_standard"},
     )
 
     await hass.async_block_till_done()
@@ -727,8 +775,8 @@ async def test_inverted_cover(
     # that has its type set to 'standard'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_standard"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_standard"},
     )
 
     await hass.async_block_till_done()
@@ -741,7 +789,7 @@ async def test_inverted_cover(
     # in an 'UP' command sent to a newkaku device
     # that has its type not specified.
     await hass.services.async_call(
-        DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_none"}
+        DOMAIN, CoverService.CLOSE, {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_none"}
     )
 
     await hass.async_block_till_done()
@@ -754,7 +802,7 @@ async def test_inverted_cover(
     # in an 'DOWN' command sent to a newkaku device
     # that has its type not specified.
     await hass.services.async_call(
-        DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_none"}
+        DOMAIN, CoverService.OPEN, {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_none"}
     )
 
     await hass.async_block_till_done()
@@ -768,8 +816,8 @@ async def test_inverted_cover(
     # that has its type set to 'inverted'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_inverted"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_inverted"},
     )
 
     await hass.async_block_till_done()
@@ -783,8 +831,8 @@ async def test_inverted_cover(
     # that has its type set to 'inverted'.
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_type_inverted"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_type_inverted"},
     )
 
     await hass.async_block_till_done()

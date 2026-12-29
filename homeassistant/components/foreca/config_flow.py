@@ -1,5 +1,6 @@
 """Config flow for the Foreca integration."""
 
+from collections.abc import Mapping
 import logging
 from typing import Any, override
 
@@ -28,14 +29,21 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import LocationSelector
+from homeassistant.helpers.selector import (
+    LocationSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .const import DOMAIN, SUBENTRY_TYPE_LOCATION
+from .const import CONF_STATION, DOMAIN, STATION_CHOICES, SUBENTRY_TYPE_LOCATION
 from .coordinator import ForecaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 SIGNUP_URL = "https://business.foreca.com/weather-api/free-weather-api"
+STATION_NEAREST = "nearest"
 
 
 async def _async_check_location(
@@ -76,7 +84,7 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if not errors:
                 return self.async_create_entry(
-                    title="Foreca",
+                    title="Foreca Weather",
                     data={CONF_API_KEY: user_input[CONF_API_KEY]},
                     subentries=[
                         ConfigSubentryData(
@@ -85,7 +93,7 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
                                 CONF_LONGITUDE: self.hass.config.longitude,
                             },
                             subentry_type=SUBENTRY_TYPE_LOCATION,
-                            title=(info.name if info else None) or "Foreca",
+                            title=(info.name if info else None) or "Foreca Weather",
                             unique_id=(
                                 f"{self.hass.config.latitude}-"
                                 f"{self.hass.config.longitude}"
@@ -101,6 +109,53 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"signup_url": SIGNUP_URL},
         )
 
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle a rejected API key."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new API key, and check it against the home location."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+        if user_input is not None:
+            if any(
+                entry.data[CONF_API_KEY] == user_input[CONF_API_KEY]
+                for entry in self._async_current_entries(include_ignore=False)
+                if entry.entry_id != reauth_entry.entry_id
+            ):
+                return self.async_abort(reason="already_configured")
+            errors, _ = await _async_check_location(
+                self.hass,
+                user_input[CONF_API_KEY],
+                self.hass.config.latitude,
+                self.hass.config.longitude,
+            )
+            if not errors:
+                # The update listener reloads a loaded entry when the key changes
+                reload = (
+                    not reauth_entry.update_listeners
+                    or reauth_entry.data[CONF_API_KEY] == user_input[CONF_API_KEY]
+                )
+                result = self.async_update_and_abort(
+                    reauth_entry,
+                    data_updates={CONF_API_KEY: user_input[CONF_API_KEY]},
+                )
+                if reload:
+                    self.hass.config_entries.async_schedule_reload(
+                        reauth_entry.entry_id
+                    )
+                return result
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema({probatio.Required(CONF_API_KEY): str}),
+            errors=errors,
+        )
+
     @classmethod
     @callback
     @override
@@ -112,7 +167,9 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
-    """Handle adding a location to an existing Foreca entry."""
+    """Handle adding a location to an existing Foreca entry, and changing one."""
+
+    _stations: dict[str, str | None] | None = None
 
     async def async_step_location(
         self, user_input: dict[str, Any] | None = None
@@ -135,7 +192,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
             )
             if not errors:
                 return self.async_create_entry(
-                    title=(info.name if info else None) or "Foreca",
+                    title=(info.name if info else None) or "Foreca Weather",
                     data={CONF_LATITUDE: latitude, CONF_LONGITUDE: longitude},
                     unique_id=unique,
                 )
@@ -157,3 +214,65 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         )
 
     async_step_user = async_step_location
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask which station the observation sensors read."""
+        entry = self._get_entry()
+        subentry = self._get_reconfigure_subentry()
+        latitude = subentry.data[CONF_LATITUDE]
+        longitude = subentry.data[CONF_LONGITUDE]
+
+        if self._stations is None:
+            client = ForecaApiClient(
+                entry.data[CONF_API_KEY], session=async_get_clientsession(self.hass)
+            )
+            try:
+                observations = await client.observations_latest(
+                    format_location(lon=longitude, lat=latitude),
+                    stations=STATION_CHOICES,
+                )
+            except ForecaAuthError, ForecaProductUnavailableError:
+                return self.async_abort(reason="invalid_auth")
+            except ForecaError:
+                return self.async_abort(reason="cannot_connect")
+            self._stations = {
+                observation.station: observation.distance
+                for observation in observations
+                if observation.station
+            }
+
+        if user_input is not None:
+            data: dict[str, Any] = {CONF_LATITUDE: latitude, CONF_LONGITUDE: longitude}
+            if (station := user_input[CONF_STATION]) != STATION_NEAREST:
+                data[CONF_STATION] = station
+            return self.async_update_and_abort(entry, subentry, data=data)
+
+        chosen = subentry.data.get(CONF_STATION)
+        options = [SelectOptionDict(value=STATION_NEAREST, label="Nearest station")]
+        options.extend(
+            SelectOptionDict(
+                value=station, label=f"{station} ({distance})" if distance else station
+            )
+            for station, distance in self._stations.items()
+        )
+        if chosen is not None and chosen not in self._stations:
+            options.append(SelectOptionDict(value=chosen, label=chosen))
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(
+                    {
+                        probatio.Required(CONF_STATION): SelectSelector(
+                            SelectSelectorConfig(
+                                options=options,
+                                mode=SelectSelectorMode.DROPDOWN,
+                                translation_key=CONF_STATION,
+                            )
+                        ),
+                    }
+                ),
+                {CONF_STATION: chosen or STATION_NEAREST},
+            ),
+        )

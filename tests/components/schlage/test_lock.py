@@ -1,5 +1,6 @@
 """Test schlage lock."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -16,15 +17,23 @@ from pyschlage.code import (
 )
 from pyschlage.exceptions import Error as SchlageError
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.schlage.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.components.schlage.services import SchlageService
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 
 from . import MockSchlageConfigEntry
@@ -101,6 +110,33 @@ async def test_lock_services(
     mock_lock.unlock.assert_called_once_with()
 
     await hass.config_entries.async_unload(mock_added_config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("service", "method"),
+    [
+        pytest.param(LockService.LOCK, "lock", id="lock"),
+        pytest.param(LockService.UNLOCK, "unlock", id="unlock"),
+    ],
+)
+@pytest.mark.usefixtures("mock_added_config_entry")
+async def test_lock_services_api_error(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    service: LockService,
+    method: str,
+) -> None:
+    """Test lock services raise HomeAssistantError on API failure."""
+    getattr(mock_lock, method).side_effect = SchlageError("API error")
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            service,
+            service_data={TargetKey.ENTITY_ID: "lock.vault_door"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "schlage_command_failed"
 
 
 async def test_changed_by(
@@ -517,9 +553,9 @@ _EXPECTED_EVENING_WINDOW = {
     "end_time": "22:45:00",
 }
 
-_TEMPORARY_START = datetime(2025, 1, 1, 8, 0, 0, tzinfo=UTC)
-_TEMPORARY_END = datetime(2025, 1, 1, 18, 0, 0, tzinfo=UTC)
-_LATER_TEMPORARY_START = datetime(2025, 1, 2, 8, 0, 0, tzinfo=UTC)
+_TEMPORARY_START = datetime(2025, 1, 1, 8, 0, 0)
+_TEMPORARY_END = datetime(2025, 1, 1, 18, 0, 0)
+_LATER_TEMPORARY_START = datetime(2025, 1, 2, 8, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -616,8 +652,8 @@ async def test_get_codes_service_temporary_schedule(
                 "access_code_id": "ac_001",
                 "schedule": {
                     "type": "temporary",
-                    "start_datetime": "2025-01-01T08:00:00+00:00",
-                    "end_datetime": "2025-01-01T18:00:00+00:00",
+                    "start_datetime": "2025-01-01T08:00:00",
+                    "end_datetime": "2025-01-01T18:00:00",
                 },
             }
         }
@@ -666,6 +702,162 @@ async def test_get_codes_service_empty_codes(
     await hass.async_block_till_done()
 
     assert response == {"lock.vault_door": {}}
+
+
+@pytest.fixture
+def existing_access_code() -> Mock:
+    """Return an access code stored on the lock."""
+    code = Mock()
+    code.name = "user1"
+    code.code = "1234"
+    code.access_code_id = "ac_001"
+    code.schedule = None
+    return code
+
+
+@pytest.fixture
+def replaced_lock(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_schlage: Mock,
+    mock_lock: Mock,
+    mock_lock_factory: Callable[[], Mock],
+    mock_added_config_entry: MockSchlageConfigEntry,
+    existing_access_code: Mock,
+) -> Mock:
+    """Replace the coordinator's lock while access codes are being refreshed."""
+    coordinator = mock_added_config_entry.runtime_data
+    new_lock = mock_lock_factory()
+    new_lock.access_codes = None
+    mock_lock.access_codes = None
+
+    async def _async_scheduled_refresh() -> None:
+        refreshed = asyncio.Event()
+        unsub = coordinator.async_add_listener(refreshed.set)
+        mock_schlage.locks.return_value = [new_lock]
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        try:
+            await refreshed.wait()
+        finally:
+            unsub()
+        assert coordinator.data[mock_lock.device_id].lock is new_lock
+
+    def _refresh_access_codes() -> None:
+        mock_lock.access_codes = {"1": existing_access_code}
+        future = asyncio.run_coroutine_threadsafe(_async_scheduled_refresh(), hass.loop)
+        try:
+            future.result(timeout=10)
+        finally:
+            future.cancel()
+
+    # A plain function, unlike a Mock, really runs in the executor in tests.
+    mock_lock.refresh_access_codes = _refresh_access_codes
+    return new_lock
+
+
+@pytest.mark.usefixtures("replaced_lock")
+async def test_get_codes_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+) -> None:
+    """Test get_codes returns codes when the lock is replaced mid-refresh."""
+    response = await hass.services.async_call(
+        DOMAIN,
+        SchlageService.GET_CODES,
+        service_data={
+            "entity_id": "lock.vault_door",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+
+    assert response == {
+        "lock.vault_door": {
+            "1": {
+                "name": "user1",
+                "code": "1234",
+                "access_code_id": "ac_001",
+                "schedule": None,
+            },
+        }
+    }
+
+
+async def test_add_code_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    replaced_lock: Mock,
+) -> None:
+    """Test add_code uses the refreshed lock when it is replaced mid-refresh."""
+    await hass.services.async_call(
+        DOMAIN,
+        SchlageService.ADD_CODE,
+        service_data={
+            "entity_id": "lock.vault_door",
+            "name": "user2",
+            "code": "5678",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    mock_lock.add_access_code.assert_called_once()
+    replaced_lock.add_access_code.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "code", "translation_key"),
+    [
+        pytest.param("user1", "5678", "schlage_name_exists", id="duplicate_name"),
+        pytest.param("user2", "1234", "schlage_code_exists", id="duplicate_code"),
+    ],
+)
+async def test_add_code_service_duplicate_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    replaced_lock: Mock,
+    name: str,
+    code: str,
+    translation_key: str,
+) -> None:
+    """Test add_code rejects duplicates when the lock is replaced mid-refresh."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            SchlageService.ADD_CODE,
+            service_data={
+                "entity_id": "lock.vault_door",
+                "name": name,
+                "code": code,
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert exc_info.value.translation_key == translation_key
+    mock_lock.add_access_code.assert_not_called()
+    replaced_lock.add_access_code.assert_not_called()
+
+
+@pytest.mark.usefixtures("replaced_lock")
+async def test_delete_code_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    existing_access_code: Mock,
+) -> None:
+    """Test delete_code finds codes when the lock is replaced mid-refresh."""
+    await hass.services.async_call(
+        DOMAIN,
+        SchlageService.DELETE_CODE,
+        service_data={
+            "entity_id": "lock.vault_door",
+            "name": "user1",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    existing_access_code.delete.assert_called_once()
 
 
 async def test_delete_code_service_nonexistent_code_with_existing_codes(
@@ -910,14 +1102,14 @@ async def test_add_code_service_temporary_pin_non_utc_timezone(
     mock_lock: Mock,
     mock_added_config_entry: MockSchlageConfigEntry,
 ) -> None:
-    """Test add_code service converts naive non UTC datetimes to UTC."""
+    """Test add_code service converts aware datetimes to lock-local time."""
     await hass.config.async_set_time_zone("America/New_York")
     mock_lock.access_codes = {}
     mock_lock.add_access_code = Mock()
 
-    # September 2026 is EDT (UTC-4), so naive 08:00 is 12:00 UTC and 18:00 is 22:00 UTC.
-    start_naive = datetime(2026, 9, 1, 8, 0, 0)
-    end_naive = datetime(2026, 9, 1, 18, 0, 0)
+    # September 2026 is EDT (UTC-4), so 12:00 UTC is 08:00 local and 22:00 UTC is 18:00 local.
+    start_utc = datetime(2026, 9, 1, 12, 0, 0, tzinfo=UTC)
+    end_utc = datetime(2026, 9, 1, 22, 0, 0, tzinfo=UTC)
 
     await hass.services.async_call(
         DOMAIN,
@@ -926,8 +1118,8 @@ async def test_add_code_service_temporary_pin_non_utc_timezone(
             "entity_id": "lock.vault_door",
             "name": "temp_user",
             "code": "1234",
-            "start_datetime": start_naive.isoformat(),
-            "end_datetime": end_naive.isoformat(),
+            "start_datetime": start_utc.isoformat(),
+            "end_datetime": end_utc.isoformat(),
         },
         blocking=True,
     )
@@ -936,5 +1128,100 @@ async def test_add_code_service_temporary_pin_non_utc_timezone(
     mock_lock.add_access_code.assert_called_once()
     call_args = mock_lock.add_access_code.call_args[0][0]
     assert isinstance(call_args.schedule, TemporarySchedule)
-    assert call_args.schedule.start == datetime(2026, 9, 1, 12, 0, 0, tzinfo=UTC)
-    assert call_args.schedule.end == datetime(2026, 9, 1, 22, 0, 0, tzinfo=UTC)
+    assert call_args.schedule.start == datetime(2026, 9, 1, 8, 0, 0)
+    assert call_args.schedule.end == datetime(2026, 9, 1, 18, 0, 0)
+
+
+async def test_add_code_service_temporary_pin_ambiguous_dst(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    mock_added_config_entry: MockSchlageConfigEntry,
+) -> None:
+    """Test add_code service rejects datetimes during an ambiguous DST fall-back."""
+    await hass.config.async_set_time_zone("America/New_York")
+
+    # 2026-11-01 05:30:00 UTC is 01:30 EDT (first 1 AM hour before 2 AM fall-back).
+    start_utc = datetime(2026, 11, 1, 5, 30, 0, tzinfo=UTC)
+    end_utc = datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            SchlageService.ADD_CODE,
+            service_data={
+                "entity_id": "lock.vault_door",
+                "name": "temp_user",
+                "code": "1234",
+                "start_datetime": start_utc.isoformat(),
+                "end_datetime": end_utc.isoformat(),
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "schlage_invalid_schedule_timezone"
+    mock_lock.refresh_access_codes.assert_not_called()
+
+
+_CODE_SERVICES = pytest.mark.parametrize(
+    ("service", "service_data", "returns_response"),
+    [
+        pytest.param(
+            SchlageService.ADD_CODE,
+            {"name": "test_user", "code": "1234"},
+            False,
+            id="add_code",
+        ),
+        pytest.param(
+            SchlageService.DELETE_CODE, {"name": "test_user"}, False, id="delete_code"
+        ),
+        pytest.param(SchlageService.GET_CODES, {}, True, id="get_codes"),
+    ],
+)
+
+
+@_CODE_SERVICES
+@pytest.mark.usefixtures("mock_added_config_entry")
+async def test_code_services_require_admin(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    hass_read_only_user: MockUser,
+    service: SchlageService,
+    service_data: dict[str, str],
+    returns_response: bool,
+) -> None:
+    """Test PIN code services reject a non-admin user who can control the lock."""
+    hass_read_only_user.mock_policy({"entities": {"all": {"control": True}}})
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {"entity_id": "lock.vault_door", **service_data},
+            blocking=True,
+            return_response=returns_response,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    mock_lock.refresh_access_codes.assert_not_called()
+
+
+@_CODE_SERVICES
+@pytest.mark.usefixtures("mock_added_config_entry")
+async def test_code_services_allow_admin(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    hass_admin_user: MockUser,
+    service: SchlageService,
+    service_data: dict[str, str],
+    returns_response: bool,
+) -> None:
+    """Test PIN code services accept an admin user."""
+    mock_lock.access_codes = {}
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {"entity_id": "lock.vault_door", **service_data},
+        blocking=True,
+        return_response=returns_response,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    mock_lock.refresh_access_codes.assert_called_once()

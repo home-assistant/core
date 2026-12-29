@@ -15,22 +15,20 @@ from homeassistant.components.webhook import (
     async_register as webhook_register,
     async_unregister as webhook_unregister,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_ID,
-    ATTR_NAME,
-    ATTR_PERSONS,
-    CONF_WEBHOOK_ID,
-)
+from homeassistant.const import CONF_WEBHOOK_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 
 from .const import (
+    ATTR_DEVICE_ID,
     ATTR_EVENT_TYPE,
     ATTR_FACE_URL,
     ATTR_HOME_ID,
+    ATTR_ID,
     ATTR_IS_KNOWN,
+    ATTR_NAME,
+    ATTR_PERSONS,
     CONF_CLOUDHOOK_URL,
     DEFAULT_PERSON,
     DOMAIN,

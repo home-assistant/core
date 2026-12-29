@@ -3,7 +3,8 @@
 from typing import Any, override
 
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttOnOffState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.onoff import QbusMqttOnOffState
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant

@@ -1,5 +1,6 @@
 """Support for Tuya cameras."""
 
+import asyncio
 from dataclasses import dataclass
 from typing import override
 
@@ -7,7 +8,8 @@ from tuya_device_handlers.definition.camera import (
     CameraDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components import ffmpeg
 from homeassistant.components.camera import (
@@ -15,6 +17,7 @@ from homeassistant.components.camera import (
     CameraEntityDescription,
     CameraEntityFeature,
 )
+from homeassistant.components.stream import Stream
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -23,13 +26,15 @@ from .const import TUYA_DISCOVERY_NEW, DeviceCategory
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription
 
+_STREAM_SOURCE_TIMEOUT = 10
+
 
 @dataclass(frozen=True)
 class TuyaCameraEntityDescription(TuyaEntityDescription, CameraEntityDescription):
     """Describes a Tuya camera entity."""
 
 
-CAMERAS: dict[DeviceCategory, TuyaCameraEntityDescription] = {
+CAMERAS: dict[str, TuyaCameraEntityDescription] = {
     DeviceCategory.CDSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.DGHSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.SP: TuyaCameraEntityDescription(key=""),
@@ -42,14 +47,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya cameras dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya camera."""
         entities: list[TuyaCameraEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if description := CAMERAS.get(device.category):
                 entities.append(
                     TuyaCameraEntity(
@@ -59,7 +65,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -75,7 +81,7 @@ class TuyaCameraEntity(TuyaEntity, CameraEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaCameraEntityDescription,
         definition: CameraDefinition,
@@ -83,9 +89,10 @@ class TuyaCameraEntity(TuyaEntity, CameraEntity):
         """Init Tuya Camera."""
         super().__init__(device, device_manager, description)
         CameraEntity.__init__(self)
-        self._attr_model = device.product_name
+        self._attr_model = device.sdk_device.product_name
         self._motion_detection_switch = definition.motion_detection_switch
         self._recording_status = definition.recording_status
+        self._stream_creation_lock = asyncio.Lock()
 
     @property
     @override
@@ -102,6 +109,26 @@ class TuyaCameraEntity(TuyaEntity, CameraEntity):
         if (status := self._read_wrapper(self._motion_detection_switch)) is not None:
             return status
         return False
+
+    @override
+    async def async_create_stream(self) -> Stream | None:
+        """Refresh an idle or failed stream without replacing its Stream object."""
+        async with self._stream_creation_lock:
+            if (stream := self.stream) is None:
+                return await super().async_create_stream()
+
+            if stream.outputs() and stream.available:
+                return stream
+
+            async with asyncio.timeout(_STREAM_SOURCE_TIMEOUT):
+                source = await self.stream_source()
+            if not source:
+                return None
+
+            # Keep existing viewers and providers while restarting the worker
+            # with a new single-use Tuya source.
+            stream.update_source(source)
+            return stream
 
     @override
     async def stream_source(self) -> str | None:

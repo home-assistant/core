@@ -15,6 +15,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
@@ -23,6 +24,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
+from .coordinator import HikvisionReachabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ class HikvisionData:
     """Data class for Hikvision runtime data."""
 
     camera: HikCamera
+    reachability: HikvisionReachabilityCoordinator
     device_id: str
     device_name: str
     device_type: str
@@ -53,13 +56,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
     ssl = entry.data[CONF_SSL]
+    # Entries created before the option existed only verified when using SSL
+    verify_ssl = entry.data.get(CONF_VERIFY_SSL, ssl)
 
     protocol = "https" if ssl else "http"
     url = f"{protocol}://{host}"
 
     try:
         camera = await hass.async_add_executor_job(
-            HikCamera, url, port, username, password, ssl
+            HikCamera, url, port, username, password, verify_ssl
         )
     except requests.exceptions.RequestException as err:
         raise ConfigEntryNotReady(f"Unable to connect to {host}") from err
@@ -75,13 +80,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     channels: dict[int, VideoChannel] = {}
     if device_type == "NVR":
         channel_list = await hass.async_add_executor_job(
-            get_video_channels, host, port, username, password, ssl
+            get_video_channels, host, port, username, password, ssl, verify_ssl
         )
         channels = {ch.id: ch for ch in channel_list}
         _LOGGER.debug("Found %d video channels", len(channels))
 
     entry.runtime_data = HikvisionData(
         camera=camera,
+        reachability=HikvisionReachabilityCoordinator(hass, entry, camera),
         device_id=device_id,
         device_name=device_name,
         device_type=device_type,
@@ -144,6 +150,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     await hass.async_add_executor_job(camera.start_stream)
 
     async def _async_stop_stream(event: Event) -> None:
+        # A dropped stream may have queued a check of the device
+        await entry.runtime_data.reachability.async_shutdown()
         await hass.async_add_executor_job(camera.disconnect)
 
     # pyHik's stream thread is non-daemonic and publishes straight into hass, so

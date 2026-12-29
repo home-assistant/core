@@ -35,7 +35,7 @@ class EntityMapStorage:
         """Create a new entity map store."""
         self.hass = hass
         self.store = Store[StorageLayout](
-            hass, ENTITY_MAP_STORAGE_VERSION, ENTITY_MAP_STORAGE_KEY
+            hass, ENTITY_MAP_STORAGE_VERSION, ENTITY_MAP_STORAGE_KEY, owner=DOMAIN
         )
         self.storage_data: dict[str, Pairing] = {}
 

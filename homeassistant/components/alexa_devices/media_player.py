@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Any, override
 
+from aioamazondevices.exceptions import InvalidInputError
 from aioamazondevices.structures import (
     AmazonMediaControls,
     AmazonMediaState,
@@ -19,9 +20,10 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import LOGGER
+from .const import DOMAIN, LOGGER
 from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_call
 from .entity import AmazonEntity
 
@@ -32,7 +34,6 @@ STANDARD_SUPPORTED_FEATURES = (
     | MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.VOLUME_MUTE
     | MediaPlayerEntityFeature.STOP
-    | MediaPlayerEntityFeature.PLAY_MEDIA
 )
 
 
@@ -103,6 +104,9 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
         """Return dynamically supported features based on current media."""
         features = STANDARD_SUPPORTED_FEATURES
 
+        if self.device.voice_control_supported:
+            features |= MediaPlayerEntityFeature.PLAY_MEDIA
+
         if self.media_state is None:
             return features
 
@@ -114,6 +118,9 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
 
         if self.media_state.previous_enabled:
             features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
+
+        if self.media_state.shuffle_enabled:
+            features |= MediaPlayerEntityFeature.SHUFFLE_SET
 
         return features
 
@@ -200,7 +207,7 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     @override
     def media_position_updated_at(self) -> datetime | None:
         """When media_position was last updated — HA uses this to interpolate the progress bar."""
-        if not self.media_state:
+        if not self.media_state or self.media_state.media_position is None:
             return None
         return self.media_state.media_position_updated_at
 
@@ -211,6 +218,14 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
         if self.state in (MediaPlayerState.PLAYING, MediaPlayerState.PAUSED):
             return MediaType.MUSIC
         return None
+
+    @property
+    @override
+    def shuffle(self) -> bool | None:
+        """Return True if shuffle is enabled."""
+        if not self.media_state:
+            return None
+        return self.media_state.shuffle_on
 
     @override
     async def async_play_media(
@@ -230,9 +245,16 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     ) -> None:
         """Call alexa music."""
         async with alexa_api_call(self.coordinator):
-            await self.coordinator.api.call_alexa_music(
-                self.device, search_phrase, provider_id
-            )
+            try:
+                await self.coordinator.api.call_alexa_music(
+                    self.device, search_phrase, provider_id
+                )
+            except InvalidInputError as err:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_music_provider",
+                    translation_placeholders={"provider": provider_id},
+                ) from err
 
     async def async_set_device_volume(self, volume: int) -> None:
         """Set the device volume."""
@@ -274,12 +296,16 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
         await self.async_set_volume_level(target_volume / 100)
         self._prev_volume = None
 
-    async def _send_media_command(self, command: AmazonMediaControls) -> None:
+    async def _send_media_command(
+        self, command: AmazonMediaControls, *, command_setting: bool | None = None
+    ) -> None:
         LOGGER.debug(
             "Sending media command '%s' to %s", command, self.device.serial_number
         )
         async with alexa_api_call(self.coordinator):
-            await self.coordinator.api.send_media_command(self.device, command)
+            await self.coordinator.api.send_media_command(
+                self.device, command, command_setting=command_setting
+            )
 
     @override
     async def async_media_stop(self) -> None:
@@ -305,3 +331,10 @@ class AlexaDevicesMediaPlayer(AmazonEntity, MediaPlayerEntity):
     async def async_media_previous_track(self) -> None:
         """Send previous track command."""
         await self._send_media_command(AmazonMediaControls.Previous)
+
+    @override
+    async def async_set_shuffle(self, shuffle: bool) -> None:
+        """Send shuffle command."""
+        await self._send_media_command(
+            AmazonMediaControls.Shuffle, command_setting=shuffle
+        )

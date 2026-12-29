@@ -1,17 +1,28 @@
 """Test the Foreca config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from pyforeca import (
     ForecaAuthError,
     ForecaConnectionError,
     ForecaProductUnavailableError,
+    Observation,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.foreca.const import DOMAIN, SUBENTRY_TYPE_LOCATION
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.components.foreca.const import (
+    CONF_STATION,
+    DOMAIN,
+    STATION_CHOICES,
+    SUBENTRY_TYPE_LOCATION,
+)
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigEntryState,
+    SubentryFlowResult,
+)
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_LATITUDE,
@@ -21,9 +32,14 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from . import init_integration
+
 USER_INPUT = {CONF_API_KEY: "test-key"}
 LOCATION_INPUT = {CONF_LOCATION: {CONF_LATITUDE: 60.17, CONF_LONGITUDE: 24.94}}
 SECOND_LOCATION_INPUT = {CONF_LOCATION: {CONF_LATITUDE: 48.86, CONF_LONGITUDE: 2.35}}
+SUBENTRY_ID = "01JZ4Q1F0RECALOCATION000001"
+HELSINKI = {CONF_LATITUDE: 60.17, CONF_LONGITUDE: 24.94}
+STATION = "sensor.helsinki_observation_station"
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
@@ -42,7 +58,7 @@ async def test_full_flow(hass: HomeAssistant) -> None:
         result["flow_id"], USER_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Foreca"
+    assert result["title"] == "Foreca Weather"
     assert result["data"] == {CONF_API_KEY: "test-key"}
     # A new entry starts with the Home Assistant home location, so setting the
     # integration up produces a weather entity without a second step.
@@ -183,7 +199,7 @@ async def test_entry_title_falls_back_without_location_name(
         result["flow_id"], SECOND_LOCATION_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Foreca"
+    assert result["title"] == "Foreca Weather"
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
@@ -201,3 +217,281 @@ async def test_duplicate_api_key_aborts(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test a new API key replaces the rejected one."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {CONF_API_KEY: "new-key"}
+    mock_foreca_client.current.assert_awaited_once()
+    mock_setup_entry.assert_awaited_once()
+
+
+async def test_reauth_entry_with_setup_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test reauth sets up an entry that failed with the new API key."""
+    mock_foreca_client.current.side_effect = ForecaAuthError
+    await init_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_foreca_client.current.side_effect = None
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    with patch(
+        "homeassistant.components.foreca.ForecaApiClient",
+        return_value=mock_foreca_client,
+    ) as client_cls:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert client_cls.call_args.args[0] == "new-key"
+
+
+@pytest.mark.parametrize("api_key", ["new-key", "test-key"], ids=["new", "same"])
+async def test_reauth_loaded_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    api_key: str,
+) -> None:
+    """Test reauth reloads an entry that is loaded with its update listener."""
+    await init_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_foreca_client.current.reset_mock()
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: api_key}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {CONF_API_KEY: api_key}
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    # One call checks the key, the others come from the reloaded coordinators
+    assert mock_foreca_client.current.await_count > 1
+
+
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        (ForecaAuthError, "invalid_auth"),
+        (ForecaProductUnavailableError, "invalid_auth"),
+        (ForecaConnectionError, "cannot_connect"),
+        (RuntimeError, "unknown"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_errors_then_recovers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    exception: type[Exception],
+    error: str,
+) -> None:
+    """Test a bad key keeps the reauth form open, then succeeds once it is fixed."""
+    mock_config_entry.add_to_hass(hass)
+    mock_foreca_client.location_info.side_effect = exception
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    mock_foreca_client.location_info.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {CONF_API_KEY: "new-key"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_reauth_key_of_other_entry_aborts(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reauth cannot take the API key of another entry."""
+    mock_config_entry.add_to_hass(hass)
+    MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: "other-key"}).add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "other-key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data == {CONF_API_KEY: "test-key"}
+
+
+def _station_field(result: SubentryFlowResult) -> tuple[Any, list[dict[str, str]]]:
+    """Return the suggested station and the station options of the form."""
+    for key, field in result["data_schema"].schema.items():
+        if key == CONF_STATION:
+            return key.description["suggested_value"], field.config["options"]
+    raise AssertionError("The form has no station field")
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_lists_the_stations(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test the form offers the stations reporting near the location."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert _station_field(result) == (
+        "nearest",
+        [
+            {"value": "nearest", "label": "Nearest station"},
+            {"value": "Helsinki Kaisaniemi", "label": "Helsinki Kaisaniemi (1 km N)"},
+            {"value": "Helsinki Kumpula", "label": "Helsinki Kumpula (4 km N)"},
+            {"value": "Espoo Tapiola", "label": "Espoo Tapiola (8 km W)"},
+        ],
+    )
+    mock_foreca_client.observations_latest.assert_awaited_once_with(
+        "24.94,60.17", stations=STATION_CHOICES
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_reconfigure_station(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test choosing a station, then going back to the nearest one."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION: "Helsinki Kumpula"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[SUBENTRY_ID]
+    assert subentry.data == {**HELSINKI, CONF_STATION: "Helsinki Kumpula"}
+    assert (subentry.title, subentry.unique_id) == ("Helsinki", "60.17-24.94")
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    assert _station_field(result)[0] == "Helsinki Kumpula"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION: "nearest"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
+
+
+@pytest.mark.usefixtures("mock_foreca_client")
+async def test_reconfigure_station_reloads_the_sensors(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the sensors read the chosen station once the flow has finished."""
+    await init_integration(hass, mock_config_entry)
+    assert hass.states.get(STATION).state == "Helsinki Kaisaniemi"
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_STATION: "Espoo Tapiola"}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(STATION).state == "Espoo Tapiola"
+
+
+@pytest.mark.parametrize(
+    "location_data", [{**HELSINKI, CONF_STATION: "Helsinki Malmi"}]
+)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_reconfigure_keeps_a_station_that_stopped_reporting(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test opening the form does not drop a chosen station the API left out."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+
+    suggested, options = _station_field(result)
+    assert suggested == "Helsinki Malmi"
+    assert options[-1] == {"value": "Helsinki Malmi", "label": "Helsinki Malmi"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_station_without_a_distance(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test a station is listed by name alone when the API gives no distance."""
+    mock_config_entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.return_value = [
+        Observation(station="Helsinki Kumpula"),
+        Observation(distance="9 km S"),
+    ]
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+
+    assert _station_field(result)[1] == [
+        {"value": "nearest", "label": "Nearest station"},
+        {"value": "Helsinki Kumpula", "label": "Helsinki Kumpula"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("exception", "reason"),
+    [
+        (ForecaAuthError, "invalid_auth"),
+        (ForecaProductUnavailableError, "invalid_auth"),
+        (ForecaConnectionError, "cannot_connect"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_aborts_without_the_stations(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    exception: type[Exception],
+    reason: str,
+) -> None:
+    """Test the flow ends when the stations cannot be fetched."""
+    mock_config_entry.add_to_hass(hass)
+    mock_foreca_client.observations_latest.side_effect = exception
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI

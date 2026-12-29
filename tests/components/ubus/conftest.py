@@ -1,16 +1,23 @@
 """Fixtures for the OpenWrt (ubus) integration tests."""
 
-from collections.abc import Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections.abc import Generator, Mapping
+from types import MappingProxyType
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
+from aioubus import (
+    Capabilities,
+    CapabilityReason,
+    Presence,
+    PresenceSource,
+    PresentClient,
+    SourceStatus,
+    UbusClient,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ubus.const import (
-    CONF_DHCP_SOFTWARE,
-    DEFAULT_DHCP_SOFTWARE,
-    DOMAIN,
-)
+from homeassistant.components.ubus.const import DOMAIN
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -20,6 +27,7 @@ from homeassistant.const import (
 )
 
 MOCK_HOST = "192.168.1.1"
+MOCK_AP_HOST = "192.168.1.2"
 
 MOCK_CONFIG = {
     CONF_HOST: MOCK_HOST,
@@ -27,12 +35,37 @@ MOCK_CONFIG = {
     CONF_PASSWORD: "password",
     CONF_SSL: False,
     CONF_VERIFY_SSL: True,
-    CONF_DHCP_SOFTWARE: DEFAULT_DHCP_SOFTWARE,
 }
 
-MAC_PHONE = "AA:BB:CC:DD:EE:FF"
+MAC_PHONE = "aa:bb:cc:dd:ee:ff"
 MAC_LAPTOP = "11:22:33:44:55:66"
 MAC_GUEST = "99:88:77:66:55:44"
+
+
+def wifi_presence(
+    clients: Mapping[str, str | None],
+    reason: CapabilityReason = CapabilityReason.OK,
+) -> Presence:
+    """Return a Wi-Fi-only presence result with the clients and their hostnames."""
+    return Presence(
+        clients=MappingProxyType(
+            {
+                mac: PresentClient(
+                    mac=mac,
+                    ip_address=None,
+                    sources=frozenset({PresenceSource.WIFI}),
+                    interface="phy0-ap0",
+                    hostname=hostname,
+                )
+                for mac, hostname in clients.items()
+            }
+        ),
+        wifi_available=reason is CapabilityReason.OK,
+        arp_scan_available=False,
+        status=Capabilities(
+            sources=MappingProxyType({PresenceSource.WIFI: SourceStatus(reason)})
+        ),
+    )
 
 
 @pytest.fixture
@@ -45,61 +78,43 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def dhcp_software() -> str:
-    """Return the DHCP software the mock config entry is created with."""
-    return DEFAULT_DHCP_SOFTWARE
+def mock_config_entry() -> MockConfigEntry:
+    """Return a mock config entry."""
+    return MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, version=2)
 
 
 @pytest.fixture
-def mock_config_entry(dhcp_software: str) -> MockConfigEntry:
-    """Return a mock config entry."""
+def mock_ubus_client() -> Generator[MagicMock]:
+    """Mock the aioubus client with the phone and laptop connected over Wi-Fi."""
+    with patch(
+        "homeassistant.components.ubus.coordinator.UbusClient", autospec=True
+    ) as mock_client:
+        mock_client.return_value.get_presence.return_value = wifi_presence(
+            {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}
+        )
+        yield mock_client
+
+
+@pytest.fixture
+def mock_ap_entry() -> MockConfigEntry:
+    """Return a config entry for an access point which knows no hostnames."""
     return MockConfigEntry(
         domain=DOMAIN,
-        data={**MOCK_CONFIG, CONF_DHCP_SOFTWARE: dhcp_software},
-        title=MOCK_HOST,
+        data={**MOCK_CONFIG, CONF_HOST: MOCK_AP_HOST},
+        title=MOCK_AP_HOST,
+        version=2,
     )
 
 
 @pytest.fixture
-def mock_ubus() -> Generator[MagicMock]:
-    """Mock the Ubus client with the raw router API responses."""
-    with (
-        patch("homeassistant.components.ubus.coordinator.Ubus", autospec=True) as mock,
-        patch("homeassistant.components.ubus.config_flow.Ubus", new=mock),
-    ):
-        instance = mock.return_value
-        instance.session_id = None
+def mock_ap_client(mock_ubus_client: MagicMock) -> MagicMock:
+    """Mock the client of the access point, which starts without clients."""
+    router = mock_ubus_client.return_value
+    access_point = create_autospec(UbusClient, instance=True)
+    access_point.get_presence.return_value = wifi_presence({})
 
-        def _connect() -> str:
-            instance.session_id = "session-id"
-            return "session-id"
+    def _create_client(host: str, *args: Any, **kwargs: Any) -> MagicMock:
+        return access_point if host == MOCK_AP_HOST else router
 
-        instance.connect.side_effect = _connect
-        instance.get_hostapd.return_value = {"hostapd.wlan0": {}}
-        instance.get_hostapd_clients.return_value = {
-            "clients": {
-                MAC_PHONE: {"authorized": True},
-                MAC_LAPTOP: {"authorized": True},
-                MAC_GUEST: {"authorized": False},
-            }
-        }
-        instance.get_uci_config.return_value = {
-            "values": {"cfg01": {"leasefile": "/var/dhcp/dnsmasq.leases"}}
-        }
-        instance.file_read.return_value = {
-            "data": (
-                "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"
-                "1600000000 11:22:33:44:55:66 192.168.1.11 my-laptop *"
-            )
-        }
-        instance.get_dhcp_method.return_value = {
-            "device": {
-                "br-lan": {
-                    "leases": [
-                        {"mac": "aabbccddeeff", "hostname": "my-phone"},
-                        {"mac": "112233445566", "hostname": "my-laptop"},
-                    ]
-                }
-            }
-        }
-        yield mock
+    mock_ubus_client.side_effect = _create_client
+    return access_point

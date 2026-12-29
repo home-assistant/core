@@ -53,6 +53,8 @@
           'channelName': 'Channel 1',
           'channelNumber': '1',
         }),
+        'hdmi_signal_info': dict({
+        }),
         'inputs': dict({
           'in1': dict({
             'appId': 'app0',
@@ -75,6 +77,7 @@
         'muted': False,
         'power_state': dict({
         }),
+        'screen_state_reported': None,
         'sound_output': 'speaker',
         'volume': 37,
         'volume_status': dict({
@@ -92,6 +95,13 @@
       'domain': 'webostv',
       'minor_version': 1,
       'options': dict({
+        'sources': list([
+          'Input01',
+        ]),
+        'wake_on_lan': dict({
+          'broadcast_address': '**REDACTED**',
+          'mac': '**REDACTED**',
+        }),
       }),
       'pref_disable_new_entities': False,
       'pref_disable_polling': False,

@@ -8,9 +8,9 @@ import probatio
 from twilio.base.exceptions import TwilioRestException
 
 from homeassistant.components.notify import (
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.components.twilio import get_client
 from homeassistant.core import HomeAssistant
@@ -24,10 +24,18 @@ DOMAIN = "twilio_call"
 
 CONF_FROM_NUMBER = "from_number"
 
+
+def _restore_yaml_plus(value: Any) -> Any:
+    """Restore the plus YAML drops when it reads an unquoted +<digits> as an int."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"+{value}"
+    return value
+
+
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_FROM_NUMBER): probatio.All(
-            cv.string, probatio.E164(normalize=False)
+            _restore_yaml_plus, cv.string, probatio.E164(normalize=False)
         )
     }
 )
@@ -53,7 +61,7 @@ class TwilioCallNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Call to specified target users."""
-        if not (targets := kwargs.get(ATTR_TARGET)):
+        if not (targets := kwargs.get(NotifyServiceArgument.TARGET)):
             _LOGGER.warning("At least 1 target is required")
             return
 

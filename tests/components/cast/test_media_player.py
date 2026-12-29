@@ -40,12 +40,14 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CAST_APP_ID_HOMEASSISTANT_LOVELACE,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -901,7 +903,13 @@ async def test_entity_availability(hass: HomeAssistant) -> None:
     assert state.state == "unavailable"
 
 
-@pytest.mark.parametrize(("port", "entry_type"), [(8009, None), (12345, None)])
+@pytest.mark.parametrize(
+    ("port", "entry_type", "connections"),
+    [
+        (8009, None, {(dr.CONNECTION_UPNP, f"uuid:{FakeUUID}")}),
+        (12345, None, set()),
+    ],
+)
 async def test_device_registry(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -909,6 +917,7 @@ async def test_device_registry(
     entity_registry: er.EntityRegistry,
     port,
     entry_type,
+    connections,
 ) -> None:
     """Test device registry integration."""
     assert await async_setup_component(hass, "config", {})
@@ -936,6 +945,7 @@ async def test_device_registry(
     device_entry = device_registry.async_get(entity_entry.device_id)
     assert entity_entry.device_id == device_entry.id
     assert device_entry.entry_type == entry_type
+    assert device_entry.connections == connections
 
     # Check that the chromecast object is torn down when the device is removed
     chromecast.disconnect.assert_not_called()
@@ -1252,12 +1262,12 @@ async def test_entity_play_media(
     # Play_media
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "http://example.com/best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -1304,12 +1314,12 @@ async def test_entity_play_media_cast(
     # Play_media - cast with app name (quick play)
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "cast",
-            media_player.ATTR_MEDIA_CONTENT_ID: '{"app_name":"youtube"}',
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "cast",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: '{"app_name":"youtube"}',
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2214,14 +2224,6 @@ async def test_stop_listener_removed_with_entity(hass: HomeAssistant) -> None:
     )
 
 
-async def test_entry_setup_no_config(hass: HomeAssistant) -> None:
-    """Test deprecated empty yaml config.."""
-    await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-
-    assert not hass.config_entries.async_entries("cast")
-
-
 @pytest.mark.no_fail_on_log_exception
 async def test_invalid_cast_platform(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
@@ -2280,12 +2282,12 @@ async def test_cast_platform_play_media(
     # This will play using the cast platform
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2304,12 +2306,12 @@ async def test_cast_platform_play_media(
     cast_platform_mock.async_play_media.reset_mock()
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "http://example.com/best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2440,11 +2442,11 @@ async def test_cast_platform_play_media_local_media(
     # This will play using the cast platform
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-            media_player.ATTR_MEDIA_CONTENT_ID: "/api/hls/bla/master_playlist.m3u8",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "/api/hls/bla/master_playlist.m3u8",
         },
         blocking=True,
     )
@@ -2467,11 +2469,11 @@ async def test_cast_platform_play_media_local_media(
     # Test not appending if we have a signature
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-            media_player.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 f"{network.get_url(hass)}/api/hls/bla/master_playlist.m3u8?token=bla"
             ),
         },
