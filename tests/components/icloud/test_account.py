@@ -1870,7 +1870,15 @@ async def test_trusted_device_read_retry(
         flow = await entry.start_reauth_flow(hass)
         assert flow["step_id"] == "reauth_confirm"
         assert flow["errors"] == {"base": "cannot_connect"}
+        assert flow["data_schema"]({}) == {CONF_PASSWORD: ""}
+
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"] == {CONF_PASSWORD: "invalid_auth"}
+
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_PASSWORD: PASSWORD}
+        )
     assert result["step_id"] == CONF_TRUSTED_DEVICE
     await _poll(hass, freezer)
     service.authenticate.assert_not_called()

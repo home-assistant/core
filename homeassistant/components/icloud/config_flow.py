@@ -140,10 +140,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             }
         else:
             schema = {
-                probatio.Required(
-                    probatio.Secret(CONF_PASSWORD),
-                    default=user_input.get(CONF_PASSWORD, ""),
-                ): str,
+                probatio.Required(probatio.Secret(CONF_PASSWORD), default=""): str,
             }
 
         return self.async_show_form(
