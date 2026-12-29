@@ -1,5 +1,6 @@
 """Test the adapter."""
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from matter_server.client.models.node import MatterNode
@@ -1143,9 +1144,13 @@ async def test_device_automation_follows_entity_to_child_device(
     await hass.async_block_till_done()
     switch_entry = entity_registry.async_get(switch_entry.entity_id)
     assert switch_entry is not None
-    outlet_child = device_registry.async_get(switch_entry.device_id)
+    child_device_id = get_child_device_id(matter_client.server_info, node.endpoints[3])
+    outlet_child = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{child_device_id}"), config_entry.entry_id
+    )
     assert outlet_child is not None
     assert outlet_child.parent_device_id == bridged_device.id
+    assert switch_entry.device_id == outlet_child.id
 
     calls: list[ServiceCall] = async_mock_service(hass, "test", "automation")
     assert await async_setup_component(
@@ -2021,6 +2026,88 @@ async def test_composed_child_devices_pruned_on_bridge(
         assert all(entry.device_id == bridged_device.id for entry in matching)
 
 
+@pytest.mark.parametrize(
+    ("node_fixture", "attributes", "endpoint_id", "child_count"),
+    [
+        pytest.param("shelly_pro_3em", None, 464, 4, id="bridged_meter"),
+        pytest.param(
+            "tapo_smart_wi_fi_power_strip",
+            TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
+            0,
+            6,
+            id="node_device",
+        ),
+    ],
+)
+async def test_child_devices_kept_for_nodes_sharing_serial_number(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    node_fixture: str,
+    attributes: dict[str, Any] | None,
+    endpoint_id: int,
+    child_count: int,
+) -> None:
+    """Test a node update keeps the child devices of a node with the same serial.
+
+    Both nodes share one parent device, e.g. a meter exposed by two bridges.
+    """
+    node = create_node_from_fixture(node_fixture, attributes)
+    other_node = create_node_from_fixture(node_fixture, attributes)
+    other_node.node_data.node_id = 9999
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "http://mock-matter-server-url"}
+    )
+    config_entry.add_to_hass(hass)
+    matter_client.get_nodes.return_value = [node, other_node]
+    matter_client.get_node.side_effect = {
+        node.node_id: node,
+        other_node.node_id: other_node,
+    }.__getitem__
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    parent_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, node, endpoint_id), config_entry.entry_id
+    )
+    assert parent_device is not None
+    assert (
+        identifier_for(matter_client, other_node, endpoint_id)
+        in parent_device.identifiers
+    )
+    child_ids = {
+        child.id
+        for child in dr.async_entries_for_parent_device(
+            device_registry, parent_device.id
+        )
+    }
+    assert len(child_ids) == 2 * child_count
+    entity_devices = {
+        entry.entity_id: entry.device_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, config_entry.entry_id
+        )
+    }
+
+    for updated_node in (node, other_node):
+        fire_node_updated_event(matter_client, updated_node)
+        await hass.async_block_till_done()
+
+        assert {
+            child.id
+            for child in dr.async_entries_for_parent_device(
+                device_registry, parent_device.id
+            )
+        } == child_ids
+        assert {
+            entry.entity_id: entry.device_id
+            for entry in er.async_entries_for_config_entry(
+                entity_registry, config_entry.entry_id
+            )
+        } == entity_devices
+
+
 @pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
 @pytest.mark.parametrize(
     "attributes",
@@ -2031,17 +2118,16 @@ async def test_composed_child_devices_pruned_on_bridge(
         }
     ],
 )
-async def test_endpoint_added_on_bridge_with_placement_change_reloads(
+async def test_placement_change_on_bridge_reloads(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test a composed part added on a bridge that makes a sibling split reloads.
+    """Test a composed part on a bridge that starts to split reloads.
 
-    Before, the owner-placement check skipped a bridge's node entirely, so an
-    existing composed part's entities, already created directly on the bridged
-    device, were never recreated on their new child device once a sibling made
-    the group splittable.
+    Changing the type and tag of a sibling part makes the group splittable, so
+    the entities already created on the bridged device must be recreated on
+    their new child devices.
     """
     # A device type change only takes effect through a full endpoint snapshot.
     matter_node.node_data.attributes["5/29/0"] = [{"0": 1296, "1": 1}]

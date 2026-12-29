@@ -27,6 +27,7 @@ from .helpers import (
     get_discovery_key,
     get_entity_unique_id,
     get_legacy_device_id,
+    get_operational_instance_id,
     get_power_topology_endpoint_id,
     invalidate_child_device_names,
 )
@@ -403,11 +404,22 @@ class MatterAdapter:
         current_unique_id_prefixes = _get_unique_id_prefixes(
             server_info, node, node.endpoints
         )
+        # Nodes that report the same serial number, e.g. two bridges exposing the
+        # same meter, share a parent device.
+        other_node_prefixes = tuple(
+            f"{get_operational_instance_id(server_info, other)}-"
+            for other in self.matter_client.get_nodes()
+            if other.node_id != node.node_id
+        )
         moved_entities = False
         for parent_device, parent_unique_id_prefix in parent_devices.values():
             for child_device in dr.async_entries_for_parent_device(
                 device_registry, parent_device.id
             ):
+                if (get_device_id_from_identifiers(child_device) or "").startswith(
+                    other_node_prefixes
+                ):
+                    continue
                 moved_entities |= self._prune_child_device(
                     node,
                     parent_device,
