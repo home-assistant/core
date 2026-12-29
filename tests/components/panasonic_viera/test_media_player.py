@@ -1,10 +1,11 @@
 """Test the Panasonic Viera media player entity."""
 
 from datetime import timedelta
+from http.client import RemoteDisconnected
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 
-from panasonic_viera import SOAPError
+from panasonic_viera import EncryptionRequired, Keys, SOAPError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -25,6 +26,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util.dt import utcnow
 
 from .conftest import MOCK_CONFIG_DATA, MOCK_DEVICE_INFO, MOCK_INPUTS
@@ -158,3 +160,154 @@ async def test_media_player_volume_set(
     )
 
     mock_remote.set_volume.assert_called_once_with(25)
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    "failure",
+    [
+        SOAPError("Input did not change"),
+        HTTPError(None, 500, None, None, None),
+        URLError("No response"),
+        RemoteDisconnected(),
+        EncryptionRequired(),
+    ],
+    ids=["soap", "http", "url", "disconnect", "encryption"],
+)
+async def test_select_source_failure(
+    hass: HomeAssistant, mock_remote: Mock, failure: Exception
+) -> None:
+    """A failed switch must not claim success or change power state."""
+    mock_remote.set_input.side_effect = failure
+    with pytest.raises(HomeAssistantError, match="command|encrypted"):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "HDMI2",
+            },
+            blocking=True,
+        )
+
+    mock_remote.set_input.assert_called_once_with("HDMI2")
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == MOCK_INPUTS[0]
+    )
+
+    mock_remote.get_input.return_value = "HDMI1"
+    async_fire_time_changed(hass, utcnow() + timedelta(minutes=2))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI1"
+    mock_remote.set_input.assert_called_once()
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("service", "arguments", "method"),
+    [
+        (
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+            "set_volume",
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            "set_mute",
+        ),
+        (MediaPlayerService.VOLUME_UP, {}, "send_key"),
+        (
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "url",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "https://example.org/",
+            },
+            "open_webpage",
+        ),
+    ],
+)
+async def test_command_failure(
+    hass: HomeAssistant,
+    mock_remote: Mock,
+    service: MediaPlayerService,
+    arguments: dict[str, float | bool | str],
+    method: str,
+) -> None:
+    """An unsuccessful command is not evidence of standby."""
+    command = getattr(mock_remote, method)
+    command.side_effect = SOAPError()
+    with pytest.raises(HomeAssistantError, match="command"):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **arguments},
+            blocking=True,
+        )
+    command.assert_called_once()
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_turn_off_closed_connection(
+    hass: HomeAssistant, mock_remote: Mock
+) -> None:
+    """A power key can close the connection as the TV enters standby."""
+    mock_remote.send_key.side_effect = ConnectionResetError()
+    mock_remote.get_mute.side_effect = SOAPError()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    mock_remote.send_key.assert_called_once()
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unknown_source(hass: HomeAssistant, mock_remote: Mock) -> None:
+    """Report invalid input names as validation errors."""
+    mock_remote.set_input.side_effect = ValueError("Unknown input")
+    with pytest.raises(ServiceValidationError, match="HDMI5"):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "HDMI5",
+            },
+            blocking=True,
+        )
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_turn_off_after_failed_source(
+    hass: HomeAssistant, mock_remote: Mock
+) -> None:
+    """A failed input must not suppress the next real power request."""
+    mock_remote.set_input.side_effect = SOAPError()
+    with pytest.raises(HomeAssistantError, match="command"):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "HDMI2",
+            },
+            blocking=True,
+        )
+    mock_remote.get_mute.side_effect = SOAPError()
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    mock_remote.send_key.assert_called_once_with(Keys.POWER.value)
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
