@@ -2089,6 +2089,42 @@ async def test_onboarding_does_not_form_over_existing_network(
     ]
 
 
+@pytest.mark.parametrize(
+    ("method", "error"),
+    [
+        pytest.param("connect", OSError("Port is busy"), id="connect"),
+        pytest.param("load_network_info", TimeoutError(), id="load_network_info"),
+    ],
+)
+async def test_onboarding_aborts_if_adapter_cannot_be_read(
+    method: str, error: Exception, mock_app: AsyncMock, hass: HomeAssistant
+) -> None:
+    """Test onboarding does not form a network if the adapter cannot be read."""
+    getattr(mock_app, method).side_effect = error
+
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded", return_value=False
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HARDWARE},
+            data={
+                "name": "Yellow",
+                "radio_type": "efr32",
+                "port": {
+                    "path": "/dev/ttyAMA1",
+                    "baudrate": 115200,
+                    "flow_control": "hardware",
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_read_network_settings"
+    mock_app.form_network.assert_not_called()
+
+
 async def test_formation_strategy_reuse_settings(
     advanced_pick_radio: RadioPicker, mock_app: AsyncMock, hass: HomeAssistant
 ) -> None:
