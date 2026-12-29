@@ -150,6 +150,28 @@ async def test_get_events_truncated(
     assert result["total"] == 2
 
 
+async def test_get_older_events_within_a_second(
+    hass: HomeAssistant, llm_api: llm.APIInstance, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the time of the oldest entry gets the older entries of that second."""
+    hass.states.async_set(LIGHT, STATE_OFF)
+    freezer.tick(0.1)
+    hass.states.async_set(LIGHT, STATE_ON)
+    freezer.tick(0.8)
+    hass.states.async_set(LIGHT, STATE_OFF)
+    freezer.tick(60)
+    await async_wait_recording_done(hass)
+
+    with patch("homeassistant.components.logbook.llm._MAX_ENTRIES", 1):
+        newest = await _call(llm_api, entity_ids=[LIGHT])
+        older = await _call(
+            llm_api, entity_ids=[LIGHT], end_time=newest["entries"][0]["when"]
+        )
+
+    assert newest["entries"][0]["when"] == "2026-12-28T19:00:00.900000-08:00"
+    assert [entry["state"] for entry in older["entries"]] == [STATE_ON]
+
+
 async def test_get_events_in_the_future(llm_api: llm.APIInstance) -> None:
     """Test a time span that starts in the future has no entries."""
     assert await _call(
@@ -200,6 +222,26 @@ async def test_get_events_of_device(
     assert [entry["state"] for entry in entries] == [STATE_OFF, STATE_ON]
 
 
+async def test_get_events_of_device_with_disabled_entity(
+    hass: HomeAssistant,
+    llm_api: llm.APIInstance,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the recorded changes of a disabled entity of a device are returned."""
+    device_id = _create_device(hass, device_registry, entity_registry, LIGHT)
+    await _record_light_changes(hass, freezer, hass_admin_user.id)
+    entity_registry.async_update_entity(
+        LIGHT, disabled_by=er.RegistryEntryDisabler.USER
+    )
+
+    entries = (await _call(llm_api, device_ids=[device_id]))["entries"]
+
+    assert [entry["state"] for entry in entries] == [STATE_OFF, STATE_ON]
+
+
 async def test_get_events_of_device_without_logbook_entities(
     hass: HomeAssistant,
     llm_api: llm.APIInstance,
@@ -236,8 +278,8 @@ async def test_get_events_of_device_without_logbook_entities(
         ),
         pytest.param(
             {"entity_ids": ["sensor.power"]},
-            "The logbook does not record these entities. Use history__get_history "
-            "for sensors with a unit of measurement.",
+            "The logbook skips sensors with a unit of measurement or a state class. "
+            "history__get_history gives their statistics, when they are recorded.",
             id="continuous_sensor",
         ),
     ],

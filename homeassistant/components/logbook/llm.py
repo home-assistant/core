@@ -55,8 +55,9 @@ class GetEventsTool(Tool):
         "tell what caused an entry: context_user is the user, context_name and "
         "context_source the automation or script and its trigger, context_domain "
         "and context_service the action, and context_entity_id and context_state "
-        "the change of another entity. Sensors with a unit of measurement are not "
-        "in the logbook; history__get_history gives their values. Without "
+        "the change of another entity. The logbook skips sensors with a unit of "
+        "measurement or a state class. history__get_history gives their "
+        "statistics, when they are recorded. Without "
         "entity_ids or device_ids, the time span can be at most 24 hours. "
         f"Returns at most {_MAX_ENTRIES} entries. When truncated is set, use the "
         "'when' of the oldest entry as end_time to get older entries."
@@ -69,7 +70,7 @@ class GetEventsTool(Tool):
         {
             probatio.Optional(
                 "entity_ids", description="Only get the entries of these entities."
-            ): probatio.All(cv.entity_ids, probatio.Length(min=1)),
+            ): probatio.All([cv.entity_id], probatio.Length(min=1)),
             probatio.Optional(
                 "device_ids",
                 description="Only get the entries of these devices and their entities.",
@@ -129,14 +130,18 @@ class GetEventsTool(Tool):
             entity_ids.extend(
                 entry.entity_id
                 for device_id in device_ids
-                for entry in er.async_entries_for_device(ent_reg, device_id)
+                # A disabled entity keeps its recorded changes
+                for entry in er.async_entries_for_device(
+                    ent_reg, device_id, include_disabled_entities=True
+                )
                 if entry.entity_id not in entity_ids
             )
         if entity_ids and not (entity_ids := async_filter_entities(hass, entity_ids)):
             if not device_ids:
                 return _error(
-                    "The logbook does not record these entities. Use "
-                    "history__get_history for sensors with a unit of measurement."
+                    "The logbook skips sensors with a unit of measurement or a state "
+                    "class. history__get_history gives their statistics, when they "
+                    "are recorded."
                 )
         entity_ids = entity_ids or None
 
@@ -180,7 +185,7 @@ def _format_entry(event: dict[str, Any], user_names: dict[str, str]) -> JsonObje
     entry: JsonObjectType = {
         "when": dt_util.as_local(
             dt_util.utc_from_timestamp(event[LOGBOOK_ENTRY_WHEN])
-        ).isoformat(timespec="seconds")
+        ).isoformat()
     }
     for key, value in event.items():
         if key in (LOGBOOK_ENTRY_WHEN, LOGBOOK_ENTRY_ICON) or value is None:
