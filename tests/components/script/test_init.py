@@ -1046,6 +1046,8 @@ async def test_reload_unchanged_does_not_stop(
     config = {
         script.DOMAIN: {
             "test": {
+                "alias": "hello",
+                "description": "world",
                 "sequence": [
                     {"event": "running"},
                     {"wait_template": "{{ is_state('test.entity', 'goodbye') }}"},
@@ -1074,10 +1076,14 @@ async def test_reload_unchanged_does_not_stop(
     await running.wait()
     assert len(calls) == 0
 
+    # A change of key order which can't affect execution is not a change
+    reordered = {
+        script.DOMAIN: {"test": dict(reversed(config[script.DOMAIN]["test"].items()))}
+    }
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=config,
+        return_value=reordered,
     ):
         await hass.services.async_call(
             script.DOMAIN, ScriptService.RELOAD, blocking=True

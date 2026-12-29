@@ -1182,6 +1182,7 @@ async def test_reload_unchanged_does_not_stop(
     config = {
         automation.DOMAIN: {
             "alias": "hello",
+            "description": "world",
             "triggers": {"platform": "event", "event_type": "test_event"},
             "actions": [
                 {"event": "running"},
@@ -1206,10 +1207,12 @@ async def test_reload_unchanged_does_not_stop(
     await running.wait()
     assert len(calls) == 0
 
+    # A change of key order which can't affect execution is not a change
+    reordered = {automation.DOMAIN: dict(reversed(config[automation.DOMAIN].items()))}
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=config,
+        return_value=reordered,
     ):
         await hass.services.async_call(
             automation.DOMAIN, AutomationService.RELOAD, blocking=True
@@ -1231,6 +1234,7 @@ async def test_reload_single_unchanged_does_not_stop(
         automation.DOMAIN: {
             "id": "sun",
             "alias": "hello",
+            "description": "world",
             "triggers": {"platform": "event", "event_type": "test_event"},
             "actions": [
                 {"event": "running"},
@@ -1254,10 +1258,12 @@ async def test_reload_single_unchanged_does_not_stop(
     await running.wait()
     assert len(calls) == 0
 
+    # A change of key order which can't affect execution is not a change
+    reordered = {automation.DOMAIN: dict(reversed(config[automation.DOMAIN].items()))}
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=config,
+        return_value=reordered,
     ):
         await hass.services.async_call(
             automation.DOMAIN,
