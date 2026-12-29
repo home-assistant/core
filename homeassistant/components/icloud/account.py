@@ -294,6 +294,8 @@ class IcloudAccount:
         self._closed = False
         self._unsub_fetch: CALLBACK_TYPE | None = None
         self._manual_updates = 0
+        self._stop_manual_updates = False
+        self._account_locked = False
         self._deferred_challenge: PyiCloudService | None = None
         self.listeners: list[CALLBACK_TYPE] = []
 
@@ -353,6 +355,8 @@ class IcloudAccount:
             # let the config entry retry instead of asking the user to log in.
             raise _cannot_connect(err) from err
 
+        except PyiCloudAccountLockedException:
+            raise
         except PyiCloudFailedLoginException as err:
             # PyiCloudService authenticates while constructing, so this means
             # the stored password was rejected. The stored session can still
@@ -425,6 +429,8 @@ class IcloudAccount:
                 # An outage says nothing about the credentials, so let the
                 # caller decide whether setup should be retried.
                 return False
+            except PyiCloudAccountLockedException:
+                raise
             except PyiCloudException as login_err:
                 self.api = None
                 self._handle_auth_required(
@@ -434,6 +440,8 @@ class IcloudAccount:
 
             try:
                 replacement.authenticate()
+            except PyiCloudAccountLockedException:
+                raise
             except Exception as login_err:
                 if not _is_auth_failure(login_err):
                     raise
@@ -474,6 +482,9 @@ class IcloudAccount:
             self._handle_auth_required(
                 two_factor=True, keep_session=True, start_reauth=False
             )
+            raise ConfigEntryAuthFailed from err
+        except PyiCloudAccountLockedException as err:
+            self.mark_account_locked()
             raise ConfigEntryAuthFailed from err
         except (PyiCloudFailedLoginException, PyiCloudAuthRequiredException) as err:
             if recover and self._recover_setup_rejection(err, service):
@@ -603,9 +614,17 @@ class IcloudAccount:
         if start_reauth:
             self._require_reauth()
 
-    def _pause_for_verification(self, api: PyiCloudService) -> bool:
+    def _pause_for_verification(
+        self, api: PyiCloudService, err: Exception | None = None
+    ) -> bool:
         """Keep the session that needs a code or a trusted device."""
         if self._closed:
+            return True
+        if isinstance(err, PyiCloudAccountLockedException):
+            return False
+        if err is not None and _has_verification_challenge(err, api):
+            self.api = api
+            self._handle_auth_required(two_factor=True, keep_session=True)
             return True
         if not api.requires_2fa and not api.requires_2sa:
             return False
@@ -822,6 +841,14 @@ class IcloudAccount:
             # device goes.
             device_registry.async_remove_device(device_entry.id)
 
+    def mark_account_locked(self) -> None:
+        """Block automatic sign-in until reauthentication reloads the entry."""
+        self._account_locked = True
+        self.api = None
+        self._deferred_challenge = None
+        self.requires_verification_code = False
+        self._unflagged_challenge = False
+
     def _ask_to_authenticate(self, err: Exception) -> None:
         """Ask the user to log in again after iCloud rejected the session.
 
@@ -831,6 +858,10 @@ class IcloudAccount:
         through pyicloud's existing-code route. Only a genuine rejection
         drops the session and asks for the password.
         """
+        if isinstance(err, PyiCloudAccountLockedException):
+            self.mark_account_locked()
+            self._require_reauth()
+            return
         challenge = _has_verification_challenge(err, self.api)
         self._handle_auth_required(
             two_factor=challenge, keep_session=challenge, start_reauth=True
@@ -838,6 +869,9 @@ class IcloudAccount:
 
     def _require_reauth(self):
         """Require the user to log in again."""
+        # A queued update can run before Home Assistant registers the flow.
+        if self._manual_updates:
+            self._stop_manual_updates = True
         self.hass.add_job(self._config_entry.async_start_reauth, self.hass)
 
     def _determine_interval(self) -> int:
@@ -1004,11 +1038,14 @@ class IcloudAccount:
         def on_submit(job: asyncio.Future[None]) -> None:
             nonlocal submitted
             submitted = True
-            self._async_cancel_timer()
+            if not self._stop_manual_updates:
+                self._async_cancel_timer()
             # A cancelled caller can leave the worker running. Only its result
             # tells us whether the deferred challenge has been superseded.
-            job.add_done_callback(lambda _: self._async_manual_update_done())
+            job.add_done_callback(lambda _: self._async_manual_update_done(ran=True))
 
+        if not self._manual_updates:
+            self._stop_manual_updates = False
         self._manual_updates += 1
         try:
             await self.async_run_find_my_job(
@@ -1019,21 +1056,31 @@ class IcloudAccount:
                 self._async_manual_update_done()
 
     @callback
-    def _async_manual_update_done(self) -> None:
-        """Deliver a challenge left over after all manual polls finish or cancel."""
+    def _async_manual_update_done(self, *, ran: bool = False) -> None:
+        """Give only the first worker a chance to resolve a pending challenge."""
         self._manual_updates -= 1
-        if not self._manual_updates and self._deferred_challenge is not None:
-            self._async_passive_challenge(self._deferred_challenge)
+        if not ran and self._manual_updates:
+            return
+        if (api := self._deferred_challenge) is not None:
+            self._deferred_challenge = None
+            if self.is_current_session(api):
+                self._deliver_challenge(api)
 
     @callback
     def _async_passive_challenge(self, api: PyiCloudService) -> None:
-        """Keep the challenge until a manual poll confirms the session is usable."""
-        self._deferred_challenge = None
+        """Let an already queued manual poll attempt recovery once."""
         if not self.is_current_session(api):
             return
         if self._manual_updates:
+            # An open flow must see the challenge even on a cached read.
+            self.requires_verification_code = api.requires_2fa or not api.requires_2sa
             self._deferred_challenge = api
             return
+        self._deliver_challenge(api)
+
+    @callback
+    def _deliver_challenge(self, api: PyiCloudService) -> None:
+        """Ask for verification on the session that reported the challenge."""
         if api.requires_2sa and not api.requires_2fa:
             # Two-step verification needs a trusted device before a code.
             self._unflagged_challenge = False
@@ -1073,6 +1120,16 @@ class IcloudAccount:
         if not job.cancelled() and (error := job.exception()):
             _LOGGER.debug("Cancelled Find My job failed: %s", type(error).__name__)
 
+    def _device_session_ready(self, api: PyiCloudService) -> bool:
+        """Check the session after sign-in and before sending another command."""
+        if not self.is_current_session(api):
+            return False
+        if self._pause_for_verification(api):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="verification_required"
+            )
+        return True
+
     async def async_run_device_action(
         self, target: str | IcloudDevice, action: Callable[[IcloudDevice], None]
     ) -> None:
@@ -1105,17 +1162,25 @@ class IcloudAccount:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="device_session_changed"
                 )
-            api.authenticate()
-            if not self.is_current_session(api):
-                return False
-            if api.requires_2fa or api.requires_2sa:
-                self.requires_verification_code = api.requires_2fa
-                self._require_reauth()
+            try:
+                api.authenticate()
+                if not self._device_session_ready(api):
+                    return False
+                for device in devices:
+                    action(device)
+                    if not self._device_session_ready(api):
+                        return False
+            except PyiCloudException as err:
+                if not self.is_current_session(api):
+                    return False
+                if isinstance(err, PyiCloudAccountLockedException):
+                    self._ask_to_authenticate(err)
+                    return False
+                if not self._pause_for_verification(api, err):
+                    raise
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="verification_required"
-                )
-            for device in devices:
-                action(device)
+                ) from err
             return True
 
         if not await self.async_run_find_my_job(run):
@@ -1128,9 +1193,9 @@ class IcloudAccount:
     def _refresh_find_my(self, timer: CALLBACK_TYPE, deadline: datetime) -> bool:
         """Return whether another passive refresh should be scheduled."""
         api = self.api
+        pending = self._reauth_pending()
         if (
-            self._reauth_pending()
-            or not self._timer_is_current(timer)
+            not self._timer_is_current(timer)
             or api is None
             or self.requires_verification_code
             or api.requires_2fa
@@ -1140,6 +1205,10 @@ class IcloudAccount:
             or utcnow() >= deadline
         ):
             return False
+        if pending:
+            # A cancelled form leaves this session usable. Check again at
+            # the next interval without contacting Apple while it is open.
+            return True
         retry = True
         challenge = False
         try:
@@ -1243,7 +1312,15 @@ class IcloudAccount:
                 # An outage says nothing about the credentials. Keep the old
                 # session and let the next poll try again.
                 raise
+            except PyiCloudAccountLockedException:
+                raise
             except PyiCloudException as login_err:
+                if self.api is not rejected or self._closed:
+                    return
+                if self._deferred_challenge is rejected and _can_recover_session(
+                    login_err
+                ):
+                    return
                 # Nothing left to send a code through: let reauthentication
                 # start from the password so a fresh challenge can be issued.
                 self.api = None
@@ -1254,50 +1331,43 @@ class IcloudAccount:
 
             if self.api is not rejected or self._closed:
                 return
+            # Keep the original challenge until a fresh read, a replacement
+            # challenge or an explicit lock supersedes it.
+            pending = self._deferred_challenge is rejected
             try:
                 replacement.authenticate()
-            except Exception as login_err:
                 if self.api is not rejected or self._closed:
                     return
-                if _is_setup_mfa_challenge(login_err):
-                    # The new service is the one carrying the challenge; keep
-                    # it so the reauth flow can validate the code on it.
-                    self.api = replacement
-                    self._handle_auth_required(two_factor=True, keep_session=True)
-                    return
-                if _is_auth_failure(login_err):
-                    self.api = None
-                    self._handle_auth_required(two_factor=False, keep_session=False)
-                    return
-                # An unreachable iCloud leaves the old session intact.
-                raise
-
-            # A passive refresh may have reported a lock during login.
-            if self.api is not rejected or self._closed:
-                return
-            # Keep an outstanding code bound to its session until the new
-            # one can read devices. Otherwise detach rejected devices at once
-            # so commands cannot reach them if the replacement is offline.
-            try:
-                if self._deferred_challenge is rejected:
+                if pending:
                     self.update_devices(replacement=replacement)
                 else:
                     self.api = replacement
                     self.update_devices()
-            except Exception as update_err:
-                if self._closed:
+            except Exception as err:
+                if self._closed or (
+                    self.api is not rejected and self.api is not replacement
+                ):
                     return
-                if _has_verification_challenge(update_err, replacement):
-                    self.api = replacement
-                    self._handle_auth_required(two_factor=True, keep_session=True)
+                if isinstance(err, PyiCloudAccountLockedException):
+                    raise
+                if self._pause_for_verification(replacement, err):
                     return
-                if _is_auth_failure(update_err):
-                    self.api = None
+                if pending and _can_recover_session(err):
+                    return
+                if _is_auth_failure(err):
+                    self._handle_auth_required(two_factor=False, keep_session=False)
+                    return
                 raise
 
     def _poll_account(self, timer: CALLBACK_TYPE | None) -> None:
         """Skip a poll invalidated while waiting for an executor worker."""
         if self._closed or (timer is not None and not self._timer_is_current(timer)):
+            return
+        if timer is None and self._stop_manual_updates:
+            return
+        if self._account_locked:
+            if not self._reauth_pending():
+                self._require_reauth()
             return
         if self.api is None and not self._reauth_pending():
             # Not while the user is already being asked: retrying underneath
@@ -1324,9 +1394,11 @@ class IcloudAccount:
 
         # A scheduled poll can be ahead of the manual waiter in the queue.
         # Only a manual poll can supersede a deferred challenge.
-        if (timer is not None and self._deferred_challenge is self.api) or (
+        deferred = self._deferred_challenge is self.api
+        if (timer is not None and deferred) or (
             (
-                self.api.requires_2sa
+                deferred
+                or self.api.requires_2sa
                 or self.api.requires_2fa
                 or (self.requires_verification_code and self._unflagged_challenge)
             )

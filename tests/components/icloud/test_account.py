@@ -1164,12 +1164,18 @@ async def test_find_my_session_cancelled_waiter(
         assert len(_reauth_flows(hass)) == int(challenge)
 
 
-@pytest.mark.parametrize("scheduled_first", [False, True])
+async def _no_scheduled_poll(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Leave the manual poll as the only waiting poll."""
+
+
+@pytest.mark.parametrize("queue_poll", [_no_scheduled_poll, _scheduled_poll])
 async def test_find_my_session_cancelled_after_challenge(
     hass: HomeAssistant,
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
-    scheduled_first: bool,
+    queue_poll: Callable[[HomeAssistant, FrozenDateTimeFactory], Awaitable[None]],
 ) -> None:
     """Cancel a waiting manual poll after a device action sees the challenge."""
     service, _ = polling_service
@@ -1204,9 +1210,8 @@ async def test_find_my_session_cancelled_after_challenge(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            if scheduled_first:
-                await _scheduled_poll(hass, freezer)
-                await asyncio.sleep(0)
+            await queue_poll(hass, freezer)
+            await asyncio.sleep(0)
             action = hass.async_create_task(cancel_on_challenge(), eager_start=True)
             update = hass.async_create_task(
                 hass.services.async_call(
@@ -1321,57 +1326,24 @@ async def test_find_my_session_manual_poll_after_challenge(
         service.authenticate.assert_called_once_with()
 
 
-@pytest.mark.parametrize(
-    ("outcome", "step"),
-    [
-        ("offline", CONF_VERIFICATION_CODE),
-        ("cached", CONF_VERIFICATION_CODE),
-        ("fresh", None),
-        ("two_step", CONF_TRUSTED_DEVICE),
-        ("new_code", CONF_VERIFICATION_CODE),
-        ("locked", "reauth_confirm"),
-    ],
-)
-async def test_find_my_session_recovery_after_challenge(
+async def _recover_after_challenge(
     hass: HomeAssistant,
-    polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
-    outcome: str,
-    step: str | None,
-) -> None:
-    """Only a successful replacement or its own challenge supersedes the first."""
-    service, _ = polling_service
-    await _set_up_entry(hass)
+    service: MagicMock,
+    fresh: MagicMock,
+    *,
+    updates: int = 1,
+) -> list:
+    """Queue manual recovery behind a challenged passive refresh."""
     started = threading.Event()
     release = threading.Event()
-    fresh = _setup_service(MockAppleDeviceWithFeatures(dict(DEVICE)))
-    fresh.trusted_devices = TRUSTED_DEVICES
 
     def passive_refresh(*, locate: bool) -> None:
         started.set()
         assert release.wait(10)
         raise PyiCloud2FARequiredException(USERNAME, Mock(spec=Response))
 
-    def active_refresh(*, locate: bool) -> None:
-        if outcome == "cached":
-            raise TimeoutError
-        if outcome == "locked":
-            fresh.requires_2fa = True
-            raise PyiCloudAccountLockedException(-20209, Mock(spec=Response))
-        if outcome == "two_step":
-            fresh.requires_2sa = True
-
     service.authenticate.side_effect = PyiCloudAPIResponseException("expired", 421)
-    fresh.devices.refresh = Mock(side_effect=active_refresh)
-    if outcome == "new_code":
-        fresh.authenticate.side_effect = PyiCloud2FARequiredException(
-            USERNAME, Mock(spec=Response)
-        )
-    if outcome == "offline":
-        type(fresh).devices = PropertyMock(
-            side_effect=PyiCloudConnectionException("offline")
-        )
-
     with (
         patch.object(service.devices, "refresh", side_effect=passive_refresh),
         patch(
@@ -1383,33 +1355,128 @@ async def test_find_my_session_recovery_after_challenge(
         async_fire_time_changed(hass)
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
-            update = hass.async_create_task(
-                hass.services.async_call(
-                    DOMAIN, "update", {"account": USERNAME}, blocking=True
-                ),
-                eager_start=True,
-            )
+            pending = [
+                hass.async_create_task(
+                    hass.services.async_call(
+                        DOMAIN, "update", {"account": USERNAME}, blocking=True
+                    ),
+                    eager_start=True,
+                )
+                for _ in range(updates)
+            ]
+            await asyncio.sleep(0)
         finally:
             release.set()
-        await update
+        await asyncio.gather(*pending)
         await hass.async_block_till_done()
-        flows = _reauth_flows(hass)
-        assert [flow["step_id"] for flow in flows] == ([] if step is None else [step])
-        if step == CONF_VERIFICATION_CODE:
-            challenged, other = (
-                (fresh, service) if outcome == "new_code" else (service, fresh)
-            )
-            challenged.validate_2fa_code.return_value = False
-            await hass.config_entries.flow.async_configure(
-                flows[0]["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
-            )
-            challenged.validate_2fa_code.assert_called_once_with("123456")
-            other.validate_2fa_code.assert_not_called()
-        if step is not None:
-            await _poll(hass, freezer)
         login.assert_called_once()
         service.authenticate.assert_called_once_with()
         fresh.authenticate.assert_called_once_with()
+        return _reauth_flows(hass)
+
+
+@pytest.mark.parametrize(
+    ("read_error", "refresh_error", "login_error", "use_fresh"),
+    [
+        pytest.param(
+            PyiCloudConnectionException("offline"), None, None, False, id="offline"
+        ),
+        pytest.param(None, TimeoutError(), None, False, id="cached"),
+        pytest.param(
+            None,
+            PyiCloudAPIResponseException("expired", 421),
+            None,
+            False,
+            id="refresh-rejected",
+        ),
+        pytest.param(
+            None,
+            None,
+            PyiCloudAPIResponseException("expired", 421),
+            False,
+            id="login-rejected",
+        ),
+        pytest.param(
+            None,
+            None,
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            True,
+            id="new-code",
+        ),
+    ],
+)
+async def test_find_my_session_recovery_after_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    read_error: Exception | None,
+    refresh_error: Exception | None,
+    login_error: Exception | None,
+    use_fresh: bool,
+) -> None:
+    """Allow one recovery for queued updates and verify on the correct session."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    fresh = _setup_service(MockAppleDeviceWithFeatures(dict(DEVICE)))
+    devices = fresh.devices
+    devices.refresh = Mock(side_effect=refresh_error)
+    fresh.authenticate.side_effect = login_error
+    type(fresh).devices = PropertyMock(return_value=devices, side_effect=read_error)
+    flows = await _recover_after_challenge(hass, freezer, service, fresh, updates=3)
+    assert [flow["step_id"] for flow in flows] == [CONF_VERIFICATION_CODE]
+    challenged, other = (fresh, service) if use_fresh else (service, fresh)
+    challenged.validate_2fa_code.return_value = False
+    await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
+    )
+    challenged.validate_2fa_code.assert_called_once_with("123456")
+    other.validate_2fa_code.assert_not_called()
+    await _poll(hass, freezer)
+    service.authenticate.assert_called_once_with()
+    fresh.authenticate.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("two_step", "locked", "error", "steps"),
+    [
+        pytest.param(False, False, None, [], id="fresh"),
+        pytest.param(True, False, None, [CONF_TRUSTED_DEVICE], id="two-step"),
+        pytest.param(
+            False,
+            True,
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            ["reauth_confirm"],
+            id="locked",
+        ),
+    ],
+)
+async def test_find_my_session_replacement_supersedes_challenge(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    two_step: bool,
+    locked: bool,
+    error: Exception | None,
+    steps: list[str],
+) -> None:
+    """Fresh data, a trusted-device challenge or an explicit lock supersede a code."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    fresh = _setup_service(MockAppleDeviceWithFeatures(dict(DEVICE)))
+    fresh.trusted_devices = TRUSTED_DEVICES
+    response = Mock(side_effect=error)
+
+    def active_refresh(*, locate: bool) -> None:
+        fresh.requires_2fa = locked
+        fresh.requires_2sa = two_step
+        response()
+
+    fresh.devices.refresh = Mock(side_effect=active_refresh)
+    flows = await _recover_after_challenge(hass, freezer, service, fresh)
+    assert [flow["step_id"] for flow in flows] == steps
+    await _poll(hass, freezer)
+    service.authenticate.assert_called_once_with()
+    assert fresh.authenticate.call_count == 1 + (not steps)
 
 
 async def test_find_my_session_two_step_challenge(
@@ -1752,12 +1819,16 @@ async def test_device_action_after_incomplete_recovery(
 
 
 @pytest.mark.parametrize(
-    ("requires_2fa", "requires_2sa", "forced", "step"),
+    ("requires_2fa", "requires_2sa", "error", "step"),
     [
-        pytest.param(True, False, False, CONF_VERIFICATION_CODE, id="two-factor"),
-        pytest.param(False, True, False, CONF_TRUSTED_DEVICE, id="two-step"),
+        pytest.param(True, False, None, CONF_VERIFICATION_CODE, id="two-factor"),
+        pytest.param(False, True, None, CONF_TRUSTED_DEVICE, id="two-step"),
         pytest.param(
-            False, False, True, CONF_VERIFICATION_CODE, id="account-challenge"
+            False,
+            False,
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            CONF_VERIFICATION_CODE,
+            id="account-challenge",
         ),
     ],
 )
@@ -1767,7 +1838,7 @@ async def test_reauth_during_refresh(
     freezer: FrozenDateTimeFactory,
     requires_2fa: bool,
     requires_2sa: bool,
-    forced: bool,
+    error: Exception | None,
     step: str,
 ) -> None:
     """Cached devices cannot complete reauth after a refresh requests a code."""
@@ -1777,13 +1848,14 @@ async def test_reauth_during_refresh(
     started = threading.Event()
     release = threading.Event()
 
+    response = Mock(side_effect=error)
+
     def request_code(*, locate: bool) -> None:
         started.set()
         assert release.wait(10)
         service.requires_2fa = requires_2fa
         service.requires_2sa = requires_2sa
-        if forced:
-            raise PyiCloud2FARequiredException(USERNAME, Mock(spec=Response))
+        response()
 
     with (
         patch.object(service.devices, "refresh", side_effect=request_code),
@@ -1802,6 +1874,150 @@ async def test_reauth_during_refresh(
             release.set()
         assert (await flow)["step_id"] == step
         reload_entry.assert_not_called()
+
+
+async def test_cached_reauth_before_manual_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An intervening cached read cannot complete a deferred challenge."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+
+    def request_code(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+        raise PyiCloud2FARequiredException(USERNAME, Mock(spec=Response))
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=request_code),
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            flow = hass.async_create_task(
+                entry.start_reauth_flow(hass), eager_start=True
+            )
+            await asyncio.sleep(0)
+            assert not flow.done()
+            await _manual_poll(hass, freezer)
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        assert (await flow)["step_id"] == CONF_VERIFICATION_CODE
+        await hass.async_block_till_done()
+        reload_entry.assert_not_called()
+        service.authenticate.assert_not_called()
+
+
+async def test_passive_refresh_after_cancelled_reauth(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Keep the original location deadline and resume five-minute checks."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    with patch.object(
+        type(service),
+        "devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=PyiCloudConnectionException("offline"),
+    ):
+        flow = await entry.start_reauth_flow(hass)
+    assert flow["errors"] == {"base": "cannot_connect"}
+    with patch.object(service.devices, "refresh") as refresh:
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_not_called()
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        refresh.assert_called_once_with(locate=False)
+        freezer.tick(timedelta(minutes=DEFAULT_MAX_INTERVAL - 10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert refresh.call_args_list == [call(locate=False), call(locate=True)]
+
+
+@pytest.mark.parametrize(
+    ("login_error", "action_error", "step", "key"),
+    [
+        pytest.param(
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            None,
+            CONF_VERIFICATION_CODE,
+            "verification_required",
+            id="login-code",
+        ),
+        pytest.param(
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            None,
+            "reauth_confirm",
+            "account_not_initialized",
+            id="login-lock",
+        ),
+        pytest.param(
+            None,
+            PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
+            CONF_VERIFICATION_CODE,
+            "verification_required",
+            id="action-code",
+        ),
+        pytest.param(
+            None,
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            "reauth_confirm",
+            "account_not_initialized",
+            id="action-lock",
+        ),
+    ],
+)
+async def test_device_action_auth_failure(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    login_error: Exception | None,
+    action_error: Exception | None,
+    step: str,
+    key: str,
+) -> None:
+    """Stop the command and further sign-ins before releasing the session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.authenticate.side_effect = login_error
+    with (
+        patch.object(service.devices, "refresh") as refresh,
+        patch.object(
+            next(iter(service.devices)), "play_sound", side_effect=action_error
+        ) as sound,
+    ):
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                DOMAIN,
+                "play_sound",
+                {"account": USERNAME, "device_name": "iPhone"},
+                blocking=True,
+            )
+        assert err.value.translation_key == key
+        await hass.async_block_till_done()
+        assert [flow["step_id"] for flow in _reauth_flows(hass)] == [step]
+        assert (entry.runtime_data.api is service) is (step == CONF_VERIFICATION_CODE)
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        await _poll(hass, freezer)
+        service.authenticate.assert_called_once_with()
+        assert sound.call_count == int(login_error is None)
+        refresh.assert_not_called()
 
 
 async def test_device_action_without_session(
@@ -2035,6 +2251,70 @@ async def test_polling_survives_authentication_error(
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.iphone_battery").state == "50"
+
+
+@pytest.mark.parametrize(
+    ("method", "user_input"),
+    [
+        pytest.param(
+            "validate_2fa_code", {CONF_VERIFICATION_CODE: "123456"}, id="submit"
+        ),
+        pytest.param("request_2fa_code", {CONF_REQUEST_NEW_CODE: True}, id="resend"),
+    ],
+)
+async def test_lock_on_verification_request(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+    method: str,
+    user_input: dict[str, str | bool],
+) -> None:
+    """A cancelled password form must not restart a locked account."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    service.requires_2fa = True
+    flow = await entry.start_reauth_flow(hass)
+    assert flow["step_id"] == CONF_VERIFICATION_CODE
+    with patch.object(
+        service,
+        method,
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ) as request:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], user_input
+        )
+    request.assert_called_once()
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {CONF_PASSWORD: "account_locked"}
+    assert entry.runtime_data.api is None
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    with patch("homeassistant.components.icloud.account.PyiCloudService") as login:
+        await _poll(hass, freezer)
+        await hass.services.async_call(
+            DOMAIN, "update", {"account": USERNAME}, blocking=True
+        )
+        login.assert_not_called()
+    service.authenticate.assert_not_called()
+
+
+async def test_lock_reading_devices_in_reauth(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """A lock during a borrowed read must invalidate the account session."""
+    service, _ = polling_service
+    entry = await _set_up_entry(hass)
+    with patch.object(
+        type(service),
+        "devices",
+        new_callable=PropertyMock,
+        create=True,
+        side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+    ):
+        flow = await entry.start_reauth_flow(hass)
+    assert flow["step_id"] == "reauth_confirm"
+    assert flow["errors"] == {CONF_PASSWORD: "account_locked"}
+    assert entry.runtime_data.api is None
 
 
 async def test_explicit_lock_at_login(

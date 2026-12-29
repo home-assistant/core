@@ -33,7 +33,13 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.storage import Store
 
-from .account import IcloudConfigEntry, is_2fa_status, is_auth_error, is_server_error
+from .account import (
+    IcloudAccount,
+    IcloudConfigEntry,
+    is_2fa_status,
+    is_auth_error,
+    is_server_error,
+)
 from .const import (
     CONF_GPS_ACCURACY_THRESHOLD,
     CONF_INCLUDE_COMPLETED,
@@ -81,6 +87,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         """Initialize iCloud config flow."""
         self.api = None
         self._session_entry: IcloudConfigEntry | None = None
+        self._reauth_account: IcloudAccount | None = None
+        self._account_locked = False
         self._username = None
         self._password = None
         self._api_login: tuple[str | None, str | None] | None = None
@@ -171,11 +179,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 self._login_without_stored_session, storage_path
             )
         except PyiCloudAccountLockedException as retry_error:
-            _LOGGER.error("Apple Account is locked: %s", retry_error)
-            self.api = None
-            return self._show_setup_form(
-                user_input, {CONF_PASSWORD: "account_locked"}, step_id
-            )
+            return self._simple_login_error_form(retry_error, user_input, step_id)
         except PyiCloudFailedLoginException as retry_error:
             _LOGGER.error("Error logging into iCloud service: %s", retry_error)
             self.api = None
@@ -293,6 +297,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Return the form for a login failure with a fixed, known cause."""
         if isinstance(error, PyiCloudAccountLockedException):
+            if self._reauth_account is not None:
+                self._reauth_account.mark_account_locked()
             _LOGGER.error("Apple Account is locked: %s", error)
             errors = {CONF_PASSWORD: "account_locked"}
         elif isinstance(error, PyiCloudFailedLoginException):
@@ -571,6 +577,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         # Get the API from the existing entry runtime data
         entry = self._get_reauth_entry()
         account = entry.runtime_data
+        self._reauth_account = account
         self.api = account.api
 
         # If the API is None, it means the existing entry was never successfully authenticated,
@@ -607,19 +614,27 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
     async def _async_session_job(self, job: Callable[..., Any], *args: Any) -> Any:
         """Check again in the executor because a poll can finish while queued."""
-        if self._session_entry is None:
-            return await self.hass.async_add_executor_job(job, *args)
-
-        account = getattr(self._session_entry, "runtime_data", None)
-        if account is None:
-            return None
+        account = self._reauth_account
         api = self.api
 
         def run() -> Any:
             if self.api is not api or not self._session_is_current():
                 return None
-            return job(*args)
+            try:
+                return job(*args)
+            except PyiCloudAccountLockedException:
+                # The worker may finish after the caller was cancelled. Block
+                # polling before releasing the account, even in that case.
+                if self._session_is_current():
+                    if account is not None:
+                        account.mark_account_locked()
+                    self._account_locked = True
+                return None
 
+        if self._session_entry is None:
+            return await self.hass.async_add_executor_job(run)
+        if account is None:
+            return None
         try:
             return await account.async_run_find_my_job(run)
         except PyiCloudException, HTTPError:
@@ -631,15 +646,23 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
     def _reset_stale_challenge(self) -> ConfigFlowResult | None:
         """Return to the password form if polling discarded this challenge."""
-        if self._session_is_current():
+        if not self._account_locked and self._session_is_current():
             return None
 
+        locked = self._account_locked
+        self._account_locked = False
         self.api = None
         self._session_entry = None
         self._forced_2fa = False
         self._trusted_device = None
         self._verification_code = None
         self._code_from_apple_device = True
+        if locked:
+            return self._show_setup_form(
+                {CONF_USERNAME: self._username},
+                errors={CONF_PASSWORD: "account_locked"},
+                step_id="user" if self.source == SOURCE_USER else "reauth_confirm",
+            )
         return self._show_setup_form(step_id="reauth_confirm")
 
     async def async_step_trusted_device(
