@@ -692,8 +692,8 @@ async def test_reconnect_uses_new_message_ids(
             return_value=mock_mirobo_is_on,
         ) as mock_vacuum,
         patch(
-            "homeassistant.components.xiaomi_miio.device.random.randrange",
-            side_effect=[100, 2000],
+            "homeassistant.components.xiaomi_miio.device.random",
+            mock.Mock(randrange=mock.Mock(side_effect=[100, 2000])),
         ),
     ):
         await setup_component(hass, "test_vacuum")

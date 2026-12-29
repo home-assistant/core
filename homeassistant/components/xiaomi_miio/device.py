@@ -44,7 +44,7 @@ class ConnectXiaomiDevice:
         _LOGGER.debug("Initializing with host %s (token %s...)", host, token[:5])
 
         try:
-            self._device = Device(host, token, start_id=random_start_id())
+            self._device = Device(host, token)
             # get the device info
             self._device_info = await self._hass.async_add_executor_job(
                 self._device.info
