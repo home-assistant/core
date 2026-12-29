@@ -2306,6 +2306,7 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
             STORAGE_VERSION,
             STORAGE_KEY,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=HOMEASSISTANT_DOMAIN,
         )
 
     @override

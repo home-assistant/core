@@ -32,6 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
+    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
@@ -175,7 +176,7 @@ async def test_migrate_eve_temperature_offset_unique_id(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     migrated_entity = entity_registry.async_get(stale_entity.entity_id)
     assert migrated_entity
     assert migrated_entity.unique_id == NEW_TEMPERATURE_OFFSET_UNIQUE_ID
@@ -223,7 +224,7 @@ async def test_migrate_eve_temperature_offset_unique_id_conflict(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entity_registry.async_get(stale_generic_entity.entity_id) is None
     migrated_entity = entity_registry.async_get(eve_entity.entity_id)
     assert migrated_entity
@@ -262,6 +263,71 @@ async def test_migrate_eve_temperature_offset_skipped_on_current_version(
     eve_entry = entity_registry.async_get(eve_entity.entity_id)
     assert eve_entry
     assert eve_entry.unique_id == OLD_EVE_TEMPERATURE_OFFSET_UNIQUE_ID
+
+
+OLD_CHILD_LOCK_UNIQUE_ID = (
+    "00000000000004D2-0000000000000021-MatterNodeDevice-1-EveTrvChildLock-516-1"
+)
+NEW_CHILD_LOCK_UNIQUE_ID = (
+    "00000000000004D2-0000000000000021-MatterNodeDevice-1-ThermostatKeypadLockout-516-1"
+)
+
+
+@pytest.mark.parametrize("minor_version", [1, 2])
+async def test_migrate_eve_trv_child_lock_unique_id(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    minor_version: int,
+) -> None:
+    """Test EveTrvChildLock entities are migrated and keep their customizations."""
+    node = create_node_from_fixture("eve_thermo_v4")
+    matter_client.get_nodes.return_value = [node]
+    matter_client.get_node.return_value = node
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:5580/ws"},
+        minor_version=minor_version,
+    )
+    entry.add_to_hass(hass)
+
+    area = area_registry.async_create("Kitchen")
+    legacy_entity = entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        OLD_CHILD_LOCK_UNIQUE_ID,
+        config_entry=entry,
+        suggested_object_id="my_child_lock",
+    )
+    entity_registry.async_update_entity(
+        legacy_entity.entity_id,
+        area_id=area.id,
+        icon="mdi:lock",
+        name="My child lock",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 3
+    migrated_entity = entity_registry.async_get(legacy_entity.entity_id)
+    assert migrated_entity
+    assert migrated_entity.id == legacy_entity.id
+    assert migrated_entity.unique_id == NEW_CHILD_LOCK_UNIQUE_ID
+    assert migrated_entity.area_id == area.id
+    assert migrated_entity.icon == "mdi:lock"
+    assert migrated_entity.name == "My child lock"
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, OLD_CHILD_LOCK_UNIQUE_ID
+        )
+        is None
+    )
+    state = hass.states.get(legacy_entity.entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
 
 
 async def test_home_assistant_stop(
@@ -495,6 +561,33 @@ async def test_start_addon(
     assert install_addon.call_count == 0
     assert start_addon.call_count == 1
     assert start_addon.call_args == call("core_matter_server")
+
+
+@pytest.mark.usefixtures("addon_installed", "matter_client")
+async def test_addon_starting(
+    hass: HomeAssistant,
+    addon_info: AsyncMock,
+    install_addon: AsyncMock,
+    start_addon: AsyncMock,
+) -> None:
+    """Test entry setup connects without starting an add-on that is starting."""
+    addon_info.return_value.state = "startup"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Matter",
+        data={
+            "url": "ws://host1:5581/ws",
+            "use_addon": True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert install_addon.call_count == 0
+    assert start_addon.call_count == 0
 
 
 async def test_install_addon(

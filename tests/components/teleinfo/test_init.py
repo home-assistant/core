@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import serial
+import serialx
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -46,7 +46,12 @@ async def test_async_setup_entry_decode_failure(
 
 
 @pytest.mark.parametrize(
-    "exception", [serial.SerialException("port not found"), TimeoutError("no data")]
+    "exception",
+    [
+        FileNotFoundError("port not found"),
+        serialx.SerialException("port error"),
+        TimeoutError("no data"),
+    ],
 )
 async def test_async_setup_entry_serial_error(
     hass: HomeAssistant,

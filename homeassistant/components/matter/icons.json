@@ -88,6 +88,9 @@
       "music_sync_sensitivity": {
         "default": "mdi:microphone-settings"
       },
+      "segment_count": {
+        "default": "mdi:ruler"
+      },
       "speaker_setpoint": {
         "default": "mdi:speaker"
       },

@@ -347,6 +347,7 @@ async def test_tts_entity(
 
         # Force streaming
         await client.get(response["path"])
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_process_tts_stream.call_count == 1
     assert mock_process_tts_stream.call_args is not None
@@ -494,7 +495,7 @@ async def test_tts_services(
     await hass.async_block_till_done()
     response = await client.get(url)
     assert response.status == HTTPStatus.OK
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     if service_data.get("entity_id", "").startswith("tts."):
         # Streaming

@@ -45,6 +45,7 @@ from pytest_homeassistant.components.mqtt.common import (
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_DATA,
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_URL,
     MOCK_LIGHT_BASIC_KELVIN_SUBENTRY_DATA,
+    MOCK_LIGHT_JSON_SUBENTRY_DATA,
     MOCK_LOCK_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA_MULTI,
@@ -983,7 +984,7 @@ async def test_addon_flow_with_supervisor_addon_running(
 
 
 @pytest.mark.usefixtures(
-    "mqtt_client_mock", "supervisor", "addon_info", "addon_installed", "start_addon"
+    "mqtt_client_mock", "supervisor", "addon_installed", "start_addon"
 )
 @pytest.mark.parametrize(
     "discovery_info",
@@ -998,15 +999,22 @@ async def test_addon_flow_with_supervisor_addon_running(
         ]
     ],
 )
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_flow_with_supervisor_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     mock_try_connection_success: MagicMock,
     mock_finish_setup: MagicMock,
+    addon_state: str,
 ) -> None:
     """Test we perform an auto config flow with a supervised install.
 
     Case: The Mosquitto add-on is installed, but not running.
     """
+    addon_info.return_value.state = addon_state
     # show menu
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -4715,6 +4723,28 @@ async def test_migrate_config_entry(
             id="light_basic_kelvin",
         ),
         pytest.param(
+            MOCK_LIGHT_JSON_SUBENTRY_DATA,
+            {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
+            {"name": "JSON light"},
+            {"schema": "json"},
+            (),
+            {
+                "command_topic": "test-topic",
+                "supported_color_modes": ["color_temp", "rgb"],
+            },
+            (
+                (
+                    {
+                        "command_topic": "test-topic",
+                        "supported_color_modes": ["brightness", "rgb"],
+                    },
+                    {"supported_color_modes": "invalid_supported_color_modes"},
+                ),
+            ),
+            "Milk notifier JSON light",
+            id="light_json_color_modes",
+        ),
+        pytest.param(
             MOCK_LOCK_SUBENTRY_DATA,
             {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
             {"name": "Lock"},
@@ -6101,6 +6131,27 @@ async def test_subentry_reconfigure_edit_entity_multi_entitites(
             },
             {"optimistic", "state_value_template", "entity_picture"},
             id="light_basic",
+        ),
+        pytest.param(
+            (
+                ConfigSubentryData(
+                    data=MOCK_LIGHT_JSON_SUBENTRY_DATA,
+                    subentry_type="device",
+                    title="Mock subentry",
+                ),
+            ),
+            (),
+            {},
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {"entity_picture"},
+            id="light_json_color_modes",
         ),
         pytest.param(
             (

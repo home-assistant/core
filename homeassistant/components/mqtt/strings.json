@@ -183,6 +183,7 @@
         "fan_preset_mode_reset_in_preset_modes_list": "The value of the \"reset preset mode\" payload cannot also be listed as an available preset mode",
         "fan_speed_range_max_must_be_greater_than_speed_range_min": "Speed range max must be greater than speed range min",
         "invalid_input": "Invalid value",
+        "invalid_publish_topic": "Invalid publish topic",
         "invalid_regular_expression": "Must be a valid regular expression",
         "invalid_subscribe_topic": "Invalid subscribe topic",
         "invalid_supported_color_modes": "Invalid supported color modes selection",
