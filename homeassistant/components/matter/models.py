@@ -1,5 +1,6 @@
 """Models used for the Matter integration."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
@@ -122,7 +123,8 @@ class MatterDiscoverySchema:
     optional_attributes: tuple[type[ClusterAttributeDescriptor], ...] | None = None
 
     # [optional] the primary attribute's cluster featuremap must contain this value
-    # for example for the DoorSensor on a DoorLock Cluster
+    # for example for the DoorSensor on a DoorLock Cluster.
+    # Combine features with | to require all of them.
     featuremap_contains: int | None = None
 
     # [optional] the primary attribute's cluster ClusterRevision
@@ -162,3 +164,6 @@ class MatterDiscoverySchema:
     # [optional] the secondary (required) attribute value must NOT have this value
     # for example to filter out empty lists in list sensor values
     secondary_value_is_not: Any = UNSET
+
+    # [optional] predicate that must return True for the endpoint to match
+    endpoint_filter: Callable[[MatterEndpoint], bool] | None = None

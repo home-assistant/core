@@ -427,6 +427,10 @@ PROGRESS_FILES = {
 }
 
 
+# No text of Core uses the placeholder that the flow passes with Core's domain.
+PROGRESS_TRANSLATIONS = "component.homeassistant.config.progress."
+
+
 async def _start_progress(hass: HomeAssistant, mode: str) -> ConfigFlowResult:
     result = await hass.config_entries.flow.async_init(
         WORKER_DOMAIN, context={"source": SOURCE_USER}
@@ -450,6 +454,7 @@ async def _follow_progress(
     return results
 
 
+@pytest.mark.parametrize("ignore_missing_translations", [PROGRESS_TRANSLATIONS])
 @pytest.mark.parametrize("mode", ["instant", "slow"])
 async def test_progress_flow(
     hass: HomeAssistant, start_worker: StartWorker, mode: str
@@ -474,6 +479,7 @@ async def test_progress_flow(
     assert result["data"] == {"mode": mode}
 
 
+@pytest.mark.parametrize("ignore_missing_translations", [PROGRESS_TRANSLATIONS])
 async def test_progress_updates(hass: HomeAssistant, start_worker: StartWorker) -> None:
     """The host shows each stage and how far it is, also when asked early."""
     await start_worker(PROGRESS_FILES)
@@ -495,6 +501,7 @@ async def test_progress_updates(hass: HomeAssistant, start_worker: StartWorker) 
     ] * 2
 
 
+@pytest.mark.parametrize("ignore_missing_translations", [PROGRESS_TRANSLATIONS])
 async def test_worker_crash_ends_progress(
     hass: HomeAssistant, start_worker: StartWorker
 ) -> None:

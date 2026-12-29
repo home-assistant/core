@@ -23,17 +23,20 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_LOCATION_IDX,
     DOMAIN,
+    MANUFACTURER,
     SCAN_INTERVAL_DEFAULT,
     SCAN_INTERVAL_MINIMUM,
-    STORAGE_KEY,
     STORAGE_VER,
 )
 from .coordinator import (
@@ -42,6 +45,7 @@ from .coordinator import (
     EvoData,
     EvoLocationCoordinator,
 )
+from .helpers import as_camel_case
 from .services import async_setup_services
 from .storage import TokenManager
 
@@ -83,6 +87,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "deprecated_set_system_mode_service",
     ):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+    # Remove the token cache that was shared by every account (drop this in 2027.7.0)
+    await Store(hass, STORAGE_VER, DOMAIN, owner=DOMAIN).async_remove()
 
     async_setup_services(hass)
 
@@ -134,10 +141,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Set up evohome from a config entry."""
 
     token_manager = TokenManager(
-        hass,
-        entry.data[CONF_USERNAME],
-        entry.data[CONF_PASSWORD],
-        async_get_clientsession(hass),
+        hass, entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD], entry
     )
     account_coord = EvoAccountCoordinator(
         hass,
@@ -155,6 +159,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
         if location.tcs is None:
             _LOGGER.debug("Ignoring location %s, as it has no TCS", location.id)
             continue
+
+        # the controller's device must exist before its zones/DHW are linked to it
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, location.tcs.id)},
+            manufacturer=MANUFACTURER,
+            model=as_camel_case(location.tcs.model),
+            name=location.tcs.name,
+        )
 
         location_coord = EvoLocationCoordinator(
             hass,
@@ -179,8 +192,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Unload an evohome config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
-    """Remove the cached tokens of a deleted evohome config entry."""
-    await Store(hass, STORAGE_VER, STORAGE_KEY).async_remove()

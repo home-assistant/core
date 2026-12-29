@@ -18,6 +18,8 @@ from .entity import BondEntity
 from .models import BondData
 from .utils import BondDevice
 
+PARALLEL_UPDATES = 0
+
 
 def _bond_to_hass_position(bond_position: int) -> int:
     """Convert bond 0-open 100-closed to hass 0-closed 100-open."""

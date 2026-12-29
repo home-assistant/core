@@ -325,6 +325,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
 
         self._async_add_remove_nodes(data)
         self._async_update_moved_guests(data, previous_guest_nodes)
+
+        # aioproxmox reads the permissions again as part of a request, once
+        # they are older than its max age. The entities are created from the
+        # permissions, so set them up again with the new ones.
+        if self.proxmox.permissions != self.permissions:
+            _LOGGER.info(
+                "The permissions of the Proxmox VE user changed, reloading %s",
+                self.config_entry.title,
+            )
+            # A refresh before the reload starts must not schedule another
+            self.permissions = self.proxmox.permissions
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
         return data
 
     async def _init_proxmox(self) -> None:

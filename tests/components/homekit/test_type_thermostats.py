@@ -3178,11 +3178,10 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     await hass.async_block_till_done()
     await hass.async_block_till_done()
 
-    assert heat_cool_char.value == HC_HEAT_COOL_HEAT
+    # HAP-python refuses writes to an unavailable accessory
+    assert heat_cool_char.value == HC_HEAT_COOL_OFF
     assert acc.available is False
-    assert call_set_hvac_mode
-    assert call_set_hvac_mode[0].data[TargetKey.ENTITY_ID] == entity_id
-    assert call_set_hvac_mode[0].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
+    assert not call_set_hvac_mode
 
     hass.states.async_set(
         entity_id,
@@ -3191,7 +3190,7 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     )
     await hass.async_block_till_done()
 
-    assert heat_cool_char.value == HC_HEAT_COOL_HEAT
+    assert heat_cool_char.value == HC_HEAT_COOL_OFF
     assert acc.available is True
 
     await hk_driver.async_set_characteristics(
@@ -3212,8 +3211,8 @@ async def test_thermostat_handles_unknown_state(hass: HomeAssistant, hk_driver) 
     assert heat_cool_char.value == HC_HEAT_COOL_HEAT
     assert acc.available is True
     assert call_set_hvac_mode
-    assert call_set_hvac_mode[1].data[TargetKey.ENTITY_ID] == entity_id
-    assert call_set_hvac_mode[1].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
+    assert call_set_hvac_mode[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_hvac_mode[0].data[ClimateServiceArgument.HVAC_MODE] == HVACMode.HEAT
 
 
 async def test_thermostat_reversed_min_max(hass: HomeAssistant, hk_driver) -> None:
