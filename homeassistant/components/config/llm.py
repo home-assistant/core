@@ -1399,8 +1399,9 @@ class ListUsersTool(Tool):
         "the Home Assistant auth provider. An inactive user cannot log in. A "
         "local-only user can only log in from the local network. 'mfa_modules' "
         "names the multi-factor authentication modules that the user has set up: "
-        "with an empty list, the user logs in without a second factor. Users "
-        "that Home Assistant made for itself are not listed."
+        "with an empty list, the user logs in without a second factor. A login "
+        "from a trusted network does not ask for the second factor. Users that "
+        "Home Assistant made for itself are not listed."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
