@@ -48,6 +48,7 @@ from . import LaCrosseConfigEntry
 from .const import (
     CONF_BAUD,
     CONF_DATARATE,
+    CONF_EXPIRE_AFTER,
     CONF_FREQUENCY,
     CONF_JEELINK_LED,
     CONF_LEGACY_CONFIGURED_TYPES,
@@ -67,6 +68,7 @@ TYPES = ["battery", "humidity", "temperature"]
 SENSOR_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): cv.positive_int,
+        probatio.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
         probatio.Required(CONF_TYPE): probatio.In(TYPES),
         probatio.Optional(CONF_NAME): cv.string,
     }
