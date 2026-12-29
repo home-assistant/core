@@ -438,9 +438,24 @@ async def test_validate_statistics(
 @pytest.mark.parametrize(
     ("statistic_id", "tool_args", "sums"),
     [
-        pytest.param(ENERGY_ID, {"adjustment": -1}, [2, 2, 4], id="entity"),
-        pytest.param(EXTERNAL_ID, {"adjustment": -1}, [2, 2, 4], id="external"),
-        pytest.param(COUNT_ID, {"adjustment": -1}, [2, 2, 4], id="no_unit"),
+        pytest.param(
+            ENERGY_ID,
+            {"adjustment": -1, "adjustment_unit": "kWh"},
+            [2, 2, 4],
+            id="entity",
+        ),
+        pytest.param(
+            EXTERNAL_ID,
+            {"adjustment": -1, "adjustment_unit": "kWh"},
+            [2, 2, 4],
+            id="external",
+        ),
+        pytest.param(
+            COUNT_ID,
+            {"adjustment": -1, "adjustment_unit": ""},
+            [2, 2, 4],
+            id="no_unit",
+        ),
         pytest.param(
             ENERGY_ID,
             {"adjustment": 500, "adjustment_unit": "Wh"},
@@ -486,6 +501,14 @@ async def test_adjust_statistics_sum(
         ),
         pytest.param({"start_time": "yesterday"}, "Invalid start_time", id="time"),
         pytest.param(
+            {"adjustment": "nan"}, "The adjustment must be a finite number", id="nan"
+        ),
+        pytest.param(
+            {"adjustment": "-inf"},
+            "The adjustment must be a finite number",
+            id="infinity",
+        ),
+        pytest.param(
             {"adjustment_unit": "cats"}, "Cannot convert cats to kWh", id="unit"
         ),
     ],
@@ -502,6 +525,7 @@ async def test_adjust_statistics_sum_invalid(
         "statistic_id": ENERGY_ID,
         "start_time": "2026-01-01T13:00:00+00:00",
         "adjustment": -1,
+        "adjustment_unit": "kWh",
     } | tool_args
     with pytest.raises(HomeAssistantError, match=error):
         await _call_tool(llm_api, ADJUST_TOOL, **args)

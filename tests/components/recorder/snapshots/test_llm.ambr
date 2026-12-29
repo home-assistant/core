@@ -435,7 +435,7 @@
             'type': 'number',
           }),
           'adjustment_unit': dict({
-            'description': "The unit of the adjustment, like 'kWh' (default: the unit of the stored statistics).",
+            'description': "The unit of the adjustment: the 'unit' that history__get_history gives for the statistic, like 'kWh'. An empty string means no unit.",
             'type': 'string',
           }),
           'start_time': dict({
@@ -451,6 +451,7 @@
           'statistic_id',
           'start_time',
           'adjustment',
+          'adjustment_unit',
         ]),
         'type': 'object',
       }),

@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime
 from fnmatch import fnmatchcase
 from functools import partial
+import math
 from typing import override
 
 import probatio
@@ -372,11 +373,12 @@ class AdjustStatisticsSumTool(Tool):
                 "adjustment",
                 description="The value to add to the change. It can be negative.",
             ): probatio.Coerce(float),
-            probatio.Optional(
+            probatio.Required(
                 "adjustment_unit",
                 description=(
-                    "The unit of the adjustment, like 'kWh' (default: the unit "
-                    "of the stored statistics)."
+                    "The unit of the adjustment: the 'unit' that "
+                    "history__get_history gives for the statistic, like 'kWh'. "
+                    "An empty string means no unit."
                 ),
             ): str,
         }
@@ -390,11 +392,13 @@ class AdjustStatisticsSumTool(Tool):
         args = self.parameters(tool_input.tool_args)
         statistic_id: str = args["statistic_id"]
         start_time = _parse_time(args, "start_time")
+        if not math.isfinite(args["adjustment"]):
+            raise HomeAssistantError("The adjustment must be a finite number.")
         metadata = (await _async_get_metadata(hass, [statistic_id]))[statistic_id]
         if not metadata["has_sum"]:
             raise HomeAssistantError(f"The statistic '{statistic_id}' has no sum.")
         unit = metadata["unit_of_measurement"]
-        adjustment_unit: str | None = args.get("adjustment_unit", unit)
+        adjustment_unit: str | None = args["adjustment_unit"] or None
         if adjustment_unit != unit and not can_convert_units(
             metadata["unit_class"], adjustment_unit, unit
         ):
