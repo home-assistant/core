@@ -20,6 +20,7 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfLength,
     UnitOfMass,
+    UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
 )
@@ -492,6 +493,45 @@ SLEEP_SENSORS: list[
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: _sleep_stage_minutes(data, "LIGHT"),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthSleepCoordinator, float | None](
+        key="sleep_temperature",
+        translation_key="sleep_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: (
+            data.sleep_temperature.nightly_temperature_celsius
+            if data and data.sleep_temperature
+            else None
+        ),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthSleepCoordinator, float | None](
+        key="sleep_temperature_variation",
+        translation_key="sleep_temperature_variation",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        device_class=SensorDeviceClass.TEMPERATURE_DELTA,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.sleep_temperature_variation if data else None,
+        suggested_unit_fn=lambda units: (
+            UnitOfTemperature.FAHRENHEIT if units is US_CUSTOMARY_SYSTEM else None
+        ),
+    ),
+    GoogleHealthSensorEntityDescription[GoogleHealthSleepCoordinator, float | None](
+        key="sleep_temperature_baseline",
+        translation_key="sleep_temperature_baseline",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: (
+            data.sleep_temperature.baseline_temperature_celsius
+            if data and data.sleep_temperature
+            else None
+        ),
     ),
 ]
 

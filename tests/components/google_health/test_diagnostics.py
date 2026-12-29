@@ -74,6 +74,9 @@ async def test_diagnostics_empty_data(
     mock_google_health_client.sleep.list.return_value = ListDataPointResult(
         _ListDataPointsModel(data_points=[])
     )
+    mock_google_health_client.daily_sleep_temperature_derivations.list.return_value = (
+        empty_list
+    )
 
     assert await integration_setup()
 

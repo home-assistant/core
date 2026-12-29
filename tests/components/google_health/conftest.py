@@ -12,6 +12,7 @@ from google_health_api.model import (
     DAILY_OXYGEN_SATURATION,
     DAILY_RESPIRATORY_RATE,
     DAILY_RESTING_HEART_RATE,
+    DAILY_SLEEP_TEMPERATURE_DERIVATIONS,
     DAILY_VO2_MAX,
     HEART_RATE,
     HEIGHT,
@@ -253,6 +254,10 @@ def mock_google_health_client() -> Generator[AsyncMock]:
         client.sleep.required_read_scopes = [
             "https://www.googleapis.com/auth/googlehealth.sleep.readonly"
         ]
+        client.daily_sleep_temperature_derivations = AsyncMock()
+        client.daily_sleep_temperature_derivations.list.return_value = _list_fixture(
+            "sleep_temperature.json", DAILY_SLEEP_TEMPERATURE_DERIVATIONS
+        )
         client.get_identity.return_value = Identity.from_dict(
             load_json_object_fixture("identity.json", DOMAIN)
         )
