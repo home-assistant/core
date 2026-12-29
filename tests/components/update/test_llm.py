@@ -57,6 +57,17 @@ class CommandUpdateEntity(MockUpdateEntity):
         """Send the install command."""
 
 
+class RefreshUpdateEntity(MockUpdateEntity):
+    """Update entity that finds a newer version during the install."""
+
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Install the latest version and find a newer one."""
+        self._attr_installed_version = self.latest_version
+        self._attr_latest_version = "1.0.2"
+
+
 @pytest.fixture
 def slow_update() -> SlowUpdateEntity:
     """Return an update entity with a slow install."""
@@ -99,6 +110,13 @@ async def llm_api(
             CommandUpdateEntity(
                 name="Command update",
                 unique_id="command_update",
+                installed_version="1.0.0",
+                latest_version="1.0.1",
+                supported_features=UpdateEntityFeature.INSTALL,
+            ),
+            RefreshUpdateEntity(
+                name="Refresh update",
+                unique_id="refresh_update",
                 installed_version="1.0.0",
                 latest_version="1.0.1",
                 supported_features=UpdateEntityFeature.INSTALL,
@@ -387,6 +405,19 @@ async def test_install_errors(
         await llm_api.async_call_tool(llm.ToolInput(INSTALL_TOOL, tool_args))
 
     assert exc_info.value.translation_key == translation_key
+
+
+async def test_install_newer_version_found(llm_api: llm.APIInstance) -> None:
+    """Test an install is finished when a newer version shows during it."""
+    entity_id = "update.refresh_update"
+
+    result = await _call(llm_api, INSTALL_TOOL, entity_id=entity_id)
+
+    assert result == {
+        "entity_id": entity_id,
+        "status": "finished",
+        "installed_version": "1.0.1",
+    }
 
 
 async def test_install_command_only(

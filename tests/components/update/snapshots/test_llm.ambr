@@ -30,6 +30,19 @@
       }),
       dict({
         'auto_update': False,
+        'entity_id': 'update.refresh_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Refresh update',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
         'entity_id': 'update.slow_update',
         'features': list([
           'install',
@@ -182,6 +195,19 @@
         'installed_version': '1.0.0',
         'latest_version': '1.0.1',
         'name': 'Command update',
+        'skipped': False,
+        'update_available': True,
+      }),
+      dict({
+        'auto_update': False,
+        'entity_id': 'update.refresh_update',
+        'features': list([
+          'install',
+        ]),
+        'in_progress': False,
+        'installed_version': '1.0.0',
+        'latest_version': '1.0.1',
+        'name': 'Refresh update',
         'skipped': False,
         'update_available': True,
       }),

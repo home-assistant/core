@@ -251,6 +251,8 @@ class InstallTool(Tool):
         args = self.parameters(tool_input.tool_args)
         entity_id: str = args["entity_id"]
         entity = _get_entity(hass, entity_id)
+        # The latest version can change during the install
+        version = args.get("version", entity.latest_version)
         service_data: dict[str, Any] = {UpdateServiceArgument.BACKUP: args["backup"]}
         if "version" in args:
             service_data[UpdateServiceArgument.VERSION] = args["version"]
@@ -270,7 +272,7 @@ class InstallTool(Tool):
         if done:
             install.result()
             # Some devices only take the command and install the update later
-            if entity.installed_version == args.get("version", entity.latest_version):
+            if entity.installed_version == version:
                 return ToolResult(
                     data={
                         "entity_id": entity_id,
