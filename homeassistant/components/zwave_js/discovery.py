@@ -1,14 +1,13 @@
 """Map Z-Wave nodes and values to Home Assistant entities."""
 
 from collections.abc import Generator
-from dataclasses import dataclass
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import Value as ZwaveValue
 
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import Platform
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
@@ -29,13 +28,7 @@ from .light import (
     GENERIC_DISCOVERY_SCHEMAS as LIGHT_GENERIC_SCHEMAS,
 )
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
-from .models import (
-    BaseDiscoverySchemaDataTemplate,
-    FirmwareVersionRange,
-    NewZWaveDiscoverySchema,
-    ZwaveDiscoveryInfo,
-    ZWaveValueDiscoverySchema,
-)
+from .models import NewZWaveDiscoverySchema, ZWaveValueDiscoverySchema
 from .number import (
     DISCOVERY_SCHEMAS as NUMBER_SCHEMAS,
     GENERIC_DISCOVERY_SCHEMAS as NUMBER_GENERIC_SCHEMAS,
@@ -45,7 +38,7 @@ from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
 from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 
-# The order is significant, since new schemas are tried in this order.
+# The order is significant, since the schemas are tried in this order.
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
 # so the current lock mode select also discovers the value, but the select
 # schema consumes it.
@@ -82,58 +75,7 @@ NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
 ]
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
-
-@dataclass
-class ZWaveDiscoverySchema:
-    """Z-Wave discovery schema.
-
-    The Z-Wave node and it's (primary) value for an entity must match these conditions.
-    Use the Z-Wave specifications to find out the values for these parameters:
-    https://github.com/zwave-js/specs/tree/master
-    """
-
-    # specify the hass platform for which this scheme applies (e.g. light, sensor)
-    platform: Platform
-    # primary value belonging to this discovery scheme
-    primary_value: ZWaveValueDiscoverySchema
-    # [optional] hint for platform
-    hint: str | None = None
-    # [optional] template to generate platform specific data to use in setup
-    data_template: BaseDiscoverySchemaDataTemplate | None = None
-    # [optional] the node's manufacturer_id must match ANY of these values
-    manufacturer_id: set[int] | None = None
-    # [optional] the node's product_id must match ANY of these values
-    product_id: set[int] | None = None
-    # [optional] the node's product_type must match ANY of these values
-    product_type: set[int] | None = None
-    # [optional] the node's firmware_version must be within this range
-    firmware_version_range: FirmwareVersionRange | None = None
-    # [optional] the node's generic device class must match ANY of these values
-    device_class_generic: set[str] | None = None
-    # [optional] the node's or endpoint's generic device class must NOT match ANY of these values
-    not_device_class_generic: set[str] | None = None
-    # [optional] the node's specific device class must match ANY of these values
-    device_class_specific: set[str] | None = None
-    # [optional] additional values that ALL need to be present
-    # on the node for this scheme to pass
-    required_values: list[ZWaveValueDiscoverySchema] | None = None
-    # [optional] additional values that MAY NOT be present
-    # on the node for this scheme to pass
-    absent_values: list[ZWaveValueDiscoverySchema] | None = None
-    # [optional] bool to specify if this primary value may be discovered
-    # by multiple platforms
-    allow_multi: bool = False
-    # [optional] bool to specify whether state is assumed
-    # and events should be fired on value update
-    assumed_state: bool = False
-    # [optional] bool to specify whether entity should be enabled by default
-    entity_registry_enabled_default: bool = True
-    # [optional] the entity category for the discovered entity
-    entity_category: EntityCategory | None = None
-
-
-# Temporary workaround for new schemas
-ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...] = (
+ALL_DISCOVERY_SCHEMAS: tuple[NewZWaveDiscoverySchema, ...] = (
     *(
         new_schema
         for _schemas in NEW_DISCOVERY_SCHEMAS.values()
@@ -142,15 +84,13 @@ ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...
     *NEW_GENERIC_DISCOVERY_SCHEMAS,
 )
 
-_SCHEMAS_BY_COMMAND_CLASS: dict[
-    int, tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...]
-] = {}
+_SCHEMAS_BY_COMMAND_CLASS: dict[int, tuple[NewZWaveDiscoverySchema, ...]] = {}
 
 
 @callback
 def _async_schemas_for_command_class(
     command_class: int,
-) -> tuple[ZWaveDiscoverySchema | NewZWaveDiscoverySchema, ...]:
+) -> tuple[NewZWaveDiscoverySchema, ...]:
     """Return the schemas that can match a value of the given command class."""
     if (schemas := _SCHEMAS_BY_COMMAND_CLASS.get(command_class)) is None:
         schemas = _SCHEMAS_BY_COMMAND_CLASS[command_class] = tuple(
@@ -165,7 +105,7 @@ def _async_schemas_for_command_class(
 @callback
 def async_discover_node_values(
     node: ZwaveNode, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
-) -> Generator[ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo]:
+) -> Generator[NewZwaveDiscoveryInfo]:
     """Run discovery on ZWave node and return matching (primary) values."""
     for value in node.values.values():
         # We don't need to rediscover an already processed value_id
@@ -176,7 +116,7 @@ def async_discover_node_values(
 @callback
 def async_discover_single_value(
     value: ZwaveValue, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
-) -> Generator[ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo]:
+) -> Generator[NewZwaveDiscoveryInfo]:
     """Run discovery on a single ZWave value and return matching schema info."""
     value_id = value.value_id
     device_discovered_value_ids = discovered_value_ids[device.id]
@@ -294,10 +234,8 @@ def async_discover_single_value(
             continue
 
         # check primary value filter
-        if (
-            isinstance(schema, NewZWaveDiscoverySchema)
-            and schema.primary_value_filter is not None
-            and not schema.primary_value_filter(value)
+        if schema.primary_value_filter is not None and not schema.primary_value_filter(
+            value
         ):
             continue
 
@@ -342,38 +280,18 @@ def async_discover_single_value(
 
         # all checks passed, this value belongs to an entity
 
-        discovery_info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo
-
-        # Temporary workaround for new schemas
-        if isinstance(schema, NewZWaveDiscoverySchema):
-            discovery_info = NewZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=schema.assumed_state,
-                platform=schema.platform,
-                platform_data_template=schema.data_template,
-                platform_data=resolved_data,
-                additional_value_ids_to_watch=additional_value_ids_to_watch,
-                entity_class=schema.entity_class,
-                entity_description=schema.entity_description,
-                discovery_suppressed=schema.discovery_suppressed,
-            )
-
-        else:
-            discovery_info = ZwaveDiscoveryInfo(
-                node=value.node,
-                primary_value=value,
-                assumed_state=schema.assumed_state,
-                platform=schema.platform,
-                platform_hint=schema.hint,
-                platform_data_template=schema.data_template,
-                platform_data=resolved_data,
-                additional_value_ids_to_watch=additional_value_ids_to_watch,
-                entity_registry_enabled_default=schema.entity_registry_enabled_default,
-                entity_category=schema.entity_category,
-            )
-
-        yield discovery_info
+        yield NewZwaveDiscoveryInfo(
+            node=value.node,
+            primary_value=value,
+            assumed_state=schema.assumed_state,
+            platform=schema.platform,
+            platform_data_template=schema.data_template,
+            platform_data=resolved_data,
+            additional_value_ids_to_watch=additional_value_ids_to_watch,
+            entity_class=schema.entity_class,
+            entity_description=schema.entity_description,
+            discovery_suppressed=schema.discovery_suppressed,
+        )
 
         # prevent re-discovery of the (primary) value if not allowed
         if not schema.allow_multi:

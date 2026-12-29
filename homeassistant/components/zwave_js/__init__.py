@@ -164,7 +164,7 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
+from .models import ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
 
 CONNECT_TIMEOUT = 10
@@ -663,14 +663,12 @@ def _is_rediscovered(
 
 
 def _is_same_schema(
-    disc_info: PlatformZwaveDiscoveryInfo,
-    other_disc_info: PlatformZwaveDiscoveryInfo,
+    disc_info: NewZwaveDiscoveryInfo,
+    other_disc_info: NewZwaveDiscoveryInfo,
 ) -> bool:
     """Return whether two discovery infos of a value come from the same schema."""
     return (
-        isinstance(disc_info, NewZwaveDiscoveryInfo)
-        and isinstance(other_disc_info, NewZwaveDiscoveryInfo)
-        and disc_info.platform == other_disc_info.platform
+        disc_info.platform == other_disc_info.platform
         and disc_info.entity_class is other_disc_info.entity_class
         and disc_info.entity_description is other_disc_info.entity_description
     )
@@ -1083,9 +1081,7 @@ class NodeEvents:
         self.dev_reg = controller_events.dev_reg
         self.ent_reg = er.async_get(hass)
         self.hass = hass
-        self.value_updates_disc_info: dict[
-            int, dict[str, PlatformZwaveDiscoveryInfo]
-        ] = {}
+        self.value_updates_disc_info: dict[int, dict[str, NewZwaveDiscoveryInfo]] = {}
         # per-node cache mapping primary value IDs to their endpoint child device,
         # keyed by node_id; used by the late-value path to resolve child-device placement
         self.endpoint_devices_by_node: dict[
@@ -1093,7 +1089,7 @@ class NodeEvents:
         ] = {}
         # discovery infos of the added entities, keyed by primary value ID;
         # maintained by the entities themselves
-        self._added_disc_infos: defaultdict[str, list[PlatformZwaveDiscoveryInfo]] = (
+        self._added_disc_infos: defaultdict[str, list[NewZwaveDiscoveryInfo]] = (
             defaultdict(list)
         )
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
@@ -1125,7 +1121,7 @@ class NodeEvents:
         self.controller_events.discovered_value_ids.pop(device.id, None)
 
         # Store the discovery info so it can be reused when re-discovering entities
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo] = {}
+        value_updates_disc_info: dict[str, NewZwaveDiscoveryInfo] = {}
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
 
         # run discovery on all node values and create/update entities
@@ -1275,8 +1271,8 @@ class NodeEvents:
     @callback
     def async_handle_discovery_info(
         self,
-        disc_info: PlatformZwaveDiscoveryInfo,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        disc_info: NewZwaveDiscoveryInfo,
+        value_updates_disc_info: dict[str, NewZwaveDiscoveryInfo],
     ) -> None:
         """Handle discovery info and all dependent tasks."""
         if disc_info.discovery_suppressed:
@@ -1310,7 +1306,7 @@ class NodeEvents:
     @callback
     def async_on_value_added(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, NewZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Run discovery when a value is added, updated or its metadata is changed."""
@@ -1337,7 +1333,7 @@ class NodeEvents:
 
     @callback
     def async_register_disc_info(
-        self, disc_info: PlatformZwaveDiscoveryInfo
+        self, disc_info: NewZwaveDiscoveryInfo
     ) -> CALLBACK_TYPE:
         """Register the discovery info of an added entity.
 
@@ -1383,7 +1379,7 @@ class NodeEvents:
         self,
         value: Value,
         device: dr.DeviceEntry,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, NewZwaveDiscoveryInfo],
     ) -> None:
         """Run discovery on a value and handle the new discovery infos."""
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
@@ -1527,7 +1523,7 @@ class NodeEvents:
     @callback
     def async_on_value_updated_fire_event(
         self,
-        value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
+        value_updates_disc_info: dict[str, NewZwaveDiscoveryInfo],
         value: Value,
     ) -> None:
         """Fire value updated event."""
