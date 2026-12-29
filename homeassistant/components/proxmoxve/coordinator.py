@@ -1,7 +1,7 @@
 """Data Update Coordinator for Proxmox VE integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Callable, Coroutine, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -97,6 +97,9 @@ class NodeResources:
     backups: list[NodeTask]
     network_in: float | None = None
     network_out: float | None = None
+    # Whether the network rate was read, and the error if that failed
+    network_rate_read: bool = False
+    network_rate_error: ProxmoxError | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -156,7 +159,7 @@ async def _gather_per_key[_K, _T](
 def _log_failed_nodes(
     what: str,
     previous: set[str],
-    failed: dict[str, ProxmoxAPIError],
+    failed: Mapping[str, ProxmoxError],
     succeeded: set[str],
 ) -> None:
     """Log nodes that started failing or recovered."""
@@ -230,6 +233,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.permissions = PVEPermissions()
         # Online nodes whose resources could not be fetched in the last refresh
         self.failed_nodes: set[str] = set()
+        # Online nodes whose network rate could not be read in the last refresh
+        self.failed_network_rate_nodes: set[str] = set()
 
         self.new_nodes_callbacks: list[Callable[[list[ProxmoxNodeData]], None]] = []
         self.new_vms_callbacks: list[
@@ -290,6 +295,22 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         } - failed.keys()
         _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
         self.failed_nodes = set(failed)
+        network_rate_failed = {
+            name: resources.network_rate_error
+            for name, resources in node_resources.items()
+            if resources.network_rate_error is not None
+        }
+        _log_failed_nodes(
+            "network rate",
+            self.failed_network_rate_nodes,
+            network_rate_failed,
+            {
+                name
+                for name, resources in node_resources.items()
+                if resources.network_rate_read and resources.network_rate_error is None
+            },
+        )
+        self.failed_network_rate_nodes = set(network_rate_failed)
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
         for node in cluster_resources.nodes:
@@ -423,15 +444,26 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         storages = storage_resources.storages
         node_tasks = await node_endpoint.tasks(typefilter="vzdump", limit=1)
         backups = node_tasks.tasks
-        network_in, network_out = await self._get_node_network_rate(node)
+        network_rate: tuple[float | None, float | None] | None = None
+        network_rate_error: ProxmoxError | None = None
+        try:
+            network_rate = await self._get_node_network_rate(node)
+        except ProxmoxAuthError, ProxmoxConnectionError:
+            raise
+        except ProxmoxError as err:
+            # Only the network rate sensors depend on this read
+            network_rate_error = err
 
         return NodeResources(
             vms=vms,
             containers=containers,
             storages=storages,
             backups=backups,
-            network_in=network_in,
-            network_out=network_out,
+            network_in=network_rate[0] if network_rate else None,
+            network_out=network_rate[1] if network_rate else None,
+            network_rate_read=network_rate is not None
+            or network_rate_error is not None,
+            network_rate_error=network_rate_error,
         )
 
     def _network_rate_enabled(self, node: ClusterNodeResource) -> bool:
@@ -449,22 +481,19 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
 
     async def _get_node_network_rate(
         self, node: ClusterNodeResource
-    ) -> tuple[float | None, float | None]:
-        """Get the recent incoming and outgoing network rate of a node."""
+    ) -> tuple[float | None, float | None] | None:
+        """Get the recent incoming and outgoing network rate of a node.
+
+        None when it is not read: no rate sensor of the node is enabled, or the
+        user may not audit the node.
+        """
         # The sensors are disabled by default: don't add a request per node to
         # every refresh for them. Enabling one reloads the entry.
         if not self._network_rate_enabled(node) or not (
             self.permissions.has_node_permission(node.node, ProxmoxPermission.SYSAUDIT)
         ):
-            return None, None
-        try:
-            rows = (await self.proxmox.nodes(node.node).rrddata()).rows
-        except ProxmoxAuthError, ProxmoxConnectionError:
-            raise
-        except ProxmoxError as err:
-            # Only the network rate sensors depend on this read
-            _LOGGER.debug("Failed to fetch the rrddata of node %s: %s", node.node, err)
-            return None, None
+            return None
+        rows = (await self.proxmox.nodes(node.node).rrddata()).rows
         if not rows:
             return None, None
         oldest = rows[-1].time - NETWORK_RATE_MAX_AGE.total_seconds()
