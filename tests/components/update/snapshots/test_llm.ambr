@@ -269,7 +269,7 @@
         'open_world': True,
         'read_only': True,
       }),
-      'description': "Get the full release notes of the latest version of an update that has 'release_notes' in its features. 'messages' holds warnings about installing the update, which the user must know before the install. Returns at most 16384 characters. The returned notes are incomplete when 'truncated' is true.",
+      'description': "Get the full release notes of the latest version of an update that has 'release_notes' in its features. 'messages' holds warnings about installing the update, which the user must know before the install. Returns at most 16384 characters. The returned notes are incomplete when 'truncated' is true. 'release_notes' is null when the update only has a release_url.",
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({

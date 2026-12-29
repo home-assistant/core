@@ -214,6 +214,19 @@ async def test_get_release_notes_truncated(llm_api: llm.APIInstance) -> None:
     }
 
 
+async def test_get_release_notes_missing(llm_api: llm.APIInstance) -> None:
+    """Test an update without release notes returns none."""
+    entity_id = "update.update_with_release_notes"
+    with patch.object(MockUpdateEntity, "release_notes", return_value=None):
+        result = await _call(llm_api, GET_RELEASE_NOTES_TOOL, entity_id=entity_id)
+
+    assert result == {
+        "entity_id": entity_id,
+        "release_notes": None,
+        "messages": [],
+    }
+
+
 @pytest.mark.parametrize(
     ("tool_name", "tool_args", "error"),
     [

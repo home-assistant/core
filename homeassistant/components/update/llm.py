@@ -162,7 +162,8 @@ class GetReleaseNotesTool(Tool):
         "'release_notes' in its features. 'messages' holds warnings about "
         "installing the update, which the user must know before the install. "
         f"Returns at most {_MAX_RELEASE_NOTES} characters. The returned notes "
-        "are incomplete when 'truncated' is true."
+        "are incomplete when 'truncated' is true. 'release_notes' is null when "
+        "the update only has a release_url."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=True
@@ -182,7 +183,7 @@ class GetReleaseNotesTool(Tool):
                 f"Update '{entity_id}' does not have release notes."
             )
 
-        release_notes = await entity.async_release_notes() or ""
+        release_notes = await entity.async_release_notes()
         language = llm_context.language
         if not language or language == "*":
             language = hass.config.language
@@ -197,10 +198,10 @@ class GetReleaseNotesTool(Tool):
         )
         result: JsonObjectType = {
             "entity_id": entity_id,
-            "release_notes": release_notes[:_MAX_RELEASE_NOTES],
+            "release_notes": release_notes and release_notes[:_MAX_RELEASE_NOTES],
             "messages": [{**message} for message in messages],
         }
-        if len(release_notes) > _MAX_RELEASE_NOTES:
+        if release_notes and len(release_notes) > _MAX_RELEASE_NOTES:
             result["truncated"] = True
         return ToolResult(data=result)
 
