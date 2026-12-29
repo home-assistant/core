@@ -12,7 +12,8 @@ from tuya_device_handlers.definition.number import (
     NumberDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.number import (
     DEVICE_CLASS_UNITS as NUMBER_DEVICE_CLASS_UNITS,
@@ -594,7 +595,7 @@ class TuyaNumberEntity(TuyaEntity, NumberEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaNumberEntityDescription,
         definition: NumberDefinition,

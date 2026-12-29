@@ -2,7 +2,7 @@
 
 from copy import copy
 import logging
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -31,8 +31,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import ATTR_DISCOVER_DEVICES, ATTR_PARAM
-from .entity import HMDevice
+from .const import (
+    ATTR_DISCOVER_DEVICES,
+    ATTR_DISCOVERY_TYPE,
+    ATTR_PARAM,
+    DATA_HUBS,
+    DISCOVER_HUB_SENSORS,
+)
+from .entity import HMDevice, HMHub
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -299,6 +305,10 @@ def setup_platform(
     if discovery_info is None:
         return
 
+    if discovery_info[ATTR_DISCOVERY_TYPE] == DISCOVER_HUB_SENSORS:
+        add_entities(HMHubSensor(hub) for hub in hass.data[DATA_HUBS])
+        return
+
     devices = []
     for conf in discovery_info[ATTR_DISCOVER_DEVICES]:
         state = conf.get(ATTR_PARAM)
@@ -342,3 +352,34 @@ class HMSensor(HMDevice, SensorEntity):
             self._data.update({self._state: None})
         else:
             _LOGGER.critical("Unable to initialize sensor: %s", self.name)
+
+
+class HMHubSensor(SensorEntity):
+    """Representation of the service messages of a HomeMatic hub."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "service_messages"
+
+    def __init__(self, hub: HMHub) -> None:
+        """Initialize the sensor."""
+        self._hub = hub
+        self._attr_unique_id = f"{hub.name}_service_messages"
+        self._attr_translation_placeholders = {"hub": hub.name}
+
+    @property
+    @override
+    def native_value(self) -> int | None:
+        """Return the number of service messages."""
+        return self._hub.state
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the system variables of the hub."""
+        return self._hub.extra_state_attributes
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to changes of the hub."""
+        self.async_on_remove(self._hub.add_listener(self.schedule_update_ha_state))

@@ -13,7 +13,7 @@ from homeassistant.components.webhook import (
     async_unregister as webhook_unregister,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID, Platform
+from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import (
     config_validation as cv,
@@ -34,6 +34,7 @@ from . import (  # noqa: F401
     websocket_api,
 )
 from .const import (
+    ATTR_DEVICE_ID,
     ATTR_DEVICE_NAME,
     ATTR_MANUFACTURER,
     ATTR_MODEL,
@@ -75,7 +76,11 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the mobile app component."""
     store = _MobileAppStore(
-        hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+        hass,
+        STORAGE_VERSION,
+        STORAGE_KEY,
+        minor_version=STORAGE_VERSION_MINOR,
+        owner=DOMAIN,
     )
     if (app_config := await store.async_load()) is None or not isinstance(
         app_config, dict

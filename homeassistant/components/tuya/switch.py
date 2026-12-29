@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.switch import (
     SwitchDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
@@ -1022,7 +1023,7 @@ async def async_setup_entry(
 
 def _check_deprecation(
     hass: HomeAssistant,
-    device: CustomerDevice,
+    device: TuyaDevice,
     description: TuyaSwitchEntityDescription,
     entity_registry: er.EntityRegistry,
 ) -> bool:
@@ -1056,7 +1057,7 @@ def _check_deprecation(
         severity=IssueSeverity.WARNING,
         translation_key=description.deprecated,
         translation_placeholders={
-            "name": f"{device.name} {entity_entry.name or entity_entry.original_name}",
+            "name": f"{device.sdk_device.name} {entity_entry.name or entity_entry.original_name}",
             "entity": entity_id,
         },
     )
@@ -1068,7 +1069,7 @@ class TuyaSwitchEntity(TuyaEntity, SwitchEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSwitchEntityDescription,
         definition: SwitchDefinition,

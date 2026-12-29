@@ -1,5 +1,7 @@
 """Support for EnOcean devices."""
 
+from typing import TYPE_CHECKING
+
 from enocean_async import Gateway, SerialProtocol
 import probatio
 
@@ -7,7 +9,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
@@ -66,6 +68,19 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(f"Failed to start EnOcean gateway: {err}") from err
 
     config_entry.runtime_data = gateway
+
+    # Identified by the entry, so a replaced module updates the same device
+    version_info = gateway.version_info
+    if TYPE_CHECKING:
+        assert version_info is not None
+    eurid = version_info.eurid
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, config_entry.entry_id)},
+        name=config_entry.title,
+        serial_number=str(eurid) if eurid is not None else None,
+        sw_version=version_info.app_version.version_string,
+    )
 
     config_entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_SEND_MESSAGE, gateway.send_esp3_packet)

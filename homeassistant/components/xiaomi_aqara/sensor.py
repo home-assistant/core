@@ -12,7 +12,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     LIGHT_LUX,
     PERCENTAGE,
     UnitOfPower,
@@ -23,7 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import XiaomiAqaraConfigEntry
-from .const import BATTERY_MODELS, POWER_MODELS
+from .const import ATTR_BATTERY_LEVEL, BATTERY_MODELS, POWER_MODELS
 from .entity import XiaomiDevice
 
 _LOGGER = logging.getLogger(__name__)

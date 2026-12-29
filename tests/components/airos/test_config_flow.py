@@ -204,6 +204,31 @@ async def test_form_exception_handling(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    "ap_status_fixture", ["airos_wave_nano_ap-ptp.json"], indirect=True
+)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_async_get_firmware_data")
+async def test_form_wave_device(
+    hass: HomeAssistant, ap_status_fixture: AirOSData
+) -> None:
+    """Test a Wave device can be set up."""
+    flow_start = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+    menu = await hass.config_entries.flow.async_configure(
+        flow_start["flow_id"], {"next_step_id": "manual"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "WaveNano-AP"
+    assert result["data"] == MOCK_CONFIG
+    assert result["result"].unique_id == ap_status_fixture.derived.mac
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reauth_flow_scenario(
     hass: HomeAssistant,
@@ -814,12 +839,14 @@ async def test_configure_device_flow_exceptions(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_airos_client", "mock_async_get_firmware_data")
 async def test_dhcp_ip_changed_updates_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """DHCP event with new IP should update the config entry and reload."""
     mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     macaddress = mock_config_entry.unique_id.lower().replace(":", "").replace("-", "")
 

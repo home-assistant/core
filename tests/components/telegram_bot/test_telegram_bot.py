@@ -142,6 +142,42 @@ async def test_polling_platform_setup_failed(
     assert mock_polling_config_entry.reason == "Failed to set up the Telegram bot"
 
 
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_polling_platform_stopped_when_setup_fails(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test polling stops when setup fails after polling has started."""
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.polling.ApplicationBuilder"
+        ) as application_builder_class,
+        patch(
+            "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
+            side_effect=RuntimeError("mock forward error"),
+        ),
+    ):
+        application = (
+            application_builder_class.return_value.bot.return_value.build.return_value
+        )
+        application.initialize = AsyncMock()
+        application.updater.start_polling = AsyncMock()
+        application.start = AsyncMock()
+        application.updater.stop = AsyncMock()
+        application.stop = AsyncMock()
+        application.shutdown = AsyncMock()
+
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.SETUP_ERROR
+    application.updater.start_polling.assert_awaited_once()
+    application.updater.stop.assert_awaited_once()
+    application.stop.assert_awaited_once()
+    application.shutdown.assert_awaited_once()
+
+
 async def test_polling_platform_init_failed_does_not_log_token(
     hass: HomeAssistant,
     mock_polling_config_entry: MockConfigEntry,
@@ -1232,12 +1268,20 @@ async def test_send_message_no_chat_id_error(
     assert err.value.translation_placeholders == {"bot_name": "Mock Title"}
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(CommonServiceArgument.CONFIG_ENTRY_ID, id="config_entry_id"),
+        pytest.param(CommonServiceArgument.ENTITY_ID, id="entity_id"),
+    ],
+)
 async def test_send_message_config_entry_error(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    target: str,
 ) -> None:
-    """Test send message config entry error."""
+    """Test send message to a bot that is not loaded, by entry or notify entity."""
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1245,12 +1289,16 @@ async def test_send_message_config_entry_error(
     await hass.config_entries.async_unload(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    target_values = {
+        CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+        CommonServiceArgument.ENTITY_ID: "notify.mock_chat_2",
+    }
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
             TelegramBotService.SEND_MESSAGE,
             {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+                target: target_values[target],
                 TelegramBotServiceArgument.MESSAGE: "mock message",
             },
             blocking=True,

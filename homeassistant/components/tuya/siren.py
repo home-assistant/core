@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.siren import (
     SirenDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.siren import (
     SirenEntity,
@@ -102,7 +103,7 @@ class TuyaSirenEntity(TuyaEntity, SirenEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSirenEntityDescription,
         definition: SirenDefinition,

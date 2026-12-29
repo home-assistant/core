@@ -2,7 +2,7 @@
 
 from collections.abc import Generator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, create_autospec, patch
 
 from aioproxmox import ProxmoxVE
 from aioproxmox.endpoints import (
@@ -183,6 +183,14 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     client.access.permissions.return_value = PVEPermissions.from_api_response(
         MERGED_PERMISSIONS
     )
+    client.permissions = PVEPermissions()
+
+    def _read_permissions(*args: Any, **kwargs: Any) -> object:
+        """Keep what was read as the client's permissions, like the library."""
+        client.permissions = client.access.permissions.return_value
+        return DEFAULT
+
+    client.access.permissions.side_effect = _read_permissions
 
     node = _mock_endpoint(NodeEndpoint)
     qemu_list = [
@@ -302,6 +310,7 @@ def mock_config_entry() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_CONFIG,
         entry_id="1234",
+        version=3,
     )
 
 
@@ -313,4 +322,5 @@ def mock_config_entry_token_other() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_TOKEN_OTHER_CONFIG,
         entry_id="1234",
+        version=3,
     )
