@@ -631,10 +631,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                     self._account_locked = True
                 return None
 
-        if self._session_entry is None:
+        if account is None or self._session_entry is None:
             return await self.hass.async_add_executor_job(run)
-        if account is None:
-            return None
         try:
             return await account.async_run_find_my_job(run)
         except PyiCloudException, HTTPError:

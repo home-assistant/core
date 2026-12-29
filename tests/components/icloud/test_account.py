@@ -2317,6 +2317,31 @@ async def test_lock_reading_devices_in_reauth(
     assert entry.runtime_data.api is None
 
 
+async def test_lock_on_password_retry(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Do not resume automatic login after a password retry reports a lock."""
+    with patch(
+        "homeassistant.components.icloud.account.PyiCloudService",
+        side_effect=PyiCloudFailedLoginException("expired"),
+    ) as setup:
+        await _set_up_entry(hass)
+        [flow] = _reauth_flows(hass)
+        setup.reset_mock()
+        with patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            side_effect=PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+        ) as login:
+            result = await hass.config_entries.flow.async_configure(
+                flow["flow_id"], {CONF_PASSWORD: PASSWORD}
+            )
+        login.assert_called_once()
+        assert result["errors"] == {CONF_PASSWORD: "account_locked"}
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+        await _poll(hass, freezer)
+        setup.assert_not_called()
+
+
 async def test_explicit_lock_at_login(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
