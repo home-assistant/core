@@ -44,48 +44,47 @@ async def test_setup_platform(
     ("get_status", "fault_type", "expected"),
     [
         pytest.param(
-            lambda tcs: tcs["zones"][1],
+            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
             "TempZoneActuatorLowBattery",
-            {"3432576_actuator_battery"},
+            {"3432576_actuator_battery": STATE_ON},
             id="zone_actuator",
         ),
         pytest.param(
-            lambda tcs: tcs["zones"][1],
+            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
             "TempZoneSensorLowBattery",
-            {"3432576_sensor_battery"},
+            {"3432576_sensor_battery": STATE_ON},
             id="zone_sensor",
         ),
         pytest.param(
-            lambda tcs: tcs["zones"][1],
+            lambda gwy: gwy["temperatureControlSystems"][0]["zones"][1],
             "TempZoneActuatorCommunicationLost",
-            set(),
+            {},
             id="zone_other_fault",
         ),
         pytest.param(
-            lambda tcs: tcs["dhw"],
+            lambda gwy: gwy["temperatureControlSystems"][0]["dhw"],
             "DHWSensorLowBattery",
-            {"3933910_sensor_battery"},
+            {"3933910_sensor_battery": STATE_ON},
             id="dhw_sensor",
         ),
     ],
 )
 @pytest.mark.usefixtures("evohome")
-async def test_battery_sensors_follow_faults(
+async def test_binary_sensors_follow_faults(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     install: str,
     get_status: Callable[[dict[str, Any]], dict[str, Any]],
     fault_type: str,
-    expected: set[str],
+    expected: dict[str, str],
 ) -> None:
-    """Test only the sensor of a low battery is on, and only while it has the fault."""
+    """Test only the sensor of a fault changes, and only while there is the fault."""
 
-    async def poll(faults: list[dict[str, str]]) -> set[str]:
-        """Poll the location with these faults, and return the sensors that are on."""
+    async def poll(faults: list[dict[str, str]]) -> dict[str, str]:
+        """Poll the location with these faults, and return the sensors' states."""
         status: dict[str, Any] = deepcopy(location_status_fixture(install))
-        tcs_status = status["gateways"][0]["temperatureControlSystems"][0]
-        get_status(tcs_status)["activeFaults"] = faults
+        get_status(status["gateways"][0])["activeFaults"] = faults
 
         with patch(
             "tests.components.evohome.conftest.location_status_fixture",
@@ -96,14 +95,11 @@ async def test_battery_sensors_follow_faults(
             await hass.async_block_till_done()
 
         return {
-            entity_registry.entities[entity_id].unique_id
-            for entity_id in hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)
-            if hass.states.is_state(entity_id, STATE_ON)
+            entity_registry.entities[state.entity_id].unique_id: state.state
+            for state in hass.states.async_all(BINARY_SENSOR_DOMAIN)
         }
 
-    assert await poll([]) == set()
-    assert (
-        await poll([{"faultType": fault_type, "since": "2024-07-10T11:00:00"}])
-        == expected
-    )
-    assert await poll([]) == set()
+    normal = await poll([])
+    faulty = await poll([{"faultType": fault_type, "since": "2024-07-10T11:00:00"}])
+    assert {k: v for k, v in faulty.items() if v != normal[k]} == expected
+    assert await poll([]) == normal
