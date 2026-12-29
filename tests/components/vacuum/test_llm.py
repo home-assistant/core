@@ -312,6 +312,40 @@ async def test_set_area_mapping_keeps_option_set_during_fetch(
     }
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "tool_args"),
+    [
+        pytest.param(GET_SEGMENTS_TOOL, {}, id="get"),
+        pytest.param(
+            SET_AREA_MAPPING_TOOL,
+            {"areas": [{"area_id": "kitchen", "segment_ids": ["seg_1"]}]},
+            id="set",
+        ),
+    ],
+)
+async def test_vacuum_removed_during_fetch(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    vacuum: MockVacuumWithCleanArea,
+    tool_name: str,
+    tool_args: dict[str, Any],
+) -> None:
+    """Test a vacuum that is removed while the segments are fetched."""
+
+    async def get_segments() -> list[Segment]:
+        entity_registry.async_remove(VACUUM)
+        await hass.async_block_till_done()
+        return SEGMENTS
+
+    with (
+        patch.object(vacuum, "async_get_segments", get_segments),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _async_call_tool(hass, tool_name, {"entity_id": VACUUM, **tool_args})
+
+    assert str(exc_info.value) == f"Vacuum '{VACUUM}' not found."
+
+
 async def test_set_area_mapping_keeps_segment_id(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

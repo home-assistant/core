@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 import probatio
 
@@ -65,8 +65,9 @@ def _get_entity(hass: HomeAssistant, entity_id: str) -> StateVacuumEntity:
 
 def _get_options(entity: StateVacuumEntity) -> Mapping[str, Any]:
     """Return the vacuum options of the entity."""
-    if TYPE_CHECKING:
-        assert entity.registry_entry is not None
+    # The vacuum can be removed while its segments are fetched
+    if entity.registry_entry is None:
+        raise HomeAssistantError(f"Vacuum '{entity.entity_id}' not found.")
     return entity.registry_entry.options.get(DOMAIN, {})
 
 
