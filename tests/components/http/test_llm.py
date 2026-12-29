@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockUser
+from syrupy.assertion import SnapshotAssertion
+from syrupy.filters import props
 
 from homeassistant.components.http import DOMAIN
 from homeassistant.components.http.ban import KEY_BAN_MANAGER, IpBan
@@ -13,6 +15,7 @@ from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
 LIST_IP_BANS_TOOL = "http__list_ip_bans"
+GET_CONFIG_TOOL = "http__get_config"
 BANNED_AT = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
 
@@ -40,11 +43,13 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
     llm_api = await _async_get_api(
         hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT, {}
     )
-    tool = next(tool for tool in llm_api.tools if tool.integration == DOMAIN)
-    assert tool.name == LIST_IP_BANS_TOOL
-    assert tool.annotations == llm.ToolAnnotations(
-        read_only=True, destructive=False, idempotent=True, open_world=False
-    )
+    tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
+    assert [tool.name for tool in tools] == [LIST_IP_BANS_TOOL, GET_CONFIG_TOOL]
+    assert [tool.annotations for tool in tools] == [
+        llm.ToolAnnotations(
+            read_only=True, destructive=False, idempotent=True, open_world=False
+        )
+    ] * 2
 
 
 @pytest.mark.parametrize(
@@ -132,3 +137,38 @@ async def test_list_ip_bans_disabled(
     tool_result = await llm_api.async_call_tool(llm.ToolInput(LIST_IP_BANS_TOOL, {}))
 
     assert tool_result == llm.ToolResult(data={"ip_ban_enabled": False, "bans": []})
+
+
+@pytest.mark.parametrize(
+    ("config", "reverts"),
+    [
+        pytest.param({}, False, id="default"),
+        pytest.param(
+            {
+                "use_x_forwarded_for": True,
+                "trusted_proxies": ["172.30.33.0/24"],
+                "login_attempts_threshold": 5,
+            },
+            True,
+            id="pending",
+        ),
+    ],
+)
+async def test_get_config(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    config: dict[str, Any],
+    reverts: bool,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the HTTP configuration is returned."""
+    llm_api = await _async_get_api(
+        hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT, config
+    )
+
+    tool_result = await llm_api.async_call_tool(llm.ToolInput(GET_CONFIG_TOOL, {}))
+
+    assert tool_result.error is False
+    assert tool_result.data == snapshot(exclude=props("created_at", "revert_at"))
+    # The trial of a configuration from YAML ends at a time that is not fixed
+    assert (tool_result.data["revert_at"] is not None) is reverts

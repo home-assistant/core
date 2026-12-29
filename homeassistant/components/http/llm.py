@@ -1,6 +1,6 @@
 """LLM tools for the HTTP integration."""
 
-from typing import override
+from typing import cast, override
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .ban import IP_BANS_FILE, KEY_BAN_MANAGER
+from .config import async_get_and_load_store
 from .const import DOMAIN
 
 _MAX_BANS = 100
@@ -73,6 +74,51 @@ class ListIpBansTool(Tool):
         return ToolResult(data=result)
 
 
+class GetConfigTool(Tool):
+    """LLM Tool to read the configuration of the HTTP server."""
+
+    name = "http__get_config"
+    title = "Get HTTP configuration"
+    description = (
+        "Get the configuration of the web server of Home Assistant, to check how "
+        "Home Assistant can be reached and how it is protected. "
+        "'active_config_type' tells which configuration the server runs with: "
+        "'stable', 'pending', or 'default' when the server could not start "
+        "with the others. 'pending' is a changed configuration on trial: "
+        "unless the user confirms it, Home Assistant goes back to 'stable' at "
+        "'revert_at'. A pending configuration with an 'error' failed and is not "
+        "used. The server uses HTTPS only when ssl_certificate is set. "
+        "ssl_peer_certificate makes clients show a certificate. With "
+        "use_x_forwarded_for, Home Assistant is behind a reverse proxy and "
+        "takes the address of a client from the proxies in trusted_proxies. "
+        "login_attempts_threshold is the number of failed logins after which an "
+        "address is banned, and -1 means addresses are never banned for failed "
+        "logins. http__list_ip_bans lists the banned addresses. The user "
+        "changes this configuration in the settings of Home Assistant."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the HTTP configuration."""
+        store = await async_get_and_load_store(hass)
+        revert_at = store.revert_deadline
+        return ToolResult(
+            data={
+                "active_config_type": store.active_config_type,
+                "stable": cast(JsonObjectType, store.stable),
+                "pending": cast(JsonObjectType | None, store.pending),
+                "revert_at": revert_at.isoformat() if revert_at else None,
+                "default": cast(JsonObjectType, store.default),
+            }
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -81,4 +127,4 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[ListIpBansTool()])
+    return LLMTools(tools=[ListIpBansTool(), GetConfigTool()])
