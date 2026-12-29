@@ -220,16 +220,13 @@ def _async_get_issues(
     return data_issues
 
 
-async def _async_get_json_file_response(
+async def _async_get_payload(
     hass: HomeAssistant,
     data: Mapping[str, Any],
     data_issues: list[dict[str, Any]] | None,
-    filename: str,
     domain: str,
-    d_id: str,
-    sub_id: str | None = None,
-) -> web.Response:
-    """Return JSON file from dictionary."""
+) -> dict[str, Any]:
+    """Return the diagnostics with info about the system and the integration."""
     hass_sys_info = await async_get_system_info(hass)
     hass_sys_info["run_as_root"] = hass_sys_info["user"] == "root"
     del hass_sys_info["user"]
@@ -252,6 +249,20 @@ async def _async_get_json_file_response(
     }
     if data_issues is not None:
         payload["issues"] = data_issues
+    return payload
+
+
+async def _async_get_json_file_response(
+    hass: HomeAssistant,
+    data: Mapping[str, Any],
+    data_issues: list[dict[str, Any]] | None,
+    filename: str,
+    domain: str,
+    d_id: str,
+    sub_id: str | None = None,
+) -> web.Response:
+    """Return JSON file from dictionary."""
+    payload = await _async_get_payload(hass, data, data_issues, domain)
     try:
         json_data = json.dumps(payload, indent=2, cls=ExtendedJSONEncoder)
     except TypeError:
