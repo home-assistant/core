@@ -1063,7 +1063,12 @@ class IcloudAccount:
             api = self.api
             if api is None:
                 return False
-            if self.requires_verification_code or api.requires_2fa or api.requires_2sa:
+            if (
+                self.requires_verification_code
+                or api.requires_2fa
+                or api.requires_2sa
+                or self._deferred_challenge is api
+            ):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="verification_required"
                 )

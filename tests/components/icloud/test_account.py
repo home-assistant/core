@@ -1336,7 +1336,10 @@ async def test_find_my_session_manual_poll_after_challenge(
         try:
             assert await hass.async_add_executor_job(started.wait, 3)
             update = hass.async_create_task(
-                entry.runtime_data.async_update(), eager_start=True
+                hass.services.async_call(
+                    DOMAIN, "update", {"account": USERNAME}, blocking=True
+                ),
+                eager_start=True,
             )
             release.set()
             assert await hass.async_add_executor_job(polling.wait, 3)
@@ -1375,10 +1378,65 @@ async def test_find_my_session_two_step_challenge(
         ]
         assert not entry.runtime_data.requires_verification_code
         await _poll(hass, freezer)
-        await entry.runtime_data.async_update()
+        await hass.services.async_call(
+            DOMAIN, "update", {"account": USERNAME}, blocking=True
+        )
         refresh.assert_called_once_with(locate=False)
         service.authenticate.assert_not_called()
         assert len(_reauth_flows(hass)) == 1
+
+
+async def test_find_my_session_action_before_manual_poll(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A queued device action cannot bypass a challenge deferred to a manual poll."""
+    service, _ = polling_service
+    await _set_up_entry(hass)
+    started = threading.Event()
+    release = threading.Event()
+    responses = Mock(
+        side_effect=[PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)), None]
+    )
+
+    def refresh(*, locate: bool) -> None:
+        started.set()
+        assert release.wait(10)
+        responses()
+
+    with (
+        patch.object(service.devices, "refresh", side_effect=refresh),
+        patch.object(next(iter(service.devices)), "play_sound") as sound,
+    ):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(started.wait, 3)
+            action = hass.async_create_task(
+                hass.services.async_call(
+                    DOMAIN,
+                    "play_sound",
+                    {"account": USERNAME, "device_name": "iPhone"},
+                    blocking=True,
+                ),
+                eager_start=True,
+            )
+            update = hass.async_create_task(
+                hass.services.async_call(
+                    DOMAIN, "update", {"account": USERNAME}, blocking=True
+                ),
+                eager_start=True,
+            )
+        finally:
+            release.set()
+        await update
+        with pytest.raises(HomeAssistantError) as err:
+            await action
+        assert err.value.translation_key == "verification_required"
+        assert not _reauth_flows(hass)
+        sound.assert_not_called()
+        service.authenticate.assert_called_once_with()
 
 
 async def test_find_my_session_unloaded_while_refreshing(
