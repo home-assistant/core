@@ -140,7 +140,7 @@
     }),
     'repairs__ignore_issue': dict({
       'annotations': dict({
-        'destructive': False,
+        'destructive': True,
         'idempotent': True,
         'open_world': False,
         'read_only': False,

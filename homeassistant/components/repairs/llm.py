@@ -423,7 +423,7 @@ class IgnoreIssueTool(Tool):
         "Only ignore an issue when the user asks for it."
     )
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=True, idempotent=True, open_world=False
     )
     integration = DOMAIN
     parameters = probatio.Schema(
