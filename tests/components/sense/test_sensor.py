@@ -36,6 +36,11 @@ from .const import (
     MONITOR_ID,
 )
 
+# Start away from the provisional statistics import at minute 1 of each hour.
+# The import runs as a background task and can still be running when the test
+# ends if the clock moves past minute 1 during the test.
+pytestmark = pytest.mark.freeze_time("2026-01-15 10:05:00+00:00")
+
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensors(

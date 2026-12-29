@@ -73,7 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoborockConfigEntry) -> 
         user_data=user_data,
         base_url=entry.data[CONF_BASE_URL],
     )
-    cache = CacheStore(hass, entry.entry_id)
+    cache = CacheStore(hass, entry)
 
     entry.runtime_data = RoborockCoordinators()
 
@@ -299,5 +299,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: RoborockConfigEntry) ->
 
 async def async_remove_entry(hass: HomeAssistant, entry: RoborockConfigEntry) -> None:
     """Handle removal of an entry."""
-    store = CacheStore(hass, entry.entry_id)
+    store = CacheStore(hass, entry)
     await store.async_remove()

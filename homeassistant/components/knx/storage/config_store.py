@@ -258,7 +258,11 @@ class KNXConfigStore:
         self.hass = hass
         self.config_entry = config_entry
         self._store = _KNXConfigStoreStorage(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_VERSION_MINOR
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_VERSION_MINOR,
+            owner=config_entry,
         )
         self.data = KNXConfigStoreModel(  # initialize with default structure
             entities={},
