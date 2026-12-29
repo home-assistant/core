@@ -12,10 +12,9 @@ from matter_server.common.helpers.util import create_attribute_path_from_attribu
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.number import DATA_COMPONENT as NUMBER_DATA_COMPONENT
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
@@ -1747,10 +1746,6 @@ async def test_aqara_led_strip_t2_segment_count_reading(
     assert state.attributes["max"] == expected_max
     assert state.attributes["step"] == 1
 
-    entity = hass.data[NUMBER_DATA_COMPONENT].get_entity(AQARA_SEGMENT_COUNT_ENTITY_ID)
-    assert entity is not None
-    assert type(entity.native_value) is int
-
 
 @pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
 @pytest.mark.parametrize(
@@ -1878,24 +1873,26 @@ async def test_aqara_led_strip_t2_segment_count_updates(
 @pytest.mark.parametrize(
     ("target_value", "expected_trim"),
     [
-        pytest.param(0, 59, id="below_min"),
-        pytest.param(100, 0, id="above_max"),
+        pytest.param(1, 59, id="min_bound"),
+        pytest.param(60, 0, id="max_bound"),
         pytest.param(18.4, 42, id="round_down"),
         pytest.param(18.6, 41, id="round_up"),
     ],
 )
-async def test_aqara_led_strip_t2_segment_count_clamping(
+async def test_aqara_led_strip_t2_segment_count_rounding_and_bounds(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
     target_value: float,
     expected_trim: int,
 ) -> None:
-    """Test async_set_native_value clamps and rounds target active segment count."""
-    entity = hass.data[NUMBER_DATA_COMPONENT].get_entity(AQARA_SEGMENT_COUNT_ENTITY_ID)
-    assert entity is not None
-
-    await entity.async_set_native_value(target_value)
+    """Test number.set_value rounds fractional values and handles min/max bounds."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": target_value},
+        blocking=True,
+    )
 
     assert matter_client.write_attribute.call_count == 1
     assert matter_client.write_attribute.call_args == call(
@@ -1908,6 +1905,32 @@ async def test_aqara_led_strip_t2_segment_count_clamping(
             lightStripTrimSegmentCount=expected_trim,
         ),
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+@pytest.mark.parametrize(
+    "target_value",
+    [
+        pytest.param(0, id="below_min"),
+        pytest.param(61, id="above_max"),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_aqara_led_strip_t2_segment_count_out_of_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    target_value: float,
+) -> None:
+    """Test number.set_value rejects values outside 1..base_segment_count."""
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": AQARA_SEGMENT_COUNT_ENTITY_ID, "value": target_value},
+            blocking=True,
+        )
+
+    assert matter_client.write_attribute.call_count == 0
 
 
 @pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
