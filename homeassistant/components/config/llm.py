@@ -1397,8 +1397,10 @@ class ListUsersTool(Tool):
         "List the users of Home Assistant, sorted by name, with the 'id' that "
         "other tools need as user ID. 'username' is the login name of a user of "
         "the Home Assistant auth provider. An inactive user cannot log in. A "
-        "local-only user can only log in from the local network. Users that "
-        "Home Assistant made for itself are not listed."
+        "local-only user can only log in from the local network. 'mfa_modules' "
+        "names the multi-factor authentication modules that the user has set up: "
+        "with an empty list, the user logs in without a second factor. Users "
+        "that Home Assistant made for itself are not listed."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -1421,6 +1423,9 @@ class ListUsersTool(Tool):
                 "is_admin": user.is_admin,
                 "is_active": user.is_active,
                 "local_only": user.local_only,
+                "mfa_modules": list[JsonValueType](
+                    (await hass.auth.async_get_enabled_mfa(user)).values()
+                ),
             }
             for credentials in user.credentials:
                 if credentials.auth_provider_type == "homeassistant":
