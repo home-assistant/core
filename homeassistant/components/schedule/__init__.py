@@ -86,6 +86,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             key=DOMAIN,
             version=STORAGE_VERSION,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         ),
         id_manager,
     )
