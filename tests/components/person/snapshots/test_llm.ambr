@@ -43,7 +43,7 @@
         'open_world': False,
         'read_only': False,
       }),
-      'description': 'Delete an editable person. The user and the device trackers of the person stay. Only delete a person when the user asks for it.',
+      'description': 'Delete an editable person. This does not delete the user account of the person: the account stays and can still log in. The device trackers also stay. Only delete a person when the user asks for it.',
       'parameters': dict({
         'additionalProperties': False,
         'properties': dict({
