@@ -673,6 +673,18 @@ async def _async_get_user_permissions(
     return user.permissions
 
 
+@callback
+def _async_get_device_area(
+    hass: HomeAssistant, device_id: str | None
+) -> ar.AreaEntry | None:
+    """Return the current area of the device, including inherited areas."""
+    if not device_id or (device := dr.async_get(hass).async_get(device_id)) is None:
+        return None
+    if (area_id := dr.async_get_effective_area_id(hass, device)) is None:
+        return None
+    return ar.async_get(hass).async_get_area(area_id)
+
+
 async def _async_get_voice_timers(
     intent_obj: intent.Intent, permission: str
 ) -> list[_VoiceTimer]:
@@ -682,18 +694,22 @@ async def _async_get_voice_timers(
     timer_manager: TimerManager = hass.data[TIMER_DATA]
     now = dt_util.utcnow()
     monotonic_now = time.monotonic_ns()
-    timers = [
-        _VoiceTimer(
-            item=timer.to_timer_item(now, monotonic_now),
-            owner=timer_manager,
-            device_id=timer.device_id,
-            area_id=timer.area_id,
-            floor_id=timer.floor_id,
-            language=timer.language,
+    timers: list[_VoiceTimer] = []
+    for timer in timer_manager.timers.values():
+        if timer.conversation_command:
+            continue
+        # A deleted area's ID can be reused while a timer is running.
+        area = _async_get_device_area(hass, timer.device_id)
+        timers.append(
+            _VoiceTimer(
+                item=timer.to_timer_item(now, monotonic_now),
+                owner=timer_manager,
+                device_id=timer.device_id,
+                area_id=area.id if area else None,
+                floor_id=area.floor_id if area else None,
+                language=timer.language,
+            )
         )
-        for timer in timer_manager.timers.values()
-        if not timer.conversation_command
-    ]
 
     for entry in er.async_get(hass).entities.values():
         if (
@@ -770,13 +786,7 @@ async def _async_find_timer(
             return matching_device_timers[0]
 
         # Try area/floor
-        device_registry = dr.async_get(hass)
-        area_registry = ar.async_get(hass)
-        if (
-            (device := device_registry.async_get(device_id))
-            and (area_id := dr.async_get_effective_area_id(hass, device))
-            and (area := area_registry.async_get_area(area_id))
-        ):
+        if area := _async_get_device_area(hass, device_id):
             # Try area
             matching_area_timers = [
                 t for t in matching_timers if (t.area_id == area.id)
@@ -820,17 +830,7 @@ async def _async_find_timers(
         return matching_timers
 
     # Use device id to order remaining timers
-    device_registry = dr.async_get(hass)
-    device = device_registry.async_get(device_id)
-    if device is None:
-        return matching_timers
-    area_id = dr.async_get_effective_area_id(hass, device)
-    if area_id is None:
-        return matching_timers
-
-    area_registry = ar.async_get(hass)
-    area = area_registry.async_get_area(area_id)
-    if area is None:
+    if (area := _async_get_device_area(hass, device_id)) is None:
         return matching_timers
 
     def area_floor_sort(timer: _VoiceTimer) -> int:
@@ -848,6 +848,19 @@ async def _async_find_timers(
     return matching_timers
 
 
+@callback
+def _async_resolve_timer_area(hass: HomeAssistant, value: str) -> ar.AreaEntry | None:
+    """Resolve an area name or unique alias, preserving configured whitespace."""
+    registry = ar.async_get(hass)
+    for name in (value, value.strip()):
+        if area := registry.async_get_area_by_name(name):
+            return area
+        if matches := registry.async_get_areas_by_alias(name):
+            # Never retry a shared alias as a different, trimmed name.
+            return matches[0] if len(matches) == 1 else None
+    return None
+
+
 def _filter_timers_by_slots(
     hass: HomeAssistant, timers: list[_VoiceTimer], slots: dict[str, Any]
 ) -> list[_VoiceTimer]:
@@ -857,14 +870,8 @@ def _filter_timers_by_slots(
         timers = [t for t in timers if t.name_normalized == name_norm]
 
     if "area" in slots:
-        area_name = slots["area"]["value"].strip()
-        area_registry = ar.async_get(hass)
-        if (area := area_registry.async_get_area_by_name(area_name)) is None:
-            # A shared alias must not cancel timers across multiple areas.
-            matches = area_registry.async_get_areas_by_alias(area_name)
-            if len(matches) != 1:
-                return []
-            area = matches[0]
+        if (area := _async_resolve_timer_area(hass, slots["area"]["value"])) is None:
+            return []
         timers = [t for t in timers if t.area_id == area.id]
 
     if _has_start_time(slots):

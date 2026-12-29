@@ -1267,14 +1267,17 @@ async def test_timer_status_with_names(hass: HomeAssistant, init_components) -> 
 
 @pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
-    "living_room",
+    ("area_name", "living_room"),
     [
-        pytest.param("living room", id="name"),
-        pytest.param("lounge", id="alias"),
+        pytest.param("living room", "living room", id="name"),
+        pytest.param("living room", "lounge", id="alias"),
+        pytest.param("living room\u00a0", "living room\u00a0", id="nonbreaking-space"),
+        pytest.param("living room", "\tliving room\t", id="trimmed-name"),
     ],
 )
 async def test_area_filter(
     hass: HomeAssistant,
+    area_name: str,
     living_room: str,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
@@ -1291,7 +1294,7 @@ async def test_area_filter(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create("living room", aliases={"Lounge"})
+    area_living_room = area_registry.async_create(area_name, aliases={"Lounge"})
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1912,6 +1915,40 @@ async def test_cancel_all_timers(hass: HomeAssistant, init_components) -> None:
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_cancel_timers_in_recreated_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Reusing an area ID must not target the previous occupant's timers."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+    area = area_registry.async_create("Office")
+    area_registry.async_update(area.id, name="Study")
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "speaker")}
+    )
+    device_registry.async_update_device(device.id, area_id=area.id)
+    async_register_timer_handler(hass, device.id, MagicMock())
+    manager = hass.data[TIMER_DATA]
+    timer_id = manager.start_timer(device.id, None, 5, None, "en", name="tea")
+
+    area_registry.async_delete(area.id)
+    office = area_registry.async_create("Office")
+    assert office.id == area.id
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": office.name}},
+        device_id=device.id,
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert timer_id in manager.timers
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_cancel_all_timers_area(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
@@ -2022,6 +2059,16 @@ async def test_cancel_all_timers_area(
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
     timers = result.speech_slots.get("timers", [])
     assert len(timers) == 0
+
+    # The alias is still shared when only one room has timers.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "downstairs"}},
+        device_id=device_kitchen.id,
+    )
+    assert result.speech_slots["canceled"] == 0
 
     # timers should be running in living room
     result = await intent.async_handle(
