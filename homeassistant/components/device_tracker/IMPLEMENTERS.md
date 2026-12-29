@@ -55,13 +55,14 @@ Five rules of the road:
 3. **Never adjudicate yourself**: no `consider_home` comparisons, no deciding
    `home`/`not_home`/`unavailable`, no per-device expiry math.
 4. **One module per integration**, in `hass.data[<domain>]`.
-5. Every publish names **entry, zone, sightseer, timestamp, window, sightings** — the
-   module aggregates a zone from the latest report of *each* of its sightseers, so one
-   sightseer's view is never mistaken for the zone's.
+5. Every publish names **entry, sightseer, timestamp, window, sightings** — plus **zone**
+   when the integration is zone-aware (omit it when zone-less, §2). The module aggregates a
+   zone from the latest report of *each* of its sightseers, so one sightseer's view is never
+   mistaken for the zone's.
 
 ---
 
-## 2. Setup — once per integration; zones per entry
+## 2. Setup — once per integration
 
 ```python
 presence = MergedPresence(
@@ -70,9 +71,14 @@ presence = MergedPresence(
     is_referenced=...,  # your eviction predicate
 )
 hass.data[DOMAIN]["presence"] = presence
-
-presence.register_zone(zone_id=..., entry_id=...)
 ```
+
+**Zone handling is optional — most integrations skip it.** There is no zone to register:
+a sightseer's zone is whatever its `publish` names. Publish without a `zone_id` (§3.1) and
+the integration is *zone-less* — the module adjudicates presence but names no zone, and each
+`PresenceScannerEntity` renders its users' per-entity zone choice itself (§5, §7). Only
+integrations that adjudicate presence per zone — several routers serving named zones —
+publish with a `zone_id` on every call.
 
 The two callbacks are the **only** calls the module makes into you; the table is a quick
 reference, and each is detailed below.
@@ -87,7 +93,7 @@ reference, and each is detailed below.
 **Arguments.** One frozen dataclass, `TrackedDeviceTransfer` — two named fields, no
 unpacking. `transfer.tracked_device_id` is the device — the opaque string you publish with.
 `transfer.new_config_entry_id` is the **config-entry id** now reporting the device — the same `entry_id` you
-register and publish with — or `None` when withdraw/forget left it reported by no entry
+publish with — or `None` when withdraw/forget left it reported by no entry
 (release). It is not an entity id, device-registry id, or `tracked_device_id`. There is no
 `old`: the module does not tell you the previous entry, because your **entity registry is the
 owner of record** — you resolve the current owner there, not from a callback argument.
@@ -190,7 +196,7 @@ seams; the example above matches it.
 ```python
 presence.publish(
     entry_id=self._entry_id,
-    zone_id=self._zone_id,
+    zone_id=self._zone_id,  # omit (or pass None) when zone-less (§2)
     sightseer=self._router_id,  # opaque id — by convention the address; must be stable
     at=dt_util.utcnow(),  # ONE tz-aware UTC timestamp: the end of the poll
     window=self._consider_home,  # your effective consider_home, as timedelta
@@ -203,7 +209,7 @@ presence.publish(
 
 | Field | What you pass | What the module does with it |
 |---|---|---|
-| `entry_id`, `zone_id` | which config entry, which zone | routes the report into the zone's view |
+| `entry_id`, `zone_id` | which config entry; and which zone — pass `None`, or omit, when zone-less (§2) | routes the report into the zone's view, or the zone-less view when `None` |
 | `sightseer` | an **opaque** string whose meaning only you know — by convention the address of what saw (ubus: router host/port/url); it must be **stable**: the same string across every publish and failure from that sightseer | tells routers apart within the zone; the failure signal names it |
 | `at` | the end-of-poll timestamp — one per round, not per device | stamps every sighting in the round |
 | `window` | your effective `consider_home` as a `timedelta` — computed exactly the way your schema computes it today — or `PERSISTENT` when polling is disabled | applied **verbatim**: no re-validation, no floor, no ceiling (§6.3 of the design doc) |
@@ -364,25 +370,31 @@ handles it without you writing anything.
 
 ### The single-target case (ping-style)
 
-The degenerate case is the normal case for single-target scanners — one zone, one
-sightseer, finite window:
+The degenerate case is the normal case for single-target scanners — no zone, one
+sightseer, finite window. It is also the module's default shape and the one that asks
+the least of you: ping has no zone config, so it does no zone handling at all.
 
-- `register_zone(zone_id="zone.home", entry_id=...)` once at setup;
+- the integration is zone-less (§2) — no zone is named;
 - each probe round calls `publish` with `sightseer` set to the integration's own stable id
   (any stable string works — it just must not change between rounds), `window` set to the
   integration's `consider_home`, and the target listed in `sightings` when the probe got a
-  reply; a completed round with no reply is a valid empty measurement — `publish` it with the
-  target omitted, never `failure` (§3.1);
+  reply — and no `zone_id` (omit it, or pass `None`). A completed round with no reply is a
+  valid empty measurement — `publish` it with the target omitted, never `failure` (§3.1);
 - `failure` is for a round that could not collect the measurement at all — the update
   raised, the target could not be resolved;
 - the module arms its own expiry timer — you arm nothing, as in any polling-enabled
   integration (§6).
 
-The target stays home until the window elapses without a sighting, then `not_home` — or
-`unavailable` while its sightseer is unhealthy, since an unhealthy sightseer vouches for
-nothing (§3.2). An ordinary departure is the first case: no reply is absence, not a broken
-probe. That is legacy platform-level `consider_home`, produced by the same engine as the
-two-router case above; no ubus concept (routers, subentries, completeness) is imported.
+Zone attribution happens at the entity, not here: the module's verdict says `STATE_HOME`
+(present) and names no zone, and `PresenceScannerEntity` renders it as the tracker's own
+`associated_zone` option's friendly name — or `STATE_HOME` when that option *is* the home
+zone (§7). So a user who assigned the tracker to a different zone keeps seeing that zone,
+and no migration of zone options is needed because none is retired. The target stays home
+until the window elapses without a sighting, then `not_home` — or `unavailable` while its
+sightseer is unhealthy, since an unhealthy sightseer vouches for nothing (§3.2). An ordinary
+departure is the first case: no reply is absence, not a broken probe. That is legacy
+platform-level `consider_home`, produced by the same engine as the two-router case above; no
+ubus concept (routers, subentries, completeness) is imported.
 
 ---
 
@@ -419,6 +431,17 @@ target for a ping-style integration, adapter for Bluetooth. Device naming stays 
 properties pick up the write automatically, so you don't override the `hostname` property
 the way ubus's current subclass does; the base's fallback naming follows the verdict.
 
+**Zone-less entities render their own zone.** If your integration publishes no `zone_id` (§2),
+the verdict names none: `state` is `STATE_HOME`/`STATE_NOT_HOME` and `in_zones` is empty.
+`PresenceScannerEntity` still renders correctly — it drives `is_connected` from the verdict
+and lets the base's existing option-based machinery (`entity.py:512-556`) render `state` and
+`in_zones` from the entity's own `associated_zone` option. So `STATE_HOME` presents as the
+configured zone's friendly name — or stays `STATE_HOME` when the configured zone *is* the
+home zone — and a user's per-entity zone choice is honored with zero zone work from you.
+This is the default path, and the one a ping-style integration takes. Zone-aware entities —
+the ones that publish a `zone_id` — instead render `verdict.state` / `verdict.in_zones`
+verbatim, and the per-entity option stays inert.
+
 **Nobody writes the verdict surface by hand.** `PresenceScannerEntity` subscribes in
 `async_added_to_hass` and its verdict callback writes the entity each time the module
 delivers a changed verdict;
@@ -447,7 +470,8 @@ the verdict callback; the base itself uses it for the preparation-time fetch abo
 (`PRESENCE_DESIGN.md` §6.4) — the base consults it **before** the
 `super().state_attributes` fold and the `is_connected` early return, merging its dict in
 place of the static `associated_zone` derivation; base-rendered keys (`source_type`,
-`battery_level`) win where the base has a value, `in_zones` is verdict-owned. Enforcement
+`battery_level`) win where the base has a value, `in_zones` is verdict-owned for zone-aware
+entities (zone-less ones render it from the entity's option, above). Enforcement
 ships with it: an `__init_subclass__` warning flags any subclass outside
 `homeassistant.components` that defines `_dynamic_attributes()` (`entity.py:92-113` pattern).
 
@@ -460,17 +484,17 @@ ships with it: an `__init_subclass__` warning flags any subclass outside
   another entry survives — or to `not_home`/`unavailable` if none remain.
 - **One sightseer removed (a router sub-entry under a live entry)** →
   `withdraw_sightseer(entry_id, sightseer)`: that sightseer's reports and anchors go; the
-  entry's registration and the other sightseers' evidence stand; affected devices
+  entry's other sightseers and their evidence stand; affected devices
   re-evaluate against the survivors. `withdraw_entry` cannot serve this case — it would
   discard the survivors' evidence too — and doing nothing is worse in persistent mode: the
   removed sightseer's last report stands forever, holding its devices home. A re-added
-  router needs no re-register: its next `publish` re-establishes it.
+  router needs nothing: its next `publish` re-establishes it.
 
   **When to call it:** the moment the integration learns a sightseer will never publish
   again under its id — the config entry's sub-entry for that router is deleted, its scanner
   is disabled, or the integration otherwise drops it. Call it in the same config-update
   path that removes the sightseer, not on a later poll. **When not to call it:** a
-  sightseer that is merely unreachable or failing still exists — leave it registered. Its
+  sightseer that is merely unreachable or failing still exists — do not withdraw it. Its
   devices then age honestly: sightings expire through the module's timer and the tie-break
   decides (polling-enabled), or the last report stands and a returning router simply
   publishes again (persistent). Withdrawing on silence discards a reporter that may yet
@@ -479,7 +503,8 @@ ships with it: an `__init_subclass__` warning flags any subclass outside
 - **Zone renamed** → verdicts embed the zone's friendly name, and the module watches nothing:
   listen for zone-entity changes yourself and call `presence.reevaluate()` (ubus does this with
   a zone-entity bus listener and a per-entry zone tracker).
-- **Restart** → the module is RAM-only; re-register zones during setup, as you do today.
+- **Restart** → the module is RAM-only; every sightseer is re-established by its next
+  `publish`, zones included — nothing to re-register.
   Reconcile your known-device entities from the registries yourself — the module seeds nothing
   and renders `unavailable` for a device it holds no sighting of until a `publish` lists it.
 
@@ -517,6 +542,10 @@ ships with it: an `__init_subclass__` warning flags any subclass outside
 
 ## 10. Worked example — skeleton (illustrative, not API-final)
 
+This is the **zone-aware** path (multi-router): `zone_id` on every publish/failure. A
+**zone-less** integration (§2, §5) omits it — no `zone_id` — and its entity renders the
+per-entity zone on its own (§7).
+
 ```python
 class MyRouterTracker:
     async def async_setup_entry(self, entry):
@@ -525,7 +554,6 @@ class MyRouterTracker:
         if DOMAIN not in hass.data:
             hass.data[DOMAIN] = {"presence": MergedPresence(self.hass, ...)}
         self._presence = hass.data[DOMAIN]["presence"]
-        self._presence.register_zone(zone_id=self._zone_id, entry_id=entry.entry_id)
 
     async def _async_poll(self):
         try:
