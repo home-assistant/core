@@ -46,9 +46,6 @@
       "new_version": {
         "name": "New version"
       },
-      "status": {
-        "name": "Status"
-      },
       "uptime": {
         "name": "Uptime"
       }

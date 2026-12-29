@@ -35,7 +35,6 @@ from .const import (
     ATTR_LAST_RESTART,
     ATTR_LOCAL_IP,
     ATTR_NEW_VERSION,
-    ATTR_STATUS,
     ATTR_UPTIME,
     DEFAULT_HOST,
     DEFAULT_NAME,
@@ -91,12 +90,6 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
         ),
-    ),
-    GoogleWifiSensorEntityDescription(
-        key=ATTR_STATUS,
-        translation_key=ATTR_STATUS,
-        icon="mdi:google",
-        value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
 )
 
