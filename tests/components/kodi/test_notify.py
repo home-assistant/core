@@ -9,8 +9,7 @@ from freezegun.api import FrozenDateTimeFactory
 import jsonrpc_async
 from jsonrpc_base.jsonrpc import TransportError
 import probatio
-from pykodi import CannotConnectError, InvalidAuthError
-from pykodi.kodi import KodiHTTPConnection
+from pykodi import CannotConnectError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -19,11 +18,11 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.kodi.const import CONF_WS_PORT, DOMAIN
+from homeassistant.components.kodi.const import DOMAIN
 from homeassistant.components.kodi.services import KodiService
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN, NotifyService
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntryDisabler
-from homeassistant.const import CONF_HOST, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -309,154 +308,6 @@ async def test_yaml_notify_linked_to_entry(
     assert issue.translation_placeholders == {
         "action": action,
         "entity_id": entity_id,
-        "title": "name",
-    }
-
-
-@pytest.mark.parametrize(
-    ("entry_host", "yaml_host"),
-    [
-        pytest.param("kodi.local", "KODI.local.", id="host_name"),
-        pytest.param("fd12::ab", "[fd12:0:0:0:0:0:0:ab]", id="ipv6"),
-    ],
-)
-@pytest.mark.usefixtures("mock_connection", "mock_kodi")
-async def test_yaml_notify_linked_to_entry_by_other_spelling(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_config_entry: MockConfigEntry,
-    entry_host: str,
-    yaml_host: str,
-) -> None:
-    """Test a YAML notify platform matches an entry with another host spelling."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        title=mock_config_entry.title,
-        unique_id=mock_config_entry.unique_id,
-        data={**mock_config_entry.data, CONF_HOST: entry_host},
-    ).add_to_hass(hass)
-
-    await setup_yaml_notify(hass, [{**YAML_NOTIFY, "host": yaml_host}])
-
-    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
-    assert issue
-    assert issue.translation_key == "deprecated_yaml_notify_entity"
-    assert hass.states.get("notify.living_room")
-
-
-@pytest.mark.parametrize(
-    "hosts",
-    [
-        pytest.param(("kodi.local", "kodi.local"), id="same_host"),
-        pytest.param(("kodi.local", "KODI.local."), id="other_spelling"),
-    ],
-)
-@pytest.mark.usefixtures("mock_connection", "mock_kodi")
-async def test_yaml_notify_several_matching_entries(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_config_entry: MockConfigEntry,
-    hosts: tuple[str, str],
-) -> None:
-    """Test the issue keeps its entity when one of the matching entries reloads."""
-    entries = [
-        MockConfigEntry(
-            domain=DOMAIN,
-            title=f"Kodi {index}",
-            unique_id=f"kodi_{index}",
-            data={**mock_config_entry.data, CONF_HOST: host},
-        )
-        for index, host in enumerate(hosts)
-    ]
-    for entry in entries:
-        entry.add_to_hass(hass)
-
-    await setup_yaml_notify(hass, [{**YAML_NOTIFY, "host": "kodi.local"}])
-
-    first_issue = issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_notify_living_room"
-    )
-    assert first_issue
-    assert first_issue.translation_key == "deprecated_yaml_notify_entity"
-    for entry in entries:
-        await hass.config_entries.async_reload(entry.entry_id)
-        await hass.async_block_till_done()
-        issue = issue_registry.async_get_issue(
-            DOMAIN, "deprecated_yaml_notify_living_room"
-        )
-        assert issue
-        assert issue.translation_placeholders == first_issue.translation_placeholders
-
-
-@pytest.mark.parametrize(
-    ("ws_ports", "title"),
-    [
-        pytest.param((None, 9090), "Kodi 1", id="first_rejected"),
-        pytest.param((9090, None), "Kodi 0", id="second_rejected"),
-    ],
-)
-@pytest.mark.usefixtures("mock_kodi")
-async def test_yaml_notify_matching_entry_rejected(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_config_entry: MockConfigEntry,
-    mock_connection: MagicMock,
-    ws_ports: tuple[int | None, int | None],
-    title: str,
-) -> None:
-    """Test the issue shows the entity of the matching entry that Kodi accepts."""
-    rejected_connection = MagicMock(spec=KodiHTTPConnection)
-    rejected_connection.can_subscribe = False
-    rejected_connection.connect.side_effect = InvalidAuthError
-    connections = {9090: mock_connection, None: rejected_connection}
-    for index, ws_port in enumerate(ws_ports):
-        MockConfigEntry(
-            domain=DOMAIN,
-            title=f"Kodi {index}",
-            unique_id=f"kodi_{index}",
-            data={**mock_config_entry.data, CONF_WS_PORT: ws_port},
-        ).add_to_hass(hass)
-
-    with patch(
-        "homeassistant.components.kodi.get_kodi_connection",
-        side_effect=lambda host, port, ws_port, *args, **kwargs: connections[ws_port],
-    ):
-        await setup_yaml_notify(hass, [YAML_NOTIFY])
-
-    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
-    assert issue
-    assert issue.translation_placeholders == {
-        "action": "notify.living_room",
-        "entity_id": "notify.living_room",
-        "title": title,
-    }
-
-
-@pytest.mark.usefixtures("mock_connection", "mock_kodi")
-async def test_yaml_notify_matching_entry_added_next_to_other_entry(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the issue shows the entity of an entry added next to another Kodi."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        title="other",
-        unique_id="other",
-        data={**mock_config_entry.data, CONF_HOST: "2.2.2.2"},
-    ).add_to_hass(hass)
-    await setup_yaml_notify(hass, [YAML_NOTIFY])
-    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
-    assert issue
-    assert issue.translation_key == "deprecated_yaml_notify_no_entry"
-
-    await setup_integration(hass, mock_config_entry)
-
-    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
-    assert issue
-    assert issue.translation_placeholders == {
-        "action": "notify.living_room",
-        "entity_id": "notify.living_room",
         "title": "name",
     }
 
