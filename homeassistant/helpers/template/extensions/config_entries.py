@@ -72,11 +72,19 @@ class ConfigEntryExtension(BaseTemplateExtension):
         # fallback to just returning all entities for a domain
         from homeassistant.helpers.entity import entity_sources  # noqa: PLC0415
 
-        return [
-            entity_id
+        entity_ids = {
+            entity_id: None
             for entity_id, info in entity_sources(hass).items()
             if info["domain"] == entry_name
-        ]
+        }
+        # Entities added after the first render, e.g. during startup, are only
+        # tracked by the template if they are already in the result.
+        entity_ids.update(
+            (entry.entity_id, None)
+            for entry in ent_reg.entities.values()
+            if entry.platform == entry_name and not entry.disabled
+        )
+        return list(entity_ids)
 
     def config_entry_id(self, entity_id: str) -> str | None:
         """Get a config entry ID from an entity ID."""
