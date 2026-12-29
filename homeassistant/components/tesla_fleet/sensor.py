@@ -29,12 +29,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.icon import icon_for_battery_level
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
 from . import TeslaFleetConfigEntry
-from .const import ENERGY_HISTORY_FIELDS
+from .const import ENERGY_HISTORY_FIELDS, TeslaFleetState
 from .entity import (
     TeslaFleetEnergyHistoryEntity,
     TeslaFleetEnergyInfoEntity,
@@ -545,8 +546,29 @@ class TeslaFleetVehicleSensorEntity(TeslaFleetVehicleEntity, RestoreSensor):
                     self._attr_last_reset = dt_util.utcnow()
                 self._previous_value = float(new_value)
             self._attr_native_value = new_value
+            if self.entity_description.key == "charge_state_battery_level":
+                charging = (
+                    self.vehicle.coordinator.vehicle_data_fresh
+                    and self.get("state") == TeslaFleetState.ONLINE
+                    and self.get("charge_state_charging_state") == "Charging"
+                )
+                if (
+                    charging
+                    and isinstance(new_value, int | float)
+                    and not isinstance(new_value, bool)
+                ):
+                    level = int(new_value)
+                    self._attr_icon = (
+                        "mdi:battery-charging-outline"
+                        if level <= 10
+                        else icon_for_battery_level(level, charging=True)
+                    )
+                else:
+                    self._attr_icon = None
         else:
             self._attr_native_value = None
+            if self.entity_description.key == "charge_state_battery_level":
+                self._attr_icon = None
 
 
 class TeslaFleetVehicleTimeSensorEntity(TeslaFleetVehicleEntity, SensorEntity):

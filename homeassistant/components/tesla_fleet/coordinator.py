@@ -171,6 +171,7 @@ class TeslaFleetVehicleDataCoordinator(
         # Restored data is set in super().__init__, fresh product fields win
         self.data = {**(self.data or {}), **flatten(product)}
         self.updated_once = False
+        self.vehicle_data_fresh = False
         self.last_active = time()
         self.endpoints = (
             ENDPOINTS
@@ -183,6 +184,7 @@ class TeslaFleetVehicleDataCoordinator(
         """Update vehicle data using TeslaFleet API."""
 
         self.update_interval = VEHICLE_INTERVAL
+        self.vehicle_data_fresh = False
 
         try:
             # Check if the vehicle is awake using a free API call
@@ -231,7 +233,9 @@ class TeslaFleetVehicleDataCoordinator(
                     # Let vehicle go to sleep now
                     self.update_interval = VEHICLE_WAIT
 
-        return flatten(data)
+        flattened = flatten(data)
+        self.vehicle_data_fresh = True
+        return flattened
 
 
 class TeslaFleetEnergySiteLiveCoordinator(TeslaFleetCoordinator):

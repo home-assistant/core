@@ -8,7 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.exceptions import VehicleOffline
+from tesla_fleet_api.exceptions import RateLimited, VehicleOffline
 
 from homeassistant.components.tesla_fleet.coordinator import (
     ENERGY_HISTORY_INTERVAL,
@@ -22,8 +22,10 @@ from . import assert_entities, assert_entities_alt, setup_platform
 from .const import (
     ENERGY_HISTORY,
     ENERGY_HISTORY_OVERNIGHT,
+    VEHICLE_ASLEEP,
     VEHICLE_DATA,
     VEHICLE_DATA_ALT,
+    VEHICLE_ONLINE,
 )
 
 
@@ -86,6 +88,126 @@ async def test_sensors_restore(
         assert await hass.config_entries.async_reload(normal_config_entry.entry_id)
 
     assert hass.states.get(entity_id).state == restored
+
+
+async def test_battery_charging_icon(
+    hass: HomeAssistant,
+    normal_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_vehicle_state: AsyncMock,
+    mock_vehicle_data: AsyncMock,
+) -> None:
+    """Test battery level icon reflects active charging state."""
+    freezer.move_to("2024-01-01 00:00:00+00:00")
+    await setup_platform(hass, normal_config_entry, [Platform.SENSOR])
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.state == "77"
+    assert state.attributes.get("icon") is None
+
+    charging_data = deepcopy(VEHICLE_DATA)
+    charging_data["response"]["charge_state"]["charging_state"] = "Charging"
+    mock_vehicle_data.return_value = charging_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") == "mdi:battery-charging-80"
+
+    low_charging_data = deepcopy(VEHICLE_DATA)
+    low_charging_data["response"]["charge_state"]["charging_state"] = "Charging"
+    low_charging_data["response"]["charge_state"]["battery_level"] = 8
+    mock_vehicle_data.return_value = low_charging_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") == "mdi:battery-charging-outline"
+
+    mock_vehicle_data.return_value = VEHICLE_DATA
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") is None
+
+    mock_vehicle_data.return_value = charging_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") == "mdi:battery-charging-80"
+
+    missing_battery_data = deepcopy(charging_data)
+    del missing_battery_data["response"]["charge_state"]["battery_level"]
+    mock_vehicle_data.return_value = missing_battery_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes.get("icon") is None
+
+    mock_vehicle_data.return_value = charging_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") == "mdi:battery-charging-80"
+
+    mock_vehicle_state.return_value = VEHICLE_ASLEEP
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.state == "77"
+    assert state.attributes.get("icon") is None
+
+    mock_vehicle_state.return_value = VEHICLE_ONLINE
+    mock_vehicle_data.side_effect = RateLimited({"after": 60})
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.state == "77"
+    assert state.attributes.get("icon") is None
+
+    mock_vehicle_data.side_effect = None
+    mock_vehicle_data.return_value = charging_data
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.attributes.get("icon") == "mdi:battery-charging-80"
+
+    mock_vehicle_data.side_effect = RateLimited({"after": 60})
+    freezer.tick(VEHICLE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_battery_level")
+    assert state is not None
+    assert state.state == "77"
+    assert state.attributes.get("icon") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
