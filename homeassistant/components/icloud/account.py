@@ -990,6 +990,11 @@ class IcloudAccount:
                 # Another poll already recovered this rejection for both of us.
                 return
 
+            def _replace_api(service: PyiCloudService | None) -> None:
+                """Stop the rejected service's monitor before handing over its session."""
+                stop_find_my_monitor(rejected)
+                self.api = service
+
             try:
                 replacement = self._create_service(authenticate=False)
             except PyiCloudConnectionException:
@@ -999,7 +1004,7 @@ class IcloudAccount:
             except PyiCloudException as login_err:
                 # Nothing left to send a code through: let reauthentication
                 # start from the password so a fresh challenge can be issued.
-                self.api = None
+                _replace_api(None)
                 self._handle_auth_required(
                     two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
                 )
@@ -1011,17 +1016,17 @@ class IcloudAccount:
                 if _is_setup_mfa_challenge(login_err):
                     # The new service is the one carrying the challenge; keep
                     # it so the reauth flow can validate the code on it.
-                    self.api = replacement
+                    _replace_api(replacement)
                     self._handle_auth_required(two_factor=True, keep_session=True)
                     return
                 if _is_auth_failure(login_err):
-                    self.api = None
+                    _replace_api(None)
                     self._handle_auth_required(two_factor=False, keep_session=False)
                     return
                 # An unreachable iCloud leaves the old session intact.
                 raise
 
-            self.api = replacement
+            _replace_api(replacement)
             try:
                 self.update_devices()
             except Exception as update_err:

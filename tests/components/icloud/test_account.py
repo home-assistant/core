@@ -1123,6 +1123,7 @@ async def test_2fa_challenge_keeps_session_for_reauth(
 
     assert config_entry.runtime_data.api is challenged
     assert config_entry.runtime_data.requires_verification_code
+    service.stop_monitoring.assert_called()
 
 
 async def test_2fa_exception_while_polling_asks_for_a_code(
@@ -2313,6 +2314,7 @@ async def test_a_rejected_session_is_replaced_by_a_fresh_login(
     assert login.call_count == 1
     assert not _reauth_flows(hass)
     assert account.api is fresh
+    service.stop_monitoring.assert_called()
     assert hass.states.get("sensor.iphone_battery").state == "50"
     assert device.device is fresh_apple_device
     assert account.calendar_coordinator is not None
@@ -2490,6 +2492,7 @@ async def test_a_challenge_during_recovery_keeps_the_new_session(
     assert _reauth_flows(hass)
     assert config_entry.runtime_data.api is challenged
     assert config_entry.runtime_data.requires_verification_code
+    service.stop_monitoring.assert_called()
 
 
 async def test_a_session_held_by_the_reauth_flow_is_not_replaced(
@@ -2635,7 +2638,36 @@ async def test_a_poll_that_waited_for_a_refused_login_stands_down(
 
     assert login.call_count == 1
     assert account.api is None
+    service.stop_monitoring.assert_called()
     assert "Error updating iCloud devices" not in caplog.text
+
+
+async def test_poll_recovery_outage_keeps_the_rejected_service(
+    hass: HomeAssistant,
+    polling_service: tuple[MagicMock, dict],
+) -> None:
+    """Test that an outage during recovery leaves the old service running."""
+    service, _ = polling_service
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    account = config_entry.runtime_data
+
+    service.authenticate.side_effect = PyiCloudFailedLoginException("rejected")
+    with (
+        patch(
+            "homeassistant.components.icloud.account.PyiCloudService",
+            side_effect=PyiCloudConnectionException("offline"),
+        ),
+        pytest.raises(PyiCloudConnectionException),
+    ):
+        await hass.async_add_executor_job(account._recover_rejected_session, service)
+
+    assert account.api is service
+    service.stop_monitoring.assert_not_called()
 
 
 async def test_a_stale_poll_failure_does_not_discard_the_new_session(
