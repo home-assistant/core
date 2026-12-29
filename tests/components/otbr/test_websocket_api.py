@@ -324,7 +324,12 @@ async def test_create_network_fails_3(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "create_network_failed"
-    assert len(set_enabled_mock.mock_calls) == 3
+    # Fails when Thread is enabled again after the dataset is written
+    assert [call.args[0] for call in set_enabled_mock.mock_calls] == [
+        False,
+        False,
+        True,
+    ]
 
 
 async def test_create_network_fails_4(
