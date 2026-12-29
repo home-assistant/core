@@ -282,7 +282,7 @@ aioengiebelgium==0.19.1
 aioesphomeapi==46.34.0
 
 # homeassistant.components.mijn_farmad_apotheek
-aiofarmad==0.6.7
+aiofarmad==0.6.8
 
 # homeassistant.components.matrix
 # homeassistant.components.slack
