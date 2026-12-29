@@ -100,7 +100,6 @@ class VolvoOAuth2RefreshWrapper(AbstractOAuth2BaseImplementation):
             if err.status != HTTPStatus.FORBIDDEN:
                 raise
 
-            # The response may have taken a while
             now = time.monotonic()
 
             if forbidden is None:
