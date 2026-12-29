@@ -37,7 +37,7 @@ class FiveMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize server instance."""
         self.unique_id = entry.entry_id
         self.server = None
-        self.version = None
+        self.version: str | None = None
         self.game_name: str | None = None
 
         self.host = entry.data[CONF_HOST]
