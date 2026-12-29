@@ -1,726 +1,726 @@
 # serializer version: 1
-# name: test_setup_platform[botched][button.reset_bathroom_dn-state]
+# name: test_setup_platform[botched][button.bathroom_dn_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Bathroom Dn',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_bathroom_dn',
+    'entity_id': 'button.bathroom_dn_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_dead_zone-state]
+# name: test_setup_platform[botched][button.dead_zone_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Dead Zone',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_dead_zone',
+    'entity_id': 'button.dead_zone_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_front_room-state]
+# name: test_setup_platform[botched][button.front_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Front Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_front_room',
+    'entity_id': 'button.front_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_kids_room-state]
+# name: test_setup_platform[botched][button.kids_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kids Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kids_room',
+    'entity_id': 'button.kids_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_kitchen-state]
+# name: test_setup_platform[botched][button.kitchen_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kitchen',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kitchen',
+    'entity_id': 'button.kitchen_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_main_bedroom-state]
+# name: test_setup_platform[botched][button.main_bedroom_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Bedroom',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_bedroom',
+    'entity_id': 'button.main_bedroom_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_main_room-state]
+# name: test_setup_platform[botched][button.main_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room',
+    'entity_id': 'button.main_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_my_home-state]
+# name: test_setup_platform[botched][button.my_home_dhw_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_dhw_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.reset_my_home_dhw-state]
+# name: test_setup_platform[botched][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home DHW',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_dhw',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_bathroom_dn-state]
+# name: test_setup_platform[default][button.bathroom_dn_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Bathroom Dn',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_bathroom_dn',
+    'entity_id': 'button.bathroom_dn_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_dead_zone-state]
+# name: test_setup_platform[default][button.dead_zone_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Dead Zone',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_dead_zone',
+    'entity_id': 'button.dead_zone_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_front_room-state]
+# name: test_setup_platform[default][button.front_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Front Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_front_room',
+    'entity_id': 'button.front_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_kids_room-state]
+# name: test_setup_platform[default][button.kids_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kids Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kids_room',
+    'entity_id': 'button.kids_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_kitchen-state]
+# name: test_setup_platform[default][button.kitchen_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kitchen',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kitchen',
+    'entity_id': 'button.kitchen_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_main_bedroom-state]
+# name: test_setup_platform[default][button.main_bedroom_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Bedroom',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_bedroom',
+    'entity_id': 'button.main_bedroom_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_main_room-state]
+# name: test_setup_platform[default][button.main_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room',
+    'entity_id': 'button.main_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_my_home-state]
+# name: test_setup_platform[default][button.my_home_dhw_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_dhw_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_my_home_dhw-state]
+# name: test_setup_platform[default][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home DHW',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_dhw',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[default][button.reset_spare_room-state]
+# name: test_setup_platform[default][button.spare_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Spare Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Spare Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_spare_room',
+    'entity_id': 'button.spare_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h032585][button.reset_my_home-state]
+# name: test_setup_platform[h032585][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h032585][button.reset_thermostat-state]
+# name: test_setup_platform[h032585][button.thermostat_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset THERMOSTAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'THERMOSTAT Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat',
+    'entity_id': 'button.thermostat_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h099625][button.reset_my_home-state]
+# name: test_setup_platform[h099625][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h099625][button.reset_thermostat-state]
+# name: test_setup_platform[h099625][button.thermostat_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset THERMOSTAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'THERMOSTAT Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat',
+    'entity_id': 'button.thermostat_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h099625][button.reset_thermostat_2-state]
+# name: test_setup_platform[h099625][button.thermostat_clear_override_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset THERMOSTAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'THERMOSTAT Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat_2',
+    'entity_id': 'button.thermostat_clear_override_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h139906][button.reset_thermostat-state]
+# name: test_setup_platform[h139906][button.thermostat_2_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Thermostat',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Thermostat 2 Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat',
+    'entity_id': 'button.thermostat_2_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h139906][button.reset_thermostat_2-state]
+# name: test_setup_platform[h139906][button.thermostat_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Thermostat 2',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Thermostat Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat_2',
+    'entity_id': 'button.thermostat_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h139906][button.reset_vr-state]
+# name: test_setup_platform[h139906][button.vr_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Vr**********',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Vr********** Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_vr',
+    'entity_id': 'button.vr_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_ba-state]
+# name: test_setup_platform[h157546][button.ba_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Ba******',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ba****** Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_ba',
+    'entity_id': 'button.ba_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_ka-state]
+# name: test_setup_platform[h157546][button.ka_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Ka*********',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ka********* Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_ka',
+    'entity_id': 'button.ka_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_ka_2-state]
+# name: test_setup_platform[h157546][button.ka_clear_override_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Ka*****',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Ka***** Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_ka_2',
+    'entity_id': 'button.ka_clear_override_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_kl-state]
+# name: test_setup_platform[h157546][button.kl_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kl********',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kl******** Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kl',
+    'entity_id': 'button.kl_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_sl-state]
+# name: test_setup_platform[h157546][button.sl_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Sl********',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Sl******** Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_sl',
+    'entity_id': 'button.sl_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[h157546][button.reset_wo-state]
+# name: test_setup_platform[h157546][button.wo_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Wo*******',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Wo******* Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_wo',
+    'entity_id': 'button.wo_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[minimal][button.reset_main_room-state]
+# name: test_setup_platform[minimal][button.main_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room',
+    'entity_id': 'button.main_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[minimal][button.reset_my_home-state]
+# name: test_setup_platform[minimal][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_bathroom_dn-state]
+# name: test_setup_platform[sys_004][button.bathroom_dn_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Bathroom Dn',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Dn Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_bathroom_dn',
+    'entity_id': 'button.bathroom_dn_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_bathroom_up-state]
+# name: test_setup_platform[sys_004][button.bathroom_up_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Bathroom Up',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bathroom Up Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_bathroom_up',
+    'entity_id': 'button.bathroom_up_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_dead_zone-state]
+# name: test_setup_platform[sys_004][button.dead_zone_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Dead Zone',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Dead Zone Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_dead_zone',
+    'entity_id': 'button.dead_zone_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_front_room-state]
+# name: test_setup_platform[sys_004][button.front_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Front Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_front_room',
+    'entity_id': 'button.front_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_kids_room-state]
+# name: test_setup_platform[sys_004][button.kids_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kids Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kids Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kids_room',
+    'entity_id': 'button.kids_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_kitchen-state]
+# name: test_setup_platform[sys_004][button.kitchen_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Kitchen',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_kitchen',
+    'entity_id': 'button.kitchen_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_living_room-state]
+# name: test_setup_platform[sys_004][button.living_room_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Living room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Living room Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_living_room',
+    'entity_id': 'button.living_room_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_main_bedroom-state]
+# name: test_setup_platform[sys_004][button.main_bedroom_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Bedroom',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Bedroom Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_bedroom',
+    'entity_id': 'button.main_bedroom_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_main_room-state]
+# name: test_setup_platform[sys_004][button.main_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room',
+    'entity_id': 'button.main_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_my_home-state]
+# name: test_setup_platform[sys_004][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_name_3935922-state]
+# name: test_setup_platform[sys_004][button.name_3935922_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Name 3935922',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Name 3935922 Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_name_3935922',
+    'entity_id': 'button.name_3935922_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_name_4368406-state]
+# name: test_setup_platform[sys_004][button.name_4368406_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Name 4368406',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Name 4368406 Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_name_4368406',
+    'entity_id': 'button.name_4368406_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_spare_room-state]
+# name: test_setup_platform[sys_004][button.spare_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Spare Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Spare Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_spare_room',
+    'entity_id': 'button.spare_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_summer_house-state]
+# name: test_setup_platform[sys_004][button.summer_house_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Summer House',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Summer House Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_summer_house',
+    'entity_id': 'button.summer_house_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_004][button.reset_thermostat-state]
+# name: test_setup_platform[sys_004][button.thermostat_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Thermostat',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Thermostat Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_thermostat',
+    'entity_id': 'button.thermostat_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_main_room-state]
+# name: test_setup_platform[sys_006][button.main_room_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room',
+    'entity_id': 'button.main_room_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_main_room_2-state]
+# name: test_setup_platform[sys_006][button.main_room_clear_override_2-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset Main Room',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main Room Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_main_room_2',
+    'entity_id': 'button.main_room_clear_override_2',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_my_home_1-state]
+# name: test_setup_platform[sys_006][button.my_home_dhw_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home 1',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_1',
+    'entity_id': 'button.my_home_dhw_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_my_home_1_dhw-state]
+# name: test_setup_platform[sys_006][button.my_home_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home 1 DHW',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_1_dhw',
+    'entity_id': 'button.my_home_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_my_home_2-state]
+# name: test_setup_platform[sys_006][button.the_office_dhw_clear_override-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home 2',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'The Office DHW Clear override',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_2',
+    'entity_id': 'button.the_office_dhw_clear_override',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.reset_my_home_2_dhw-state]
+# name: test_setup_platform[sys_006][button.the_office_reset_system-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Reset My Home 2 DHW',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'The Office Reset system',
     }),
     'context': <ANY>,
-    'entity_id': 'button.reset_my_home_2_dhw',
+    'entity_id': 'button.the_office_reset_system',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

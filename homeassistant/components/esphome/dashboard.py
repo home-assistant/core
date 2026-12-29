@@ -50,7 +50,9 @@ class ESPHomeDashboardManager:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the dashboard manager."""
         self._hass = hass
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN
+        )
         self._data: dict[str, Any] | None = None
         self._current_dashboard: ESPHomeDashboardCoordinator | None = None
         self._cancel_shutdown: CALLBACK_TYPE | None = None

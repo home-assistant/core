@@ -325,9 +325,9 @@ def traffic_route_payload_data() -> list[dict[str, Any]]:
 
 
 @pytest.fixture(name="wlan_payload")
-def fixture_wlan_data() -> list[dict[str, Any]]:
+def fixture_wlan_data(request: pytest.FixtureRequest) -> list[dict[str, Any]]:
     """WLAN data."""
-    return []
+    return deepcopy(getattr(request, "param", []))
 
 
 @pytest.fixture(name="mock_default_requests")
