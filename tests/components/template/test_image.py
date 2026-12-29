@@ -252,9 +252,11 @@ async def test_yaml_image_disable_during_restore(
     assert "Entity id already exists" not in caplog.text
 
 
+@pytest.mark.parametrize("target_first", [False, True])
 async def test_unlink_image_in_second_section(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    target_first: bool,
 ) -> None:
     """Keep the replacement pending while another image restores its cache."""
     target = {
@@ -289,6 +291,9 @@ async def test_unlink_image_in_second_section(
     started = asyncio.Event()
     finish = asyncio.Event()
 
+    if target_first:
+        config["template"][1]["image"].reverse()
+
     async def restore(entity: template_image.AbstractTemplateImage) -> None:
         if entity.unique_id == "slow":
             started.set()
@@ -310,10 +315,11 @@ async def test_unlink_image_in_second_section(
             await started.wait()
         entry = entity_registry.async_update_entity(entity_id, disabled_by=None)
         finish.set()
-        assert er.async_can_restore_entity(hass, entry)
+        assert er.async_can_restore_entity(hass, entry) is not target_first
         await task
         await hass.async_block_till_done()
-    assert hass.states.get(entity_id) is not None
+    assert (state := hass.states.get(entity_id)) is not None
+    assert (EntityStateAttribute.RESTORED in state.attributes) is target_first
     assert not er.async_can_restore_entity(hass, entry)
 
 

@@ -48,8 +48,9 @@ async def _async_reload_config(call: ServiceCall) -> None:
         return
 
     async_update_deprecated_template_options_issues(hass, conf.get(DOMAIN))
+    previous_setup = hass.data.get(DATA_RELOADING_LINKS)
     setup = hass.data[DATA_RELOADING_LINKS] = TemplateSetup()
-    if linked := hass.data.get(DATA_LINKED_ENTITIES):
+    if (linked := hass.data.get(DATA_LINKED_ENTITIES)) is not None:
         pending: set[tuple[str, str]] = set()
         for section in conf.get(DOMAIN, ()):
             prefix = section.get(CONF_UNIQUE_ID)
@@ -60,6 +61,8 @@ async def _async_reload_config(call: ServiceCall) -> None:
                             (domain, f"{prefix}-{unique_id}" if prefix else unique_id)
                         )
         setup.pending = pending.intersection(linked)
+        if previous_setup:
+            setup.pending.update(pending.intersection(previous_setup.validating))
         previous = linked.copy()
         linked.clear()
         # Include entities already removed from the platform's entity map.

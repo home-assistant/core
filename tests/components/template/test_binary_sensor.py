@@ -2083,9 +2083,11 @@ async def test_reload_during_second_validation(
     assert "Entity id already exists" not in caplog.text
 
 
+@pytest.mark.parametrize("timeout_first", [False, True])
 async def test_yaml_unlink_during_validation(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    timeout_first: bool,
 ) -> None:
     """Keep restart guidance accurate until an unlinked replacement is ready."""
     definition = {
@@ -2118,6 +2120,13 @@ async def test_yaml_unlink_during_validation(
             side_effect=validate,
         ),
     ):
+        if timeout_first:
+            with patch(
+                "homeassistant.helpers.entity_platform.SLOW_SETUP_MAX_WAIT", 0.01
+            ):
+                await hass.services.async_call(template.DOMAIN, "reload", blocking=True)
+            assert started.is_set()
+            started.clear()
         reload_task = hass.async_create_task(
             hass.services.async_call(template.DOMAIN, "reload", blocking=True)
         )

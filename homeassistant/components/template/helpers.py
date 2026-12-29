@@ -384,12 +384,22 @@ async def async_setup_template_platform(
                 )
             entities.append(entity)
 
-        if entities:
-            if replacing:
-                # Later sections on a loaded platform do not wait for scheduled adds.
-                await async_get_current_platform().async_add_entities(entities)
-            else:
-                async_add_entities(entities)
+        if replacing or any(
+            CONF_DEVICE_ID in item for item in discovery_info["entities"]
+        ):
+            # A slow add can outlive platform setup. Check the configuration
+            # before each add and retire each replacement as soon as it runs.
+            platform = async_get_current_platform()
+            for pending_entity in entities:
+                if setup is not hass.data.get(DATA_RELOADING_LINKS):
+                    return
+                await platform.async_add_entities([pending_entity])
+                if setup and pending_entity.unique_id is not None:
+                    key = (domain, pending_entity.unique_id)
+                    setup.validating.discard(key)
+                    setup.pending.discard(key)
+        elif entities:
+            async_add_entities(entities)
     finally:
         if setup:
             setup.validating.difference_update(replacing)
