@@ -34,6 +34,24 @@
     },
     "cannot_connect": {
       "message": "Unable to connect to the OTBR"
+    },
+    "pending_dataset_in_place": {
+      "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
+    },
+    "pending_dataset_rejected": {
+      "message": "The change was rejected. The OTBR is not attached to a Thread network, is still busy with an earlier change, or the Thread network's leader refused it."
+    },
+    "pending_dataset_unanswered": {
+      "message": "The OTBR or the Thread network's leader did not answer in time. The change may still take effect."
+    },
+    "pending_dataset_unsupported": {
+      "message": "The OTBR is too old to change the Thread network reliably. Update the OTBR, then restart Home Assistant and try again."
+    },
+    "router_dataset_invalid": {
+      "message": "The OTBR returned a dataset that could not be parsed"
+    },
+    "router_has_no_dataset": {
+      "message": "The OTBR is not part of a Thread network"
     }
   },
   "issues": {

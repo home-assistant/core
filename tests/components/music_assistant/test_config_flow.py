@@ -1261,6 +1261,10 @@ async def test_app_not_installed(
     assert result["result"].unique_id == "1234"
 
 
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_app_installed_not_running(
     hass: HomeAssistant,
     supervisor: MagicMock,
@@ -1269,8 +1273,10 @@ async def test_app_installed_not_running(
     install_addon: AsyncMock,
     start_addon: AsyncMock,
     get_addon_discovery_info: AsyncMock,
+    addon_state: str,
 ) -> None:
     """Test starting an installed app."""
+    addon_installed.return_value.state = addon_state
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )

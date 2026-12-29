@@ -675,7 +675,7 @@ DISCOVERY_SCHEMAS = [
         entity_description=MatterNumericSwitchEntityDescription(
             key="ZimiSenoaProxEnable",
             entity_category=EntityCategory.CONFIG,
-            translation_key="led_proximity_dimming",
+            translation_key="led_idle_sensing",
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.ProxEnable,),

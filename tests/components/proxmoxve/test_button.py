@@ -193,6 +193,7 @@ async def test_snapshot_button(
         ("button.ct_nginx_start", 200, "start"),
         ("button.ct_nginx_stop", 200, "stop"),
         ("button.ct_nginx_restart", 200, "reboot"),
+        ("button.ct_nginx_shut_down", 200, "shutdown"),
     ],
 )
 async def test_container_buttons(

@@ -1,6 +1,7 @@
 """The tests for the Script component."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from functools import reduce
@@ -1678,10 +1679,187 @@ async def test_wait_for_trigger_on_complete_when_timeout_fires_too(
     assert_action_trace(expected_trace)
 
 
-async def test_wait_for_trigger_on_timeout_zero_timeout(hass: HomeAssistant) -> None:
-    """Test on_timeout actions run when the wait trigger has a zero timeout."""
+def _wait_template_branches_action(timeout: int) -> dict[str, Any]:
+    """Return a wait_template action with on_complete and on_timeout."""
+    return {
+        "wait_template": "{{ is_state('switch.test', 'off') }}",
+        "timeout": timeout,
+        "on_complete": {
+            "event": "test_event",
+            "event_data": {"branch": "complete", "remaining": "{{ wait.remaining }}"},
+        },
+        "on_timeout": {"event": "test_event", "event_data": {"branch": "timeout"}},
+    }
+
+
+async def test_wait_template_on_complete(hass: HomeAssistant) -> None:
+    """Test on_complete actions run when the wait template becomes true."""
     events = async_capture_events(hass, "test_event")
-    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(0)])
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            _wait_template_branches_action(5),
+            {"event": "test_event", "event_data": {"branch": "after"}},
+        ]
+    )
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        hass.states.async_set("switch.test", "off")
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["complete", "after"]
+    remaining = events[0].data["remaining"]
+    assert 0.0 < remaining < 5
+    variable_wait = {"wait": {"completed": True, "remaining": remaining}}
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {"branch": "complete", "remaining": remaining},
+                },
+                "variables": variable_wait,
+            }
+        ],
+        "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_template_on_complete_already_true(hass: HomeAssistant) -> None:
+    """Test on_complete actions run when the wait template is already true."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_template_branches_action(5)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    hass.states.async_set("switch.test", "off")
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    assert [event.data["branch"] for event in events] == ["complete"]
+    variable_wait = {"wait": {"completed": True, "remaining": 5.0}}
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {"branch": "complete", "remaining": 5.0},
+                },
+                "variables": variable_wait,
+            }
+        ],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_template_on_timeout(hass: HomeAssistant) -> None:
+    """Test on_timeout actions run when the wait template times out."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            _wait_template_branches_action(5),
+            {"event": "test_event", "event_data": {"branch": "after"}},
+        ]
+    )
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["timeout", "after"]
+    variable_wait = {"wait": {"completed": False, "remaining": 0.0}}
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_timeout/0": [
+            {
+                "result": {"event": "test_event", "event_data": {"branch": "timeout"}},
+                "variables": variable_wait,
+            }
+        ],
+        "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_template_on_complete_when_timeout_fires_too(
+    hass: HomeAssistant,
+) -> None:
+    """Test on_complete runs when the template and timeout fire before the step resumes."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_template_branches_action(5)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        # No await in between, so both fire before the wait step resumes.
+        hass.states.async_set("switch.test", "off")
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["complete"]
+    # remaining 0.0 shows the timeout was handled as well.
+    variable_wait = {"wait": {"completed": True, "remaining": 0.0}}
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {"branch": "complete", "remaining": 0.0},
+                },
+                "variables": variable_wait,
+            }
+        ],
+    }
+    assert_action_trace(expected_trace)
+
+
+@pytest.mark.parametrize(
+    "build_action",
+    [
+        pytest.param(_wait_for_trigger_branches_action, id="trigger"),
+        pytest.param(_wait_template_branches_action, id="template"),
+    ],
+)
+async def test_wait_on_timeout_zero_timeout(
+    hass: HomeAssistant, build_action: Callable[[int], dict[str, Any]]
+) -> None:
+    """Test on_timeout actions run when the wait has a zero timeout."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([build_action(0)])
     sequence = await script.async_validate_actions_config(hass, sequence)
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
@@ -1729,12 +1907,19 @@ async def test_wait_for_trigger_branches_skipped_when_triggers_disabled(
     )
 
 
-async def test_wait_for_trigger_branches_not_run_when_stopped(
-    hass: HomeAssistant,
+@pytest.mark.parametrize(
+    "build_action",
+    [
+        pytest.param(_wait_for_trigger_branches_action, id="trigger"),
+        pytest.param(_wait_template_branches_action, id="template"),
+    ],
+)
+async def test_wait_branches_not_run_when_stopped(
+    hass: HomeAssistant, build_action: Callable[[int], dict[str, Any]]
 ) -> None:
     """Test neither branch runs when the script is stopped while waiting."""
     events = async_capture_events(hass, "test_event")
-    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(5)])
+    sequence = cv.SCRIPT_SCHEMA([build_action(5)])
     sequence = await script.async_validate_actions_config(hass, sequence)
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
     wait_started_flag = async_watch_for_action(script_obj, "wait")
@@ -1749,6 +1934,19 @@ async def test_wait_for_trigger_branches_not_run_when_stopped(
     assert events == []
 
 
+_WAIT_TRIGGER_CONFIG = {
+    "wait_for_trigger": {"platform": "state", "entity_id": ["switch.test"], "to": "off"}
+}
+_WAIT_TEMPLATE_CONFIG = {"wait_template": "{{ is_state('switch.test', 'off') }}"}
+
+
+@pytest.mark.parametrize(
+    "wait",
+    [
+        pytest.param(_WAIT_TRIGGER_CONFIG, id="trigger"),
+        pytest.param(_WAIT_TEMPLATE_CONFIG, id="template"),
+    ],
+)
 @pytest.mark.parametrize("branch", ["on_complete", "on_timeout"])
 @pytest.mark.parametrize(
     ("options", "expected_error"),
@@ -1766,16 +1964,13 @@ async def test_wait_for_trigger_branches_not_run_when_stopped(
         ),
     ],
 )
-def test_wait_for_trigger_branches_invalid(
-    branch: str, options: dict[str, Any], expected_error: str
+@pytest.mark.usefixtures("hass")
+async def test_wait_branches_invalid(
+    wait: dict[str, Any], branch: str, options: dict[str, Any], expected_error: str
 ) -> None:
     """Test branches are rejected unless the wait can time out and continue."""
     action = {
-        "wait_for_trigger": {
-            "platform": "state",
-            "entity_id": "switch.test",
-            "to": "off",
-        },
+        **wait,
         **options,
         branch: {"event": "test_event"},
     }
@@ -1783,6 +1978,13 @@ def test_wait_for_trigger_branches_invalid(
         cv.SCRIPT_SCHEMA([action])
 
 
+@pytest.mark.parametrize(
+    "wait",
+    [
+        pytest.param(_WAIT_TRIGGER_CONFIG, id="trigger"),
+        pytest.param(_WAIT_TEMPLATE_CONFIG, id="template"),
+    ],
+)
 @pytest.mark.parametrize("branch", ["on_complete", "on_timeout"])
 @pytest.mark.parametrize(
     "options",
@@ -1792,29 +1994,35 @@ def test_wait_for_trigger_branches_invalid(
         pytest.param({"timeout": 5, "continue_on_timeout": True}, id="continue"),
     ],
 )
-def test_wait_for_trigger_branches_valid(branch: str, options: dict[str, Any]) -> None:
+@pytest.mark.usefixtures("hass")
+async def test_wait_branches_valid(
+    wait: dict[str, Any], branch: str, options: dict[str, Any]
+) -> None:
     """Test branches are accepted when the wait can time out and continue."""
     action = {
-        "wait_for_trigger": {
-            "platform": "state",
-            "entity_id": "switch.test",
-            "to": "off",
-        },
+        **wait,
         **options,
         branch: {"event": "test_event"},
     }
     cv.SCRIPT_SCHEMA([action])
 
 
-async def test_wait_for_trigger_branches_referenced(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("wait", "expected_entities"),
+    [
+        pytest.param(
+            _WAIT_TRIGGER_CONFIG, {"switch.test", "light.on_complete"}, id="trigger"
+        ),
+        pytest.param(_WAIT_TEMPLATE_CONFIG, {"light.on_complete"}, id="template"),
+    ],
+)
+async def test_wait_branches_referenced(
+    hass: HomeAssistant, wait: dict[str, Any], expected_entities: set[str]
+) -> None:
     """Test references in on_complete and on_timeout are found."""
     sequence = cv.SCRIPT_SCHEMA(
         {
-            "wait_for_trigger": {
-                "platform": "state",
-                "entity_id": ["switch.test"],
-                "to": "off",
-            },
+            **wait,
             "timeout": 5,
             "on_complete": {
                 "action": "test.script",
@@ -1834,7 +2042,7 @@ async def test_wait_for_trigger_branches_referenced(hass: HomeAssistant) -> None
     )
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
-    assert script_obj.referenced_entities == {"switch.test", "light.on_complete"}
+    assert script_obj.referenced_entities == expected_entities
     assert script_obj.referenced_devices == {"timeout_device"}
     assert script_obj.referenced_areas == {"trigger_area"}
     assert script_obj.referenced_labels == {"timeout_label"}
@@ -6121,6 +6329,12 @@ async def test_update_logger(
                 "on_complete": {"event": "test_event"},
                 "on_timeout": {"event": "test_event"},
             },
+            {
+                "wait_template": "{{ false }}",
+                "timeout": 0,
+                "on_complete": {"event": "test_event"},
+                "on_timeout": {"event": "test_event"},
+            },
         ]
     )
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
@@ -6132,9 +6346,10 @@ async def test_update_logger(
 
     log_name = "testing.123"
     script_obj.update_logger(logging.getLogger(log_name))
-    wait_data = script_obj._wait_for_trigger_data[1]
-    assert wait_data["on_complete"]._logger.name == log_name
-    assert wait_data["on_timeout"]._logger.name == log_name
+    for step in (1, 2):
+        wait_data = script_obj._wait_branch_data[step]
+        assert wait_data["on_complete"]._logger.name == log_name
+        assert wait_data["on_timeout"]._logger.name == log_name
 
     await script_obj.async_run(context=Context())
     await hass.async_block_till_done()
@@ -6314,7 +6529,10 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_CALL_SERVICE: {"action": "light.turn_on"},
         cv.SCRIPT_ACTION_DELAY: {"delay": 5},
         cv.SCRIPT_ACTION_WAIT_TEMPLATE: {
-            "wait_template": "{{ states.light.kitchen.state == 'on' }}"
+            "wait_template": "{{ states.light.kitchen.state == 'on' }}",
+            "timeout": 5,
+            "on_complete": [templated_device_action("on_complete_event")],
+            "on_timeout": [templated_device_action("on_timeout_event")],
         },
         cv.SCRIPT_ACTION_FIRE_EVENT: {"event": "my_event"},
         cv.SCRIPT_ACTION_CHECK_CONDITION: {
@@ -6376,6 +6594,7 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_REPEAT: [["repeat", "sequence", 0]],
         cv.SCRIPT_ACTION_CHOOSE: [["choose", 0, "sequence", 0], ["default", 0]],
         cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: [["on_complete", 0], ["on_timeout", 0]],
+        cv.SCRIPT_ACTION_WAIT_TEMPLATE: [["on_complete", 0], ["on_timeout", 0]],
         cv.SCRIPT_ACTION_IF: None,
         cv.SCRIPT_ACTION_PARALLEL: None,
         cv.SCRIPT_ACTION_SEQUENCE: None,
@@ -8328,6 +8547,16 @@ async def test_async_unload_clears_if_data(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
+    "wait",
+    [
+        pytest.param(
+            {"wait_for_trigger": {"trigger": "event", "event_type": "never"}},
+            id="trigger",
+        ),
+        pytest.param({"wait_template": "{{ false }}"}, id="template"),
+    ],
+)
+@pytest.mark.parametrize(
     ("present", "absent"),
     [
         pytest.param(["on_complete", "on_timeout"], [], id="both"),
@@ -8335,14 +8564,14 @@ async def test_async_unload_clears_if_data(hass: HomeAssistant) -> None:
         pytest.param(["on_timeout"], ["on_complete"], id="on_timeout_only"),
     ],
 )
-async def test_async_unload_clears_wait_for_trigger_data(
-    hass: HomeAssistant, present: list[str], absent: list[str]
+async def test_async_unload_clears_wait_branch_data(
+    hass: HomeAssistant, wait: dict[str, Any], present: list[str], absent: list[str]
 ) -> None:
-    """Test that async_unload unloads wait_for_trigger branch sub-scripts."""
+    """Test that async_unload unloads wait branch sub-scripts."""
     sequence = cv.SCRIPT_SCHEMA(
         [
             {
-                "wait_for_trigger": {"trigger": "event", "event_type": "never"},
+                **wait,
                 "timeout": 0,
                 **{branch: [{"event": f"{branch}_event"}] for branch in present},
             },
@@ -8350,9 +8579,9 @@ async def test_async_unload_clears_wait_for_trigger_data(
     )
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
-    wait_data = await script_obj._async_get_wait_for_trigger_data(0)
+    wait_data = await script_obj._async_get_wait_branch_data(0)
 
-    assert len(script_obj._wait_for_trigger_data) == 1
+    assert len(script_obj._wait_branch_data) == 1
     assert all(wait_data[branch] is None for branch in absent)
 
     with ExitStack() as stack:
@@ -8362,7 +8591,7 @@ async def test_async_unload_clears_wait_for_trigger_data(
         ]
         await script_obj.async_unload()
 
-    assert len(script_obj._wait_for_trigger_data) == 0
+    assert len(script_obj._wait_branch_data) == 0
     for unload_mock in unload_mocks:
         unload_mock.assert_called_once()
 
