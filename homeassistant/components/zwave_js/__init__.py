@@ -12,11 +12,7 @@ from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
 from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import (
-    MAX_SERVER_SCHEMA_VERSION,
-    CommandClass,
-    RemoveNodeReason,
-)
+from zwave_js_server.const import MAX_SERVER_SCHEMA_VERSION, RemoveNodeReason
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
@@ -149,8 +145,12 @@ from .const import (
     ZWAVE_JS_VALUE_NOTIFICATION_EVENT,
     ZWAVE_JS_VALUE_UPDATED_EVENT,
 )
-from .discovery import async_discover_node_values, async_discover_single_value
-from .entity import ZwaveDiscoveryInfo
+from .discovery import (
+    async_discover_node_entities,
+    async_discover_node_values,
+    async_discover_single_value,
+)
+from .entity import ZwaveDiscoveryInfo, ZWaveNodeDiscoveryInfo
 from .helpers import (
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
@@ -172,8 +172,6 @@ CONNECT_TIMEOUT = 10
 DRIVER_READY_TIMEOUT = 60
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
-MIN_CONTROLLER_FIRMWARE_SDK_VERSION = AwesomeVersion("6.50.0")
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -769,33 +767,11 @@ class ControllerEvents:
 
         self.async_check_pre_provisioned_device(node, provisioning_entry)
 
-        if node.is_controller_node:
-            # Create a controller status sensor for each device
-            async_dispatcher_send(
-                self.hass,
-                f"{DOMAIN}_{self.config_entry.entry_id}_add_controller_status_sensor",
-            )
-        else:
-            # Create a node status sensor for each device
-            async_dispatcher_send(
-                self.hass,
-                f"{DOMAIN}_{self.config_entry.entry_id}_add_node_status_sensor",
-                node,
-            )
-
-            # Create a ping button for each device
-            async_dispatcher_send(
-                self.hass,
-                f"{DOMAIN}_{self.config_entry.entry_id}_add_ping_button_entity",
-                node,
-            )
-
-        # Create statistics sensors for each device
-        async_dispatcher_send(
-            self.hass,
-            f"{DOMAIN}_{self.config_entry.entry_id}_add_statistics_sensors",
-            node,
-        )
+        # Create the node entities that exist also when the node is not ready
+        for info in async_discover_node_entities(
+            self.driver_events.driver, node, on_ready=False
+        ):
+            self.async_handle_node_discovery_info(info)
 
         LOGGER.debug("Node added: %s", node.node_id)
 
@@ -820,6 +796,16 @@ class ControllerEvents:
         # some visual feedback that something is (in the process of) being added
         device, replaced_device = await self.async_register_node_in_dev_reg(node)
         self.async_remove_replaced_device(node, replaced_device, device, set())
+
+    @callback
+    def async_handle_node_discovery_info(self, info: ZWaveNodeDiscoveryInfo) -> None:
+        """Forward node discovery info to its platform."""
+        LOGGER.debug("Discovered node entity: %s", info)
+        async_dispatcher_send(
+            self.hass,
+            f"{DOMAIN}_{self.config_entry.entry_id}_add_node_{info.platform}",
+            info,
+        )
 
     @callback
     def async_on_node_removed(self, event: dict) -> None:
@@ -1234,25 +1220,12 @@ class NodeEvents:
             node.on("notification", self.async_on_notification)
         )
 
-        # Create a firmware update entity for each device that
-        # supports firmware updates
-        controller = self.controller_events.driver_events.driver.controller
-        if (
-            not (is_controller_node := node.is_controller_node)
-            and any(
-                cc.id == CommandClass.FIRMWARE_UPDATE_MD.value
-                for cc in node.command_classes
-            )
-        ) or (
-            is_controller_node
-            and (sdk_version := controller.sdk_version) is not None
-            and sdk_version >= MIN_CONTROLLER_FIRMWARE_SDK_VERSION
+        # Create the node entities that need a ready node,
+        # e.g. the firmware update entity
+        for info in async_discover_node_entities(
+            self.controller_events.driver_events.driver, node, on_ready=True
         ):
-            async_dispatcher_send(
-                self.hass,
-                f"{DOMAIN}_{self.config_entry.entry_id}_add_firmware_update_entity",
-                node,
-            )
+            self.controller_events.async_handle_node_discovery_info(info)
 
         # After ensuring the node is set up in HA, we should check if the node's
         # device config has changed, and if so, issue a repair registry entry for a
