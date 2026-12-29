@@ -76,13 +76,13 @@ class ConfigEntryExtension(BaseTemplateExtension):
         sources = entity_sources(hass)
         # Track registered entities that are not added yet, e.g. during startup,
         # so the template renders again when they are.
-        for entry in ent_reg.entities.values():
+        for entity_entry in ent_reg.entities.values():
             if (
-                entry.platform == entry_name
-                and not entry.disabled
-                and entry.entity_id not in sources
+                entity_entry.platform == entry_name
+                and not entity_entry.disabled
+                and entity_entry.entity_id not in sources
             ):
-                _collect_state(hass, entry.entity_id)
+                _collect_state(hass, entity_entry.entity_id)
 
         return [
             entity_id
