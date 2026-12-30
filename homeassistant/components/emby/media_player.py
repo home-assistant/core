@@ -187,7 +187,7 @@ class EmbyDevice(MediaPlayerEntity):
         self.device_id = device_id
         self.device: PyEmbyDevice = self.emby.devices[self.device_id]
 
-        self.media_status_last_position: int | None = None
+        self.media_status_last_position: float | None = None
         self.media_status_received: datetime | None = None
 
         self._attr_unique_id = f"{server_id}_{device_id}"
@@ -215,8 +215,7 @@ class EmbyDevice(MediaPlayerEntity):
     def async_update_callback(self, msg: str) -> None:
         """Handle device updates."""
         # Check if we should update progress
-        if self.device.media_position:
-            position = int(self.device.media_position)
+        if position := self.device.media_position:
             if position != self.media_status_last_position:
                 self.media_status_last_position = position
                 self.media_status_received = dt_util.utcnow()
@@ -307,7 +306,9 @@ class EmbyDevice(MediaPlayerEntity):
     @override
     def media_position(self) -> int | None:
         """Return the position of current playing media in seconds."""
-        return self.media_status_last_position
+        if (position := self.media_status_last_position) is None:
+            return None
+        return int(position)
 
     @property
     @override

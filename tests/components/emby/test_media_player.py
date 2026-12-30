@@ -274,6 +274,30 @@ async def test_media_position(
     )
 
 
+@pytest.mark.usefixtures("setup_emby")
+async def test_media_position_change_within_a_second(
+    hass: HomeAssistant,
+    mock_emby_server: MagicMock,
+    mock_devices: dict[str, MagicMock],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a position change within the same whole second updates the timestamp."""
+    update_callback = mock_emby_server.add_update_callback.call_args_list[0].args[0]
+    update_callback(TV_DEVICE_ID)
+
+    # Resumed after a pause, a fraction of a second further on
+    freezer.tick(60)
+    mock_devices[TV_DEVICE_ID].media_position = 600.9
+    update_callback(TV_DEVICE_ID)
+
+    state = hass.states.get(TV_ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 600
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
+
+
 async def test_unavailable_until_connected(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
