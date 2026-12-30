@@ -9,7 +9,7 @@
     }),
     '3432522': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -67,7 +67,7 @@
     }),
     '3432522': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -125,7 +125,7 @@
   dict({
     '416856': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'VisionProWifiRetail Controller',
+      'model': 'VisionProWifiRetail (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -141,7 +141,7 @@
   dict({
     '8557535': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -175,7 +175,7 @@
     }),
     '3454856': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'Vr**********',
       'via_device': None,
     }),
@@ -215,7 +215,7 @@
     }),
     '10090510': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'Kl********',
       'via_device': None,
     }),
@@ -225,7 +225,7 @@
   dict({
     '3432522': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -247,7 +247,7 @@
     }),
     '3432522': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -307,7 +307,7 @@
     }),
     '3935923': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'Summer House',
       'via_device': None,
     }),
@@ -319,7 +319,7 @@
     }),
     '4187769': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'Living room',
       'via_device': None,
     }),
@@ -335,7 +335,7 @@
   dict({
     '0001003': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'My Home',
       'via_device': None,
     }),
@@ -353,7 +353,7 @@
     }),
     '0002003': dict({
       'manufacturer': 'Honeywell Home',
-      'model': 'EvoTouch Controller',
+      'model': 'EvoTouch (controller)',
       'name': 'The Office',
       'via_device': None,
     }),
