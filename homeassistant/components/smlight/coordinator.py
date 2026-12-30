@@ -194,13 +194,20 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
 class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
     """Class to manage fetching SMLIGHT sensor data."""
 
+    def _async_push_updated(self) -> None:
+        """Update listeners after a pushed change."""
+        if not self.last_update_success:
+            # A push does not prove which device answers, so poll it to recover.
+            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+        self.async_update_listeners()
+
     def update_setting(self, setting: Settings, value: bool | int) -> None:
         """Update the sensor value from event."""
 
         prop = SettingsProp[setting.name].value
         setattr(self.data.sensors, prop, value)
 
-        self.async_update_listeners()
+        self._async_push_updated()
 
     def update_ambilight(self, changes: dict) -> None:
         """Update the ambilight state from event."""
@@ -208,7 +215,7 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
             if isinstance(color := changes.get(key), int):
                 changes[key] = f"#{color:06x}"
         self.data.sensors.ambilight = AmbilightPayload(**changes)
-        self.async_update_listeners()
+        self._async_push_updated()
 
     @override
     async def _internal_update_data(self) -> SmData:
