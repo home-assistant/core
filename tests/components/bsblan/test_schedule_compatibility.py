@@ -70,11 +70,32 @@ async def test_schedule_retry(
     assert method.await_count == 2
 
 
-async def test_overlapping_schedule_is_rejected(
+@pytest.mark.parametrize(
+    "slots",
+    [
+        pytest.param(
+            [
+                {"start_time": time(6), "end_time": time(9)},
+                {"start_time": time(8), "end_time": time(10)},
+            ],
+            id="overlapping",
+        ),
+        pytest.param(
+            [{"start_time": time(6, 0, 1), "end_time": time(8)}],
+            id="start-with-seconds",
+        ),
+        pytest.param(
+            [{"start_time": time(6), "end_time": time(8, 0, 1)}],
+            id="end-with-seconds",
+        ),
+    ],
+)
+async def test_invalid_schedule_is_rejected(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_bsblan: MagicMock,
     device_registry: dr.DeviceRegistry,
+    slots: list[dict[str, time]],
 ) -> None:
     """Invalid schedule intervals are reported as a validation error."""
     mock_config_entry.add_to_hass(hass)
@@ -84,19 +105,14 @@ async def test_overlapping_schedule_is_rejected(
         (DOMAIN, "00:80:41:19:69:90-water-heater"), mock_config_entry.entry_id
     )
     assert device is not None
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
             "set_hot_water_schedule",
-            {
-                "device_id": device.id,
-                "monday_slots": [
-                    {"start_time": time(6), "end_time": time(9)},
-                    {"start_time": time(8), "end_time": time(10)},
-                ],
-            },
+            {"device_id": device.id, "monday_slots": slots},
             blocking=True,
         )
+    assert err.value.translation_key == "invalid_schedule"
     mock_bsblan.set_hot_water_schedule.assert_not_awaited()
 
 
