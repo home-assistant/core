@@ -104,8 +104,8 @@ class TriggerInstance:
             mqtt_config[CONF_VALUE_TEMPLATE] = self.trigger.value_template
         mqtt_config = mqtt_trigger.TRIGGER_SCHEMA(mqtt_config)
 
-        if self.remove:
-            self.remove()
+        # Keep the current subscription if attaching the new one fails
+        remove = self.remove
         self.remove = await mqtt_trigger.async_attach_trigger(
             self.trigger.hass,
             mqtt_config,
@@ -113,6 +113,8 @@ class TriggerInstance:
             self.trigger_info,
             message_callback=self.trigger.async_log_message,
         )
+        if remove:
+            remove()
 
 
 @dataclass(slots=True, kw_only=True)

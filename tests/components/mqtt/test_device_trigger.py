@@ -976,6 +976,77 @@ async def test_invalid_trigger_update_keeps_current_payload(
     assert schema_error in caplog.text
 
 
+@pytest.mark.parametrize(
+    "invalid_topic",
+    [
+        pytest.param("{{ 'foo+bar' }}", id="invalid_wildcard"),
+        pytest.param("{{ '$share/group/button1' }}", id="shared_subscription"),
+    ],
+)
+async def test_invalid_topic_template_update_keeps_subscription(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service_calls: list[ServiceCall],
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    invalid_topic: str,
+) -> None:
+    """Test a topic template that renders to an invalid topic keeps the subscription."""
+    await mqtt_mock_entry()
+    config: dict[str, Any] = {
+        "automation_type": "trigger",
+        "device": {"identifiers": ["0AFFD2"]},
+        "topic": "foobar/triggers/button1",
+        "type": "button_short_press",
+        "subtype": "button_1",
+    }
+    discovery_topic = "homeassistant/device_automation/bla1/config"
+    async_fire_mqtt_message(hass, discovery_topic, json.dumps(config))
+    await hass.async_block_till_done()
+    device_entry = device_registry.async_get_device_by_identifier(
+        ("mqtt", "0AFFD2"), hass.config_entries.async_entries("mqtt")[0].entry_id
+    )
+    assert device_entry is not None
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "device",
+                    "domain": DOMAIN,
+                    "device_id": device_entry.id,
+                    "type": "button_short_press",
+                    "subtype": "button_1",
+                },
+                "action": {"service": "test.automation"},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(
+        hass, discovery_topic, json.dumps({**config, "topic": invalid_topic})
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "foobar/triggers/button1", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+
+    # A later valid update replaces the kept subscription
+    async_fire_mqtt_message(
+        hass,
+        discovery_topic,
+        json.dumps({**config, "topic": "foobar/triggers/button2"}),
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "foobar/triggers/button1", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+    async_fire_mqtt_message(hass, "foobar/triggers/button2", "")
+    await hass.async_block_till_done()
+    assert len(service_calls) == 2
+
+
 async def test_no_resubscribe_same_topic(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
