@@ -7,6 +7,12 @@
       "bandwidth_up": {
         "default": "mdi:upload-network-outline"
       },
+      "bytes_down": {
+        "default": "mdi:download-network-outline"
+      },
+      "bytes_up": {
+        "default": "mdi:upload-network-outline"
+      },
       "connection_state": {
         "default": "mdi:web",
         "state": {
