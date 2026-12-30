@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -2571,6 +2572,37 @@ async def test_supercharger_read_error(
     assert not issue_registry.async_get_issue(
         DOMAIN, f"{ISSUE_MISSING_SCOPES}_{entry.entry_id}"
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(TeslaFleetError, id="api_error"),
+        pytest.param(ClientConnectionError, id="connection_error"),
+        pytest.param(TimeoutError, id="timeout"),
+    ],
+)
+async def test_supercharger_read_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_charging_history: AsyncMock,
+    error: type[Exception],
+) -> None:
+    """Test the sensors recover 15 minutes after a failed read."""
+    mock_charging_history.return_value = CHARGING_HISTORY
+    await setup_platform(hass, [Platform.SENSOR])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_charging_history.side_effect = error
+    await _async_poll_charging_history(hass, freezer)
+    assert hass.states.get(SUPERCHARGER_ENERGY_ENTITY).state == STATE_UNAVAILABLE
+
+    mock_charging_history.side_effect = None
+    # The coordinator can schedule a poll up to a second late.
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(SUPERCHARGER_ENERGY_ENTITY).state == "72.5"
 
 
 async def test_supercharger_history_of_removed_vehicle(

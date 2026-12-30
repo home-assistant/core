@@ -9,6 +9,7 @@ from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp import ClientError
 from tesla_fleet_api.const import VehicleDataEndpoint
 from tesla_fleet_api.exceptions import (
     Forbidden,
@@ -76,6 +77,8 @@ VEHICLE_INTERVAL = timedelta(seconds=60)
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
 CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
+# A failed read makes the sensors unavailable, so do not wait for the next interval.
+CHARGING_HISTORY_RETRY_AFTER = timedelta(minutes=15).total_seconds()
 # A paired Powerwall's LAN gateway is not on the stream, so it is polled: the
 # live document every 5s and the slower-changing config.json every 30s.
 ENERGY_LIVE_INTERVAL = timedelta(seconds=5)
@@ -223,6 +226,13 @@ class TeslemetryChargingHistoryCoordinator(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
                 translation_placeholders={"message": e.message},
+                retry_after=CHARGING_HISTORY_RETRY_AFTER,
+            ) from e
+        except (ClientError, TimeoutError) as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="not_ready_connection_error",
+                retry_after=CHARGING_HISTORY_RETRY_AFTER,
             ) from e
 
         # The history can include vehicles that have left the account.
