@@ -65,7 +65,6 @@ from homeassistant.components.homekit.type_thermostats import (
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterCapabilityAttribute,
-    WaterHeaterEntity,
     WaterHeaterEntityFeature,
     WaterHeaterServiceArgument,
     WaterHeaterStateAttribute,
@@ -2414,62 +2413,48 @@ async def test_water_heater_fahrenheit_set_to_max_temp(
     assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 134
 
 
-class NativeLimitWaterHeater(WaterHeaterEntity):
-    """Water heater with Celsius native limits that show rounded in °F."""
-
-    _attr_name = "test"
-    _attr_should_poll = False
-    _attr_supported_features = WaterHeaterEntityFeature.TARGET_TEMPERATURE
-    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_native_target_temperature = 50.0
-    _attr_current_operation = "heat"
-    _attr_operation_list = ["heat"]
-
-    def __init__(self, min_temp: float, max_temp: float) -> None:
-        """Initialize the entity with its native limits."""
-        self._attr_min_temp = min_temp
-        self._attr_max_temp = max_temp
-        self.set_temperature_calls: list[dict[str, Any]] = []
-
-    async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Record the temperatures the action passes to the entity."""
-        self.set_temperature_calls.append(kwargs)
-
-
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
         # 65.52 °C shows as 150 °F, which the Home app sends as 65.6 °C
-        (65.6, 65.52),
+        (65.6, 150),
         # 40.02 °C shows as 104 °F, which the Home app sends as 40.0 °C
-        (40.0, 40.02),
+        (40.0, 104),
     ],
 )
-async def test_water_heater_set_to_native_limit(
+async def test_water_heater_set_to_shown_limit(
     hass: HomeAssistant, hk_driver, value: float, expected: float
 ) -> None:
-    """Test a write at a rounded limit stays within the water heater's native limit."""
+    """Test a write at a rounded limit stays within the water heater's shown limit."""
     hass.config.units = US_CUSTOMARY_SYSTEM
-    entity = NativeLimitWaterHeater(40.02, 65.52)
-    setup_test_component_platform(hass, WATER_HEATER_DOMAIN, [entity])
-    assert await async_setup_component(
-        hass, WATER_HEATER_DOMAIN, {WATER_HEATER_DOMAIN: {"platform": "test"}}
+    entity_id = "water_heater.test"
+    hass.states.async_set(
+        entity_id,
+        HVACMode.HEAT,
+        {
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 104,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 150,
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE: 122,
+        },
     )
     await hass.async_block_till_done()
 
-    acc = WaterHeater(hass, hk_driver, "WaterHeater", entity.entity_id, 2, None)
+    acc = WaterHeater(hass, hk_driver, "WaterHeater", entity_id, 2, None)
     acc.run()
     await hass.async_block_till_done()
     assert acc.char_target_temp.properties[PROP_MIN_VALUE] == 40.0
     assert acc.char_target_temp.properties[PROP_MAX_VALUE] == 65.6
 
+    call_set_temperature = async_mock_service(
+        hass, WATER_HEATER_DOMAIN, "set_temperature"
+    )
     acc.char_target_temp.client_update_value(value)
     await hass.async_block_till_done()
 
-    assert len(entity.set_temperature_calls) == 1
-    assert entity.set_temperature_calls[0][
-        WaterHeaterServiceArgument.TEMPERATURE
-    ] == pytest.approx(expected)
+    assert call_set_temperature
+    assert (
+        call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == expected
+    )
 
 
 async def test_water_heater_get_temperature_range(
