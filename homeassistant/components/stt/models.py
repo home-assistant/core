@@ -27,8 +27,8 @@ class SpeechMetadata:
     vad_sensitivity: VadSensitivity | None = None
     """How quickly the engine should detect the end of speech.
 
-    Only set for an engine that detects the end of speech itself. None if the user
-    made no choice.
+    Only set when VAD is on and the engine detects the end of speech itself. None if
+    the satellite provides no sensitivity.
     """
 
 
