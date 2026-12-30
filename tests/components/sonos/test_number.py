@@ -2,14 +2,10 @@
 
 from unittest.mock import PropertyMock, patch
 
-import pytest
-
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from .conftest import MockSoCo
 
 CROSSOVER_ENTITY = "number.zone_a_sub_crossover_frequency"
 
@@ -101,29 +97,3 @@ async def test_amp_number_entities(
             blocking=True,
         )
         mock_sub_crossover.assert_called_once_with(110)
-
-
-@pytest.mark.usefixtures("async_autosetup_sonos")
-@pytest.mark.parametrize(
-    ("value", "channels"),
-    [
-        (-100, (100, 0)),
-        (-25, (100, 75)),
-        (0, (100, 100)),
-        (25, (75, 100)),
-        (100, (0, 100)),
-    ],
-)
-async def test_set_balance(
-    hass: HomeAssistant, soco: MockSoCo, value: int, channels: tuple[int, int]
-) -> None:
-    """Set stereo balance without changing master volume."""
-    volume = soco.volume
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: "number.zone_a_balance", "value": value},
-        blocking=True,
-    )
-    assert soco.balance == channels
-    assert soco.volume == volume

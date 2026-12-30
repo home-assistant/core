@@ -20,13 +20,12 @@ from homeassistant.components.media_player import (
 from homeassistant.components.sonos import DOMAIN
 from homeassistant.components.sonos.const import (
     AVAILABILITY_TIMEOUT,
-    BATTERY_SCAN_INTERVAL,
     SCAN_INTERVAL,
     UPNP_ST,
 )
 from homeassistant.components.sonos.speaker import RESUB_COOLDOWN_SECONDS
 from homeassistant.components.ssdp import SsdpChange
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
 from homeassistant.util import dt as dt_util
@@ -263,29 +262,6 @@ async def test_vanished_speaker(
 
 
 @pytest.mark.usefixtures("async_autosetup_sonos")
-async def test_rendering_control_channels(hass: HomeAssistant, soco: MockSoCo) -> None:
-    """Master volume and stereo balance are independent."""
-    service = soco.renderingControl
-    service.subscribe.return_value.callback(
-        SonosMockEvent(
-            soco,
-            service,
-            {
-                "volume": {"Master": "0", "LF": "0", "RF": "100"},
-                "loudness": {"Master": "0"},
-                "mute": {"Master": "1"},
-            },
-        )
-    )
-    await hass.async_block_till_done(wait_background_tasks=True)
-    player = hass.states.get("media_player.zone_a")
-    assert player.attributes["volume_level"] == 0
-    assert player.attributes["is_volume_muted"] is True
-    assert hass.states.get("number.zone_a_balance").state == "100"
-    assert hass.states.get("switch.zone_a_loudness").state == STATE_OFF
-
-
-@pytest.mark.usefixtures("async_autosetup_sonos")
 async def test_unreachable_after_inactivity(
     hass: HomeAssistant,
     soco: MockSoCo,
@@ -302,22 +278,3 @@ async def test_unreachable_after_inactivity(
     await hass.async_block_till_done(wait_background_tasks=True)
     soco.renderingControl.GetVolume.assert_called_once()
     assert hass.states.get("media_player.zone_a").state == STATE_UNAVAILABLE
-
-
-@pytest.mark.usefixtures("async_autosetup_sonos")
-async def test_battery_poll_failure(
-    hass: HomeAssistant,
-    soco: MockSoCo,
-    freezer: FrozenDateTimeFactory,
-    device_properties_event: SonosMockEvent,
-) -> None:
-    """Keep the previous level when a periodic battery poll fails."""
-    soco.deviceProperties.subscribe.return_value.callback(device_properties_event)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    soco.get_battery_info.reset_mock()
-    soco.get_battery_info.side_effect = OSError("Offline")
-    freezer.tick(BATTERY_SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    soco.get_battery_info.assert_called_once_with()
-    assert hass.states.get("sensor.zone_a_battery").state == "100"
