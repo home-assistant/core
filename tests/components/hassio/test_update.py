@@ -468,6 +468,26 @@ async def test_update_addon_with_backup(
             },
             ["backup-5"],
         ),
+        pytest.param(
+            {
+                "backup-1": MagicMock(
+                    agents={"hassio.local": MagicMock(spec=AgentBackupStatus)},
+                    date="2024-10-27T02:45:00+02:00",
+                    extra_metadata={"supervisor.addon_update": "test"},
+                    with_automatic_settings=True,
+                    spec=ManagerBackup,
+                ),
+                "backup-2": MagicMock(
+                    agents={"hassio.local": MagicMock(spec=AgentBackupStatus)},
+                    date="2024-10-27T02:15:00+01:00",
+                    extra_metadata={"supervisor.addon_update": "test"},
+                    with_automatic_settings=True,
+                    spec=ManagerBackup,
+                ),
+            },
+            ["backup-1"],
+            id="across_clock_change",
+        ),
     ],
 )
 async def test_update_addon_with_backup_removes_old_backups(

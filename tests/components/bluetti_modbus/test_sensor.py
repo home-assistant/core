@@ -99,6 +99,7 @@ async def test_pv_ac_energy_zero_is_unknown(
         pytest.param(7, STATE_UNKNOWN, id="undecoded"),
     ],
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_pv_input_type_states(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

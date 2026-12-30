@@ -400,6 +400,19 @@
           "12h": "12-hour (AM/PM)",
           "24h": "24-hour"
         }
+      },
+      "weather_icon": {
+        "name": "Weather icon",
+        "state": {
+          "cloudy": "Cloudy",
+          "heavy_rain": "Heavy rain",
+          "heavy_snow": "Heavy snow",
+          "light_rain": "Light rain",
+          "light_snow": "Light snow",
+          "none": "None",
+          "overcast": "Overcast",
+          "sunny": "Sunny"
+        }
       }
     },
     "sensor": {
@@ -474,6 +487,9 @@
       },
       "horizontal_oscillation": {
         "name": "Horizontal oscillation"
+      },
+      "reverse_on_off_directions": {
+        "name": "Reverse on/off directions"
       },
       "vertical_oscillation": {
         "name": "Vertical oscillation"

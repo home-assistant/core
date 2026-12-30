@@ -35,6 +35,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFRConfigEntry) -> None:
                 translation_key="unknown_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except TimeoutError as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="timeout",
+            ) from err
         has_auth = True
 
     data = SFRRuntimeData(

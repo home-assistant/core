@@ -92,6 +92,15 @@ def mock_setup_entry() -> Generator[AsyncMock]:
         yield mock_setup_entry
 
 
+@pytest.fixture(name="active_scan", autouse=True)
+def mock_async_request_active_scan() -> Generator[AsyncMock]:
+    """Mock the on-demand active scan."""
+    with patch(
+        "homeassistant.components.iron_os.config_flow.async_request_active_scan",
+    ) as active_scan:
+        yield active_scan
+
+
 @pytest.fixture(name="discovery")
 def mock_async_discovered_service_info() -> Generator[MagicMock]:
     """Mock service discovery."""

@@ -3,14 +3,16 @@
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from typing import Any, cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientResponse
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from uiprotect.data import Camera, Event, EventType, ModelType
 from uiprotect.exceptions import ClientError
 
+from homeassistant.components.unifiprotect.const import DOMAIN
 from homeassistant.components.unifiprotect.data import async_get_data_for_nvr_id
 from homeassistant.components.unifiprotect.views import (
     async_generate_event_video_url,
@@ -18,6 +20,7 @@ from homeassistant.components.unifiprotect.views import (
     async_generate_snapshot_url,
     async_generate_thumbnail_url,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .utils import MockUFPFixture, init_entry
@@ -997,3 +1000,54 @@ async def test_public_only_entry_skipped_by_nvr_id_lookup(
     await setup_public_only()
 
     assert async_get_data_for_nvr_id(hass, "nvr-id") is None
+
+
+@pytest.fixture(name="offline_entry")
+async def offline_entry_fixture(
+    hass: HomeAssistant, ufp: MockUFPFixture, offline_client: Mock, camera: Camera
+) -> MockConfigEntry:
+    """Set up a console that is still retrying next to one that is loaded."""
+    with patch(
+        "homeassistant.components.unifiprotect.async_create_api_client",
+        return_value=offline_client,
+    ):
+        await init_entry(hass, ufp, [camera])
+    assert ufp.entry.state is ConfigEntryState.SETUP_RETRY
+
+    online_entry = MockConfigEntry(domain=DOMAIN, data=ufp.entry.data, version=2)
+    online_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(online_entry.entry_id)
+    await hass.async_block_till_done()
+    assert online_entry.state is ConfigEntryState.LOADED
+    return ufp.entry
+
+
+@pytest.mark.usefixtures("offline_entry")
+async def test_thumbnail_while_another_console_is_offline(
+    hass_client: ClientSessionGenerator, ufp: MockUFPFixture
+) -> None:
+    """A console that is still retrying does not break the media of another one."""
+    ufp.api.get_event_thumbnail = AsyncMock(return_value=b"testtest")
+    url = async_generate_thumbnail_url("test_id", ufp.api.bootstrap.nvr.id)
+    http_client = await hass_client()
+    response = cast(ClientResponse, await http_client.get(url))
+
+    assert response.status == 200
+    assert await response.content.read() == b"testtest"
+
+
+async def test_media_of_an_offline_console(
+    hass_client: ClientSessionGenerator,
+    offline_entry: MockConfigEntry,
+    camera: Camera,
+    fixed_now: datetime,
+) -> None:
+    """The entry id of a console that is still retrying is rejected with a 404."""
+    http_client = await hass_client()
+    for url in (
+        async_generate_thumbnail_url("test_id", offline_entry.entry_id),
+        async_generate_snapshot_url(offline_entry.entry_id, camera.id, fixed_now),
+        async_generate_proxy_event_video_url(offline_entry.entry_id, "test_id"),
+    ):
+        response = cast(ClientResponse, await http_client.get(url))
+        assert response.status == 404, url
