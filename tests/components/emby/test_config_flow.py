@@ -1,6 +1,6 @@
 """Test the Emby config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
 import pytest
@@ -12,7 +12,7 @@ from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .const import SERVER_ID, SERVER_NAME, USER_INPUT
+from .const import SERVER_ID, SERVER_INFO, SERVER_NAME, USER_INPUT
 
 SERVER_ERRORS = [
     pytest.param(EmbyConnectionError("boom"), "cannot_connect", id="cannot_connect"),
@@ -172,3 +172,85 @@ async def test_import_already_configured_unreachable(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     mock_emby_server.get_server_info.assert_not_called()
+
+
+async def test_reauth_flow(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    mock_emby_server_class: MagicMock,
+) -> None:
+    """Test reauthentication replaces the API key."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-api-key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {**USER_INPUT, CONF_API_KEY: "new-api-key"}
+    mock_emby_server_class.assert_called_with(
+        "192.168.1.10", "new-api-key", 8096, False, session=ANY
+    )
+    await hass.async_block_till_done()
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(("exception", "error"), SERVER_ERRORS)
+async def test_reauth_flow_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    mock_emby_server: MagicMock,
+    exception: Exception,
+    error: str,
+) -> None:
+    """Test reauthentication recovers from errors."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    mock_emby_server.get_server_info.side_effect = exception
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-api-key"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert mock_config_entry.data == USER_INPUT
+
+    mock_emby_server.get_server_info.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-api-key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == "new-api-key"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_flow_other_server(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test reauthentication aborts when the address now answers as another server."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    mock_emby_server.get_server_info.return_value = {
+        **SERVER_INFO,
+        "Id": "another-server-id",
+    }
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new-api-key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert mock_config_entry.data == USER_INPUT

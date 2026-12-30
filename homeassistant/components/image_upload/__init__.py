@@ -73,7 +73,7 @@ class ImageStorageCollection(collection.DictStorageCollection):
     def __init__(self, hass: HomeAssistant, image_dir: pathlib.Path) -> None:
         """Initialize media storage collection."""
         super().__init__(
-            Store(hass, STORAGE_VERSION, STORAGE_KEY),
+            Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         )
         self.async_add_listener(self._change_listener)
         self.image_dir = image_dir

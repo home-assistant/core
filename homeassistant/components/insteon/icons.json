@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "switch": {
+      "led": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      }
+    }
+  },
   "services": {
     "add_all_link": {
       "service": "mdi:link-variant"

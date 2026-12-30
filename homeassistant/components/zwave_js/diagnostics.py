@@ -1,6 +1,5 @@
 """Provides diagnostics for Z-Wave JS."""
 
-from copy import deepcopy
 from typing import Any
 
 from zwave_js_server.client import Client
@@ -35,9 +34,7 @@ VALUES_TO_REDACT = (
 
 def _redacted_value(zwave_value: ValueDataType) -> ValueDataType:
     """Return redacted value of a Z-Wave value."""
-    redacted_value: ValueDataType = deepcopy(zwave_value)
-    redacted_value["value"] = REDACTED
-    return redacted_value
+    return {**zwave_value, "value": REDACTED}
 
 
 def optionally_redact_value_of_zwave_value(zwave_value: ValueDataType) -> ValueDataType:
@@ -54,20 +51,23 @@ def optionally_redact_value_of_zwave_value(zwave_value: ValueDataType) -> ValueD
 
 
 def redact_node_state(node_state: dict) -> dict:
-    """Redact node state."""
-    redacted_state: dict = deepcopy(node_state)
+    """Return a copy of the node state with redacted values.
+
+    The copy shares all unredacted data with node_state.
+    """
+    values: list[ValueDataType] | dict[str, ValueDataType]
     # dump_msgs returns values in a list but dump_node_state returns them in a dict
     if isinstance(node_state["values"], list):
-        redacted_state["values"] = [
+        values = [
             optionally_redact_value_of_zwave_value(zwave_value)
             for zwave_value in node_state["values"]
         ]
     else:
-        redacted_state["values"] = {
+        values = {
             value_id: optionally_redact_value_of_zwave_value(zwave_value)
             for value_id, zwave_value in node_state["values"].items()
         }
-    return redacted_state
+    return {**node_state, "values": values}
 
 
 def get_device_entities(
@@ -147,7 +147,7 @@ async def async_get_config_entry_diagnostics(
     handshake_msgs = msgs[:-1]
     network_state = msgs[-1]
     network_state["result"]["state"]["nodes"] = [
-        redact_node_state(async_redact_data(node_data, KEYS_TO_REDACT))
+        redact_node_state(node_data)
         for node_data in network_state["result"]["state"]["nodes"]
     ]
     return {"messages": [*handshake_msgs, network_state]}
