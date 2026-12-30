@@ -1433,7 +1433,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "location",
     "locative",
     "logi_circle",
-    "london_air",
     "london_underground",
     "lookin",
     "luftdaten",
