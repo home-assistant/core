@@ -1005,9 +1005,7 @@ async def test_storage_dashboard_change_url_path(
         pytest.param(
             {"url_path": "", "allow_single_word": True}, "invalid_format", id="empty"
         ),
-        pytest.param({"url_path": "my-path/subpage"}, "invalid_format", id="slash"),
-        pytest.param({"url_path": "my-path?query"}, "invalid_format", id="query"),
-        pytest.param({"url_path": "my-path#anchor"}, "invalid_format", id="fragment"),
+        pytest.param({"url_path": "my-path/subpage"}, "invalid_format", id="subpath"),
         pytest.param(
             {"url_path": "other-url-path"}, "home_assistant_error", id="in_use"
         ),
@@ -1097,7 +1095,16 @@ async def test_storage_dashboard_url_path_reserved_by_yaml(
 
 
 @pytest.mark.parametrize(
-    "url_path", ["my-path/subpage", "my-path?query", "my-path#anchor"]
+    "url_path",
+    [
+        "my-path/subpage",
+        "my-path\\subpage",
+        "my-path?query",
+        "my-path#anchor",
+        "my-path%20encoded",
+        ".",
+        "..",
+    ],
 )
 async def test_storage_dashboard_create_unreachable_url_path(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, url_path: str
@@ -1112,6 +1119,7 @@ async def test_storage_dashboard_create_unreachable_url_path(
             "type": "lovelace/dashboards/create",
             "url_path": url_path,
             "title": "Dashboard",
+            "allow_single_word": True,
         }
     )
     response = await client.receive_json()

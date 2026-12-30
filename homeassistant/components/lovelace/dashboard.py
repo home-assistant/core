@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any, override
 
 import probatio
+from yarl import URL
 
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_panel_exists
@@ -291,9 +292,12 @@ class DashboardsCollection(collection.DictStorageCollection):
         if not allow_single_word and "-" not in url_path:
             raise probatio.Invalid("Url path needs to contain a hyphen (-)")
 
-        # The frontend finds a panel by the first path segment only.
-        if not {"/", "?", "#"}.isdisjoint(url_path):
-            raise probatio.Invalid("Url path can't contain /, ? or #")
+        # Browsers treat a backslash as a slash, yarl doesn't.
+        if "\\" in url_path or URL(f"http://localhost/{url_path}").parts != (
+            "/",
+            url_path,
+        ):
+            raise probatio.Invalid("Url path needs to be a single path segment")
 
         # Items and YAML dashboards can lack a registered panel, so check them all.
         if (
