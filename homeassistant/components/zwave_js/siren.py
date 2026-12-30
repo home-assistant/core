@@ -1,5 +1,6 @@
 """Support for Z-Wave controls using the siren platform."""
 
+from dataclasses import dataclass
 from typing import Any, override
 
 from zwave_js_server.const.command_class.sound_switch import ToneID
@@ -18,10 +19,20 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, SIREN_TONE_SCHEMA
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .models import ZWaveDiscoverySchema, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveSirenEntityDescription(SirenEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave siren entity."""
 
 
 async def async_setup_entry(
@@ -75,8 +86,6 @@ class ZwaveSirenEntity(ZWaveBaseEntity, SirenEntity):
         if self._attr_available_tones:
             self._attr_supported_features |= SirenEntityFeature.TONES
 
-        self._attr_name = self.generate_name(include_value_name=True)
-
     @property
     @override
     def is_on(self) -> bool | None:
@@ -111,7 +120,9 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     ZWaveDiscoverySchema(
         platform=Platform.SIREN,
         primary_value=SIREN_TONE_SCHEMA,
-        entity_description=SirenEntityDescription(key="siren"),
+        entity_description=ZWaveSirenEntityDescription(
+            key="siren", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZwaveSirenEntity,
     ),
 ]

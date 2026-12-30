@@ -1,5 +1,6 @@
 """Representation of Z-Wave buttons."""
 
+from dataclasses import dataclass
 from typing import override
 
 from zwave_js_server.const import CommandClass
@@ -20,7 +21,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo, ZWaveNodeBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+    ZWaveNodeBaseEntity,
+)
 from .models import (
     ValueType,
     ZWaveDiscoverySchema,
@@ -29,6 +36,11 @@ from .models import (
 )
 
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveButtonEntityDescription(ButtonEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave button entity."""
 
 
 async def async_setup_entry(
@@ -76,16 +88,6 @@ async def async_setup_entry(
 class ZwaveBooleanNodeButton(ZWaveBaseEntity, ButtonEntity):
     """Representation of a ZWave button entity for a boolean value."""
 
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: ZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(include_value_name=True)
-
     @override
     async def async_press(self) -> None:
         """Press the button."""
@@ -120,10 +122,17 @@ class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
     ) -> None:
         """Initialize a ZWaveNotificationIdleButton entity."""
         super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[self.info.primary_value.property_key_name],
-            name_prefix="Idle",
+        primary_value = self.info.primary_value
+        self._attr_name = self._generate_name(
+            " ".join(
+                part
+                for part in (
+                    "Idle",
+                    primary_value.property_name,
+                    primary_value.property_key_name,
+                )
+                if part
+            )
         )
         self._attr_unique_id = f"{self._attr_unique_id}.notification_idle"
 
@@ -145,9 +154,10 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             readable=False,
             writeable=True,
         ),
-        entity_description=ButtonEntityDescription(
+        entity_description=ZWaveButtonEntityDescription(
             key="indicator",
             entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveBooleanNodeButton,
     ),
@@ -175,9 +185,10 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
             property={RESET_METER_PROPERTY},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=ButtonEntityDescription(
+        entity_description=ZWaveButtonEntityDescription(
             key="meter_reset",
             entity_category=EntityCategory.CONFIG,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveBooleanNodeButton,
     ),
