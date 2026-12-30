@@ -613,6 +613,9 @@
       "user_settings_storm_mode_enabled": {
         "name": "Storm watch"
       },
+      "vehicle_state_guest_mode": {
+        "name": "Guest mode"
+      },
       "vehicle_state_sentry_mode": {
         "name": "Sentry mode"
       },

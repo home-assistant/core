@@ -323,6 +323,9 @@
           "on": "mdi:transmission-tower"
         }
       },
+      "vehicle_state_guest_mode": {
+        "default": "mdi:account-group"
+      },
       "vehicle_state_sentry_mode": {
         "default": "mdi:radiobox-marked"
       },

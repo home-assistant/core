@@ -278,7 +278,8 @@
     "vehicle_name": "Test",
     "vehicle_self_test_progress": 0,
     "vehicle_self_test_requested": false,
-    "webcam_available": true
+    "webcam_available": true,
+    "guest_mode": false
   },
   "display_name": "Test"
 }
