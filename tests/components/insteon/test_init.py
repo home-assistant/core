@@ -9,7 +9,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import insteon
-from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, InsteonService
+from homeassistant.components.insteon.const import (
+    CONF_DEV_PATH,
+    CONF_X10,
+    DOMAIN,
+    InsteonService,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -17,7 +22,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from .conftest import KEYPADLINC_ADDRESS
-from .const import MOCK_USER_INPUT_PLM
+from .const import MOCK_USER_INPUT_PLM, MOCK_X10_CONFIG_1, MOCK_X10_CONFIG_2
 from .mock_devices import MockDevices
 
 
@@ -179,15 +184,15 @@ async def test_remove_x10_device(
     device_registry: dr.DeviceRegistry,
     property_devices: MockDevices,
 ) -> None:
-    """Test deleting an X10 device removes it from the configuration."""
+    """Test deleting an X10 device removes only it from the configuration."""
+    config_entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_X10: [MOCK_X10_CONFIG_1, MOCK_X10_CONFIG_2]}
+    )
     property_devices.pop = MagicMock()
 
-    with patch.object(insteon, "remove_x10_device") as mock_remove_x10:
-        response = await _remove_device(
-            hass, hass_ws_client, device_registry, "X10.A.01"
-        )
+    response = await _remove_device(hass, hass_ws_client, device_registry, "X10.C.01")
 
     assert response["success"]
-
-    mock_remove_x10.assert_called_once_with(hass, "A", 1)
-    property_devices.pop.assert_called_once_with("X10.A.01")
+    assert config_entry.options[CONF_X10] == [MOCK_X10_CONFIG_2]
+    property_devices.pop.assert_called_once_with("X10.C.01")
