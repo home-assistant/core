@@ -1134,6 +1134,27 @@ async def test_guest_config_read_failing(
     assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
 
 
+async def test_guest_macs_kept_when_node_fails_during_read(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the MACs stay when the node fails while the configs are read."""
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_macs = _macs("bc:24:11:00:01:00", "bc:24:11:00:01:01")
+
+    async def _fail_node() -> QemuConfig:
+        mock_config_entry.runtime_data.status.failed_nodes.add("pve1")
+        raise ProxmoxConnectionError("pve1 is down")
+
+    mock_proxmox_client._qemu_mocks[100].config.side_effect = _fail_node
+    await _reload(hass, mock_config_entry)
+
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+
 async def test_guest_mac_kept_by_guest_on_offline_node(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,

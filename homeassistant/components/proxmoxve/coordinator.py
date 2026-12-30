@@ -914,20 +914,30 @@ class ProxmoxGuestMacCoordinator(
         back fails. Guests the cluster no longer lists at the end of the read,
         also those deleted during it, are dropped.
         """
+        guests = self._reachable_guests()
+        results = await asyncio.gather(*(self._async_read(*g) for g in guests.items()))
+        # A node can go offline during the reads: its guests keep what they had
+        reachable = self._reachable_guests()
+        read = {
+            key: macs
+            for (key, node_name), macs in zip(guests.items(), results, strict=True)
+            if reachable.get(key) == node_name
+        }
+        listed = {self._key(vmid) for vmid in self.status.guest_nodes}
+        data = {key: macs for key, macs in (self.data | read).items() if key in listed}
+        self._read = read.keys() & data.keys()
+        return data
+
+    def _reachable_guests(self) -> dict[tuple[str, int], str]:
+        """Return the node of each guest on a node that answered."""
         status = self.status
-        guests = {
+        return {
             self._key(vmid): node_name
             for node_name, node_data in status.data.items()
             if node_name not in status.failed_nodes
             for vmid in (*node_data.vms, *node_data.containers)
             if status.guest_nodes.get(vmid) == node_name
         }
-        results = await asyncio.gather(*(self._async_read(*g) for g in guests.items()))
-        listed = {self._key(vmid) for vmid in status.guest_nodes}
-        data = self.data | dict(zip(guests, results, strict=True))
-        data = {key: macs for key, macs in data.items() if key in listed}
-        self._read = guests.keys() & data.keys()
-        return data
 
     @callback
     def _async_update_connections(self) -> None:
