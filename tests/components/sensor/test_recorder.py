@@ -5854,7 +5854,7 @@ async def test_validate_unit_change_device_class_changed(
             "unit_of_measurement": "mg/m³",
             **new_attributes,
         },
-        timestamp=now.timestamp(),
+        timestamp=now.timestamp() + 1,
     )
     await async_recorder_block_till_done(hass)
     await assert_validation_result(hass, client, {}, {})
@@ -5992,7 +5992,7 @@ async def test_unusable_unit_class_in_metadata(
         "sensor.test",
         state_value,
         attributes={"state_class": "measurement", **state_attributes},
-        timestamp=now.timestamp(),
+        timestamp=now.timestamp() + 1,
     )
     await async_recorder_block_till_done(hass)
     await assert_validation_result(hass, client, {}, {})

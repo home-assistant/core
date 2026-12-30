@@ -335,8 +335,9 @@ def _get_statistics_unit_converter(
     Used both when compiling and when validating statistics, to ensure an issue is
     reported only if the unit of the state can't be converted.
 
-    The unit class of the state takes precedence, as it replaces the unit class in
-    metadata when statistics are compiled.
+    The unit class of the state takes precedence, as its converter always supports
+    the unit of the state. If it also supports the unit in metadata, conversion is
+    possible.
     """
     for unit_class in (state_unit_class, metadata_unit_class):
         if (
