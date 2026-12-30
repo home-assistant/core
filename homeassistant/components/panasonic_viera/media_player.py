@@ -17,17 +17,20 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import CONF_MAC, CONF_NAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import PanasonicVieraConfigEntry
+from . import PanasonicVieraConfigEntry, Remote
 from .const import (
     ATTR_DEVICE_INFO,
     ATTR_MODEL_NUMBER,
     ATTR_UDN,
+    CONF_INPUT_SOURCES,
     DEFAULT_MANUFACTURER,
     DEFAULT_MODEL_NUMBER,
     DOMAIN,
+    INPUT_KEYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,7 +50,9 @@ async def async_setup_entry(
     device_info = config[ATTR_DEVICE_INFO]
     mac = config.get(CONF_MAC)
 
-    tv_device = PanasonicVieraTVEntity(remote, name, device_info, mac)
+    tv_device = PanasonicVieraTVEntity(
+        remote, name, device_info, mac, config_entry.options.get(CONF_INPUT_SOURCES, {})
+    )
     async_add_entities([tv_device])
 
 
@@ -72,9 +77,18 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
     _attr_name = None
     _attr_device_class = MediaPlayerDeviceClass.TV
 
-    def __init__(self, remote, name, device_info, mac=None) -> None:
+    def __init__(
+        self,
+        remote: Remote,
+        name: str,
+        device_info: dict[str, Any] | None,
+        mac: str | None,
+        input_sources: dict[str, str],
+    ) -> None:
         """Initialize the entity."""
         self._remote = remote
+        self._input_sources = input_sources
+        self._last_input: str | None = None
         if device_info is not None:
             self._attr_device_info = DeviceInfo(
                 identifiers={(DOMAIN, device_info[ATTR_UDN])},
@@ -92,7 +106,7 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
         features = self._attr_supported_features
-        if self._remote.source_list:
+        if self.source_list:
             features |= MediaPlayerEntityFeature.SELECT_SOURCE
         return features
 
@@ -124,13 +138,15 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
     @override
     def source(self) -> str | None:
         """Name of the current input source."""
-        return self._remote.source
+        if self._remote.source_list:
+            return self._remote.source
+        return self._last_input
 
     @property
     @override
     def source_list(self) -> list[str] | None:
         """List of available input sources."""
-        return self._remote.source_list or None
+        return self._remote.source_list or list(self._input_sources) or None
 
     async def async_update(self) -> None:
         """Retrieve the latest data."""
@@ -191,7 +207,21 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
     @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
-        await self._remote.async_select_source(source)
+        if self._remote.source_list:
+            await self._remote.async_select_source(source)
+            return
+        if source not in self._input_sources:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_input",
+                translation_placeholders={"source": source},
+            )
+        if self._remote.state is not MediaPlayerState.ON:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="tv_off"
+            )
+        await self._remote.async_send_key(INPUT_KEYS[self._input_sources[source]])
+        self._last_input = source
 
     @override
     async def async_media_stop(self) -> None:
@@ -225,7 +255,7 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
             return
 
         media_id = async_process_play_media_url(self.hass, media_id)
-        await self._remote.async_play_media(media_type, media_id)
+        await self._remote.async_play_media(MediaType.URL, media_id)
 
     @override
     async def async_browse_media(

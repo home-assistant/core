@@ -8,20 +8,29 @@ from urllib.error import URLError
 from panasonic_viera import TV_TYPE_ENCRYPTED, RemoteControl, SOAPError
 import probatio
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PIN, CONF_PORT
+from homeassistant.core import callback
 
+from . import PanasonicVieraConfigEntry
 from .const import (
     ATTR_DEVICE_INFO,
     ATTR_FRIENDLY_NAME,
     ATTR_UDN,
     CONF_APP_ID,
     CONF_ENCRYPTION_KEY,
+    CONF_INPUT_SOURCES,
     CONF_ON_ACTION,
     DEFAULT_NAME,
     DEFAULT_PORT,
     DOMAIN,
     ERROR_INVALID_PIN_CODE,
+    INPUT_KEYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,6 +48,15 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
     """Config flow for Panasonic Viera."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: PanasonicVieraConfigEntry,
+    ) -> PanasonicVieraOptionsFlow:
+        """Configure input names for TVs without input discovery."""
+        return PanasonicVieraOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize the Panasonic Viera config flow."""
@@ -180,3 +198,41 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
         # The unique ID of an entry is the UDN of the TV, which is only known once
         # the TV has been reached, so look for an existing entry by host first
         self._async_abort_entries_match({CONF_HOST: self._data[CONF_HOST]})
+
+
+class PanasonicVieraOptionsFlow(OptionsFlowWithReload):
+    """Name the inputs that can be selected with remote keys."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Leave unused inputs blank."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            names = {
+                port: name
+                for port in INPUT_KEYS
+                if (name := user_input.get(port.lower(), "").strip())
+            }
+            if len({name.casefold() for name in names.values()}) == len(names):
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        CONF_INPUT_SOURCES: {name: port for port, name in names.items()}
+                    },
+                )
+            errors["base"] = "duplicate_name"
+
+        configured = self.config_entry.options.get(CONF_INPUT_SOURCES, {})
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(
+                    {probatio.Optional(port.lower()): str for port in INPUT_KEYS}
+                ),
+                user_input
+                if user_input is not None
+                else {port.lower(): name for name, port in configured.items()},
+            ),
+            errors=errors,
+        )
