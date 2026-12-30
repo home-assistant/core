@@ -9,7 +9,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -77,7 +77,12 @@ class VeluxRainSensor(
                 "velux initial rain sensor refresh",
                 eager_start=False,
             )
-            self.async_on_remove(task.cancel)
+
+            @callback
+            def _cancel_initial_read() -> None:
+                task.cancel()
+
+            self.async_on_remove(_cancel_initial_read)
 
     async def _async_read_initial_state(self) -> None:
         """Get the first reading without flooding the gateway during setup."""
