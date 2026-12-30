@@ -1,4 +1,4 @@
-"""The tests for the devices of evohome's entities."""
+"""The tests for evohome's entities and their devices."""
 
 from copy import deepcopy
 import logging
