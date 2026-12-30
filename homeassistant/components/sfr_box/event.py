@@ -76,28 +76,23 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle coordinator update - fire events for new calls."""
+        # Triggers ignore changes from unavailable, so recover before triggering
+        super()._handle_coordinator_update()
 
-        if (current_calls := self.coordinator.data.calls) is None or not current_calls:
-            return
-
-        current_call_ids = {self._call_id(call) for call in current_calls}
-
-        # Find new calls
-        new_call_ids = current_call_ids - self._previous_calls
-
-        # Fire events for each new call
-        for call in current_calls:
-            call_id = self._call_id(call)
-            if call_id in new_call_ids:
+        if calls := self.coordinator.data.calls:
+            new_calls = [
+                call
+                for call in calls
+                if self._call_id(call) not in self._previous_calls
+            ]
+            for call in sorted(new_calls, key=lambda call: call.date):
                 self._trigger_event(
                     self._get_event_type(call),
                     event_attributes=self._call_to_attributes(call),
                 )
-
-        # Update previous calls for next update
-        self._previous_calls = current_call_ids
-        # Write state to update timestamp
-        self.async_write_ha_state()
+                # Write each event, otherwise only the last one is recorded
+                self.async_write_ha_state()
+            self._previous_calls = {self._call_id(call) for call in calls}
 
     @staticmethod
     def _call_id(call: VoipCallHistoryCall) -> str:
