@@ -1,7 +1,9 @@
 """Tests for the iCloud config flow."""
 
+import asyncio
 from contextlib import contextmanager
 import threading
+from typing import Any
 from unittest.mock import MagicMock, Mock, PropertyMock, patch
 
 from pyicloud.const import AppleAuthError
@@ -38,7 +40,12 @@ from homeassistant.components.icloud.const import (
     DEFAULT_WITH_FAMILY,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigEntryState,
+    ConfigFlowResult,
+    UnknownEntry,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -1415,6 +1422,68 @@ async def test_reauth_stops_the_keep_alive_when_the_entry_is_deleted(
     assert not stop_event.is_set()
 
     await hass.config_entries.async_remove(config_entry.entry_id)
+
+    assert stop_event.is_set()
+
+
+async def test_reauth_stops_the_keep_alive_when_deleted_during_device_read(
+    hass: HomeAssistant,
+) -> None:
+    """Test that deleting an entry while reauth reads devices stops that monitor.
+
+    The flow manager can call async_remove() while a submitted step is awaiting
+    the executor, before the step has stored the service it just created.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(api=None)
+
+    reading = threading.Event()
+    proceed = threading.Event()
+    removed = threading.Event()
+    stop_event = threading.Event()
+    api = MagicMock(requires_2fa=True, requires_2sa=False)
+    api.stop_monitoring.side_effect = stop_event.set
+
+    def _create_service(*args: Any, **kwargs: Any) -> MagicMock:
+        reading.set()
+        assert proceed.wait(5)
+        return api
+
+    original_async_remove = config_flow_module.IcloudFlowHandler.async_remove
+
+    def _flow_removed(self: config_flow_module.IcloudFlowHandler) -> None:
+        original_async_remove(self)
+        removed.set()
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        patch(
+            "homeassistant.components.icloud.config_flow.PyiCloudService",
+            _create_service,
+        ),
+        patch.object(
+            config_flow_module.IcloudFlowHandler, "async_remove", _flow_removed
+        ),
+    ):
+        configure_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PASSWORD: PASSWORD_2}
+            )
+        )
+        assert await asyncio.to_thread(reading.wait, 5)
+        remove_task = hass.async_create_task(
+            hass.config_entries.async_remove(config_entry.entry_id)
+        )
+        assert await asyncio.to_thread(removed.wait, 5)
+        proceed.set()
+        with pytest.raises(UnknownEntry):
+            await configure_task
+        await remove_task
 
     assert stop_event.is_set()
 

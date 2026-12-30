@@ -30,6 +30,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
+    UnknownEntry,
 )
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
@@ -106,6 +107,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
 
         self._existing_entry_data: dict[str, Any] | None = None
         self._description_placeholders: dict[str, str] | None = None
+        self._removed = False
 
     @callback
     @override
@@ -117,7 +119,10 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         unloaded; one whose setup failed, or that was deleted, has no unload to
         do it, so the flow does.
         """
-        if self.source != SOURCE_REAUTH or self.api is None:
+        if self.source != SOURCE_REAUTH:
+            return
+        self._removed = True
+        if self.api is None:
             return
         # A deleted entry is gone from the registry before its reauth flows are
         # aborted, so it can be missing here, and nothing will unload it then.
@@ -426,6 +431,11 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 )
                 if result is not None:
                     return result
+
+        if self._removed and self.api is not None:
+            # The entry was deleted while the service was still being built.
+            stop_find_my_monitor(self.api)
+            raise UnknownEntry(self.context["entry_id"])
 
         if self._requires_2fa:
             self._use_existing_code_route()
