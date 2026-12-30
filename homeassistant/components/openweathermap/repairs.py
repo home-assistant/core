@@ -32,22 +32,15 @@ class DeprecatedV25RepairFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the migrate step of a fix flow."""
-        errors, description_placeholders = {}, {}
         new_options = {**self.entry.options, CONF_MODE: OWM_MODE_V30}
 
-        errors, description_placeholders = await validate_api_key(
-            self.entry.data[CONF_API_KEY], OWM_MODE_V30
-        )
+        errors = await validate_api_key(self.entry.data[CONF_API_KEY], OWM_MODE_V30)
         if not errors:
             self.hass.config_entries.async_update_entry(self.entry, options=new_options)
             await self.hass.config_entries.async_reload(self.entry.entry_id)
             return self.async_create_entry(data={})
 
-        return self.async_show_form(
-            step_id="migrate",
-            errors=errors,
-            description_placeholders=description_placeholders,
-        )
+        return self.async_show_form(step_id="migrate", errors=errors)
 
 
 async def async_create_fix_flow(

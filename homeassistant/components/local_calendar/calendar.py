@@ -6,7 +6,6 @@ import logging
 from typing import Any, override
 
 from ical.calendar import Calendar
-from ical.calendar_stream import IcsCalendarStream
 from ical.event import Event, EventStatus
 from ical.exceptions import CalendarParseError
 from ical.store import EventStore, EventStoreError
@@ -30,11 +29,9 @@ from homeassistant.util import dt as dt_util
 
 from . import LocalCalendarConfigEntry
 from .const import CONF_CALENDAR_NAME, DOMAIN
-from .store import LocalCalendarStore
+from .store import LocalCalendarStore, parse_calendar, serialize_calendar
 
 _LOGGER = logging.getLogger(__name__)
-
-PRODID = "-//homeassistant.io//local_calendar 1.0//EN"
 
 # Materialize a bounded timeline of upcoming events on every update so the
 # state can be recomputed synchronously, without walking recurrence rules in
@@ -51,10 +48,7 @@ async def async_setup_entry(
     """Set up the local calendar platform."""
     store = config_entry.runtime_data
     ics = await store.async_load()
-    calendar: Calendar = await hass.async_add_executor_job(
-        IcsCalendarStream.calendar_from_ics, ics
-    )
-    calendar.prodid = PRODID
+    calendar: Calendar = await hass.async_add_executor_job(parse_calendar, ics)
 
     name = config_entry.data[CONF_CALENDAR_NAME]
     entity = LocalCalendarEntity(store, calendar, name, unique_id=config_entry.entry_id)
@@ -136,7 +130,7 @@ class LocalCalendarEntity(CalendarEntity):
 
     async def _async_store(self) -> None:
         """Persist the calendar to disk."""
-        content = IcsCalendarStream.calendar_to_ics(self._calendar)
+        content = serialize_calendar(self._calendar)
         await self._store.async_store(content)
 
     @override

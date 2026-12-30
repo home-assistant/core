@@ -60,8 +60,11 @@ async def test_config_flow_skip_auth(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize("side_effect", [SFRBoxError, TimeoutError])
 async def test_config_flow_skip_auth_failure(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    side_effect: type[Exception],
 ) -> None:
     """Test user flow (no authentication) with failure and recovery."""
     result = await hass.config_entries.flow.async_init(
@@ -72,7 +75,7 @@ async def test_config_flow_skip_auth_failure(
 
     with patch(
         "homeassistant.components.sfr_box.config_flow.SFRBox.system_get_info",
-        side_effect=SFRBoxError,
+        side_effect=side_effect,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -178,6 +181,7 @@ async def test_config_flow_with_auth(
     [
         pytest.param(SFRBoxAuthenticationError, "invalid_auth", id="invalid_auth"),
         pytest.param(SFRBoxError, "cannot_connect", id="cannot_connect"),
+        pytest.param(TimeoutError, "cannot_connect", id="timeout"),
     ],
 )
 async def test_config_flow_with_auth_failure(

@@ -988,3 +988,99 @@ async def test_zimi_switches(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "on"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_camera_hub_g350"])
+@pytest.mark.parametrize(
+    ("entity_id", "attribute"),
+    [
+        pytest.param(
+            "switch.aqara_camera_hub_g350_livestream_privacy",
+            clusters.CameraAvStreamManagement.Attributes.SoftLivestreamPrivacyModeEnabled,
+            id="livestream_privacy",
+        ),
+        pytest.param(
+            "switch.aqara_camera_hub_g350_recording_privacy",
+            clusters.CameraAvStreamManagement.Attributes.SoftRecordingPrivacyModeEnabled,
+            id="recording_privacy",
+        ),
+    ],
+)
+async def test_camera_privacy_switches(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    attribute: type[ClusterAttributeDescriptor],
+) -> None:
+    """Test the CameraAvStreamManagement soft privacy switches."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "off"
+
+    attribute_path = create_attribute_path_from_attribute(
+        endpoint_id=2,
+        attribute=attribute,
+    )
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_args_list == [
+        call(node_id=matter_node.node_id, attribute_path=attribute_path, value=True)
+    ]
+
+    set_node_attribute(
+        matter_node, 2, attribute.cluster_id, attribute.attribute_id, True
+    )
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        data=True,
+        node_id=matter_node.node_id,
+        attribute_path=attribute_path,
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "on"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_args_list[1] == call(
+        node_id=matter_node.node_id, attribute_path=attribute_path, value=False
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_camera_hub_g350"])
+@pytest.mark.parametrize(
+    ("attributes", "privacy_entities_expected"),
+    [
+        pytest.param({}, True, id="privacy-feature-set"),
+        pytest.param(
+            {
+                "2/1361/65532": 1055
+                & ~int(clusters.CameraAvStreamManagement.Bitmaps.Feature.kPrivacy)
+            },
+            False,
+            id="privacy-feature-unset",
+        ),
+    ],
+)
+async def test_camera_privacy_discovery(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+    privacy_entities_expected: bool,
+) -> None:
+    """Test camera privacy switches are only discovered when kPrivacy is set."""
+    for entity_id in (
+        "switch.aqara_camera_hub_g350_livestream_privacy",
+        "switch.aqara_camera_hub_g350_recording_privacy",
+    ):
+        assert (hass.states.get(entity_id) is not None) == privacy_entities_expected

@@ -38,9 +38,15 @@ from .const import (
     ATTR_TRACKS,
     DOMAIN,
 )
-from .helpers import catch_user_not_found, get_music_assistant_client, user_from_context
+from .helpers import (
+    catch_musicassistant_error,
+    catch_user_not_found,
+    get_music_assistant_client,
+    user_from_context,
+)
 from .schemas import (
     LIBRARY_RESULTS_SCHEMA,
+    MEDIA_ITEM_SCHEMA,
     SEARCH_RESULT_SCHEMA,
     media_item_dict_from_mass_item,
 )
@@ -77,6 +83,9 @@ class MusicAssistantService(StrEnum):
     PLAY_QUEUE_ITEM = "play_queue_item"
     SET_SLEEP_TIMER = "set_sleep_timer"
     CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    REMOVE_QUEUE_ITEM = "remove_queue_item"
+    MOVE_QUEUE_ITEM = "move_queue_item"
+    CREATE_PLAYLIST = "create_playlist"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -113,6 +122,9 @@ class MusicAssistantServiceArgument(StrEnum):
     QUEUE_ITEM_ID = "queue_item_id"
     MODE = "mode"
     DURATION = "duration"
+    SHIFT = "shift"
+    PLAY_NEXT = "play_next"
+    PROVIDER = "provider"
 
 
 @callback
@@ -167,6 +179,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
             }
         ),
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.CREATE_PLAYLIST,
+        handle_create_playlist,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Required(MusicAssistantServiceArgument.NAME): cv.string,
+                probatio.Optional(MusicAssistantServiceArgument.PROVIDER): cv.string,
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
     # Platform entity services
@@ -326,6 +352,52 @@ def async_setup_services(hass: HomeAssistant) -> None:
         },
         func="_async_handle_clear_sleep_timer",
     )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.REMOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_remove_queue_item",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.MOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema=probatio.All(
+            cv.make_entity_service_schema(
+                {
+                    probatio.Required(
+                        MusicAssistantServiceArgument.QUEUE_ITEM_ID
+                    ): cv.string,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.SHIFT
+                    ): probatio.Coerce(int),
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.PLAY_NEXT
+                    ): cv.boolean,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.USERNAME
+                    ): cv.string,
+                }
+            ),
+            probatio.AtLeastOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+            probatio.AtMostOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+        ),
+        func="_async_handle_move_queue_item",
+    )
 
 
 async def handle_search(call: ServiceCall) -> ServiceResponse:
@@ -463,5 +535,26 @@ async def handle_get_library(call: ServiceCall) -> ServiceResponse:
             ATTR_ORDER_BY: order_by,
             ATTR_MEDIA_TYPE: media_type,
         }
+    )
+    return response
+
+
+@catch_musicassistant_error
+async def handle_create_playlist(call: ServiceCall) -> ServiceResponse:
+    """Handle create_playlist action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        playlist = await mass.music.create_playlist(
+            call.data[MusicAssistantServiceArgument.NAME],
+            call.data.get(MusicAssistantServiceArgument.PROVIDER),
+            user=(
+                username if username is not None else user_from_context(call.context)
+            ),
+        )
+    response: ServiceResponse = MEDIA_ITEM_SCHEMA(
+        media_item_dict_from_mass_item(mass, playlist)
     )
     return response

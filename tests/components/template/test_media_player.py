@@ -1732,8 +1732,10 @@ async def test_flow_preview(
         {
             "name": "My template",
             "state": "{{ 'playing' }}",
-            "source": "{{ 'TV' }}",
-            "source_list": "{{ ['TV', 'Radio'] }}",
+            "source_options": {
+                "source": "{{ 'TV' }}",
+                "source_list": "{{ ['TV', 'Radio'] }}",
+            },
         },
     )
 

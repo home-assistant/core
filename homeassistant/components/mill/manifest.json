@@ -3,7 +3,7 @@
   "name": "Mill",
   "after_dependencies": ["recorder"],
   "categories": ["climate.thermostats_heating"],
-  "codeowners": ["@danielhiversen"],
+  "codeowners": ["@Danielhiversen"],
   "config_flow": true,
   "connectivity": ["cloud", "network"],
   "documentation": "https://www.home-assistant.io/integrations/mill",

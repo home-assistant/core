@@ -444,6 +444,14 @@ ZEROCONF = {
             "domain": "blebox",
         },
     ],
+    "_bluetti._tcp.local.": [
+        {
+            "domain": "bluetti_modbus",
+            "properties": {
+                "model": "balco260",
+            },
+        },
+    ],
     "_bond._tcp.local.": [
         {
             "domain": "bond",
@@ -938,6 +946,11 @@ ZEROCONF = {
     "_owserver._tcp.local.": [
         {
             "domain": "onewire",
+        },
+    ],
+    "_p1dongle._udp.local.": [
+        {
+            "domain": "earn_e_p1",
         },
     ],
     "_philipstv_rpc._tcp.local.": [

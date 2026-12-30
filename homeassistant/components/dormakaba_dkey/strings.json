@@ -39,5 +39,10 @@
         "name": "Deadbolt"
       }
     }
+  },
+  "exceptions": {
+    "device_not_found": {
+      "message": "Could not find dKey device with address {address}: {reason}"
+    }
   }
 }

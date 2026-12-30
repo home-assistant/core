@@ -132,8 +132,8 @@ async def async_get_conditions(
     try:
         node = async_get_node_from_device_id(hass, device_id)
     except ValueError:
-        # A device without a node, like a SmartStart placeholder or a device kept
-        # after a node replace, has no conditions.
+        # A device without a node, like a SmartStart placeholder or a device that
+        # only has a hardware identifier, has no conditions.
         return conditions
 
     if node.client.driver and node.client.driver.controller.own_node == node:

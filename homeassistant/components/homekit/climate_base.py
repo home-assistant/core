@@ -38,10 +38,12 @@ from .climate_util import (
     fan_mode_to_speed,
     fan_speed_to_mode,
     get_fan_modes_and_speeds,
+    get_native_temperature_unit,
     get_swing_off_mode,
     get_swing_on_mode,
     get_temperature_range_from_state,
     has_swing_off_mode,
+    homekit_to_state_setpoint,
     is_swing_on,
     resolve_target_temp_range,
     temperature_attribute_to_homekit,
@@ -58,7 +60,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_FANV2,
 )
-from .util import temperature_to_homekit, temperature_to_states
+from .util import temperature_to_homekit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +81,14 @@ HC_HASS_TO_HOMEKIT_FAN_STATE = {
     HVACAction.PREHEATING: FAN_STATE_IDLE,
     HVACAction.DEFROSTING: FAN_STATE_IDLE,
 }
+
+
+def _get_fan_active(state: State | None) -> int:
+    """Return the HomeKit Active value for the linked climate fan."""
+    if state is None or state.state in CLIMATE_INACTIVE_STATES:
+        return 0
+    fan_mode = state.attributes.get(ClimateEntityStateAttribute.FAN_MODE)
+    return int(not isinstance(fan_mode, str) or fan_mode.lower() != FAN_OFF)
 
 
 class HomeKitClimateAccessory(HomeAccessory):
@@ -250,8 +260,13 @@ class HomeKitClimateAccessory(HomeAccessory):
         return temperature_to_homekit(temp, self._unit)
 
     def _temperature_to_states(self, temp: float) -> float:
-        """Convert a temperature in the HomeKit unit to the entity's unit."""
-        return temperature_to_states(temp, self._unit)
+        """Convert a HomeKit setpoint to one the entity accepts."""
+        return homekit_to_state_setpoint(
+            temp,
+            self.hass.states.get(self.entity_id),
+            self._unit,
+            get_native_temperature_unit(self.hass, self.entity_id),
+        )
 
     def _fan_speed_params(self, speed: int) -> dict[str, Any] | None:
         """Return the set_fan_mode data for a HomeKit rotation speed."""
@@ -353,10 +368,11 @@ class HomeKitClimateAccessory(HomeAccessory):
         """Send the climate fan mode for a HomeKit fan active toggle."""
         _LOGGER.debug("%s: Set fan active to %s", self.entity_id, active)
         if FAN_OFF not in self.fan_modes:
-            _LOGGER.debug(
-                "%s: Fan does not support off, resetting to on", self.entity_id
+            _LOGGER.debug("%s: Fan does not support off", self.entity_id)
+            self._reject_char_write(
+                self.char_fan_active,
+                _get_fan_active(self.hass.states.get(self.entity_id)),
             )
-            self._reject_char_write(self.char_fan_active, 1)
             return
         mode = self._get_on_mode() if active else self.fan_modes[FAN_OFF]
         self._dispatch_climate_write(
@@ -383,10 +399,11 @@ class HomeKitClimateAccessory(HomeAccessory):
         self._update_swing_char(attributes)
         self._update_fan_speed_char(attributes)
 
-        fan_mode = attributes.get(ClimateEntityStateAttribute.FAN_MODE)
-        fan_mode_lower = fan_mode.lower() if isinstance(fan_mode, str) else None
         if CHAR_TARGET_FAN_STATE in self.fan_chars:
-            self.char_target_fan_state.set_value(1 if fan_mode_lower == FAN_AUTO else 0)
+            fan_mode = attributes.get(ClimateEntityStateAttribute.FAN_MODE)
+            self.char_target_fan_state.set_value(
+                int(isinstance(fan_mode, str) and fan_mode.lower() == FAN_AUTO)
+            )
 
         if CHAR_CURRENT_FAN_STATE in self.fan_chars and (
             hvac_action := attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
@@ -395,9 +412,4 @@ class HomeKitClimateAccessory(HomeAccessory):
                 HC_HASS_TO_HOMEKIT_FAN_STATE[hvac_action]
             )
 
-        self.char_fan_active.set_value(
-            int(
-                new_state.state not in CLIMATE_INACTIVE_STATES
-                and fan_mode_lower != FAN_OFF
-            )
-        )
+        self.char_fan_active.set_value(_get_fan_active(new_state))

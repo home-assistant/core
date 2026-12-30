@@ -15,9 +15,8 @@ from soco.core import (
     PLAY_MODE_BY_MEANING,
     PLAY_MODES,
 )
-from soco.data_structures import DidlFavorite, DidlMusicTrack
+from soco.data_structures import DidlFavorite, DidlMusicTrack, DidlObject
 from soco.exceptions import SoCoException
-from soco.ms_data_structures import MusicServiceItem
 from sonos_websocket import CLIP_ID_KEY
 from sonos_websocket.exception import SonosWebsocketError
 
@@ -666,6 +665,8 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                 if enqueue == MediaPlayerEnqueue.PLAY:
                     soco.play_from_queue(new_pos - 1)
             elif enqueue == MediaPlayerEnqueue.REPLACE:
+                # Loading reports STOPPED, which must not release the same media
+                self.media.played_hass_media_uri = None
                 soco.play_uri(media_id, force_radio=is_radio, **mime_type_kwargs)
         elif media_type == MediaType.PLAYLIST:
             if media_id.startswith("S:"):
@@ -707,7 +708,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             )
 
     def _play_media_queue(
-        self, soco: SoCo, item: MusicServiceItem, enqueue: MediaPlayerEnqueue
+        self, soco: SoCo, item: DidlObject, enqueue: MediaPlayerEnqueue
     ) -> None:
         """Manage adding, replacing, playing items onto the sonos queue."""
         _LOGGER.debug(

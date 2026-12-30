@@ -58,6 +58,24 @@ class AirOSUpdateEntity(AirOSEntity, UpdateEntity):
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
         self._attr_unique_id = f"{status.data.derived.mac}_firmware_update"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register for updates from the firmware coordinator.
+
+        A coordinator only schedules its refresh while it has listeners, so
+        without this the daily firmware check would only run at setup.
+        """
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.firmware.async_add_listener(self._handle_coordinator_update)
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the device status and the firmware check are available."""
+        return super().available and self.firmware.last_update_success
+
     @property
     @override
     def installed_version(self) -> str | None:

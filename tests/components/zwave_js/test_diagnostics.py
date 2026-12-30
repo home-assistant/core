@@ -15,6 +15,7 @@ from syrupy.assertion import SnapshotAssertion
 from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
+from zwave_js_server.util.node import dump_node_state
 
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.diagnostics import (
@@ -151,15 +152,15 @@ async def test_device_diagnostics_error(
         await async_get_device_diagnostics(hass, integration, device)
 
 
-async def test_device_diagnostics_device_kept_after_node_replace(
+async def test_device_diagnostics_hardware_only_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     multisensor_6: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test device diagnostics of a device kept after a node replace raises."""
-    # The device of the replaced node only keeps its hardware identifier.
+    """Test device diagnostics of a device with only a hardware identifier raises."""
+    # A leftover device that only has a hardware identifier.
     kept_device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
         identifiers={
@@ -291,6 +292,42 @@ async def test_device_diagnostics_secret_value(
     diagnostics_node_state = cast(dict[str, Any], diagnostics_data["state"])
     test_value = _find_ultraviolet_val(diagnostics_node_state)
     assert test_value["value"] == REDACTED
+
+
+async def test_device_diagnostics_keeps_node_data_unredacted(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test device diagnostics redact only the download and leave the node as it was."""
+    node = lock_schlage_be469
+    node.data["location"] = "Front door"
+    user_code = next(
+        value
+        for value in node.values.values()
+        if value.command_class == CommandClass.USER_CODE
+        and value.property_ == "userCode"
+        and value.value
+    )
+    state_before = copy.deepcopy(dump_node_state(node))
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), integration.entry_id
+    )
+    assert device
+
+    diagnostics_data = await get_diagnostics_for_device(
+        hass, hass_client, integration, device
+    )
+
+    # The download must be redacted, or the comparison below proves nothing
+    diagnostics_state = cast(dict[str, Any], diagnostics_data["state"])
+    assert diagnostics_state["location"] == REDACTED
+    assert diagnostics_state["values"][user_code.value_id]["value"] == REDACTED
+
+    assert dump_node_state(node) == state_before
 
 
 @pytest.mark.parametrize("platforms", [[Platform.SENSOR]])

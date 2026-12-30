@@ -34,7 +34,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import lock_helpers
 from .const import DOMAIN, DOOR_LOCK_CURRENT_MODE_SCHEMA, LOGGER, ZWaveJSServiceArgument
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .lock_helpers import (
     CREDENTIAL_RULE_REVERSE_MAP,
     CREDENTIAL_TYPE_REVERSE_MAP,
@@ -45,8 +45,8 @@ from .lock_helpers import (
     UsersResult,
 )
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -85,7 +85,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_lock(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_lock(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Lock."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -358,9 +358,9 @@ class ZWaveLock(ZWaveBaseEntity, LockEntity):
             ) from err
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Door Lock CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LOCK,
         primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
         # Allow the Door Lock CC current mode select to discover the same value
@@ -369,7 +369,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveLock,
     ),
     # Only discover the Lock CC if the Door Lock CC isn't also present on the node
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LOCK,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.LOCK},
