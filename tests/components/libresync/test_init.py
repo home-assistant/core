@@ -13,7 +13,7 @@ from homeassistant.components.libresync.const import CONNECT_TIMEOUT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 from .conftest import HOST, LS9, STATE, push
@@ -31,6 +31,23 @@ async def test_load_unload(
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_client.async_disconnect.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_platforms(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entry sets up every platform."""
+    await setup_integration(hass, mock_config_entry)
+    entries = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert {entry.entity_id for entry in entries} == {
+        "media_player.stereo",
+        "select.stereo_eq_preset",
+    }
 
 
 @pytest.mark.parametrize("lssdp", [LS9, None], ids=["ls9", "no_lssdp"])
@@ -115,6 +132,52 @@ async def test_device_keeps_identity_across_reload(
         device_registry, mock_config_entry.entry_id
     )
     assert device.model == "Stereo Hub"
+
+
+async def test_firmware_updated_on_reload(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    mock_lssdp: AsyncMock,
+) -> None:
+    """Test the device carries the firmware version LSSDP reports."""
+    await setup_integration(hass, mock_config_entry)
+    [device] = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "p15262.515.0"
+
+    mock_lssdp.return_value = replace(LS9, firmware="p15300.516.0")
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    [device] = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "p15300.516.0"
+
+
+@pytest.mark.parametrize(
+    "lssdp", [None, replace(LS9, firmware=None)], ids=["no_lssdp", "no_firmware"]
+)
+async def test_firmware_kept_when_not_reported(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    mock_lssdp: AsyncMock,
+    lssdp: LssdpInfo | None,
+) -> None:
+    """Test a reload on which LSSDP gives no version keeps the known one."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_lssdp.return_value = lssdp
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    [device] = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "p15262.515.0"
 
 
 async def test_lssdp_error_propagates(

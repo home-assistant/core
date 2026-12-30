@@ -34,6 +34,11 @@
         "default": "mdi:stop"
       }
     },
+    "event": {
+      "rotary": {
+        "default": "mdi:knob"
+      }
+    },
     "fan": {
       "fan": {
         "state_attributes": {
@@ -318,6 +323,13 @@
       "led_idle_sensing": {
         "default": "mdi:motion-sensor"
       },
+      "livestream_privacy": {
+        "default": "mdi:video",
+        "state": {
+          "off": "mdi:video",
+          "on": "mdi:video-off"
+        }
+      },
       "music_sync": {
         "default": "mdi:music",
         "state": {
@@ -336,6 +348,13 @@
       },
       "privacy_mode_button": {
         "default": "mdi:shield-lock"
+      },
+      "recording_privacy": {
+        "default": "mdi:record-rec",
+        "state": {
+          "off": "mdi:record-rec",
+          "on": "mdi:eye-off"
+        }
       },
       "speaker_mute": {
         "default": "mdi:volume-high",
@@ -359,6 +378,9 @@
     "clear_lock_user": {
       "service": "mdi:account-remove"
     },
+    "clear_thermostat_preset": {
+      "service": "mdi:thermometer-minus"
+    },
     "clear_week_day_schedule": {
       "service": "mdi:calendar-remove"
     },
@@ -377,6 +399,9 @@
     "get_lock_users": {
       "service": "mdi:account-multiple"
     },
+    "get_thermostat_schedules": {
+      "service": "mdi:calendar-search"
+    },
     "get_week_day_schedule": {
       "service": "mdi:calendar-search"
     },
@@ -391,6 +416,15 @@
     },
     "set_lock_user": {
       "service": "mdi:account-lock"
+    },
+    "set_thermostat_active_schedule": {
+      "service": "mdi:calendar-check"
+    },
+    "set_thermostat_preset": {
+      "service": "mdi:thermometer-plus"
+    },
+    "set_thermostat_setpoint_hold": {
+      "service": "mdi:timer-pause"
     },
     "set_week_day_schedule": {
       "service": "mdi:calendar-clock"

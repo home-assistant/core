@@ -10,6 +10,8 @@ from pytest_homeassistant.common import async_fire_time_changed, async_mock_serv
 
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
     ATTR_VALUE,
     CHAR_CONFIGURED_NAME,
     CHAR_NAME,
@@ -54,8 +56,6 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
     CONF_TYPE,
     STATE_CLOSED,
     STATE_OFF,
