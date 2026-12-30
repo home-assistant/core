@@ -577,20 +577,25 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
-        if (
-            not self._current_mode_setpoint_enums
-            and self._current_mode_mapped_setpoint_enums
-        ):
+        setpoint_enums = self._current_mode_setpoint_enums
+        mapped_setpoint_enums = self._current_mode_mapped_setpoint_enums
+        if not setpoint_enums and mapped_setpoint_enums:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="setpoint_not_supported",
                 translation_placeholders={"entity_id": self.entity_id},
             )
-        if len(self._current_mode_setpoint_enums) == 1:
-            setpoint: ZwaveValue = self._setpoint_value_or_raise(
-                self._current_mode_setpoint_enums[0]
-            )
+        if len(setpoint_enums) == 1:
+            setpoint: ZwaveValue = self._setpoint_value_or_raise(setpoint_enums[0])
             target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+            if target_temp is None and len(mapped_setpoint_enums) == 2:
+                # A range mode with one of its two setpoints on the device takes
+                # the bound that belongs to that setpoint
+                target_temp = kwargs.get(
+                    ClimateServiceArgument.TARGET_TEMP_LOW
+                    if setpoint_enums[0] == mapped_setpoint_enums[0]
+                    else ClimateServiceArgument.TARGET_TEMP_HIGH
+                )
             if target_temp is not None:
                 await self._async_set_value(
                     setpoint, self._round_setpoint(setpoint, target_temp)

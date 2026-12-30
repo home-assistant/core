@@ -2055,12 +2055,26 @@ def _remove_values(node_state: NodeDataType, match: dict[str, Any]) -> None:
 
 
 @pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        {ClimateServiceArgument.TEMPERATURE: 75},
+        {
+            ClimateServiceArgument.TARGET_TEMP_LOW: 70,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 75,
+        },
+    ],
+)
 async def test_partial_setpoint_pair_single_target(
     hass: HomeAssistant,
     client: MagicMock,
     climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    service_data: dict[str, float],
 ) -> None:
-    """Test a range mode with one of its setpoints uses a single target."""
+    """Test a range mode with one of its setpoints uses a single target.
+
+    A range request sets the remaining setpoint from its own bound.
+    """
     hass.config.units = US_CUSTOMARY_SYSTEM
     node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
     _remove_values(node_state, HEATING_SETPOINT)
@@ -2078,10 +2092,7 @@ async def test_partial_setpoint_pair_single_target(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_TEMPERATURE,
-        {
-            TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY,
-            ClimateServiceArgument.TEMPERATURE: 75,
-        },
+        {TargetKey.ENTITY_ID: CLIMATE_RADIO_THERMOSTAT_ENTITY, **service_data},
         blocking=True,
     )
 
