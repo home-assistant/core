@@ -108,6 +108,11 @@ class PanasonicVieraTVEntity(MediaPlayerEntity):
         """Return True if the device is available."""
         return self._remote.available
 
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the availability changes caused by the turn on trigger."""
+        self.async_on_remove(self._remote.async_add_listener(self.async_write_ha_state))
+
     @property
     @override
     def volume_level(self) -> float | None:
