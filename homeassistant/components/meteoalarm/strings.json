@@ -52,10 +52,10 @@
   },
   "exceptions": {
     "fetch_areas_failed": {
-      "message": "Error fetching the MeteoAlarm areas: {error}"
+      "message": "The MeteoAlarm areas can't be downloaded."
     },
     "update_failed": {
-      "message": "Error fetching MeteoAlarm data: {error}"
+      "message": "The MeteoAlarm warnings can't be updated."
     },
     "warnings_unknown": {
       "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."

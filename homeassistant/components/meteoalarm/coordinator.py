@@ -139,7 +139,6 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
         if self.api.partial and self.api.province_matched:
             # The name is a whole area name or a code: from the next update,

@@ -288,7 +288,7 @@ async def test_setup_location_retries_without_areas(
 
     assert location_entry.state is ConfigEntryState.SETUP_RETRY
     assert location_entry.error_reason_translation_key == "fetch_areas_failed"
-    assert location_entry.reason == "Error fetching the MeteoAlarm areas: 500"
+    assert location_entry.reason == "The MeteoAlarm areas can't be downloaded"
 
     mock_update_geocodes.side_effect = None
     mock_update_geocodes.reset_mock()

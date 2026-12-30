@@ -50,7 +50,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="fetch_areas_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
 
     await coordinator.async_config_entry_first_refresh()

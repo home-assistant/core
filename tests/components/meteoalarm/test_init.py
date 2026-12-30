@@ -40,4 +40,4 @@ async def test_setup_retry_when_unreachable(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert mock_config_entry.error_reason_translation_key == "update_failed"
-    assert mock_config_entry.reason == "Error fetching MeteoAlarm data: 500"
+    assert mock_config_entry.reason == "The MeteoAlarm warnings can't be updated"
