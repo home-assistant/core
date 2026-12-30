@@ -67,6 +67,21 @@ def _light_device_name(
     return proxy
 
 
+def _cover_device_name(
+    parent: str | None, proxy: str | None, model: str | None, room: str | None
+) -> str | None:
+    """Use a proxy label only when it describes the entire cover device."""
+    if (
+        parent
+        and parent not in (model, room)
+        and parent.strip().casefold() not in _GENERIC_COVER_NAMES
+    ):
+        return parent
+    if proxy and proxy.strip().casefold() not in _GENERIC_COVER_NAMES:
+        return proxy
+    return room or proxy or parent
+
+
 def _thermostat_names(room: str, name: str | None) -> tuple[str, str | None]:
     """Keep room context for the thermostat and its temperature and humidity sensors."""
     if not name or not name.casefold().startswith(room.casefold()):
@@ -90,12 +105,15 @@ def iter_proxies(
     parents = {item["id"]: item for item in items if "id" in item}
     counts: Counter[int] = Counter()
     thermostat_parents: set[int] = set()
+    cover_parents: set[int] = set()
     for proxy in items:
         if proxy.get("type") != CONTROL4_ENTITY_TYPE or "parentId" not in proxy:
             continue
         counts[proxy["parentId"]] += 1
         if CONTROL4_CATEGORY_COMFORT in proxy.get("categories", ()):
             thermostat_parents.add(proxy["parentId"])
+        if CONTROL4_CATEGORY_COVERS in proxy.get("categories", ()):
+            cover_parents.add(proxy["parentId"])
     areas = ar.async_get(hass)
     for item in items:
         if (
@@ -106,7 +124,11 @@ def iter_proxies(
         try:
             idx = item["id"]
             parent_id = item["parentId"]
-            name = item["name"]
+            name = (
+                item.get("name")
+                if category == CONTROL4_CATEGORY_COMFORT
+                else item["name"]
+            )
         except KeyError:
             _LOGGER.exception(
                 "Unknown device properties received from Control4: %s", item
@@ -125,18 +147,8 @@ def iter_proxies(
             elif category == CONTROL4_CATEGORY_LIGHTS:
                 device_name = _light_device_name(device_name, name, model, room)
                 name = None
-            elif (
-                category == CONTROL4_CATEGORY_COVERS
-                and room
-                and name
-                and name.strip().casefold() in _GENERIC_COVER_NAMES
-                and (
-                    not device_name
-                    or device_name in (model, room)
-                    or device_name.strip().casefold() in _GENERIC_COVER_NAMES
-                )
-            ):
-                device_name = room
+            elif category == CONTROL4_CATEGORY_COVERS:
+                device_name = _cover_device_name(device_name, name, model, room)
             elif name and (not device_name or device_name in (model, room)):
                 device_name = name
             if device_name == name:
@@ -152,6 +164,8 @@ def iter_proxies(
             )
         ):
             device_name = room
+        elif parent_id in cover_parents:
+            device_name = _cover_device_name(device_name, None, model, room)
 
         # Home Assistant creates missing suggested areas automatically.
         area = areas.async_get_area_by_name(room) if room else None

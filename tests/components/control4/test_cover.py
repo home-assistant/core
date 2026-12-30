@@ -105,6 +105,7 @@ async def init_integration(
         (None, "Blind", "Living Room", "Living Room Blind"),
         ("QSWS2-1BRLI", "Blinds", "Living Room", "Living Room Blinds"),
         ("Curtain", "Curtain", "Living Room", "Living Room Curtain"),
+        ("Shade", "West Shade", "West Shade", "West Shade"),
         ("Living Room", "West Shade", "West Shade", "West Shade"),
         ("West Window", "Shade", "West Window", "West Window Shade"),
     ],
@@ -139,14 +140,26 @@ async def test_cover_names(
 
 
 @pytest.mark.usefixtures("mock_c4_account")
+@pytest.mark.parametrize(
+    ("parent_fields", "expected"),
+    [
+        ({"name": "Window Panel"}, "Window Panel"),
+        ({}, "Living Room"),
+        ({"name": "QSWS2-1BRLI"}, "Living Room"),
+        ({"name": "Shade"}, "Living Room"),
+    ],
+)
 async def test_shared_cover_names(
     hass: HomeAssistant,
     mock_c4_director: MagicMock,
     mock_config_entry: MockConfigEntry,
+    parent_fields: dict[str, str],
+    expected: str,
 ) -> None:
-    """Keep a shared controller's name and separate cover labels."""
+    """Keep separate cover labels with a descriptive parent or room name."""
     items = mock_c4_director.get_all_item_info.return_value
-    next(item for item in items if item["id"] == 567)["name"] = "Window Panel"
+    parent = next(item for item in items if item["id"] == 567)
+    parent.update(parent_fields, categories=["blinds_shades"])
     shade = next(item for item in items if item["id"] == 234)
     shade["name"] = "Shade"
     items.append({**shade, "id": 235, "name": "Curtain"})
@@ -156,8 +169,8 @@ async def test_shared_cover_names(
     await setup_integration(hass, mock_config_entry)
 
     assert {state.name for state in hass.states.async_all(Platform.COVER)} == {
-        "Window Panel Shade",
-        "Window Panel Curtain",
+        f"{expected} Shade",
+        f"{expected} Curtain",
     }
 
 
@@ -188,8 +201,12 @@ async def test_cover_area(
     device_registry.async_update_device(
         device.id, area_id=other.id, name_by_user="West Shade"
     )
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state != STATE_UNAVAILABLE
+    assert state.name == "West Shade"
 
     assert (updated := device_registry.async_get(device.id))
     assert updated.area_id == other.id

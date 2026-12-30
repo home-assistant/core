@@ -535,6 +535,30 @@ async def test_set_temperature_calls_correct_api(
 
 
 @pytest.mark.usefixtures("mock_c4_account", "mock_climate_update_variables")
+@pytest.mark.parametrize("platforms", [[Platform.SENSOR]])
+@pytest.mark.parametrize(
+    ("item_id", "missing_field", "expected"),
+    [(123, "name", "Studio"), (456, "roomName", "Residential Thermostat V2")],
+)
+async def test_thermostat_sensor_fallback(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    item_id: int,
+    missing_field: str,
+    expected: str,
+) -> None:
+    """Keep thermostat readings when the Director omits a name or room."""
+    items = mock_c4_director.get_all_item_info.return_value
+    del next(item for item in items if item["id"] == item_id)[missing_field]
+    await setup_integration(hass, mock_config_entry)
+    assert {state.name for state in hass.states.async_all(Platform.SENSOR)} == {
+        f"{expected} Temperature",
+        f"{expected} Humidity",
+    }
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_climate_update_variables")
 @pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SENSOR]])
 @pytest.mark.parametrize(
     ("proxy_name", "device_name", "friendly_name"),
