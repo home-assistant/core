@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from types import TracebackType
-from typing import Self
+from typing import Self, override
 
 from paho.mqtt.client import (
     CallbackOnConnect_v2,
@@ -12,6 +12,7 @@ from paho.mqtt.client import (
     CallbackOnUnsubscribe_v2,
     Client as MQTTClient,
 )
+from paho.mqtt.enums import MQTTErrorCode
 
 _MQTT_LOCK_COUNT = 7
 
@@ -69,3 +70,21 @@ class AsyncMQTTClient(MQTTClient):
         self._in_message_mutex = NullLock()  # type: ignore[assignment]
         self._reconnect_delay_mutex = NullLock()  # type: ignore[assignment]
         self._mid_generate_mutex = NullLock()  # type: ignore[assignment]
+
+    @override
+    def loop_read(self, max_packets: int = 1) -> MQTTErrorCode:
+        """Read up to max_packets packets.
+
+        paho ignores max_packets and reads a single packet per call
+        for QoS 0, see
+        https://github.com/eclipse-paho/paho.mqtt.python/issues/962
+        """
+        for _ in range(max_packets):
+            if self._sock is None:
+                return MQTTErrorCode.MQTT_ERR_NO_CONN
+            rc = self._packet_read()
+            if rc == MQTTErrorCode.MQTT_ERR_AGAIN:
+                break
+            if rc > 0:
+                return self._loop_rc_handle(rc)
+        return MQTTErrorCode.MQTT_ERR_SUCCESS
