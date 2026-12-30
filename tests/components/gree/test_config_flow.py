@@ -225,7 +225,6 @@ async def test_discovery_requires_confirmation(
     assert result["step_id"] == "discovery_confirm"
     assert result["description_placeholders"] == {
         "name": data["name"],
-        "identifier": data["identifier"],
         "host": data["host"],
     }
     assert hass.config_entries.async_entries(DOMAIN) == [discovery_entry]
@@ -816,7 +815,6 @@ async def test_pending_discovery_endpoint_update(
     device().bind.assert_not_awaited()
     placeholders = {
         "name": observed["name"],
-        "identifier": data[CONF_IDENTIFIER],
         "host": observed[CONF_HOST],
     }
     assert (

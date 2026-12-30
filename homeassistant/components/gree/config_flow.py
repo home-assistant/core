@@ -226,7 +226,6 @@ class GreeConfigFlow(ConfigFlow, domain=DOMAIN):
             other_flow._selected = data
             other_flow.context["title_placeholders"] = {
                 "name": data[CONF_NAME] or data[CONF_IDENTIFIER],
-                "identifier": data[CONF_IDENTIFIER],
                 "host": data[CONF_HOST],
             }
             other_flow.async_notify_flow_changed()
@@ -245,7 +244,6 @@ class GreeConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = error
         placeholders = {
             "name": self._selected[CONF_NAME] or self._selected[CONF_IDENTIFIER],
-            "identifier": self._selected[CONF_IDENTIFIER],
             "host": self._selected[CONF_HOST],
         }
         self.context["title_placeholders"] = placeholders
