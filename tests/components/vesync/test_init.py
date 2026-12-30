@@ -20,6 +20,7 @@ from pyvesync.utils.errors import (
 
 from homeassistant.components.vesync import async_remove_config_entry_device
 from homeassistant.components.vesync.const import (
+    CONF_SESSION,
     DOMAIN,
     UPDATE_INTERVAL_DEVICES,
     VS_DISCOVERY,
@@ -525,3 +526,59 @@ async def test_device_check_finishing_while_unloading_does_nothing(
 
     assert _fan_entity(entity_registry, fan) is None
     assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [{}, {"account_id": "other"}, {"current_region": "unknown"}, {"token": ""}],
+)
+async def test_saved_session(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: Mock,
+    invalid: dict[str, str],
+) -> None:
+    """Only reuse a complete session belonging to this account, and save renewals."""
+    session = {
+        "token": "original",
+        "account_id": config_entry.unique_id,
+        "country_code": "HU",
+        "current_region": "EU",
+    }
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_SESSION: {**session, **invalid}}
+    )
+    manager.output_credentials_dict.return_value = {**session, "token": "renewed"}
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    if invalid:
+        manager.login.assert_awaited_once()
+        manager.set_credentials.assert_not_called()
+    else:
+        manager.login.assert_not_awaited()
+        manager.set_credentials.assert_called_once_with(
+            "original", config_entry.unique_id, "HU", "EU"
+        )
+    assert config_entry.data[CONF_SESSION]["token"] == "renewed"
+    manager.output_credentials_dict.return_value = {**session, "token": "refreshed"}
+    await config_entry.runtime_data.async_refresh()
+    assert config_entry.data[CONF_SESSION]["token"] == "refreshed"
+
+
+async def test_expired_session(
+    hass: HomeAssistant, config_entry: ConfigEntry, manager: Mock
+) -> None:
+    """A rejected session must respect the library's retry limit."""
+    session = {
+        "token": "old",
+        "account_id": config_entry.unique_id,
+        "country_code": "HU",
+        "current_region": "EU",
+    }
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_SESSION: session}
+    )
+    manager.update.side_effect = VeSyncTokenError("Re-login limit reached")
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    manager.login.assert_not_awaited()

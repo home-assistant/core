@@ -25,8 +25,13 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .common import device_id
-from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
+from .const import CONF_SESSION, DOMAIN, UPDATE_INTERVAL_DEVICES
+from .coordinator import (
+    VesyncConfigEntry,
+    VeSyncDataCoordinator,
+    async_add_new_devices,
+    persist_session,
+)
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -71,9 +76,29 @@ async def async_setup_entry(
         session=async_get_clientsession(hass),
     )
     try:
-        await manager.login()
+        session = config_entry.data.get(CONF_SESSION)
+        if (
+            isinstance(session, dict)
+            and session.get("account_id") == config_entry.unique_id
+            and config_entry.unique_id
+            and session.get("current_region") in ("US", "EU")
+            and all(
+                isinstance(session.get(key), str) and session[key]
+                for key in ("token", "country_code")
+            )
+        ):
+            manager.set_credentials(
+                session["token"],
+                config_entry.unique_id,
+                session["country_code"],
+                session["current_region"],
+            )
+        else:
+            await manager.login()
+        # pyvesync handles token renewal and limits repeated login attempts.
         await manager.update()
         await manager.check_firmware()
+        persist_session(hass, config_entry, manager)
     except VeSyncLoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"

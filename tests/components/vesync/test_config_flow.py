@@ -7,12 +7,20 @@ from pytest_homeassistant.common import MockConfigEntry
 from pyvesync.utils.errors import VeSyncLoginError, VeSyncServerError
 
 from homeassistant.components.vesync import DOMAIN
+from homeassistant.components.vesync.const import CONF_SESSION
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+
+SESSION = {
+    "token": "TESTTOKEN",
+    "account_id": "TESTACCOUNTID",
+    "country_code": "US",
+    "current_region": "US",
+}
 
 
 async def test_abort_duplicate_unique_id(hass: HomeAssistant, config_entry) -> None:
@@ -121,6 +129,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert mock_entry.data == {
+        CONF_SESSION: {**SESSION, "account_id": "account_id"},
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -242,6 +251,7 @@ async def test_reconfigure_flow(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {
+        CONF_SESSION: SESSION,
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -274,6 +284,7 @@ async def test_reconfigure_flow_invalid_auth(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {
+        CONF_SESSION: SESSION,
         CONF_USERNAME: "new-username",
         CONF_PASSWORD: "new-password",
     }
@@ -324,7 +335,11 @@ async def test_reconfigure_flow_unmigrated_entry(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.unique_id == "TESTACCOUNTID"
-    assert entry.data == {CONF_USERNAME: "user", CONF_PASSWORD: "new-password"}
+    assert entry.data == {
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "new-password",
+        CONF_SESSION: SESSION,
+    }
 
 
 async def test_reconfigure_flow_unmigrated_entry_already_configured(
