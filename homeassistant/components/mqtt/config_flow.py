@@ -436,6 +436,7 @@ from .util import (
     valid_publish_topic,
     valid_subscribe_topic,
     valid_subscribe_topic_template,
+    validate,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -929,17 +930,6 @@ def temperature_step_selector(config: dict[str, Any]) -> Selector:
             unit_of_measurement=cv.temperature_unit(config[CONF_TEMPERATURE_UNIT]),
         )
     )
-
-
-@callback
-def validate(validator: Callable[[Any], Any]) -> Callable[[Any], Any]:
-    """Run validator, then return the unmodified input."""
-
-    def _validate(value: Any) -> Any:
-        validator(value)
-        return value
-
-    return _validate
 
 
 @callback
