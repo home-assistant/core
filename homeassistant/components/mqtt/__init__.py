@@ -76,6 +76,7 @@ from .const import (
     MqttServiceArgument,
 )
 from .explorer import websocket_explorer_details, websocket_explorer_structure
+from .llm_api import async_register_llm_api
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -394,6 +395,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.async_create_background_task(
         hass, async_check_unix_socket_available(hass, entry), "mqtt unix socket check"
     )
+    entry.async_on_unload(async_register_llm_api(hass))
 
 
 @websocket_api.websocket_command(
