@@ -6,13 +6,14 @@ from unittest.mock import MagicMock
 from matter_server.client.models.node import MatterNode
 from matter_server.common.models import EventType, MatterNodeEvent
 import pytest
+from pytest_homeassistant.common import async_capture_events
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import (
     EventEntityCapabilityAttribute,
     EventEntityStateAttribute,
 )
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_STATE_CHANGED, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -169,6 +170,15 @@ async def test_legacy_event_entity_disabled_by_default(
             {"totalNumberOfPressesCounted": 2},
             "multi_press_2",
             id="multi_press",
+        ),
+        pytest.param(
+            "ikea_scroll_wheel",
+            "event.bilresa_scroll_wheel_button_deprecated_1",
+            [f"multi_press_{presses}" for presses in range(1, 9)],
+            6,
+            {"totalNumberOfPressesCounted": 5},
+            "multi_press_5",
+            id="rotary",
         ),
     ],
 )
@@ -381,6 +391,20 @@ async def test_latching_switch_node(
             [],
             id="latching",
         ),
+        pytest.param(
+            "ikea_scroll_wheel",
+            "00000000000004D2-0000000000000002-MatterNodeDevice-1-GenericSwitch-59-1",
+            "Button (deprecated) (1)",
+            [
+                "event.bilresa_scroll_wheel_rotary_1",
+                "event.bilresa_scroll_wheel_button_3",
+                "event.bilresa_scroll_wheel_rotary_4",
+                "event.bilresa_scroll_wheel_button_6",
+                "event.bilresa_scroll_wheel_rotary_7",
+                "event.bilresa_scroll_wheel_button_9",
+            ],
+            id="rotary",
+        ),
     ],
 )
 async def test_upgrade_existing_event_entity(
@@ -457,13 +481,13 @@ async def test_action_switch_node(
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
-async def test_scroll_wheel_rotary_endpoints(
+async def test_scroll_wheel_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test the rotary endpoints of a scroll wheel keep only the legacy entity."""
+    """Test the event entities of a scroll wheel's rotary and button endpoints."""
     entries = {
         entry.unique_id.split("-MatterNodeDevice-", 1)[1]: entry
         for entry in er.async_entries_for_config_entry(
@@ -472,32 +496,25 @@ async def test_scroll_wheel_rotary_endpoints(
         )
         if entry.domain == "event"
     }
-    # the rotary endpoints (Switches.Custom "rotary" tag) have no standard button
-    # entity, and their legacy entity stays enabled and is not renamed
+    # each layer gets a rotary entity on its clockwise (Switches.Up) endpoint,
+    # which also covers the counter-clockwise (Switches.Down) endpoint
+    for up_endpoint_id, down_endpoint_id in ((1, 2), (4, 5), (7, 8)):
+        assert f"{up_endpoint_id}-GenericSwitchRotary-59-1" in entries
+        assert f"{down_endpoint_id}-GenericSwitchRotary-59-1" not in entries
+    # the rotary endpoints get no standard button entity,
+    # and their legacy entity is deprecated
     for endpoint_id in (1, 2, 4, 5, 7, 8):
         assert f"{endpoint_id}-GenericSwitchButton-59-1" not in entries
         legacy = entries[f"{endpoint_id}-GenericSwitch-59-1"]
-        assert legacy.disabled_by is None
-        assert legacy.translation_key == "button"
+        assert legacy.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert legacy.translation_key == "button_deprecated"
     # the push button endpoints get the standard button entity
-    # and the deprecated legacy entity
+    # and the deprecated legacy entity, but no rotary entity
     for endpoint_id in (3, 6, 9):
         assert entries[f"{endpoint_id}-GenericSwitchButton-59-1"].disabled_by is None
         legacy = entries[f"{endpoint_id}-GenericSwitch-59-1"]
         assert legacy.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert legacy.translation_key == "button_deprecated"
-
-    # the legacy entity on a rotary endpoint works as before
-    entity_id = entries["1-GenericSwitch-59-1"].entity_id
-    state = hass.states.get(entity_id)
-    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
-        f"multi_press_{presses}" for presses in range(1, 9)
-    ]
-    await trigger_switch_event(
-        hass, matter_client, matter_node, 6, {"totalNumberOfPressesCounted": 5}
-    )
-    state = hass.states.get(entity_id)
-    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press_5"
+        assert f"{endpoint_id}-GenericSwitchRotary-59-1" not in entries
 
     # the push button endpoint maps multi-presses to the standard types
     entity_id = entries["3-GenericSwitchButton-59-1"].entity_id
@@ -514,28 +531,375 @@ async def test_scroll_wheel_rotary_endpoints(
     assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
 
 
+# Switch cluster events of a rotary endpoint, as event ID and data
+INITIAL_PRESS = (1, {"newPosition": 1})
+SHORT_RELEASE = (3, {"previousPosition": 1})
+COMPLETE_WITHOUT_COUNT = (6, None)
+
+
+def _ongoing(count: int) -> tuple[int, dict[str, Any]]:
+    """Return a MultiPressOngoing event."""
+    return 5, {"newPosition": 1, "currentNumberOfPressesCounted": count}
+
+
+def _complete(count: int) -> tuple[int, dict[str, Any]]:
+    """Return a MultiPressComplete event."""
+    return 6, {"previousPosition": 1, "totalNumberOfPressesCounted": count}
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+@pytest.mark.parametrize(
+    ("events", "expected_rotations"),
+    [
+        # each event is an endpoint ID and a Switch cluster event
+        pytest.param(
+            # reported right away, without waiting for a count
+            [(1, INITIAL_PRESS)],
+            [("rotary_1", "clockwise", 1)],
+            id="first_detent",
+        ),
+        pytest.param(
+            [
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, _complete(1)),
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, _complete(1)),
+            ],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="single_detents",
+        ),
+        pytest.param(
+            # as sent by a real device: only the first InitialPress of a sequence
+            # is a step, the later ones are part of the next running count
+            [
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(12)),
+                (1, SHORT_RELEASE),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(18)),
+                (1, SHORT_RELEASE),
+                (1, _complete(18)),
+            ],
+            [
+                ("rotary_1", "clockwise", 1),
+                ("rotary_1", "clockwise", 11),
+                ("rotary_1", "clockwise", 6),
+            ],
+            id="full_turn",
+        ),
+        pytest.param(
+            [
+                (1, INITIAL_PRESS),
+                (2, INITIAL_PRESS),
+                (1, _ongoing(3)),
+                (2, _ongoing(2)),
+                (1, _complete(3)),
+                (2, _complete(4)),
+            ],
+            [
+                ("rotary_1", "clockwise", 1),
+                ("rotary_1", "counter_clockwise", 1),
+                ("rotary_1", "clockwise", 2),
+                ("rotary_1", "counter_clockwise", 1),
+                ("rotary_1", "counter_clockwise", 2),
+            ],
+            id="both_directions",
+        ),
+        pytest.param(
+            # the device starts a new sequence once MultiPressMax is reached
+            # while the wheel keeps turning
+            [
+                (2, _ongoing(16)),
+                (2, _complete(18)),
+                (2, _ongoing(3)),
+                (2, _complete(4)),
+            ],
+            [
+                ("rotary_1", "counter_clockwise", 16),
+                ("rotary_1", "counter_clockwise", 2),
+                ("rotary_1", "counter_clockwise", 3),
+                ("rotary_1", "counter_clockwise", 1),
+            ],
+            id="new_sequence_without_initial_press",
+        ),
+        pytest.param(
+            [
+                (1, _ongoing(9)),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(2)),
+                (1, _complete(4)),
+            ],
+            [
+                ("rotary_1", "clockwise", 9),
+                ("rotary_1", "clockwise", 2),
+                ("rotary_1", "clockwise", 2),
+            ],
+            id="missed_completion_lower_count",
+        ),
+        pytest.param(
+            [(1, _ongoing(2)), (1, _ongoing(2)), (1, _complete(2))],
+            [("rotary_1", "clockwise", 2), ("rotary_1", "clockwise", 2)],
+            id="missed_completion_equal_count",
+        ),
+        pytest.param(
+            [(1, INITIAL_PRESS), (1, _complete(0)), (1, INITIAL_PRESS)],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="aborted_sequence",
+        ),
+        pytest.param(
+            [
+                (1, INITIAL_PRESS),
+                (1, COMPLETE_WITHOUT_COUNT),
+                (1, INITIAL_PRESS),
+            ],
+            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
+            id="completion_without_count",
+        ),
+        pytest.param(
+            [(4, _complete(5)), (5, _complete(2))],
+            [("rotary_4", "clockwise", 5), ("rotary_4", "counter_clockwise", 2)],
+            id="other_layer",
+        ),
+    ],
+)
+async def test_scroll_wheel_rotation(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    events: list[tuple[int, tuple[int, dict[str, Any] | None]]],
+    expected_rotations: list[tuple[str, str, int]],
+) -> None:
+    """Test the rotary entity reports the steps turned since the last report."""
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    for endpoint_id, (event_id, data) in events:
+        await trigger_switch_event(
+            hass,
+            matter_client,
+            matter_node,
+            event_id,
+            data,
+            endpoint_id=endpoint_id,
+        )
+    assert [
+        (
+            event.data["entity_id"].removeprefix("event.bilresa_scroll_wheel_"),
+            event.data["new_state"].attributes["direction"],
+            event.data["new_state"].attributes["steps"],
+        )
+        for event in state_changes
+    ] == expected_rotations
+
+
+def _tag(tag: int, label: str | None = None, namespace: int = 67) -> dict[str, Any]:
+    """Return a raw semantic tag struct, of the Switches namespace by default."""
+    return {"0": None, "1": namespace, "2": tag, "3": label}
+
+
+COLUMN_1 = _tag(6, "1", namespace=8)
+SWITCH_UP, SWITCH_DOWN = _tag(3), _tag(4)
+ROTARY = _tag(8, "rotary")
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+@pytest.mark.parametrize(
+    ("attributes", "down_endpoint_ids", "down_entity_ids"),
+    [
+        pytest.param(
+            # endpoint 4 is a second clockwise endpoint of the first layer
+            {"4/29/4": [COLUMN_1, SWITCH_UP, ROTARY]},
+            [2],
+            [],
+            id="two_up_endpoints",
+        ),
+        pytest.param(
+            # endpoint 5 is a second counter-clockwise endpoint of the first layer
+            {"5/29/4": [COLUMN_1, SWITCH_DOWN, ROTARY]},
+            [2, 5],
+            [],
+            id="two_down_endpoints",
+        ),
+        pytest.param(
+            # the push button of the first layer is no rotary endpoint
+            {"3/29/4": [COLUMN_1, SWITCH_UP, SWITCH_DOWN, _tag(8, "button")]},
+            [2],
+            ["event.bilresa_scroll_wheel_rotary_1"],
+            id="up_and_down_button",
+        ),
+    ],
+)
+async def test_scroll_wheel_pairing(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    down_endpoint_ids: list[int],
+    down_entity_ids: list[str],
+) -> None:
+    """Test the counter-clockwise endpoint is only paired if it is unambiguous."""
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    # the counter-clockwise endpoints of the first layer
+    for endpoint_id in down_endpoint_ids:
+        await trigger_switch_event(
+            hass,
+            matter_client,
+            matter_node,
+            6,
+            {"totalNumberOfPressesCounted": 2},
+            endpoint_id=endpoint_id,
+        )
+    assert [event.data["entity_id"] for event in state_changes] == down_entity_ids
+    state_changes.clear()
+    # the clockwise endpoint of the first layer always works
+    await trigger_switch_event(
+        hass,
+        matter_client,
+        matter_node,
+        6,
+        {"totalNumberOfPressesCounted": 2},
+        endpoint_id=1,
+    )
+    assert [event.data["entity_id"] for event in state_changes] == [
+        "event.bilresa_scroll_wheel_rotary_1"
+    ]
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+async def test_scroll_wheel_pairing_endpoint_changes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the pairing follows endpoints that are removed and added at runtime."""
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    # the counter-clockwise endpoint is removed in the middle of a sequence
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *INITIAL_PRESS, endpoint_id=2
+    )
+    down_endpoint = matter_node.endpoints.pop(2)
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    state_changes.clear()
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *_complete(3), endpoint_id=2
+    )
+    assert not state_changes
+
+    # once it's back, a new sequence is reported in full
+    matter_node.endpoints[2] = down_endpoint
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_UPDATED, matter_node
+    )
+    state_changes.clear()
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *INITIAL_PRESS, endpoint_id=2
+    )
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *_complete(3), endpoint_id=2
+    )
+    assert [
+        (
+            event.data["entity_id"],
+            event.data["new_state"].attributes["direction"],
+            event.data["new_state"].attributes["steps"],
+        )
+        for event in state_changes
+    ] == [
+        ("event.bilresa_scroll_wheel_rotary_1", "counter_clockwise", 1),
+        ("event.bilresa_scroll_wheel_rotary_1", "counter_clockwise", 2),
+    ]
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            # two bridged wheels, both with a layer labeled "1"
+            "0/29/3": [*range(1, 12)],
+            "10/29/0": [{"0": 19, "1": 3}],
+            "10/29/3": [1, 2, 3],
+            "10/57/17": True,
+            "11/29/0": [{"0": 19, "1": 3}],
+            "11/29/3": [4, 5, 6],
+            "11/57/17": True,
+            "4/29/4": [COLUMN_1, SWITCH_UP, ROTARY],
+            "5/29/4": [COLUMN_1, SWITCH_DOWN, ROTARY],
+        }
+    ],
+)
+async def test_bridged_scroll_wheels_pairing(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the endpoints of bridged scroll wheels are paired per device."""
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    for down_endpoint_id, up_endpoint_id in ((2, 1), (5, 4)):
+        await trigger_switch_event(
+            hass,
+            matter_client,
+            matter_node,
+            6,
+            {"totalNumberOfPressesCounted": 2},
+            endpoint_id=down_endpoint_id,
+        )
+        assert len(state_changes) == 1
+        entity_id = state_changes.pop().data["entity_id"]
+        state = hass.states.get(entity_id)
+        assert state.attributes["direction"] == "counter_clockwise"
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.unique_id.endswith(f"-{up_endpoint_id}-GenericSwitchRotary-59-1")
+
+
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
 @pytest.mark.parametrize(
     ("attributes", "is_rotary"),
     [
         pytest.param(
-            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": "Rotary"}]},
+            {
+                "1/29/4": [
+                    {"0": None, "1": 67, "2": 3},
+                    {"0": None, "1": 67, "2": 8, "3": "Rotary"},
+                ]
+            },
             True,
             id="label_in_other_case",
         ),
         pytest.param(
-            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": "dial"}]},
+            {
+                "1/29/4": [
+                    {"0": None, "1": 67, "2": 3},
+                    {"0": None, "1": 67, "2": 8, "3": "dial"},
+                ]
+            },
             False,
             id="other_label",
         ),
         pytest.param(
-            {"1/29/4": [{"0": None, "1": 67, "2": 8, "3": None}]},
+            {
+                "1/29/4": [
+                    {"0": None, "1": 67, "2": 3},
+                    {"0": None, "1": 67, "2": 8, "3": None},
+                ]
+            },
             False,
             id="no_label",
         ),
         # the "rotary" tag, but in a namespace of the manufacturer
         pytest.param(
-            {"1/29/4": [{"0": 4476, "1": 67, "2": 8, "3": "rotary"}]},
+            {
+                "1/29/4": [
+                    {"0": None, "1": 67, "2": 3},
+                    {"0": 4476, "1": 67, "2": 8, "3": "rotary"},
+                ]
+            },
             False,
             id="manufacturer_specific",
         ),
@@ -556,12 +920,11 @@ async def test_rotary_tag(
         )
         if entry.domain == "event"
     }
+    assert ("1-GenericSwitchRotary-59-1" in entries) is is_rotary
     assert ("1-GenericSwitchButton-59-1" not in entries) is is_rotary
-    legacy = entries["1-GenericSwitch-59-1"]
-    assert (legacy.disabled_by is None) is is_rotary
-    assert (legacy.translation_key == "button") is is_rotary
     # the other rotary endpoints keep their tag
     assert "2-GenericSwitchButton-59-1" not in entries
+    assert "4-GenericSwitchRotary-59-1" in entries
 
 
 @pytest.mark.parametrize(

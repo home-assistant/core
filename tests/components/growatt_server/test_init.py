@@ -79,7 +79,15 @@ async def test_device_info(
         ),
         (
             json.decoder.JSONDecodeError("Invalid JSON", "", 0),
-            ConfigEntryState.SETUP_ERROR,
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            requests.exceptions.HTTPError("500 Server Error"),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            requests.exceptions.RequestException("Connection error"),
+            ConfigEntryState.SETUP_RETRY,
         ),
         (
             growattServer.GrowattV1ApiError(
@@ -454,9 +462,10 @@ async def test_migrate_legacy_config_no_auth_fields(
     "exception",
     [
         requests.exceptions.RequestException("Connection error"),
+        requests.exceptions.HTTPError("500 Server Error"),
         json.decoder.JSONDecodeError("Invalid JSON", "", 0),
     ],
-    ids=["network_error", "json_error"],
+    ids=["network_error", "http_error", "json_error"],
 )
 async def test_classic_api_login_exceptions(
     hass: HomeAssistant,
@@ -464,12 +473,12 @@ async def test_classic_api_login_exceptions(
     mock_config_entry_classic: MockConfigEntry,
     exception: Exception,
 ) -> None:
-    """Test Classic API setup with login exceptions."""
+    """Test Classic API setup retries on login communication exceptions."""
     mock_growatt_classic_api.login.side_effect = exception
 
     await setup_integration(hass, mock_config_entry_classic)
 
-    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.parametrize(
@@ -532,16 +541,17 @@ async def test_classic_api_setup_rate_limited(
     "exception",
     [
         requests.exceptions.RequestException("Connection error"),
+        requests.exceptions.HTTPError("500 Server Error"),
         json.decoder.JSONDecodeError("Invalid JSON", "", 0),
     ],
-    ids=["network_error", "json_error"],
+    ids=["network_error", "http_error", "json_error"],
 )
 async def test_classic_api_device_list_exceptions(
     hass: HomeAssistant,
     mock_growatt_classic_api,
     exception: Exception,
 ) -> None:
-    """Test Classic API setup with device_list exceptions."""
+    """Test Classic API setup retries on device_list communication exceptions."""
     # Create a config entry that won't trigger migration
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -560,7 +570,7 @@ async def test_classic_api_device_list_exceptions(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_classic_api_device_list_no_devices(
@@ -594,9 +604,10 @@ async def test_classic_api_device_list_no_devices(
     "exception",
     [
         requests.exceptions.RequestException("Connection error"),
+        requests.exceptions.HTTPError("500 Server Error"),
         json.decoder.JSONDecodeError("Invalid JSON", "", 0),
     ],
-    ids=["network_error", "json_error"],
+    ids=["network_error", "http_error", "json_error"],
 )
 async def test_classic_api_device_list_errors(
     hass: HomeAssistant,
@@ -604,12 +615,12 @@ async def test_classic_api_device_list_errors(
     mock_config_entry_classic: MockConfigEntry,
     exception: Exception,
 ) -> None:
-    """Test Classic API setup with device list errors."""
+    """Test Classic API setup retries on device list communication errors."""
     mock_growatt_classic_api.device_list.side_effect = exception
 
     await setup_integration(hass, mock_config_entry_classic)
 
-    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_unknown_api_version(
@@ -834,8 +845,14 @@ async def test_setup_reuses_cached_api_from_migration(
         pytest.param(
             "login",
             requests.exceptions.RequestException("Network error"),
-            "Failed to resolve the plant ID from the Growatt API",
+            "Error communicating with Growatt API: Network error",
             id="login_network_error",
+        ),
+        pytest.param(
+            "plant_list",
+            requests.exceptions.RequestException("Network error"),
+            "Failed to resolve the plant ID from the Growatt API",
+            id="plant_list_network_error",
         ),
         pytest.param(
             "login",

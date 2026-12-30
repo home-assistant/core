@@ -9,9 +9,6 @@ from homeassistant.components.sensor import (
     SensorEntityCapabilityAttribute,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EVENT_STATE_CHANGED,
@@ -43,6 +40,10 @@ from .const import (
     LOGBOOK_ENTRY_NAME,
 )
 from .models import LogbookConfig
+
+_EVENT_DATA_DEVICE_ID = "device_id"
+_EVENT_DATA_DOMAIN = "domain"
+_EVENT_DATA_ENTITY_ID = "entity_id"
 
 
 def async_filter_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
@@ -157,12 +158,14 @@ def event_forwarder_filtered(
         def _forward_events_filtered_by_entities_filter(event: Event) -> None:
             assert entities_filter is not None
             event_data = event.data
-            entity_ids = extract_attr(event.event_type, event_data, ATTR_ENTITY_ID)
+            entity_ids = extract_attr(
+                event.event_type, event_data, _EVENT_DATA_ENTITY_ID
+            )
             if entity_ids and not any(
                 entities_filter(entity_id) for entity_id in entity_ids
             ):
                 return
-            domain = event_data.get(ATTR_DOMAIN)
+            domain = event_data.get(_EVENT_DATA_DOMAIN)
             if domain and not entities_filter(f"{domain}._"):
                 return
             target(event)
@@ -181,9 +184,9 @@ def event_forwarder_filtered(
         event_data = event.data
         event_type = event.event_type
         if entity_ids_set.intersection(
-            extract_attr(event_type, event_data, ATTR_ENTITY_ID)
+            extract_attr(event_type, event_data, _EVENT_DATA_ENTITY_ID)
         ) or device_ids_set.intersection(
-            extract_attr(event_type, event_data, ATTR_DEVICE_ID)
+            extract_attr(event_type, event_data, _EVENT_DATA_DEVICE_ID)
         ):
             target(event)
 

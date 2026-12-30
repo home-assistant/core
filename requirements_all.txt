@@ -1064,7 +1064,7 @@ eurotronic-cometblue-ha==2.0.0
 # evdev==2.0.0
 
 # homeassistant.components.evohome
-evohome-async==3.5.2
+evohome-async==3.6.0
 
 # homeassistant.components.bryant_evolution
 evolutionhttp==0.0.19
@@ -1374,7 +1374,7 @@ hole==0.9.2
 holidays==0.111
 
 # homeassistant.components.frontend
-home-assistant-frontend==20261223.0
+home-assistant-frontend==20261230.0
 
 # homeassistant.components.conversation
 home-assistant-intents==2026.12.28
@@ -3224,7 +3224,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.36.1
+sofar-modbus==0.36.2
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.2
