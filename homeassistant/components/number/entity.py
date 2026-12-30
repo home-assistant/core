@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
 import logging
-from math import ceil, floor
+from math import ceil, floor, log10
 from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
@@ -13,6 +13,7 @@ from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.util.unit_conversion import TemperatureDeltaConverter
 
 from .const import (
     AMBIGUOUS_UNITS,
@@ -202,14 +203,54 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
     def _calculate_step(self, min_value: float, max_value: float) -> float:
         """Return the increment/decrement step."""
-        if (native_step := self.native_step) is not None:
-            return native_step
+        if (native_step := self.native_step) is not None and (
+            step := self._convert_step(native_step)
+        ) is not None:
+            return step
         step = DEFAULT_STEP
         value_range = abs(max_value - min_value)
         if value_range != 0:
             while value_range <= step:
                 step /= 10.0
         return step
+
+    def _convert_step(self, native_step: float) -> float | None:
+        """Convert the step in the number's native unit to the configured unit.
+
+        Returns None when the step cannot be converted, because one unit is the
+        inverse of the other.
+        """
+        if (device_class := self.device_class) not in UNIT_CONVERTERS:
+            return native_step
+
+        native_unit_of_measurement = self.__native_unit_of_measurement_compat
+        unit_of_measurement = self.unit_of_measurement
+        if native_unit_of_measurement == unit_of_measurement:
+            return native_step
+
+        # A step is an interval, which has no offset between temperature scales
+        converter = (
+            TemperatureDeltaConverter
+            if device_class is NumberDeviceClass.TEMPERATURE
+            else UNIT_CONVERTERS[device_class]
+        )
+        if converter._are_unit_inverses(  # noqa: SLF001
+            native_unit_of_measurement, unit_of_measurement
+        ):
+            return None
+        step = converter.convert(
+            native_step, native_unit_of_measurement, unit_of_measurement
+        )
+        # Round to the decimals of the native step, so 5 °F becomes 3 °C and not
+        # 2.7777777777777777, but keep one significant digit, so 1 Wh becomes
+        # 0.001 kWh and not 0
+        native_step_s = str(native_step)
+        native_decimals = (
+            len(native_step_s) - native_step_s.index(".") - 1
+            if "." in native_step_s
+            else 0
+        )
+        return round(step, max(native_decimals, -floor(log10(abs(step)))))
 
     @cached_property
     def mode(self) -> NumberMode:
