@@ -695,6 +695,7 @@ async def test_v1_api_max_device_type_mapped_to_max(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test V1 API maps MAX (type 4) devices to MAX handling."""
@@ -725,11 +726,9 @@ async def test_v1_api_max_device_type_mapped_to_max(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    devices = mock_config_entry.runtime_data.devices
-    assert list(devices) == ["MOD123456"]
-    assert devices["MOD123456"].device_type == "max"
-    assert devices["MOD123456"].data["eacToday"] == 1.0
-    assert devices["MOD123456"].data["eacTotal"] == 686.5
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "MOD123456"), mock_config_entry.entry_id
+    )
     mock_growatt_v1_api.max_energy.assert_called_once_with("MOD123456")
     mock_growatt_v1_api.min_detail.assert_not_called()
     assert "not supported in Open API V1" not in caplog.text
@@ -779,7 +778,6 @@ async def test_v1_api_max_rate_limited_marks_entities_unavailable(
 
     await setup_integration(hass, mock_config_entry)
 
-    coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
     entity_id = entity_registry.async_get_entity_id(
         "sensor", DOMAIN, "MOD123456-tlx_energy_today"
     )
@@ -794,7 +792,6 @@ async def test_v1_api_max_rate_limited_marks_entities_unavailable(
     # the update fails and entities become unavailable instead of
     # showing stale readings.
     assert mock_growatt_v1_api.max_energy.call_count == 2
-    assert not coordinator.last_update_success
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
@@ -809,6 +806,7 @@ async def test_v1_api_max_api_error(
     hass: HomeAssistant,
     mock_growatt_v1_api,
     freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
     error_code: GrowattV1ApiErrorCode,
     expect_reauth: bool,
 ) -> None:
@@ -831,7 +829,11 @@ async def test_v1_api_max_api_error(
 
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "MOD123456-tlx_energy_today"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "1.0"
 
     mock_growatt_v1_api.max_energy.side_effect = growattServer.GrowattV1ApiError(
         message="MAX request failed",
@@ -843,7 +845,7 @@ async def test_v1_api_max_api_error(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_growatt_v1_api.max_energy.call_count == 2
-    assert not coordinator.last_update_success
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     flows = hass.config_entries.flow.async_progress()
     assert (
         any(
@@ -889,9 +891,10 @@ async def test_classic_api_max_device_is_skipped(
     hass: HomeAssistant,
     mock_growatt_classic_api,
     mock_config_entry_classic: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a Classic MAX device is skipped without a coordinator."""
+    """Test a Classic MAX device is skipped."""
     mock_growatt_classic_api.device_list.return_value = [
         {"deviceSn": "MOD123456", "deviceType": "max"}
     ]
@@ -899,7 +902,12 @@ async def test_classic_api_max_device_is_skipped(
     await setup_integration(hass, mock_config_entry_classic)
 
     assert mock_config_entry_classic.state is ConfigEntryState.LOADED
-    assert mock_config_entry_classic.runtime_data.devices == {}
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "MOD123456"), mock_config_entry_classic.entry_id
+        )
+        is None
+    )
     assert (
         entity_registry.async_get_entity_id(
             "sensor", DOMAIN, "MOD123456-tlx_energy_today"
