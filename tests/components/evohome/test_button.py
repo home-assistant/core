@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from evohomeasync2 import ControlSystem, exceptions as evo_exc
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
@@ -13,8 +14,6 @@ from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from .const import TEST_INSTALLS
 
 pytestmark = pytest.mark.usefixtures("button_only", "evohome")
 
@@ -65,18 +64,17 @@ def zone_button_id(
     return entity_id(Platform.BUTTON, f"{tcs.zones[0].id}_reset")
 
 
-@pytest.mark.parametrize("install", [*TEST_INSTALLS, "botched"])
+# in h032585, the zone has the same id as its controller
+@pytest.mark.parametrize("install", ["h032585", "sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test that button entities are created after setup of evohome."""
+    """Test the buttons created after setup of evohome."""
 
-    button_states = hass.states.async_all(BUTTON_DOMAIN)
-    assert button_states
-
-    for x in button_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
 @pytest.mark.parametrize("install", ["default"])
