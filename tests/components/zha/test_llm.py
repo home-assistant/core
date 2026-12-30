@@ -1,12 +1,18 @@
 """Tests for the ZHA LLM tools."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockUser
 from syrupy.assertion import SnapshotAssertion
+from zha.zigbee.device import (
+    ClusterBindEvent,
+    ClusterConfigureReportingEvent,
+    DeviceConfiguredEvent,
+)
 from zigpy.const import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 from zigpy.device import ZigbeeDevice
 import zigpy.profiles.zha
@@ -25,6 +31,7 @@ from homeassistant.setup import async_setup_component
 GET_NETWORK_TOOL = "zha__get_network"
 LIST_DEVICES_TOOL = "zha__list_devices"
 GET_DEVICE_TOOL = "zha__get_device"
+RECONFIGURE_DEVICE_TOOL = "zha__reconfigure_device"
 
 IEEE_SWITCH = "01:2d:6f:00:0a:90:69:e8"
 IEEE_PLUG = "01:2d:6f:00:0a:90:69:e9"
@@ -76,6 +83,7 @@ async def zha_devices(
             manufacturer="Example",
             model=model,
         )
+        gateway.application_controller.devices[zigpy_device.ieee] = zigpy_device
         gateway.get_or_create_device(zigpy_device)
         await gateway.async_device_initialized(zigpy_device)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -152,18 +160,17 @@ async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> 
 
     llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
     tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
-    assert [tool.name for tool in tools] == [
-        GET_NETWORK_TOOL,
-        LIST_DEVICES_TOOL,
-        GET_DEVICE_TOOL,
-    ]
-    assert all(
-        tool.annotations
-        == llm.ToolAnnotations(
-            read_only=True, destructive=False, idempotent=True, open_world=False
-        )
-        for tool in tools
+    read_only = llm.ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
     )
+    assert {tool.name: tool.annotations for tool in tools} == {
+        GET_NETWORK_TOOL: read_only,
+        LIST_DEVICES_TOOL: read_only,
+        GET_DEVICE_TOOL: read_only,
+        RECONFIGURE_DEVICE_TOOL: llm.ToolAnnotations(
+            read_only=False, destructive=True, idempotent=True, open_world=False
+        ),
+    }
 
 
 @pytest.mark.usefixtures("zha_devices")
@@ -299,6 +306,7 @@ async def test_routes_match_devices(
 
 
 @pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize("tool", [GET_DEVICE_TOOL, RECONFIGURE_DEVICE_TOOL])
 @pytest.mark.parametrize(
     ("args", "error"),
     [
@@ -312,20 +320,199 @@ async def test_routes_match_devices(
         pytest.param({"device_id": "unknown"}, "not found", id="unknown_device_id"),
     ],
 )
-async def test_get_device_errors(
-    hass: HomeAssistant, hass_admin_user: MockUser, args: dict[str, Any], error: str
+async def test_device_argument_errors(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    tool: str,
+    args: dict[str, Any],
+    error: str,
 ) -> None:
     """Test a device that does not exist and arguments that do not fit."""
-    with pytest.raises(HomeAssistantError, match=error):
-        await _async_call_tool(hass, hass_admin_user, GET_DEVICE_TOOL, args)
+    with (
+        patch.object(get_zha_gateway(hass), "async_reinterview_device") as reinterview,
+        pytest.raises(HomeAssistantError, match=error),
+    ):
+        await _async_call_tool(hass, hass_admin_user, tool, args)
+
+    assert not reinterview.mock_calls
 
 
-@pytest.mark.parametrize("tool", [GET_NETWORK_TOOL, LIST_DEVICES_TOOL])
+def _reinterview_answered(hass: HomeAssistant) -> None:
+    """Send what a device that answers the interview makes Home Assistant report."""
+    ieee = EUI64.convert(IEEE_PLUG)
+    proxy = get_zha_gateway_proxy(hass).device_proxies[ieee]
+    proxy.handle_zha_cluster_configure_reporting(
+        ClusterConfigureReportingEvent(
+            device_ieee=ieee,
+            endpoint_id=1,
+            cluster_id=6,
+            cluster_name="On/Off",
+            attributes={
+                "on_off": {
+                    "id": "on_off",
+                    "name": "on_off",
+                    "min": 0,
+                    "max": 900,
+                    "change": 1,
+                    "status": "SUCCESS",
+                }
+            },
+        )
+    )
+    proxy.handle_zha_cluster_bind(
+        ClusterBindEvent(
+            device_ieee=ieee,
+            endpoint_id=1,
+            cluster_id=6,
+            cluster_name="On/Off",
+            success=True,
+        )
+    )
+    proxy.handle_zha_device_configured(DeviceConfiguredEvent(device_ieee=ieee))
+
+
+@pytest.mark.usefixtures("zha_devices")
+@pytest.mark.parametrize("key", ["ieee", "device_id"])
+async def test_reconfigure_device(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    key: str,
+) -> None:
+    """Test a device that answers the interview and is configured again."""
+    gateway = get_zha_gateway(hass)
+    ieee = EUI64.convert(IEEE_PLUG)
+    ids = {"ieee": IEEE_PLUG, "device_id": _plug_device_id(hass, device_registry)}
+
+    async def reinterview(_: EUI64) -> None:
+        # zigpy replaces the device when the interview succeeds, and Home
+        # Assistant configures the new device after the interview returns
+        gateway.application_controller.devices[ieee] = Mock()
+        hass.loop.call_later(0.01, _reinterview_answered, hass)
+
+    with patch.object(
+        gateway, "async_reinterview_device", side_effect=reinterview
+    ) as reinterview_mock:
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {key: ids[key]}
+        )
+
+    assert reinterview_mock.mock_calls == [((ieee,),)]
+    assert result == snapshot(name="reconfigured")
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_no_answer(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a device that does not answer the interview."""
+    gateway = get_zha_gateway(hass)
+    proxy = get_zha_gateway_proxy(hass).device_proxies[EUI64.convert(IEEE_PLUG)]
+
+    async def reinterview(ieee: EUI64) -> None:
+        proxy.handle_zha_device_configured(DeviceConfiguredEvent(device_ieee=ieee))
+
+    with patch.object(gateway, "async_reinterview_device", side_effect=reinterview):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+
+    assert result == {
+        "ieee": IEEE_PLUG,
+        "completed": True,
+        "reinterviewed": False,
+        "bindings": [],
+        "reporting": [],
+    }
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_timeout(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a device that is not done in time is not interrupted."""
+    gateway = get_zha_gateway(hass)
+    release = asyncio.Event()
+    finished = False
+
+    async def reinterview(_: EUI64) -> None:
+        nonlocal finished
+        await release.wait()
+        _reinterview_answered(hass)
+        finished = True
+
+    with (
+        patch.object(gateway, "async_reinterview_device", side_effect=reinterview),
+        patch("homeassistant.components.zha.llm._RECONFIGURE_TIMEOUT", 0),
+    ):
+        result = await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+        assert result["completed"] is False
+        assert not finished
+
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert finished
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_device_error(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test an error of the interview."""
+    with (
+        patch.object(
+            get_zha_gateway(hass),
+            "async_reinterview_device",
+            side_effect=TimeoutError("no response"),
+        ),
+        pytest.raises(
+            HomeAssistantError, match="could not be reconfigured: no response"
+        ),
+    ):
+        await _async_call_tool(
+            hass, hass_admin_user, RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}
+        )
+
+
+@pytest.mark.usefixtures("zha_devices")
+async def test_reconfigure_coordinator(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test the coordinator is refused."""
+    gateway = get_zha_gateway(hass)
+
+    with (
+        patch.object(gateway, "async_reinterview_device") as reinterview,
+        pytest.raises(HomeAssistantError, match="coordinator cannot"),
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user,
+            RECONFIGURE_DEVICE_TOOL,
+            {"ieee": str(gateway.state.node_info.ieee)},
+        )
+
+    assert not reinterview.mock_calls
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        (GET_NETWORK_TOOL, {}),
+        (LIST_DEVICES_TOOL, {}),
+        (GET_DEVICE_TOOL, {"ieee": IEEE_PLUG}),
+        (RECONFIGURE_DEVICE_TOOL, {"ieee": IEEE_PLUG}),
+    ],
+)
 async def test_network_not_loaded(
-    hass: HomeAssistant, hass_admin_user: MockUser, tool: str
+    hass: HomeAssistant, hass_admin_user: MockUser, tool: str, args: dict[str, str]
 ) -> None:
     """Test the tools without a loaded Zigbee network."""
     assert await async_setup_component(hass, DOMAIN, {})
 
     with pytest.raises(HomeAssistantError, match="not loaded"):
-        await _async_call_tool(hass, hass_admin_user, tool)
+        await _async_call_tool(hass, hass_admin_user, tool, args)

@@ -125,3 +125,49 @@
     'rssi': None,
   })
 # ---
+# name: test_reconfigure_device[device_id][reconfigured]
+  dict({
+    'bindings': list([
+      dict({
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+        'success': True,
+      }),
+    ]),
+    'completed': True,
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'reinterviewed': True,
+    'reporting': list([
+      dict({
+        'attributes': dict({
+          'on_off': 'SUCCESS',
+        }),
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+      }),
+    ]),
+  })
+# ---
+# name: test_reconfigure_device[ieee][reconfigured]
+  dict({
+    'bindings': list([
+      dict({
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+        'success': True,
+      }),
+    ]),
+    'completed': True,
+    'ieee': '01:2d:6f:00:0a:90:69:e9',
+    'reinterviewed': True,
+    'reporting': list([
+      dict({
+        'attributes': dict({
+          'on_off': 'SUCCESS',
+        }),
+        'cluster_id': 6,
+        'cluster_name': 'On/Off',
+      }),
+    ]),
+  })
+# ---

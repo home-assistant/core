@@ -1,5 +1,6 @@
 """LLM tools for the ZHA integration."""
 
+import asyncio
 from collections import Counter
 from typing import Any, override
 
@@ -8,6 +9,7 @@ import probatio
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -35,11 +37,13 @@ from .const import (
     ATTR_ROUTES,
     ATTR_RSSI,
     DOMAIN,
+    SIGNAL_DEVICE_RECONFIGURE_EVENT,
 )
 from .helpers import (
     AREA_ID,
     DEVICE_REG_ID,
     USER_GIVEN_NAME,
+    ZHADeviceProxy,
     ZHAGatewayProxy,
     get_zha_gateway_proxy,
 )
@@ -51,6 +55,30 @@ def _get_gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
         return get_zha_gateway_proxy(hass)
     except ValueError as err:
         raise HomeAssistantError("The Zigbee network is not loaded.") from err
+
+
+_RECONFIGURE_TIMEOUT = 60
+
+_DEVICE_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional("ieee", description="The Zigbee address of the device"): str,
+        probatio.Optional(
+            "device_id", description="The Home Assistant ID of the device"
+        ): str,
+    }
+)
+
+
+def _get_device_proxy(hass: HomeAssistant, args: dict[str, str]) -> ZHADeviceProxy:
+    """Return the device that the arguments of a tool name."""
+    if len(args) != 1:
+        raise HomeAssistantError("Give exactly one of 'ieee' and 'device_id'.")
+    key, value = next(iter(args.items()))
+    key = ATTR_IEEE if key == "ieee" else DEVICE_REG_ID
+    for proxy in _get_gateway_proxy(hass).device_proxies.values():
+        if proxy.zha_device_info.get(key) == value:
+            return proxy
+    raise HomeAssistantError(f"Zigbee device '{value}' not found.")
 
 
 def _device_summary(info: dict[str, Any], last_seen: float | None) -> JsonObjectType:
@@ -203,16 +231,7 @@ class GetDeviceTool(Tool):
         "device and until Home Assistant has scanned the network, which it "
         "does some time after a start. Give exactly one of the two."
     )
-    parameters = probatio.Schema(
-        {
-            probatio.Optional(
-                "ieee", description="The Zigbee address of the device"
-            ): str,
-            probatio.Optional(
-                "device_id", description="The Home Assistant ID of the device"
-            ): str,
-        }
-    )
+    parameters = _DEVICE_SCHEMA
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
     )
@@ -223,17 +242,8 @@ class GetDeviceTool(Tool):
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Return the details of one device."""
-        args = self.parameters(tool_input.tool_args)
-        if len(args) != 1:
-            raise HomeAssistantError("Give exactly one of 'ieee' and 'device_id'.")
-        key, value = next(iter(args.items()))
-        key = ATTR_IEEE if key == "ieee" else DEVICE_REG_ID
-        for proxy in _get_gateway_proxy(hass).device_proxies.values():
-            if (info := proxy.zha_device_info).get(key) == value:
-                break
-        else:
-            raise HomeAssistantError(f"Zigbee device '{value}' not found.")
-
+        proxy = _get_device_proxy(hass, self.parameters(tool_input.tool_args))
+        info = proxy.zha_device_info
         return ToolResult(
             data={
                 **_device_summary(info, proxy.device.last_seen),
@@ -248,6 +258,106 @@ class GetDeviceTool(Tool):
         )
 
 
+class ReconfigureDeviceTool(Tool):
+    """LLM Tool to reconfigure a Zigbee device."""
+
+    name = "zha__reconfigure_device"
+    title = "Reconfigure Zigbee device"
+    description = (
+        "Reconfigure one Zigbee device, by its 'ieee' address or its "
+        "'device_id' from zha__list_devices. Home Assistant interviews the "
+        "device again, then binds its clusters and sets up its reporting "
+        "again. Use this when a device is on the network but its entities do "
+        "not update or miss values. The device stays on the network and "
+        "keeps its entities. A battery device must be awake: ask the user to "
+        "press a button on it right before the call. 'reinterviewed' is "
+        "false when the device did not answer the interview, and then "
+        "nothing changed. 'bindings' and 'reporting' show the result for "
+        "each cluster. 'completed' is false when the device was not done "
+        f"after {_RECONFIGURE_TIMEOUT} seconds: Home Assistant then goes on "
+        "in the background. The coordinator cannot be reconfigured. Give "
+        "exactly one of the two."
+    )
+    parameters = _DEVICE_SCHEMA
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Reconfigure the device and return what it answered."""
+        device = _get_device_proxy(hass, self.parameters(tool_input.tool_args)).device
+        if device.is_active_coordinator:
+            raise HomeAssistantError("The coordinator cannot be reconfigured.")
+        gateway = _get_gateway_proxy(hass).gateway
+        zigpy_device = device.device
+
+        bindings: list[JsonValueType] = []
+        reporting: list[JsonValueType] = []
+        configured = asyncio.Event()
+
+        @callback
+        def handle_event(event: dict[str, Any]) -> None:
+            """Collect the progress of the reconfiguration."""
+            if event["type"] == "zha_channel_cfg_done":
+                configured.set()
+                return
+            data = event["zha_channel_msg_data"]
+            if event["type"] == "zha_channel_bind":
+                bindings.append(
+                    {
+                        "cluster_name": data["cluster_name"],
+                        "cluster_id": data["cluster_id"],
+                        "success": data["success"],
+                    }
+                )
+                return
+            reporting.append(
+                {
+                    "cluster_name": data["cluster_name"],
+                    "cluster_id": data["cluster_id"],
+                    "attributes": {
+                        name: attribute["status"]
+                        for name, attribute in data["attributes"].items()
+                    },
+                }
+            )
+
+        async def reconfigure() -> None:
+            """Interview the device and wait until it is configured again."""
+            await gateway.async_reinterview_device(device.ieee)
+            await configured.wait()
+
+        unsubscribe = async_dispatcher_connect(
+            hass, SIGNAL_DEVICE_RECONFIGURE_EVENT, handle_event
+        )
+        # The task is not cancelled at the timeout, so the device is not left
+        # half configured.
+        task = hass.async_create_background_task(
+            reconfigure(), f"zha reconfigure {device.ieee}"
+        )
+        task.add_done_callback(lambda _: unsubscribe())
+        done, _ = await asyncio.wait([task], timeout=_RECONFIGURE_TIMEOUT)
+        if done and (err := task.exception()):
+            raise HomeAssistantError(
+                f"Zigbee device '{device.ieee}' could not be reconfigured: {err}"
+            ) from err
+
+        return ToolResult(
+            data={
+                "ieee": str(device.ieee),
+                "completed": bool(done),
+                "reinterviewed": gateway.application_controller.devices.get(device.ieee)
+                is not zigpy_device,
+                "bindings": bindings,
+                "reporting": reporting,
+            }
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -256,4 +366,11 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[GetNetworkTool(), ListDevicesTool(), GetDeviceTool()])
+    return LLMTools(
+        tools=[
+            GetNetworkTool(),
+            ListDevicesTool(),
+            GetDeviceTool(),
+            ReconfigureDeviceTool(),
+        ]
+    )
