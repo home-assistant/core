@@ -2,7 +2,7 @@
 
 from collections.abc import Generator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, create_autospec, patch
 
 from aioproxmox import ProxmoxVE
 from aioproxmox.endpoints import (
@@ -16,6 +16,7 @@ from aioproxmox.endpoints import (
     NodeEndpoint,
     NodeStatusCommand,
     QemuActionProperty,
+    QemuAgentEndpoint,
     QemuEndpoint,
     QemuStatusEndpoint,
 )
@@ -23,13 +24,18 @@ from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
     ClusterResourcesCollection,
     ContainerResource,
+    LXCConfig,
     NodeAptUpdate,
     NodeAptUpdateProperty,
+    NodeRRDData,
     NodeStorageResource,
     NodeStorageResources,
     NodeTask,
     NodeTasks,
     NodeVersion,
+    OperationalStatus,
+    QemuAgentStatus,
+    QemuConfig,
     QemuResource,
 )
 import pytest
@@ -139,6 +145,22 @@ def _mock_guest(endpoint_cls: type, status_cls: type) -> MagicMock:
     """Mock a QEMU or LXC endpoint, whose status endpoint is set in __init__."""
     guest = create_autospec(endpoint_cls, instance=True)
     guest.status = _mock_endpoint(status_cls)
+    # No NICs unless a test or the fixture gives them
+    guest.config.return_value = (
+        LXCConfig() if endpoint_cls is LXCEndpoint else QemuConfig()
+    )
+    return guest
+
+
+def _mock_vm(vm: QemuResource) -> MagicMock:
+    """Mock a QEMU endpoint whose guest agent answers like a configured one."""
+    guest = _mock_guest(QemuEndpoint, QemuStatusEndpoint)
+    guest.agent = _mock_endpoint(QemuAgentEndpoint)
+    guest.agent.ping.return_value = (
+        QemuAgentStatus.RESPONDING
+        if vm.status == OperationalStatus.RUNNING
+        else QemuAgentStatus.VM_NOT_RUNNING
+    )
     return guest
 
 
@@ -168,6 +190,14 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     client.access.permissions.return_value = PVEPermissions.from_api_response(
         MERGED_PERMISSIONS
     )
+    client.permissions = PVEPermissions()
+
+    def _read_permissions(*args: Any, **kwargs: Any) -> object:
+        """Keep what was read as the client's permissions, like the library."""
+        client.permissions = client.access.permissions.return_value
+        return DEFAULT
+
+    client.access.permissions.side_effect = _read_permissions
 
     node = _mock_endpoint(NodeEndpoint)
     qemu_list = [
@@ -187,6 +217,9 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     )
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
+    )
+    node.rrddata.return_value = NodeRRDData.from_api(
+        load_json_array_fixture("nodes/rrddata.json", DOMAIN), "pve1"
     )
 
     apt = _mock_endpoint(NodeAptEndpoint)
@@ -210,12 +243,21 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     node.tasks.side_effect = _tasks
 
     # Kept per vmid so tests can assert on the action of a specific guest
-    qemu_mocks = {
-        vm.vmid: _mock_guest(QemuEndpoint, QemuStatusEndpoint) for vm in qemu_list
-    }
+    qemu_mocks = {vm.vmid: _mock_vm(vm) for vm in qemu_list}
     lxc_mocks = {
         ct.vmid: _mock_guest(LXCEndpoint, LXCStatusEndpoint) for ct in lxc_list
     }
+    # Two NICs on a VM, one on a container
+    qemu_mocks[100].config.return_value = QemuConfig.from_api(
+        {
+            "net0": "virtio=BC:24:11:00:01:00,bridge=vmbr0",
+            "net1": "virtio=BC:24:11:00:01:01,bridge=vmbr1",
+        },
+        100,
+    )
+    lxc_mocks[200].config.return_value = LXCConfig.from_api(
+        {"net0": "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:02:00,ip=dhcp"}, 200
+    )
     node.qemu.side_effect = qemu_mocks.__getitem__
     node.lxc.side_effect = lxc_mocks.__getitem__
 
@@ -251,9 +293,11 @@ def mock_pve2_node(mock_proxmox_client: MagicMock) -> MagicMock:
     }
     node = _mock_endpoint(NodeEndpoint)
     node.qemu_all.return_value = [QemuResource.from_dict(pve2_vm)]
+    node.qemu.return_value = _mock_vm(node.qemu_all.return_value[0])
     node.lxc_all.return_value = []
     node.storage.return_value = NodeStorageResources(storages=[])
     node.tasks.return_value = NodeTasks(tasks=[])
+    node.rrddata.return_value = NodeRRDData(rows=[])
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
     )
@@ -265,11 +309,18 @@ def mock_pve2_node(mock_proxmox_client: MagicMock) -> MagicMock:
     mock_proxmox_client.nodes.side_effect = lambda name: (
         node if name == "pve2" else default_node
     )
+    cluster_vm = {
+        **load_json_array_fixture("cluster/resources.json", DOMAIN)[0],
+        "id": "qemu/300",
+        "vmid": 300,
+        "name": "vm-pve2",
+        "node": "pve2",
+    }
     mock_proxmox_client.cluster_resources.resources = [
         resource
         for resource in mock_proxmox_client._all_cluster_resources
         if resource.node in ("pve1", "pve2")
-    ]
+    ] + ClusterResourcesCollection.from_dict({"resources": [cluster_vm]}).resources
     return node
 
 
@@ -281,6 +332,7 @@ def mock_config_entry() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_CONFIG,
         entry_id="1234",
+        version=3,
     )
 
 
@@ -292,4 +344,5 @@ def mock_config_entry_token_other() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_TOKEN_OTHER_CONFIG,
         entry_id="1234",
+        version=3,
     )

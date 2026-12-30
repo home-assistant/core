@@ -7,6 +7,7 @@ DOMAIN = "huawei_lte"
 
 HUAWEI_LTE_CONFIG: HassKey[ConfigType] = HassKey(DOMAIN)
 
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_MANUFACTURER = "manufacturer"
 CONF_TRACK_WIRED_CLIENTS = "track_wired_clients"
 CONF_UNAUTHENTICATED_MODE = "unauthenticated_mode"
@@ -17,6 +18,8 @@ DEFAULT_MANUFACTURER = "Huawei Technologies Co., Ltd."
 DEFAULT_NOTIFY_SERVICE_NAME = DOMAIN
 DEFAULT_TRACK_WIRED_CLIENTS = True
 DEFAULT_UNAUTHENTICATED_MODE = False
+
+SMS_LIST_PAGE_SIZE = 20
 
 UPDATE_SIGNAL = f"{DOMAIN}_update"
 
@@ -34,6 +37,7 @@ KEY_MONITORING_TRAFFIC_STATISTICS = "monitoring_traffic_statistics"
 KEY_NET_CURRENT_PLMN = "net_current_plmn"
 KEY_NET_NET_MODE = "net_net_mode"
 KEY_SMS_SMS_COUNT = "sms_sms_count"
+KEY_SMS_SMS_LIST = "sms_sms_list"
 KEY_WLAN_HOST_LIST = "wlan_host_list"
 KEY_WLAN_WIFI_FEATURE_SWITCH = "wlan_wifi_feature_switch"
 KEY_WLAN_WIFI_GUEST_NETWORK_SWITCH = "wlan_wifi_guest_network_switch"

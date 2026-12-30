@@ -14,5 +14,6 @@ def assert_stored_labs_data(
         "version": 1,
         "minor_version": 1,
         "key": "core.labs",
+        "owner": {"domain": "labs"},
         "data": {"preview_feature_status": unordered(expected_data)},
     }

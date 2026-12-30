@@ -141,7 +141,11 @@ class ExposedEntities:
         self._hass = hass
         self._listeners: dict[str, list[Callable[[], None]]] = {}
         self._store: Store[SerializedExposedEntities] = Store(
-            hass, STORAGE_VERSION, STORAGE_KEY, serialize_in_event_loop=False
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            serialize_in_event_loop=False,
+            owner=DOMAIN,
         )
 
     async def async_initialize(self) -> None:
@@ -377,7 +381,7 @@ class ExposedEntities:
         if assistant in registry_entry.options:
             if "should_expose" in registry_entry.options[assistant]:
                 should_expose = registry_entry.options[assistant]["should_expose"]
-                return should_expose
+                return should_expose  # type: ignore[no-any-return]
 
         should_expose = self._default_should_expose(
             assistant, entity_id, registry_entry
@@ -403,7 +407,7 @@ class ExposedEntities:
         ) and assistant in exposed_entity.assistants:
             if "should_expose" in exposed_entity.assistants[assistant]:
                 should_expose = exposed_entity.assistants[assistant]["should_expose"]
-                return should_expose
+                return should_expose  # type: ignore[no-any-return]
 
         should_expose = self._default_should_expose(assistant, entity_id, None)
 

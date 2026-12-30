@@ -21,6 +21,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
+    UnitOfDataRate,
     UnitOfInformation,
     UnitOfTime,
 )
@@ -30,7 +31,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .const import ProxmoxPermission
-from .coordinator import ProxmoxConfigEntry, ProxmoxNodeData
+from .coordinator import NetworkRateContext, ProxmoxConfigEntry, ProxmoxNodeData
 from .entity import (
     ProxmoxContainerEntity,
     ProxmoxNodeEntity,
@@ -50,6 +51,7 @@ class ProxmoxNodeSensorEntityDescription(SensorEntityDescription):
     permission_target: str = "nodes"
     requires_online_node: bool = True
     uses_node_resources: bool = False
+    uses_network_rate: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -152,6 +154,34 @@ NODE_SENSORS: tuple[ProxmoxNodeSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=2,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ProxmoxNodeSensorEntityDescription(
+        key="node_network_in",
+        translation_key="node_network_in",
+        value_fn=lambda data: data.network_in,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        uses_node_resources=True,
+        uses_network_rate=True,
+    ),
+    ProxmoxNodeSensorEntityDescription(
+        key="node_network_out",
+        translation_key="node_network_out",
+        value_fn=lambda data: data.network_out,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        uses_node_resources=True,
+        uses_network_rate=True,
     ),
     ProxmoxNodeSensorEntityDescription(
         key="node_uptime",
@@ -374,6 +404,40 @@ CONTAINER_SENSORS: tuple[ProxmoxContainerSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     ProxmoxContainerSensorEntityDescription(
+        key="container_swap",
+        translation_key="container_swap",
+        value_fn=lambda data: data.swap,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+    ),
+    ProxmoxContainerSensorEntityDescription(
+        key="container_max_swap",
+        translation_key="container_max_swap",
+        value_fn=lambda data: data.maxswap,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+    ),
+    ProxmoxContainerSensorEntityDescription(
+        key="container_swap_percentage",
+        translation_key="container_swap_percentage",
+        value_fn=lambda data: data.swap / data.maxswap * 100 if data.maxswap else None,
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+    ),
+    ProxmoxContainerSensorEntityDescription(
         key="container_uptime",
         value_fn=lambda data: (
             dt_util.utcnow() - timedelta(seconds=data.uptime)
@@ -498,7 +562,14 @@ async def async_setup_entry(
     def _async_add_new_nodes(nodes: list[ProxmoxNodeData]) -> None:
         """Add new node sensors."""
         async_add_entities(
-            ProxmoxNodeSensor(status_coordinator, entity_description, node)
+            ProxmoxNodeSensor(
+                status_coordinator,
+                entity_description,
+                node,
+                context=NetworkRateContext(node.node.node)
+                if entity_description.uses_network_rate
+                else None,
+            )
             for node in nodes
             for entity_description in NODE_SENSORS
             if status_coordinator.permissions.has_permission(
@@ -558,7 +629,7 @@ async def async_setup_entry(
             (node_data, vm_data)
             for node_data in status_coordinator.data.values()
             for vmid, vm_data in node_data.vms.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_vms
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_containers(
@@ -566,7 +637,7 @@ async def async_setup_entry(
             (node_data, container_data)
             for node_data in status_coordinator.data.values()
             for vmid, container_data in node_data.containers.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_containers
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_storages(
@@ -597,6 +668,9 @@ class ProxmoxNodeSensor(ProxmoxNodeEntity, SensorEntity):
         if (
             self.entity_description.uses_node_resources
             and self.device_name in self.coordinator.failed_nodes
+        ) or (
+            self.entity_description.uses_network_rate
+            and self.device_name in self.coordinator.failed_network_rate_nodes
         ):
             return False
         if not self.entity_description.requires_online_node:

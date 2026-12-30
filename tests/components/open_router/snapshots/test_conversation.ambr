@@ -259,6 +259,7 @@
       'content': '''
         You are a helpful assistant.
         Only if the user wants to control a device, tell them to expose entities to their voice assistant in Home Assistant.
+        Before you use a date or time, call the `llm__GetDateTime` tool to get the current one.
       ''',
       'role': 'system',
     }),

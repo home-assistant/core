@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import urlparse
 
 import av
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -282,6 +283,52 @@ async def test_stream_timeout_after_stop(
     future = dt_util.utcnow() + timedelta(minutes=5)
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done()
+
+
+async def test_stream_startup_timeout(
+    hass: HomeAssistant, setup_component, should_retry
+) -> None:
+    """Test the worker stops when the stream never starts."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream.add_provider(HLS_PROVIDER)
+    opened = hass.loop.create_future()
+
+    def av_open_side_effect(*args, **kwargs):
+        hass.loop.call_soon_threadsafe(lambda: opened.done() or opened.set_result(None))
+        raise av.HTTPBadRequestError(500, "error")
+
+    with patch("av.open", side_effect=av_open_side_effect):
+        should_retry.return_value = True
+        await stream.start()
+        await opened
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        await hass.async_block_till_done()
+        outputs = dict(stream.outputs())
+        stopped = stream._thread is None
+        await stream.stop()
+
+    assert not outputs
+    assert stopped
+
+
+async def test_stream_startup_timeout_after_stop(
+    hass: HomeAssistant, setup_component, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a stopped stream's startup timer does not remove a new provider."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream.add_provider(HLS_PROVIDER)
+    await stream.stop()
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    provider = stream.add_provider(HLS_PROVIDER)
+
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert stream.outputs().get(HLS_PROVIDER) is provider
 
 
 @pytest.mark.parametrize(
@@ -591,3 +638,24 @@ async def test_hls_stream_rotate(
 
     # Stop stream, if it hasn't quit already
     await stream.stop()
+
+
+async def test_hls_ignores_late_segment_after_cleanup(
+    hass: HomeAssistant, setup_component
+) -> None:
+    """Test HLS output ignores late segments and keeps target_duration after cleanup."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    hls = stream.add_provider(HLS_PROVIDER)
+    try:
+        hls.put(Segment(sequence=0, stream_id=0, duration=SEGMENT_DURATION))
+        await hass.async_block_till_done()
+        assert hls.target_duration == SEGMENT_DURATION
+
+        hls.cleanup()
+        hls.put(Segment(sequence=1, stream_id=0, duration=SEGMENT_DURATION * 2))
+        await hass.async_block_till_done()
+
+        assert len(hls._segments) == 0
+        assert hls.target_duration == SEGMENT_DURATION
+    finally:
+        await stream.remove_provider(hls)

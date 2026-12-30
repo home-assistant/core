@@ -24,7 +24,13 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.type_heater_coolers import HeaterCooler
 from homeassistant.components.homekit.type_thermostats import Thermostat
 from homeassistant.components.homekit.util import get_aid_storage_filename_for_entry_id
-from homeassistant.const import CONF_NAME, CONF_PORT, CONF_TYPE, EntityStateAttribute
+from homeassistant.const import (
+    CONF_NAME,
+    CONF_PORT,
+    CONF_TYPE,
+    EntityStateAttribute,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entityfilter import (
     CONF_EXCLUDE_DOMAINS,
@@ -57,6 +63,7 @@ CAPABLE_ATTRS = {
         HVACMode.OFF,
     ],
     ClimateEntityCapabilityAttribute.FAN_MODES: ["low", "high"],
+    ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 
 

@@ -85,6 +85,11 @@ async def test_vacuum_with_error(
             {"robotCycleState": "CYCLE_STATE_CAT_DETECT"},
             VacuumActivity.PAUSED,
         ),
+        pytest.param(
+            {"robotCycleState": "CYCLE_STATE_PAUSE"},
+            VacuumActivity.PAUSED,
+            id="cycle_paused",
+        ),
     ],
 )
 async def test_activities(

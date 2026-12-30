@@ -23,7 +23,6 @@ from pytest_homeassistant.components.common import (
 
 from homeassistant.components.button.trigger import TRIGGERS
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     EventEntityCapabilityAttribute,
     EventEntityStateAttribute,
 )
@@ -85,7 +84,7 @@ def _button_event_state(
         EventEntityStateAttribute.EVENT_TYPE: event_type,
     }
     if press_count is not None:
-        attributes[ATTR_PRESS_COUNT] = press_count
+        attributes[EventEntityStateAttribute.PRESS_COUNT] = press_count
     return {"state": state, "attributes": attributes}
 
 

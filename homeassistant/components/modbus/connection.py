@@ -32,6 +32,15 @@ type ModbusParams = (
 )
 type ModbusEndpoint = tuple[str, str, int] | tuple[str, str]
 
+
+class ModbusDeviceInUseError(HomeAssistantError):
+    """The device is already in use over different link settings.
+
+    One connection can only be framed one way, so a second consumer asking
+    for other settings on the same device cannot be served.
+    """
+
+
 DATA_MODBUS_CONNECTIONS: HassKey[dict[ModbusEndpoint, _SharedConnection]] = HassKey(
     f"{DOMAIN}_connections"
 )
@@ -117,7 +126,7 @@ def _async_acquire(
     connection up without belonging to anything that could be shown as using
     it.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     params = _canonical(params)
@@ -132,7 +141,7 @@ def _async_acquire(
             params, ModbusConnection(params)
         )
     elif shared.params != params:
-        raise HomeAssistantError(
+        raise ModbusDeviceInUseError(
             translation_domain=DOMAIN,
             translation_key="device_in_use",
             translation_placeholders={
@@ -177,7 +186,7 @@ def async_get_unit(
     behind its lock. It is closed when the last config entry holding a unit on
     it unloads.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     connection, release = _async_acquire(hass, params, entry.entry_id, unit_id)
@@ -197,7 +206,7 @@ async def async_get_temporary_unit(
     connection already held by a config entry is shared and stays up; one
     opened here is closed on exit.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     connection, release = _async_acquire(hass, params, None, unit_id)

@@ -23,7 +23,7 @@ async def async_setup_entry(
     entities = [
         YoLinkDimmerEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type == ATTR_DEVICE_DIMMER
+        if device_coordinator.device.type == ATTR_DEVICE_DIMMER
     ]
     async_add_entities(entities)
 
@@ -42,7 +42,7 @@ class YoLinkDimmerEntity(YoLinkEntity, LightEntity):
     ) -> None:
         """Init YoLink Dimmer entity."""
         super().__init__(config_entry, coordinator)
-        self._attr_unique_id = f"{coordinator.device.device_id}"
+        self._attr_unique_id = f"{coordinator.device.id}"
 
     @callback
     @override
