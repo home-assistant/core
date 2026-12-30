@@ -32,6 +32,17 @@ from .const import (
 )
 from .dashboard import DashboardsCollection, LovelaceConfig
 
+# The parts of a view that the overview reads
+_VIEW_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional("sections"): probatio.Any(None, list),
+        probatio.Optional("cards"): probatio.Any(None, list),
+        probatio.Optional("badges"): probatio.Any(None, list),
+        probatio.Optional("strategy"): probatio.Any(None, dict),
+    },
+    extra=probatio.ALLOW_EXTRA,
+)
+
 
 def _get_dashboard(hass: HomeAssistant, url_path: str) -> LovelaceConfig:
     """Return a dashboard by its URL path."""
@@ -455,6 +466,7 @@ class SaveDashboardViewTool(Tool):
             raise HomeAssistantError(
                 "'view_config' is not a JSON object in a string."
             ) from err
+        _VIEW_SCHEMA(view)
 
         dashboard = _get_storage_dashboard(hass, url_path)
         config, views = await _async_load_views(dashboard, url_path)

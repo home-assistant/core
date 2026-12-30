@@ -1010,6 +1010,36 @@ async def test_change_dashboard_view_errors(
     assert stored == DASHBOARD_CONFIG
 
 
+@pytest.mark.usefixtures("stored_dashboard")
+@pytest.mark.parametrize(
+    "view",
+    [
+        pytest.param({"cards": 1}, id="cards"),
+        pytest.param({"sections": {"type": "grid"}}, id="sections"),
+        pytest.param({"badges": "entity"}, id="badges"),
+        pytest.param({"strategy": "areas"}, id="strategy"),
+    ],
+)
+async def test_save_dashboard_view_invalid_view(
+    hass: HomeAssistant, hass_admin_user: MockUser, view: dict[str, Any]
+) -> None:
+    """Test a view that the overview cannot read is not saved."""
+    await _async_setup(hass, {})
+
+    with pytest.raises(probatio.Invalid):
+        await _async_call_tool(
+            hass,
+            hass_admin_user,
+            SAVE_DASHBOARD_VIEW_TOOL,
+            {"url_path": "home-panel", "view_config": json.dumps(view)},
+        )
+
+    config = await _async_call_tool(
+        hass, hass_admin_user, GET_DASHBOARD_CONFIG_TOOL, {"url_path": "home-panel"}
+    )
+    assert len(config["views"]) == 3
+
+
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
