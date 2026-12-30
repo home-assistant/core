@@ -116,7 +116,8 @@ BRP072C_RESPONSES = {
         ",prev_1day_cool=0/1/0/1/0/1/0/1/0/2/3/2/3/1/0/0/0/0/5/1/0/1/1/0"
     ),
     "/aircon/get_week_power": (
-        "ret=OK,today_runtime=38,datas=5700/4000/6100/3900/2200/3400/400"
+        # The adapter names the field this way
+        "ret=OK,today_runtime=38,datas=5700/4000/6100/3900/2200/3400/400"  # codespell:ignore datas
     ),
     "/aircon/get_year_power": (
         "ret=OK,previous_year=7/0/1/0/1/21/57/24/2/0/0/2,this_year=4/0/0/0/1/18/40/53"
