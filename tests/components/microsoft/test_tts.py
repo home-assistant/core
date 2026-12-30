@@ -39,6 +39,7 @@ from tests.components.tts.common import retrieve_media
 ENTITY_ID = "tts.microsoft_text_to_speech"
 MEDIA_PLAYER_ENTITY_ID = "media_player.something"
 MESSAGE = "There is a person at the front door."
+SSML_MESSAGE = 'There is a person <break time="1s"/> at the front door.'
 
 LEGACY_SPEAK_KWARGS = {
     "language": "en-us",
@@ -126,6 +127,21 @@ async def test_entities(
             ENTITY_SPEAK_KWARGS
             | {"language": "de-de", "gender": "Male", "voiceType": "ConradNeural"},
             id="service_options",
+        ),
+        pytest.param(
+            {TextToSpeechServiceArgument.MESSAGE: "Signal, WhatsApp & Co."},
+            ENTITY_SPEAK_KWARGS | {"text": "Signal, WhatsApp &amp; Co."},
+            id="ampersand",
+        ),
+        pytest.param(
+            {TextToSpeechServiceArgument.MESSAGE: "5 < 10"},
+            ENTITY_SPEAK_KWARGS | {"text": "5 &lt; 10"},
+            id="less_than",
+        ),
+        pytest.param(
+            {TextToSpeechServiceArgument.MESSAGE: SSML_MESSAGE},
+            ENTITY_SPEAK_KWARGS | {"text": SSML_MESSAGE},
+            id="ssml",
         ),
     ],
 )
@@ -365,6 +381,22 @@ async def test_yaml_import_failed(
             HTTPStatus.OK,
             LEGACY_SPEAK_KWARGS | {"language": "fa-ir", "voiceType": "DilaraNeural"},
             id="fa_ir_service",
+        ),
+        pytest.param(
+            {},
+            {TextToSpeechServiceArgument.MESSAGE: "Signal, WhatsApp & Co."},
+            None,
+            HTTPStatus.OK,
+            LEGACY_SPEAK_KWARGS | {"text": "Signal, WhatsApp &amp; Co."},
+            id="ampersand",
+        ),
+        pytest.param(
+            {},
+            {TextToSpeechServiceArgument.MESSAGE: SSML_MESSAGE},
+            None,
+            HTTPStatus.OK,
+            LEGACY_SPEAK_KWARGS | {"text": SSML_MESSAGE},
+            id="ssml",
         ),
         pytest.param(
             {},
