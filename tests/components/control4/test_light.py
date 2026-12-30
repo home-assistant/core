@@ -12,7 +12,7 @@ from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import setup_integration
+from . import mock_director_variables, setup_integration
 
 LIGHT_ITEMS = [
     {
@@ -144,3 +144,28 @@ async def test_light_device_name(
     assert device.name == device_name
     assert device.model == "Extend Light"
     assert hass.states.get(entity_id).attributes["friendly_name"] == friendly_name
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_light_items")
+async def test_light_missing_parent_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Skip a malformed proxy and continue setting up subsequent lights."""
+    mock_c4_director.get_all_item_info.return_value.insert(
+        0, {"id": 346, "type": 7, "name": "Hall Light", "categories": ["lights"]}
+    )
+    mock_director_variables(
+        mock_c4_director, {345: {"LIGHT_STATE": 1}, 346: {"LIGHT_STATE": 1}}
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert "Unknown device properties received from Control4" in caplog.text
+    assert entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "346") is None
+    entity_id = entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "345")
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_ON
