@@ -430,6 +430,7 @@ homeassistant.components.media_player.*
 homeassistant.components.media_source.*
 homeassistant.components.melcloud_home.*
 homeassistant.components.met_eireann.*
+homeassistant.components.meteoalarm.*
 homeassistant.components.metoffice.*
 homeassistant.components.midea.*
 homeassistant.components.miele.*
@@ -638,6 +639,7 @@ homeassistant.components.switchbee.*
 homeassistant.components.switchbot_cloud.*
 homeassistant.components.switcher_kis.*
 homeassistant.components.synology_dsm.*
+homeassistant.components.system_bridge.*
 homeassistant.components.system_health.*
 homeassistant.components.system_log.*
 homeassistant.components.systemmonitor.*

@@ -1,13 +1,17 @@
 """Tests for the Touchline integration setup."""
 
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
-from pytouchline_extended import TouchlineConnectionError, TouchlineResponseError
+from pytouchline_extended import (
+    TouchlineConnectionError,
+    TouchlineErrorCode,
+    TouchlineResponseError,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.touchline.const import DOMAIN
@@ -222,3 +226,35 @@ async def test_remove_device_entry_not_loaded(
     assert response["error"]["message"] == (
         "Failed to remove device entry, rejected by integration"
     )
+
+
+async def test_listeners_only_notified_on_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test a change of the controller clock alone does not update the entities."""
+    listener = Mock()
+    init_integration.runtime_data.async_add_listener(listener)
+
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS, controller=replace(CONTROLLER_STATUS, timestamp=60)
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    listener.assert_not_called()
+
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS,
+        controller=replace(
+            CONTROLLER_STATUS,
+            timestamp=120,
+            error_code=TouchlineErrorCode.RF_COMMUNICATION_INTERRUPTED,
+        ),
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    listener.assert_called_once()

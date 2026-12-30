@@ -2,7 +2,7 @@
 
 from collections.abc import Generator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, create_autospec, patch
 
 from aioproxmox import ProxmoxVE
 from aioproxmox.endpoints import (
@@ -26,6 +26,7 @@ from aioproxmox.model.pve import (
     ContainerResource,
     NodeAptUpdate,
     NodeAptUpdateProperty,
+    NodeRRDData,
     NodeStorageResource,
     NodeStorageResources,
     NodeTask,
@@ -183,6 +184,14 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     client.access.permissions.return_value = PVEPermissions.from_api_response(
         MERGED_PERMISSIONS
     )
+    client.permissions = PVEPermissions()
+
+    def _read_permissions(*args: Any, **kwargs: Any) -> object:
+        """Keep what was read as the client's permissions, like the library."""
+        client.permissions = client.access.permissions.return_value
+        return DEFAULT
+
+    client.access.permissions.side_effect = _read_permissions
 
     node = _mock_endpoint(NodeEndpoint)
     qemu_list = [
@@ -202,6 +211,9 @@ def mock_proxmox_client() -> Generator[MagicMock]:
     )
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
+    )
+    node.rrddata.return_value = NodeRRDData.from_api(
+        load_json_array_fixture("nodes/rrddata.json", DOMAIN), "pve1"
     )
 
     apt = _mock_endpoint(NodeAptEndpoint)
@@ -268,6 +280,7 @@ def mock_pve2_node(mock_proxmox_client: MagicMock) -> MagicMock:
     node.lxc_all.return_value = []
     node.storage.return_value = NodeStorageResources(storages=[])
     node.tasks.return_value = NodeTasks(tasks=[])
+    node.rrddata.return_value = NodeRRDData(rows=[])
     node.version.return_value = NodeVersion.from_dict(
         load_json_object_fixture("nodes/version.json", DOMAIN)
     )

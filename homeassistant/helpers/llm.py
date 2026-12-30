@@ -4,20 +4,23 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
+from datetime import datetime
 import re
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 import slugify as unicode_slug
 
-from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_CLOSE,
-    EVENT_SERVICE_REMOVED,
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, EVENT_SERVICE_REMOVED
+from homeassistant.core import (
+    Context,
+    Event,
+    EventServiceEventData,
+    HomeAssistant,
+    callback,
 )
-from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import JsonObjectType
 from homeassistant.util.ulid import ulid_now
@@ -35,6 +38,9 @@ from . import (
 from .deprecation import deprecated_function
 from .singleton import singleton
 
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
 ACTION_PARAMETERS_CACHE: HassKey[
     dict[str, dict[str, tuple[str | None, probatio.Schema]]]
 ] = HassKey("llm_action_parameters_cache")
@@ -50,6 +56,11 @@ TOOL_INTEGRATION_BREAKS_IN_HA_VERSION = "2027.10"
 DATE_TIME_PROMPT = (
     'Current time is {{ now().strftime("%H:%M:%S") }}. '
     'Today\'s date is {{ now().strftime("%Y-%m-%d") }}.\n'
+)
+
+# Has no date, so that LLM providers can cache the prompt.
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `{tool_name}` tool to get the current one."
 )
 
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
@@ -453,6 +464,31 @@ def format_short_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
     return result
 
 
+def format_short_config_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
+    """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
+    return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
+
+
+@callback
+def async_resolve_short_config_entry_id(
+    hass: HomeAssistant, entry_id: str
+) -> ConfigEntry:
+    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
+    domain, sep, suffix = entry_id.partition(":")
+    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    matches = [
+        candidate
+        for candidate in hass.config_entries.async_entries(domain)
+        if candidate.entry_id.endswith(suffix)
+    ]
+    if len(matches) != 1:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    return matches[0]
+
+
 class IntentTool(Tool):
     """LLM Tool representing an Intent."""
 
@@ -464,6 +500,7 @@ class IntentTool(Tool):
         title: str | None = None,
         integration: str | None = None,
         annotations: ToolAnnotations = ToolAnnotations(),
+        allow_unknown_arguments: bool = False,
     ) -> None:
         """Init the class."""
         self.name = name
@@ -476,6 +513,7 @@ class IntentTool(Tool):
             or f"Execute Home Assistant {self.intent_type} intent"
         )
         self.extra_slots = None
+        self.allow_unknown_arguments = True
         if not (slot_schema := intent_handler.slot_schema):
             return
 
@@ -488,6 +526,7 @@ class IntentTool(Tool):
                 del slot_schema[field]
 
         self.parameters = probatio.Schema(slot_schema)
+        self.allow_unknown_arguments = allow_unknown_arguments
         if extra_slots:
             self.extra_slots = extra_slots
 
@@ -501,6 +540,25 @@ class IntentTool(Tool):
             for key, val in tool_input.tool_args.items()
             if not intent.is_blank_slot_value(val)
         }
+
+        # The intent handler ignores a slot it does not know. The caller would
+        # then get a result for a call it did not mean.
+        if not self.allow_unknown_arguments:
+            # Read the names now: a platform can replace the parameters of
+            # the tool after it made the tool.
+            argument_names: set[str] = set()
+            for key in self.parameters.schema:
+                if isinstance(key, probatio.Marker):
+                    key = key.schema
+                if isinstance(key, probatio.Any):
+                    argument_names.update(key.validators)
+                else:
+                    argument_names.add(str(key))
+            if unknown := slots.keys() - argument_names:
+                raise probatio.Invalid(
+                    f"Unknown arguments: {', '.join(sorted(unknown))}."
+                    f" Valid arguments: {', '.join(sorted(argument_names))}"
+                )
 
         if self.extra_slots:
             preferences = async_get_match_preferences(hass, llm_context)
@@ -666,6 +724,52 @@ class MergedAPI(API):
             return x
 
         return merged
+
+
+# Best effort, as text can hold credentials that an LLM does not need. The
+# patterns only start at a word boundary, so they take linear time.
+_TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
+# A key is a whole word before : or =, possessive so it is never rescanned
+_TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
+_TEXT_SEPARATOR_VALUE = re.compile(
+    r"[\"']?\s*+[:=]\s*+"
+    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
+)
+_TEXT_SECRET_KEY = re.compile(
+    r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
+)
+
+
+def parse_datetime_as_utc(value: str) -> datetime | None:
+    """Parse an ISO 8601 datetime from a tool argument and return it in UTC.
+
+    Local time is used when the value has no UTC offset. Returns None when the
+    value is not a valid datetime.
+    """
+    try:
+        parsed = dt_util.parse_datetime(value, raise_on_error=True)
+    except ValueError:
+        return None
+    return dt_util.as_utc(parsed)
+
+
+def mask_secrets_in_text(text: str) -> str:
+    """Mask the values of authorization schemes and keys that name a secret."""
+    text = _TEXT_AUTHORIZATION.sub(r"\1***", text)
+    parts: list[str] = []
+    position = 0
+    for key in _TEXT_KEY.finditer(text):
+        # Keys inside a masked value were masked with it
+        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+            continue
+        if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
+            continue
+        quote = value[1][0] if value[1][0] in "\"'" else ""
+        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
+        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
+        position = value.end()
+    parts.append(text[position:])
+    return "".join(parts)
 
 
 def selector_serializer(schema: Any) -> Any:  # noqa: C901
@@ -837,14 +941,10 @@ def _get_cached_action_parameters(
         parameters_cache = hass.data[ACTION_PARAMETERS_CACHE] = {}
 
         @callback
-        def clear_cache(event: Event) -> None:
+        def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
-            if (
-                event.data[ATTR_DOMAIN] in parameters_cache
-                and event.data[ATTR_SERVICE]
-                in parameters_cache[event.data[ATTR_DOMAIN]]
-            ):
-                parameters_cache[event.data[ATTR_DOMAIN]].pop(event.data[ATTR_SERVICE])
+            if actions := parameters_cache.get(event.data["domain"]):
+                actions.pop(event.data["service"], None)
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 

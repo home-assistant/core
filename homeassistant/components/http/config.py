@@ -330,6 +330,7 @@ class HTTPConfigStore:
             minor_version=STORAGE_MINOR_VERSION,
             private=True,
             atomic_writes=True,
+            owner=DOMAIN,
         )
         # Copied so recording an error on stable never mutates the shared default.
         self._stable: ConfData = _DEFAULT_CONFIG.copy()

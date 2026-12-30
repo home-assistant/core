@@ -346,7 +346,9 @@ def mock_pysqueezebox_player(uuid: str) -> MagicMock:
         mock_player.async_browse = AsyncMock(side_effect=mock_async_browse)
         mock_player.async_query = AsyncMock(return_value=MagicMock())
         mock_player.generate_image_url_from_track_id = MagicMock(
-            return_value="http://lms.internal:9000/html/images/favorites.png"
+            side_effect=lambda track_id: (
+                f"http://lms.internal:9000/music/{track_id}/cover.jpg"
+            )
         )
         mock_player.set_announce_volume = MagicMock(return_value=True)
         mock_player.set_announce_timeout = MagicMock(return_value=True)

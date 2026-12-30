@@ -26,6 +26,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, ServiceCall, State
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     condition,
     config_validation as cv,
@@ -382,6 +383,45 @@ async def test_trigger_variables(
     assert state.attributes["b"] == "overridden_in_variables"
     assert state.attributes["c"] == "defined_in_trigger_variables_in_variables"
     assert "Error rendering trigger variables" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (HomeAssistantError("action failed"), "Error executing actions"),
+        (ValueError("action failed"), "Unexpected error executing actions"),
+    ],
+)
+async def test_no_update_when_actions_fail(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    message: str,
+) -> None:
+    """Test a failing action is logged and does not update the entities."""
+    hass.services.async_register("test", "fail", Mock(side_effect=error))
+    with assert_setup_component(1, DOMAIN):
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                "template": {
+                    "triggers": {"trigger": "event", "event_type": "my_event"},
+                    "actions": [{"action": "test.fail"}],
+                    "sensor": {"name": "test", "state": "on"},
+                },
+            },
+        )
+    await hass.async_block_till_done()
+
+    hass.bus.async_fire("my_event")
+    await hass.async_block_till_done()
+
+    assert f"{message} for sensor.test: action failed" in caplog.text
+    assert "Task exception was never retrieved" not in caplog.text
+    state = hass.states.get("sensor.test")
+    assert state
+    assert state.state == STATE_UNKNOWN
 
 
 async def test_no_update_when_actions_already_running(
