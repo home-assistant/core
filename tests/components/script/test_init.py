@@ -1051,6 +1051,7 @@ async def test_reload_unchanged_does_not_stop(
             "test": {
                 "alias": "hello",
                 "description": "world",
+                "fields": {"variables": {"name": "field", "description": "text"}},
                 "sequence": [
                     {"event": "running"},
                     {"wait_template": "{{ is_state('test.entity', 'goodbye') }}"},
@@ -1082,6 +1083,9 @@ async def test_reload_unchanged_does_not_stop(
     # A change of key order which can't affect execution is not a change
     reordered = {
         script.DOMAIN: {"test": dict(reversed(config[script.DOMAIN]["test"].items()))}
+    }
+    reordered[script.DOMAIN]["test"]["fields"] = {
+        "variables": {"description": "text", "name": "field"}
     }
     with patch(
         "homeassistant.config.load_yaml_config_file",
@@ -1175,6 +1179,28 @@ async def test_reload_unchanged_script(
         await hass.services.async_call(DOMAIN, object_id)
         await hass.async_block_till_done()
         assert len(calls) == 2
+
+
+async def test_reload_script_after_removing_empty_fields(hass: HomeAssistant) -> None:
+    """Test a script which is invalid because of empty fields can be fixed."""
+    sequence = [{"action": "test.script"}]
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"test": {"fields": None, "sequence": sequence}}},
+    )
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={script.DOMAIN: {"test": {"sequence": sequence}}},
+    ):
+        await hass.services.async_call(
+            script.DOMAIN, ScriptService.RELOAD, blocking=True
+        )
+
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
 async def test_reload_script_with_reordered_variables(
