@@ -899,27 +899,46 @@ async def test_container_inspect_error_keeps_other_containers(
     assert "does not generate unique IDs" not in caplog.text
 
 
-async def test_container_inspect_error_keeps_known_container(
+async def test_known_container_with_inspect_error(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a known container keeps its last details when an inspect fails."""
+    """Test only entities with inspect data are unavailable when it fails."""
+    inspect_entity_ids = (
+        "sensor.practical_morse_health",
+        "sensor.practical_morse_started",
+        "sensor.practical_morse_restart_count",
+        "sensor.practical_morse_last_exit_code",
+        "binary_sensor.practical_morse_out_of_memory",
+    )
     await setup_integration(hass, mock_config_entry)
-    assert (before := hass.states.get("sensor.practical_morse_restart_count"))
+    before = {
+        state.entity_id: state.state
+        for entity_id in inspect_entity_ids
+        if (state := hass.states.get(entity_id))
+    }
+    assert set(before) == set(inspect_entity_ids)
+    assert STATE_UNAVAILABLE not in before.values()
     # Both fixture endpoints share stack IDs, which logs duplicates at setup
     caplog.clear()
 
-    for side_effect in (_http_error(500), None):
+    for side_effect, expected in (
+        (_http_error(500), dict.fromkeys(before, STATE_UNAVAILABLE)),
+        (None, before),
+    ):
         mock_portainer_client.inspect_container.side_effect = side_effect
         freezer.tick(DEFAULT_SCAN_INTERVAL)
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done(wait_background_tasks=True)
 
-        assert (state := hass.states.get("sensor.practical_morse_restart_count"))
-        assert state.state == before.state
+        for entity_id, expected_state in expected.items():
+            assert (state := hass.states.get(entity_id))
+            assert state.state == expected_state, entity_id
+        assert (state := hass.states.get("sensor.practical_morse_state"))
+        assert state.state == "running"
     assert "does not generate unique IDs" not in caplog.text
 
 

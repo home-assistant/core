@@ -98,6 +98,8 @@ class PortainerContainerData:
     stats_pre: DockerContainerStats | None
     image_status: PortainerImageUpdateStatus | None = None
     last_docker_event: ContainerDockerEvent | None = None
+    # The inspect data is from an earlier poll
+    inspect_outdated: bool = False
 
 
 @dataclass(slots=True)
@@ -461,6 +463,8 @@ class PortainerCoordinator(
                         stats=None,
                         stats_pre=prev_container.stats if prev_container else None,
                         image_status=image_status,
+                        inspect_outdated=(endpoint.id, container.id)
+                        in self._uninspectable_containers,
                         stack=stack_map[stack_name].stack
                         if stack_name and stack_name in stack_map
                         else None,
@@ -733,7 +737,7 @@ class PortainerCoordinator(
         """Inspect a container, returning None if there is nothing to show for it.
 
         Docker answers with a server error for a container with a missing layer,
-        which keeps its last details, and with not found for a container removed
+        which keeps its last inspect data, and with not found for a container removed
         since the containers were listed.
         """
         key = (endpoint_id, container.id)

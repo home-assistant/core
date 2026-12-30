@@ -47,6 +47,7 @@ class PortainerContainerSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[PortainerContainerData], StateType | datetime]
     supported_fn: Callable[[PortainerContainerData], bool] = lambda _: True
+    from_inspect: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -133,6 +134,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerSensorEntityDescription, ...] = (
     PortainerContainerSensorEntityDescription(
         key="container_health_state",
         translation_key="container_health_state",
+        from_inspect=True,
         value_fn=lambda data: (
             health.status
             if (state := data.container_inspect.state) and (health := state.health)
@@ -150,6 +152,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerSensorEntityDescription, ...] = (
     PortainerContainerSensorEntityDescription(
         key="container_started_at",
         translation_key="container_started_at",
+        from_inspect=True,
         value_fn=lambda data: (
             started_at
             if (state := data.container_inspect.state)
@@ -164,6 +167,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerSensorEntityDescription, ...] = (
     PortainerContainerSensorEntityDescription(
         key="container_restart_count",
         translation_key="container_restart_count",
+        from_inspect=True,
         value_fn=lambda data: data.container_inspect.restart_count,
         state_class=SensorStateClass.TOTAL_INCREASING,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -172,6 +176,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerSensorEntityDescription, ...] = (
     PortainerContainerSensorEntityDescription(
         key="container_exit_code",
         translation_key="container_exit_code",
+        from_inspect=True,
         value_fn=lambda data: (
             state.exit_code
             if (state := data.container_inspect.state) and not state.running
@@ -625,6 +630,15 @@ class PortainerContainerSensor(PortainerContainerEntity, SensorEntity):
     """Representation of a Portainer container sensor."""
 
     entity_description: PortainerContainerSensorEntityDescription
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the container data of this sensor is up to date."""
+        return super().available and not (
+            self.entity_description.from_inspect
+            and self.container_data.inspect_outdated
+        )
 
     @property
     @override
