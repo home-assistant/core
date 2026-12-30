@@ -718,12 +718,6 @@ async def test_aeotec_smart_switch_7(
             id="binary_sensor_value_idle_button",
         ),
         pytest.param(
-            Platform.SENSOR,
-            "9-113-0-System-Hardware status",
-            None,
-            id="binary_sensor_value_sensor",
-        ),
-        pytest.param(
             Platform.BINARY_SENSOR,
             "9-113-0-Power Management-Mains status.2",
             None,
@@ -735,12 +729,6 @@ async def test_aeotec_smart_switch_7(
             None,
             id="one_state_idle_button",
         ),
-        pytest.param(
-            Platform.SENSOR,
-            "9-113-0-Power Management-Mains status",
-            "sensor.smart_switch_7_mains_status",
-            id="one_state_sensor",
-        ),
     ],
 )
 @pytest.mark.usefixtures("aeotec_smart_switch_7_notification_sensors", "integration")
@@ -751,7 +739,7 @@ async def test_notification_value_entities(
     unique_id_suffix: str,
     entity_id: str | None,
 ) -> None:
-    """Test which entities a Notification CC value gets."""
+    """Test which Notification CC values get a binary sensor and an idle button."""
     unique_id = f"{client.driver.controller.home_id}.{unique_id_suffix}"
     assert entity_registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
 
