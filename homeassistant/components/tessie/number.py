@@ -167,15 +167,16 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
+        is_speed = self.device_class == NumberDeviceClass.SPEED
         # Preserve whole mph limits when converting back from the displayed unit.
         value = (
             round(value)
-            if self.device_class == NumberDeviceClass.SPEED
-            and self.unit_of_measurement != self.native_unit_of_measurement
+            if is_speed and self.unit_of_measurement != self.native_unit_of_measurement
             else int(value)
         )
         await self.run(self.entity_description.func(self.api, value))
-        self.set((self.key, value))
+        # Home Assistant uses the native decimal places when converting units.
+        self.set((self.key, float(value) if is_speed else value))
 
 
 class TessieEnergyInfoNumberSensorEntity(TessieEnergyEntity, NumberEntity):
