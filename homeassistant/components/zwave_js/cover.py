@@ -496,12 +496,13 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                 value_property_key=tilt_value.property_key,
             )
 
-        additional_info: list[str] = [
-            value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
-            for value in (self._current_position_value, self._current_tilt_value)
-            if value and value.property_key_name
-        ]
-        self._attr_name = self.generate_name(additional_info=additional_info)
+        self._attr_name = self._generate_name(
+            " ".join(
+                value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
+                for value in (self._current_position_value, self._current_tilt_value)
+                if value and value.property_key_name
+            )
+        )
         if tilt_value:
             self._attr_device_class = CoverDeviceClass.BLIND
             self._attr_tilt_start_angle = -90
