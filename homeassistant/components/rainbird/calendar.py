@@ -4,7 +4,7 @@ from datetime import datetime
 import logging
 from typing import override
 
-from pyrainbird.data import Schedule
+from pyrainbird.data import Schedule, ZoneDuration
 from pyrainbird.timeline import ProgramEvent
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
@@ -31,7 +31,7 @@ def _calendar_event(schedule: Schedule, program_event: ProgramEvent) -> Calendar
             else ""
         )
     else:
-        durations = next(
+        durations: list[ZoneDuration] = next(
             (
                 program.durations
                 for program in schedule.programs
