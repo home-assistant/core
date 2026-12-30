@@ -730,16 +730,15 @@ class MergedAPI(API):
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 # A key is a whole word before : or =, possessive so it is never rescanned
-_TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
+_TEXT_KEY = re.compile(r"(?<![\w.-])([\w.-]++)[\"']?\s*+[:=]\s*+")
 _TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
 _TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
-_TEXT_SEPARATOR_VALUE = re.compile(
-    r"[\"']?\s*+[:=]\s*+"
-    rf"({_TEXT_QUOTED}"
+_TEXT_VALUE = re.compile(
+    rf"{_TEXT_QUOTED}"
     # A flat list, that can be cut off at the end of the text
-    rf"|\[\s*+{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+"
-    r"(?:\][^\s\"',;&}?=]*+|,?\s*+\Z)"
-    r"|[\"']?[^\s\"',;&}?=]++)"
+    rf"|\[\s*+{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+"
+    r"(?:\][^\s\"',;&}?=]*+|(?:\"[^\"]*+|'[^']*+)?+\Z)"
+    r"|[\"']?[^\s\"',;&}?=]++"
 )
 _TEXT_SECRET_KEY = re.compile(
     r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
@@ -767,16 +766,14 @@ def mask_secrets_in_text(text: str) -> str:
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
-        if not _TEXT_SECRET_KEY.search(key[0]):
-            continue
-        if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
-            continue
         # A key inside a masked value can have a value that comes after it
-        if value.start(1) < position:
+        if key.end() < position or not _TEXT_SECRET_KEY.search(key[1]):
             continue
-        quote = value[1][0] if value[1][0] in "\"'" else ""
-        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
-        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
+        if not (value := _TEXT_VALUE.match(text, key.end())):
+            continue
+        quote = value[0][0] if value[0][0] in "\"'" else ""
+        end_quote = quote if len(value[0]) > 1 and value[0].endswith(quote) else ""
+        parts.append(f"{text[position : value.start()]}{quote}***{end_quote}")
         position = value.end()
     parts.append(text[position:])
     return "".join(parts)

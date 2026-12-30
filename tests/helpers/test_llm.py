@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
@@ -2196,6 +2197,10 @@ async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) ->
             "tokens=['abc', 'def'] loaded", "tokens=*** loaded", id="list_of_strings"
         ),
         pytest.param('{"network_key": [1, 3', '{"network_key": ***', id="cut_off_list"),
+        pytest.param('tokens=["abc", "de f', "tokens=***", id="cut_off_list_item"),
+        pytest.param(
+            "network_key=[1, 3,], a=1", "network_key=***, a=1", id="trailing_comma"
+        ),
         pytest.param(
             """tokens=["a]b", 'c'], a=1""", "tokens=***, a=1", id="bracket_in_list_item"
         ),
@@ -2235,3 +2240,13 @@ def test_mask_secrets_in_text(text: str, expected: str) -> None:
 def test_mask_secrets_in_text_keeps_other_keys(text: str) -> None:
     """Test the values of keys that only look like a secret are kept."""
     assert llm.mask_secrets_in_text(text) == text
+
+
+def test_mask_secrets_in_text_long_value() -> None:
+    """Test masking a long value that holds many secret keys takes linear time."""
+    start = time.monotonic()
+    result = llm.mask_secrets_in_text("password=" + "token:" * 40_000)
+
+    # Quadratic masking takes much longer for this value
+    assert time.monotonic() - start < 2
+    assert result == "password=***"
