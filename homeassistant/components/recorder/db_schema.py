@@ -152,23 +152,26 @@ _MYSQL_CONTEXT_ID_BIN_INDEX_OPTIONS: Final = {
 _DEFAULT_TABLE_ARGS: Final = {"info": {_MYSQL_OPTIONS: _MYSQL_TABLE_OPTIONS}}
 
 
-def _add_mysql_options(item: Table | Index) -> None:
-    """Attach the MySQL and MariaDB only options of a table or index."""
+def _add_mysql_options(item: Table | Index, dialect_name: str) -> None:
+    """Attach the options of the compiling dialect to a table or index."""
     if options := item.info.get(_MYSQL_OPTIONS):
-        item.dialect_kwargs.update(options)
+        prefix = f"{dialect_name}_"
+        item.dialect_kwargs.update(
+            {key: value for key, value in options.items() if key.startswith(prefix)}
+        )
 
 
 @compiles(CreateTable, *_MYSQL_DIALECTS)
 def _compile_create_table_mysql(element: CreateTable, compiler: Any, **kw: Any) -> str:
     """Add the MySQL and MariaDB table options before creating a table."""
-    _add_mysql_options(element.element)
+    _add_mysql_options(element.element, compiler.dialect.name)
     return cast(str, compiler.visit_create_table(element, **kw))
 
 
 @compiles(CreateIndex, *_MYSQL_DIALECTS)
 def _compile_create_index_mysql(element: CreateIndex, compiler: Any, **kw: Any) -> str:
     """Add the MySQL and MariaDB index options before creating an index."""
-    _add_mysql_options(element.element)
+    _add_mysql_options(element.element, compiler.dialect.name)
     return cast(str, compiler.visit_create_index(element, **kw))
 
 
