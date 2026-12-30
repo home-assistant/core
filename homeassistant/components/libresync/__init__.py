@@ -17,12 +17,13 @@ from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import Undefined
 
 from .const import CONNECT_TIMEOUT, DOMAIN, MANUFACTURER, UNSUPPORTED_MODULES
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.MEDIA_PLAYER]
+PLATFORMS: list[Platform] = [Platform.MEDIA_PLAYER, Platform.SELECT]
 
 type LibreSyncConfigEntry = ConfigEntry[LibreSyncClient]
 
@@ -88,6 +89,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
         identifiers={(DOMAIN, entry.unique_id)},
         manufacturer=MANUFACTURER,
         name=entry.title,
+        # None would erase the version an earlier setup stored.
+        sw_version=(info.firmware if info else None) or Undefined,
     )
     update_device = _device_updater(hass, device.id)
     entry.async_on_unload(client.subscribe(update_device))

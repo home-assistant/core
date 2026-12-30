@@ -160,7 +160,7 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
 
 
 @dataclass
-class NewZWaveDiscoverySchema:
+class ZWaveDiscoverySchema:
     """Z-Wave discovery schema.
 
     The Z-Wave node and it's (primary) value for an entity must match these conditions.
@@ -186,10 +186,6 @@ class NewZWaveDiscoverySchema:
     product_type: set[int] | None = None
     # [optional] the node's firmware_version must be within this range
     firmware_version_range: FirmwareVersionRange | None = None
-    # [optional] the node's firmware_version must match ANY of these values
-    firmware_version: set[str] | None = None
-    # [optional] the node's basic device class must match ANY of these values
-    device_class_basic: set[str | int] | None = None
     # [optional] the node's generic device class must match ANY of these values
     device_class_generic: set[str | int] | None = None
     # [optional] the node's or endpoint's generic device class must NOT match ANY of these values

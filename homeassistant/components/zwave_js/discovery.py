@@ -16,7 +16,7 @@ from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import LOGGER
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
-from .entity import NewZwaveDiscoveryInfo
+from .entity import ZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import (
     DISCOVERY_SCHEMAS as FAN_SCHEMAS,
@@ -28,7 +28,7 @@ from .light import (
     GENERIC_DISCOVERY_SCHEMAS as LIGHT_GENERIC_SCHEMAS,
 )
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
-from .models import NewZWaveDiscoverySchema, ZWaveValueDiscoverySchema
+from .models import ZWaveDiscoverySchema, ZWaveValueDiscoverySchema
 from .number import (
     DISCOVERY_SCHEMAS as NUMBER_SCHEMAS,
     GENERIC_DISCOVERY_SCHEMAS as NUMBER_GENERIC_SCHEMAS,
@@ -48,7 +48,7 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 # Binary Switch CC value before the generic Binary Switch CC switch schema.
 # BUTTON must come last: notification schemas without allow_multi and the event
 # schema consume values that must not get a Notification CC idle button.
-NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
+DISCOVERY_SCHEMAS: dict[Platform, list[ZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
@@ -68,29 +68,25 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
 # The generic fan must win over the thermostat valve control number.
 # The generic lights must come last, since the Multilevel Switch CC light schema
 # matches any device class.
-NEW_GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     *FAN_GENERIC_SCHEMAS,
     *NUMBER_GENERIC_SCHEMAS,
     *LIGHT_GENERIC_SCHEMAS,
 ]
-SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
+SUPPORTED_PLATFORMS = tuple(DISCOVERY_SCHEMAS)
 
-ALL_DISCOVERY_SCHEMAS: tuple[NewZWaveDiscoverySchema, ...] = (
-    *(
-        new_schema
-        for _schemas in NEW_DISCOVERY_SCHEMAS.values()
-        for new_schema in _schemas
-    ),
-    *NEW_GENERIC_DISCOVERY_SCHEMAS,
+ALL_DISCOVERY_SCHEMAS: tuple[ZWaveDiscoverySchema, ...] = (
+    *(schema for _schemas in DISCOVERY_SCHEMAS.values() for schema in _schemas),
+    *GENERIC_DISCOVERY_SCHEMAS,
 )
 
-_SCHEMAS_BY_COMMAND_CLASS: dict[int, tuple[NewZWaveDiscoverySchema, ...]] = {}
+_SCHEMAS_BY_COMMAND_CLASS: dict[int, tuple[ZWaveDiscoverySchema, ...]] = {}
 
 
 @callback
 def _async_schemas_for_command_class(
     command_class: int,
-) -> tuple[NewZWaveDiscoverySchema, ...]:
+) -> tuple[ZWaveDiscoverySchema, ...]:
     """Return the schemas that can match a value of the given command class."""
     if (schemas := _SCHEMAS_BY_COMMAND_CLASS.get(command_class)) is None:
         schemas = _SCHEMAS_BY_COMMAND_CLASS[command_class] = tuple(
@@ -105,7 +101,7 @@ def _async_schemas_for_command_class(
 @callback
 def async_discover_node_values(
     node: ZwaveNode, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
-) -> Generator[NewZwaveDiscoveryInfo]:
+) -> Generator[ZwaveDiscoveryInfo]:
     """Run discovery on ZWave node and return matching (primary) values."""
     for value in node.values.values():
         # We don't need to rediscover an already processed value_id
@@ -116,7 +112,7 @@ def async_discover_node_values(
 @callback
 def async_discover_single_value(
     value: ZwaveValue, device: DeviceEntry, discovered_value_ids: dict[str, set[str]]
-) -> Generator[NewZwaveDiscoveryInfo]:
+) -> Generator[ZwaveDiscoveryInfo]:
     """Run discovery on a single ZWave value and return matching schema info."""
     value_id = value.value_id
     device_discovered_value_ids = discovered_value_ids[device.id]
@@ -280,7 +276,7 @@ def async_discover_single_value(
 
         # all checks passed, this value belongs to an entity
 
-        yield NewZwaveDiscoveryInfo(
+        yield ZwaveDiscoveryInfo(
             node=value.node,
             primary_value=value,
             assumed_state=schema.assumed_state,

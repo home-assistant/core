@@ -436,23 +436,25 @@ async def async_setup_entry(
             _LOGGER.debug("Rate limited, skipping device scan")
             return
 
-        # Signal the coordinator to also fetch the device list on its next
-        # _sync_update_data run, then force an immediate refresh.  This keeps
-        # the device_list call in the same executor thread as the existing
-        # login() + plant-overview call, so for Classic API there is no extra
-        # login and no thread-safety concern with the shared session.
-        total_coordinator.request_device_list_scan()
-        await total_coordinator.async_refresh()
+        if total_coordinator.api_version == "v1":
+            # A refresh would fail, V1 allows one call per endpoint every 5 minutes
+            await total_coordinator.async_fetch_device_list_v1()
+        else:
+            # Signal the coordinator to also fetch the device list on its next
+            # _sync_update_data run, then force an immediate refresh.  This keeps
+            # the device_list call in the same executor thread as the existing
+            # login() + plant-overview call, so there is no extra login and no
+            # thread-safety concern with the shared session.
+            total_coordinator.request_device_list_scan()
+            await total_coordinator.async_refresh()
 
-        if not total_coordinator.last_update_success:
-            _LOGGER.debug("Coordinator refresh failed during device scan, skipping")
-            return
+            if not total_coordinator.last_update_success:
+                _LOGGER.debug("Coordinator refresh failed during device scan, skipping")
+                return
 
         current_devices = total_coordinator.device_list
         if current_devices is None:
-            _LOGGER.debug(
-                "Device list not populated after coordinator refresh, skipping scan"
-            )
+            _LOGGER.debug("Device list not populated during device scan, skipping")
             return
 
         runtime_data = config_entry.runtime_data
