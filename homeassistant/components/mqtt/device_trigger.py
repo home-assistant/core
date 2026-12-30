@@ -21,6 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.template import Template
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
@@ -31,7 +32,7 @@ from .discovery import MQTTDiscoveryPayload, clear_discovery_hash
 from .entity import MqttDiscoveryDeviceUpdateMixin, send_discovery_done, update_device
 from .models import DATA_MQTT, ReceiveMessage
 from .schemas import MQTT_DEVICE_INFO_SCHEMA
-from .util import valid_subscribe_topic_template, validate
+from .util import valid_subscribe_topic, valid_subscribe_topic_template, validate
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,8 +105,8 @@ class TriggerInstance:
             mqtt_config[CONF_VALUE_TEMPLATE] = self.trigger.value_template
         mqtt_config = mqtt_trigger.TRIGGER_SCHEMA(mqtt_config)
 
-        # Keep the current subscription if attaching the new one fails
-        remove = self.remove
+        if self.remove:
+            self.remove()
         self.remove = await mqtt_trigger.async_attach_trigger(
             self.trigger.hass,
             mqtt_config,
@@ -113,8 +114,6 @@ class TriggerInstance:
             self.trigger_info,
             message_callback=self.trigger.async_log_message,
         )
-        if remove:
-            remove()
 
 
 @dataclass(slots=True, kw_only=True)
@@ -287,6 +286,18 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
                 config,
             )
             return
+        device_trigger: Trigger = mqtt_data.device_triggers[self.trigger_id]
+        if config[CONF_TOPIC] != device_trigger.topic:
+            # Check the rendered topic first, so an invalid update changes nothing
+            topic_template = Template(config[CONF_TOPIC], self.hass)
+            for instance in device_trigger.trigger_instances:
+                valid_subscribe_topic(
+                    topic_template.async_render(
+                        instance.trigger_info["variables"],
+                        limited=True,
+                        parse_result=False,
+                    )
+                )
         # Update the device first, so a failing update does not change the trigger
         update_device(self.hass, self._config_entry, config)
         # The debug info shares the discovery data that holds the current payload,
@@ -301,7 +312,6 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
             )
             self.trigger_id = new_trigger_id
 
-        device_trigger: Trigger = self._mqtt_data.device_triggers[self.trigger_id]
         await device_trigger.update_trigger(config)
 
     @override

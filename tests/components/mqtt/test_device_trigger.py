@@ -983,14 +983,15 @@ async def test_invalid_trigger_update_keeps_current_payload(
         pytest.param("{{ '$share/group/button1' }}", id="shared_subscription"),
     ],
 )
-async def test_invalid_topic_template_update_keeps_subscription(
+async def test_invalid_topic_template_update_keeps_trigger(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     service_calls: list[ServiceCall],
     mqtt_mock_entry: MqttMockHAClientGenerator,
+    caplog: pytest.LogCaptureFixture,
     invalid_topic: str,
 ) -> None:
-    """Test a topic template that renders to an invalid topic keeps the subscription."""
+    """Test a topic template that renders to an invalid topic keeps the trigger."""
     await mqtt_mock_entry()
     config: dict[str, Any] = {
         "automation_type": "trigger",
@@ -1028,6 +1029,9 @@ async def test_invalid_topic_template_update_keeps_subscription(
         hass, discovery_topic, json.dumps({**config, "topic": invalid_topic})
     )
     await hass.async_block_till_done()
+    assert "when processing MQTT discovery message topic" in caplog.text
+    trigger_info = debug_info.info_for_device(hass, device_entry.id)["triggers"][0]
+    assert trigger_info["discovery_data"]["payload"] == config
     async_fire_mqtt_message(hass, "foobar/triggers/button1", "")
     await hass.async_block_till_done()
     assert len(service_calls) == 1
