@@ -318,6 +318,13 @@
       "led_idle_sensing": {
         "default": "mdi:motion-sensor"
       },
+      "livestream_privacy": {
+        "default": "mdi:video",
+        "state": {
+          "off": "mdi:video",
+          "on": "mdi:video-off"
+        }
+      },
       "music_sync": {
         "default": "mdi:music",
         "state": {
@@ -336,6 +343,13 @@
       },
       "privacy_mode_button": {
         "default": "mdi:shield-lock"
+      },
+      "recording_privacy": {
+        "default": "mdi:record-rec",
+        "state": {
+          "off": "mdi:record-rec",
+          "on": "mdi:eye-off"
+        }
       },
       "speaker_mute": {
         "default": "mdi:volume-high",
