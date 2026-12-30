@@ -26,9 +26,7 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup:
-    status: todo
-    comment: Setup does not check the credentials, over HTTP connect() sends no request and the WebSocket server of Kodi does not check credentials.
+  test-before-setup: done
   unique-config-entry: done
 
   # Silver
@@ -50,9 +48,7 @@ rules:
   parallel-updates:
     status: todo
     comment: The media_player and notify platforms do not set PARALLEL_UPDATES.
-  reauthentication-flow:
-    status: todo
-    comment: The reauthentication flow exists, but nothing starts it, because connect() of pykodi never raises InvalidAuthError.
+  reauthentication-flow: todo
   test-coverage:
     status: todo
     comment: The tests cover browse_media.py, media_player.py and notify.py for less than 95 percent.

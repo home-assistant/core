@@ -8,6 +8,7 @@ import re
 from typing import Any, Concatenate, override
 
 from jsonrpc_base.jsonrpc import ProtocolError, TransportError
+from pykodi import is_unauthorized
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
@@ -354,8 +355,13 @@ class KodiEntity(MediaPlayerEntity):
 
         try:
             players = await self._kodi.get_players()
-        except TransportError, ProtocolError:
+        except (TransportError, ProtocolError) as error:
             if not self._connection.can_subscribe:
+                # An update of an entity removed by a reload can end late
+                if generation != self._state_generation:
+                    return
+                if isinstance(error, TransportError) and is_unauthorized(error):
+                    self._manager.async_start_reauth()
                 self._poll_failed = True
                 self._reset_state()
                 return

@@ -212,8 +212,8 @@ class KodiConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
-            self._username = user_input.get(CONF_USERNAME)
-            self._password = user_input.get(CONF_PASSWORD)
+            self._username = user_input.get(CONF_USERNAME) or None
+            self._password = user_input.get(CONF_PASSWORD) or None
 
             try:
                 await validate_http(self.hass, self._get_data())
