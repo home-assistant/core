@@ -3624,7 +3624,7 @@ yalexs-ble==4.1.2
 yalexs==9.2.13
 
 # homeassistant.components.yeelight
-yeelight==0.7.17
+yeelight==0.7.18
 
 # homeassistant.components.yeelightsunflower
 yeelightsunflower==0.0.10
