@@ -59,6 +59,7 @@ from .helpers import (
     issue_registry as ir,
     restore_state,
     storage,
+    system_state,
 )
 from .helpers.debounce import Debouncer
 from .helpers.deprecation import (
@@ -1283,6 +1284,10 @@ class ConfigEntry[_DataT = Any]:
         async_dispatcher_send_internal(
             hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, self
         )
+
+        # There is no way out of this state other than a restart
+        if state is ConfigEntryState.FAILED_UNLOAD:
+            system_state.async_set_home_assistant_restart_required(hass, self.domain)
 
         self._async_process_on_state_change()
 
@@ -4750,20 +4755,29 @@ class EntityRegistryDisabledHandler:
         if (
             # Stop if no entry found
             entity_entry is None
-            # Stop if entry not connected to config entry
-            or entity_entry.config_entry_id is None
             # Stop if the entry got disabled. In that case the entity handles it
             # themselves.
             or entity_entry.disabled_by
         ):
             return
 
+        # Without a config entry to reload, only a restart adds the entity
+        if entity_entry.config_entry_id is None:
+            system_state.async_set_home_assistant_restart_required(
+                self.hass, entity_entry.platform
+            )
+            return
+
         config_entry = self.hass.config_entries.async_get_known_entry(
             entity_entry.config_entry_id
         )
 
-        if config_entry.entry_id not in self.changed and config_entry.supports_unload:
+        if config_entry.supports_unload:
             self.changed.add(config_entry.entry_id)
+        elif config_entry.state is ConfigEntryState.LOADED:
+            system_state.async_set_home_assistant_restart_required(
+                self.hass, config_entry.domain
+            )
 
         if not self.changed:
             return

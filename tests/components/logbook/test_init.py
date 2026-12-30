@@ -26,8 +26,13 @@ from homeassistant.components import logbook, recorder
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.alexa.smart_home import EVENT_ALEXA_SMART_HOME
 from homeassistant.components.automation import EVENT_AUTOMATION_TRIGGERED
-from homeassistant.components.logbook import DOMAIN
-from homeassistant.components.logbook.const import ATTR_MESSAGE
+from homeassistant.components.logbook import (
+    DOMAIN,
+    LOGBOOK_ENTRY_DOMAIN,
+    LOGBOOK_ENTRY_ENTITY_ID,
+    LOGBOOK_ENTRY_MESSAGE,
+    LOGBOOK_ENTRY_NAME,
+)
 from homeassistant.components.logbook.models import EventAsRow, LazyEventPartialState
 from homeassistant.components.logbook.processor import EventProcessor
 from homeassistant.components.logbook.queries.common import PSEUDO_EVENT_STATE_CHANGED
@@ -40,7 +45,6 @@ from homeassistant.components.recorder.models import ulid_to_bytes_or_none
 from homeassistant.components.script import EVENT_SCRIPT_STARTED
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import (
-    ATTR_DOMAIN,
     ATTR_ENTITY_ID,
     ATTR_NAME,
     CONF_DOMAINS,
@@ -130,16 +134,16 @@ async def test_service_call_create_logbook_entry(hass_: HomeAssistant) -> None:
     assert len(calls) == 2
     first_call = calls[-2]
 
-    assert first_call.data.get(ATTR_NAME) == "Alarm"
-    assert first_call.data.get(ATTR_MESSAGE) == "is triggered"
-    assert first_call.data.get(ATTR_DOMAIN) == "switch"
-    assert first_call.data.get(ATTR_ENTITY_ID) == "switch.test_switch"
+    assert first_call.data.get(LOGBOOK_ENTRY_NAME) == "Alarm"
+    assert first_call.data.get(LOGBOOK_ENTRY_MESSAGE) == "is triggered"
+    assert first_call.data.get(LOGBOOK_ENTRY_DOMAIN) == "switch"
+    assert first_call.data.get(LOGBOOK_ENTRY_ENTITY_ID) == "switch.test_switch"
 
     last_call = calls[-1]
 
-    assert last_call.data.get(ATTR_NAME) == "This entry"
-    assert last_call.data.get(ATTR_MESSAGE) == "has no domain or entity_id"
-    assert last_call.data.get(ATTR_DOMAIN) == "logbook"
+    assert last_call.data.get(LOGBOOK_ENTRY_NAME) == "This entry"
+    assert last_call.data.get(LOGBOOK_ENTRY_MESSAGE) == "has no domain or entity_id"
+    assert last_call.data.get(LOGBOOK_ENTRY_DOMAIN) == "logbook"
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -152,10 +156,10 @@ async def test_service_call_create_logbook_entry_invalid_entity_id(
     hass.bus.async_fire(
         EVENT_LOGBOOK_ENTRY,
         {
-            ATTR_NAME: "Alarm",
-            ATTR_MESSAGE: "is triggered",
-            ATTR_DOMAIN: "switch",
-            ATTR_ENTITY_ID: 1234,
+            LOGBOOK_ENTRY_NAME: "Alarm",
+            LOGBOOK_ENTRY_MESSAGE: "is triggered",
+            LOGBOOK_ENTRY_DOMAIN: "switch",
+            LOGBOOK_ENTRY_ENTITY_ID: 1234,
         },
     )
     await async_wait_recording_done(hass)
@@ -167,10 +171,10 @@ async def test_service_call_create_logbook_entry_invalid_entity_id(
         )
     )
     assert len(events) == 1
-    assert events[0][ATTR_DOMAIN] == "switch"
-    assert events[0][ATTR_NAME] == "Alarm"
-    assert events[0][ATTR_ENTITY_ID] == 1234
-    assert events[0][ATTR_MESSAGE] == "is triggered"
+    assert events[0][LOGBOOK_ENTRY_DOMAIN] == "switch"
+    assert events[0][LOGBOOK_ENTRY_NAME] == "Alarm"
+    assert events[0][LOGBOOK_ENTRY_ENTITY_ID] == 1234
+    assert events[0][LOGBOOK_ENTRY_MESSAGE] == "is triggered"
 
 
 async def test_service_call_create_log_book_entry_no_message(
@@ -288,9 +292,9 @@ def test_process_custom_logbook_entries(hass_: HomeAssistant) -> None:
             MockRow(
                 EVENT_LOGBOOK_ENTRY,
                 {
-                    ATTR_NAME: name,
-                    ATTR_MESSAGE: message,
-                    ATTR_ENTITY_ID: entity_id,
+                    LOGBOOK_ENTRY_NAME: name,
+                    LOGBOOK_ENTRY_MESSAGE: message,
+                    LOGBOOK_ENTRY_ENTITY_ID: entity_id,
                 },
             ),
         ),
@@ -1921,10 +1925,10 @@ async def test_fire_logbook_entries(
         hass.bus.async_fire(
             EVENT_LOGBOOK_ENTRY,
             {
-                ATTR_NAME: "Alarm",
-                ATTR_MESSAGE: "is triggered",
-                ATTR_DOMAIN: "switch",
-                ATTR_ENTITY_ID: "sensor.xyz",
+                LOGBOOK_ENTRY_NAME: "Alarm",
+                LOGBOOK_ENTRY_MESSAGE: "is triggered",
+                LOGBOOK_ENTRY_DOMAIN: "switch",
+                LOGBOOK_ENTRY_ENTITY_ID: "sensor.xyz",
             },
         )
         hass.bus.async_fire(
@@ -1934,9 +1938,9 @@ async def test_fire_logbook_entries(
     hass.bus.async_fire(
         EVENT_LOGBOOK_ENTRY,
         {
-            ATTR_NAME: "Alarm",
-            ATTR_MESSAGE: "is triggered",
-            ATTR_DOMAIN: "switch",
+            LOGBOOK_ENTRY_NAME: "Alarm",
+            LOGBOOK_ENTRY_MESSAGE: "is triggered",
+            LOGBOOK_ENTRY_DOMAIN: "switch",
         },
     )
     await async_wait_recording_done(hass)
@@ -2185,9 +2189,9 @@ async def test_include_events_domain_glob(
     hass.bus.async_fire(
         EVENT_LOGBOOK_ENTRY,
         {
-            ATTR_NAME: "Alarm",
-            ATTR_MESSAGE: "is triggered",
-            ATTR_ENTITY_ID: "switch.any",
+            LOGBOOK_ENTRY_NAME: "Alarm",
+            LOGBOOK_ENTRY_MESSAGE: "is triggered",
+            LOGBOOK_ENTRY_ENTITY_ID: "switch.any",
         },
     )
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)

@@ -924,6 +924,9 @@
       "excretion_times_day": {
         "name": "Excretion times (day)"
       },
+      "external_temperature": {
+        "name": "External temperature"
+      },
       "feels_like_temperature": {
         "name": "Feels like"
       },

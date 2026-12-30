@@ -116,10 +116,10 @@ from .const import (
     DOMAIN,
     LOGGER,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo, ZWaveNodeBaseEntity
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -327,7 +327,7 @@ async def async_setup_entry(
     assert driver is not None  # Driver is ready before platforms are loaded.
 
     @callback
-    def async_add_sensor(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_sensor(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
         async_add_entities([info.entity_class(config_entry, driver, info)])
 
@@ -393,7 +393,7 @@ async def async_setup_entry(
     )
 
 
-class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
+class ZWaveSensor(ZWaveBaseEntity, SensorEntity):
     """Representation of a Z-Wave sensor that shows the raw value.
 
     This class itself shows no state labels and has no unit, so use it
@@ -407,7 +407,7 @@ class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
@@ -422,14 +422,14 @@ class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
         return self.info.primary_value.value
 
 
-class NewZWaveNumericSensor(NewZWaveSensor):
+class ZWaveNumericSensor(ZWaveSensor):
     """Representation of a Z-Wave Numeric sensor."""
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
@@ -509,7 +509,7 @@ class NewZWaveNumericSensor(NewZWaveSensor):
         return float(self.info.primary_value.value)
 
 
-class NewZWaveFallbackNumericSensor(NewZWaveNumericSensor):
+class ZWaveFallbackNumericSensor(ZWaveNumericSensor):
     """Representation of a Z-Wave numeric sensor with the unit from metadata.
 
     The unit is the value metadata unit as it is, for sensor types and scales
@@ -525,7 +525,7 @@ class NewZWaveFallbackNumericSensor(NewZWaveNumericSensor):
         return str(unit)
 
 
-class NewZWaveMeterSensor(NewZWaveNumericSensor):
+class ZWaveMeterSensor(ZWaveNumericSensor):
     """Representation of a Z-Wave Meter CC sensor."""
 
     @property
@@ -578,7 +578,7 @@ class ZWaveMetadataStatesSensor(ZWaveBaseEntity, SensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
@@ -624,14 +624,14 @@ class ZWaveMetadataStatesSensor(ZWaveBaseEntity, SensorEntity):
         return {ATTR_VALUE: value}
 
 
-class NewZWaveListSensor(ZWaveMetadataStatesSensor):
+class ZWaveListSensor(ZWaveMetadataStatesSensor):
     """Representation of a Z-Wave sensor that is always an enum sensor."""
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
@@ -648,14 +648,14 @@ class NewZWaveListSensor(ZWaveMetadataStatesSensor):
         return list(self.info.primary_value.metadata.states.values())
 
 
-class NewZWaveNotificationSensor(ZWaveMetadataStatesSensor):
+class ZWaveNotificationSensor(ZWaveMetadataStatesSensor):
     """Representation of a Z-Wave Notification CC sensor."""
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the entity."""
         super().__init__(config_entry, driver, info)
@@ -683,7 +683,7 @@ class ZWaveConfigParameterSensor(ZWaveMetadataStatesSensor):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveConfigParameterSensor entity."""
         super().__init__(config_entry, driver, info)
@@ -853,29 +853,29 @@ def _is_not_notification_binary_sensor(value: ZwaveValue) -> bool:
     return not is_valid_notification_binary_sensor(value)
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
-    NewZWaveDiscoverySchema(
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
             property={"chargingStatus", "rechargeOrReplace"},
         ),
-        entity_class=NewZWaveListSensor,
+        entity_class=ZWaveListSensor,
         entity_description=SensorEntityDescription(
             key="battery_list_state",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
             property={"level"},
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="battery_level",
             device_class=SensorDeviceClass.BATTERY,
@@ -884,14 +884,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
             property={"maximumCapacity"},
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="battery_maximum_capacity",
             entity_category=EntityCategory.DIAGNOSTIC,
@@ -900,14 +900,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_registry_enabled_default=False,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             type={ValueType.NUMBER},
             property={"temperature"},
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="battery_temperature",
             device_class=SensorDeviceClass.TEMPERATURE,
@@ -917,7 +917,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_registry_enabled_default=False,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -930,7 +930,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 for sensor_type in TEMPERATURE_SENSORS
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="temperature_celsius",
             device_class=SensorDeviceClass.TEMPERATURE,
@@ -938,7 +938,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -951,7 +951,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 for sensor_type in TEMPERATURE_SENSORS
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="temperature_fahrenheit",
             device_class=SensorDeviceClass.TEMPERATURE,
@@ -959,7 +959,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -972,7 +972,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 for sensor_type in HUMIDITY_SENSORS
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="humidity_percentage",
             device_class=SensorDeviceClass.HUMIDITY,
@@ -980,7 +980,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -993,7 +993,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 for sensor_type in ILLUMINANCE_SENSORS
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="illuminance_lux",
             device_class=SensorDeviceClass.ILLUMINANCE,
@@ -1001,7 +1001,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=LIGHT_LUX,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1011,14 +1011,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, UltravioletScale.UV_INDEX),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="uv_index",
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UV_INDEX,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1031,7 +1031,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 ),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="co_ppm",
             device_class=SensorDeviceClass.CO,
@@ -1039,7 +1039,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1052,7 +1052,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 ),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="co2_ppm",
             device_class=SensorDeviceClass.CO2,
@@ -1060,7 +1060,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1077,7 +1077,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="pressure_kpa",
             device_class=SensorDeviceClass.PRESSURE,
@@ -1085,7 +1085,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPressure.KPA,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1101,7 +1101,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.DISCHARGE_PRESSURE),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="pressure_psi",
             device_class=SensorDeviceClass.PRESSURE,
@@ -1109,7 +1109,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPressure.PSI,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1125,7 +1125,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="pressure_inhg",
             device_class=SensorDeviceClass.PRESSURE,
@@ -1133,7 +1133,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPressure.INHG,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1143,7 +1143,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, BloodPressureScale.SYSTOLIC),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="pressure_mmhg",
             device_class=SensorDeviceClass.PRESSURE,
@@ -1151,7 +1151,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPressure.MMHG,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1161,7 +1161,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, CurrentScale.AMPERE),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="current_ampere",
             device_class=SensorDeviceClass.CURRENT,
@@ -1169,7 +1169,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1179,7 +1179,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.VOLT),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="voltage_volt",
             device_class=SensorDeviceClass.VOLTAGE,
@@ -1187,7 +1187,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1197,7 +1197,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.MILLIVOLT),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="voltage_millivolt",
             device_class=SensorDeviceClass.VOLTAGE,
@@ -1205,7 +1205,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1221,7 +1221,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 ),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="water_oxidation_reduction_potential_millivolt",
             device_class=SensorDeviceClass.VOLTAGE,
@@ -1229,7 +1229,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1239,7 +1239,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, MultilevelSensorPowerScale.WATT),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="power_watt",
             device_class=SensorDeviceClass.POWER,
@@ -1247,7 +1247,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPower.WATT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1263,7 +1263,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 for sensor_type in SIGNAL_STRENGTH_SENSORS
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="signal_strength_dbm",
             device_class=SensorDeviceClass.SIGNAL_STRENGTH,
@@ -1273,7 +1273,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1284,7 +1284,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.AMPERE),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_current",
             device_class=SensorDeviceClass.CURRENT,
@@ -1292,7 +1292,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1307,7 +1307,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_METER_TYPE, MeterType.COOLING),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_energy",
             device_class=SensorDeviceClass.ENERGY,
@@ -1315,7 +1315,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1326,7 +1326,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.WATT),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_power",
             device_class=SensorDeviceClass.POWER,
@@ -1334,7 +1334,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPower.WATT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1345,7 +1345,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.VOLT),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_voltage",
             device_class=SensorDeviceClass.VOLTAGE,
@@ -1353,7 +1353,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1364,14 +1364,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.POWER_FACTOR),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_power_factor",
             device_class=SensorDeviceClass.POWER_FACTOR,
             state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1382,14 +1382,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_HOUR),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_kvah",
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement="kVAh",
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1400,14 +1400,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_kvar",
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement="kVar",
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1418,14 +1418,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOVOLT_AMPERE_REACTIVE_HOUR),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_kvarh",
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement="kVarh",
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1441,13 +1441,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_pulse_count",
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1462,13 +1462,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_volume_cubic_meters",
             native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1483,14 +1483,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (CC_SPECIFIC_METER_TYPE, MeterType.WATER),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_volume_cubic_feet",
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement=UnitOfVolume.CUBIC_FEET,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
@@ -1501,25 +1501,25 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (METER_CC_SPECIFIC_SCALE, WaterScale.US_GALLON),
             },
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_volume_gallons",
             native_unit_of_measurement=UnitOfVolume.GALLONS,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},
             type={ValueType.NUMBER},
             property={VALUE_PROPERTY},
         ),
-        entity_class=NewZWaveMeterSensor,
+        entity_class=ZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter",
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
@@ -1529,7 +1529,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, PowerScale.WATTS),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="energy_production_power",
             name="Energy production power",
@@ -1538,7 +1538,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfPower.WATT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
@@ -1548,7 +1548,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalProductionScale.WATT_HOURS),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="energy_production_total",
             name="Energy production total",
@@ -1557,7 +1557,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
@@ -1567,7 +1567,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TodaysProductionScale.WATT_HOURS),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="energy_production_today",
             name="Energy production today",
@@ -1576,7 +1576,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
@@ -1586,7 +1586,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.SECONDS),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="energy_production_time_seconds",
             name="Energy production time",
@@ -1594,7 +1594,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfTime.SECONDS,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.ENERGY_PRODUCTION},
@@ -1604,14 +1604,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (ENERGY_PRODUCTION_CC_SPECIFIC_SCALE, TotalTimeScale.HOURS),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="energy_production_time_hours",
             device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.HOURS,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BASIC},
@@ -1619,32 +1619,32 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             property={CURRENT_VALUE_PROPERTY},
         ),
         absent_values=[BASIC_TARGET_VALUE_SCHEMA],
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="basic_current_value", name="Basic"
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_ALARM},
             property={"severity"},
             type={ValueType.NUMBER},
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="sensor_alarm_severity",
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_ALARM},
             property={"duration"},
             type={ValueType.NUMBER},
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="sensor_alarm_duration",
             native_unit_of_measurement=UnitOfTime.SECONDS,
@@ -1654,14 +1654,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # No allow_multi: the fallback notification schema below must not get the
     # value. zwave-js defines these values without states, so the Notification
     # CC idle button never matches them.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
             property={"alarmType", "alarmLevel"},
             type={ValueType.NUMBER},
         ),
-        entity_class=NewZWaveSensor,
+        entity_class=ZWaveSensor,
         entity_description=SensorEntityDescription(
             key="notification_alarm",
             entity_registry_enabled_default=False,
@@ -1670,7 +1670,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # fallback sensors within Notification CC
     # allow_multi so the Notification CC idle button also gets the value
     # values that are exposed as binary sensors are not discovered as sensors
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1678,13 +1678,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         primary_value_filter=_is_not_notification_binary_sensor,
         allow_multi=True,
-        entity_class=NewZWaveNotificationSensor,
+        entity_class=ZWaveNotificationSensor,
         entity_description=SensorEntityDescription(key="notification"),
     ),
     # Multilevel Sensor values that no schema above matches.
     # The sensor types and scales below have a state class or a unit,
     # but no device class.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1697,13 +1697,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 ),
             },
         ),
-        entity_class=NewZWaveFallbackNumericSensor,
+        entity_class=ZWaveFallbackNumericSensor,
         entity_description=SensorEntityDescription(
             key="co_mole_per_cubic_meter",
             state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1713,13 +1713,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, BasisMetabolicRateScale.JOULE),
             },
         ),
-        entity_class=NewZWaveFallbackNumericSensor,
+        entity_class=ZWaveFallbackNumericSensor,
         entity_description=SensorEntityDescription(
             key="basis_metabolic_rate_joule",
             state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1729,13 +1729,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, HumidityScale.ABSOLUTE_HUMIDITY),
             },
         ),
-        entity_class=NewZWaveFallbackNumericSensor,
+        entity_class=ZWaveFallbackNumericSensor,
         entity_description=SensorEntityDescription(
             key="humidity_absolute",
             state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1748,14 +1748,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 ),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="illuminance_percentage",
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1765,7 +1765,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, RfSignalStrengthScale.RSSI),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="signal_strength_rssi",
             entity_category=EntityCategory.DIAGNOSTIC,
@@ -1774,7 +1774,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1784,13 +1784,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, MultilevelSensorPowerScale.BTU_H),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="power_btu_per_hour",
             native_unit_of_measurement=UnitOfPower.BTU_PER_HOUR,
         ),
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
@@ -1800,7 +1800,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, CurrentScale.MILLIAMPERE),
             },
         ),
-        entity_class=NewZWaveNumericSensor,
+        entity_class=ZWaveNumericSensor,
         entity_description=SensorEntityDescription(
             key="current_milliampere",
             native_unit_of_measurement=UnitOfElectricCurrent.MILLIAMPERE,
@@ -1809,17 +1809,17 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # All other Multilevel Sensor values, also those with an unknown sensor
     # type or scale. The entity is rediscovered when the scale changes, so a
     # value that gets a known scale moves to its specific schema.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_MULTILEVEL},
             type={ValueType.NUMBER},
         ),
-        entity_class=NewZWaveFallbackNumericSensor,
+        entity_class=ZWaveFallbackNumericSensor,
         entity_description=SensorEntityDescription(key="multilevel_sensor"),
     ),
     # Configuration CC parameters
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
         primary_value_filter=_is_read_only_non_boolean_config_parameter,

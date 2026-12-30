@@ -51,6 +51,9 @@
     "column": {
       "name": "Column {column}"
     },
+    "phase": {
+      "name": "Phase {number}"
+    },
     "position_bottom": {
       "name": "Bottom"
     },
@@ -95,6 +98,9 @@
     },
     "row_column": {
       "name": "Row {row}, column {column}"
+    },
+    "total": {
+      "name": "Total"
     }
   },
   "entity": {
@@ -1440,6 +1446,18 @@
     "setpoint_write_failed": {
       "message": "Failed to change {name}: the device returned status {status}."
     },
+    "thermostat_schedule_data_missing": {
+      "message": "The thermostat did not report all required schedule data."
+    },
+    "thermostat_schedule_name_ambiguous": {
+      "message": "More than one schedule has this name. Use the schedule handle instead."
+    },
+    "thermostat_schedule_not_found": {
+      "message": "No schedule with this name or handle was found on the thermostat."
+    },
+    "thermostat_schedules_not_supported": {
+      "message": "The thermostat does not support Matter schedules."
+    },
     "thermostat_setpoint_hold_duration_not_supported": {
       "message": "The thermostat does not support timed setpoint holds. Omit the duration to hold the setpoint without a time limit."
     },
@@ -1559,6 +1577,10 @@
       "description": "Returns all users configured on a lock with their credentials.",
       "name": "Get lock users"
     },
+    "get_thermostat_schedules": {
+      "description": "Returns the schedules stored on the thermostat, the active schedule handle, and the schedule limits. Setpoints are in degrees Celsius.",
+      "name": "Get thermostat schedules"
+    },
     "get_week_day_schedule": {
       "description": "Returns a week day schedule for a lock user.",
       "fields": {
@@ -1670,6 +1692,20 @@
         }
       },
       "name": "Set lock user"
+    },
+    "set_thermostat_active_schedule": {
+      "description": "Activates a schedule stored on the thermostat. Specify either its handle or its name.",
+      "fields": {
+        "schedule_handle": {
+          "description": "The base64 handle returned by the Get thermostat schedules action.",
+          "name": "Schedule handle"
+        },
+        "schedule_name": {
+          "description": "The exact name of the schedule. Use the handle if multiple schedules have the same name.",
+          "name": "Schedule name"
+        }
+      },
+      "name": "Set thermostat active schedule"
     },
     "set_thermostat_setpoint_hold": {
       "description": "Holds or releases the current temperature setpoint for the thermostat's current mode.",
