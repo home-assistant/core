@@ -15,6 +15,7 @@ from homeassistant.components.meteoalarm.const import (
     DOMAIN,
 )
 from homeassistant.components.meteoalarm.coordinator import partial_province_issue_id
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_COUNTRY,
     CONF_LANGUAGE,
@@ -173,6 +174,30 @@ async def test_change_language_keeps_confirmed_region(hass: HomeAssistant) -> No
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == {**data, CONF_LANGUAGE: "en"}
     assert entry.unique_id == "spain_mallorca_en"
+
+
+@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
+async def test_keeps_yaml_name(hass: HomeAssistant) -> None:
+    """Test an imported entry keeps its YAML name, even if it's the region's name."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Rogaland",
+        source=SOURCE_IMPORT,
+        unique_id="norway_rogaland_en",
+        data={
+            CONF_COUNTRY: "norway",
+            CONF_PROVINCE: "Rogaland",
+            CONF_LANGUAGE: "en",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await _start(hass, entry, "region")
+    result = await _submit(hass, result, REGION_INPUT)
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.unique_id == "spain_mallorca_en"
+    assert entry.title == "Rogaland"
 
 
 @pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")

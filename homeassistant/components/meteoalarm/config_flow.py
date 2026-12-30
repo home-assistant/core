@@ -220,13 +220,15 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             ir.async_delete_issue(
                 self.hass, DOMAIN, f"{ISSUE_PARTIAL_PROVINCE}_{entry.entry_id}"
             )
+        # A title the user or the YAML import chose is kept
+        if entry.source == SOURCE_IMPORT or entry.title != _title(
+            self.hass, entry.data
+        ):
+            title = entry.title
         return self.async_update_reload_and_abort(
             entry,
             unique_id=self.unique_id,
-            # A title the user or the YAML import chose is kept
-            title=title
-            if entry.title == _title(self.hass, entry.data)
-            else entry.title,
+            title=title,
             data=data,
         )
 
