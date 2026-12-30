@@ -139,7 +139,8 @@ def raise_on_error(response: Response, translation_key: str) -> None:
 async def _async_uid_command(
     client: IMAP4_SSL, command: str, uid: str, argument: str
 ) -> Response:
-    """Run a command on a message, aioimaplib has no timeout for these itself."""
+    """Run a command on a message with a timeout."""
+    # Limitation of aioimaplib: it only applies its timeout to a UID FETCH
     return await asyncio.wait_for(client.uid(command, uid, argument), client.timeout)
 
 

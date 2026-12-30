@@ -64,6 +64,7 @@ MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
 
+# Limitation of aioimaplib: it does not parse UIDVALIDITY from the SELECT response
 UID_VALIDITY_RE = re.compile(rb"\[UIDVALIDITY (\d+)\]", re.IGNORECASE)
 
 

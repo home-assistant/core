@@ -878,6 +878,58 @@ async def test_reset_last_message(
     assert len(event_called) == 2
 
 
+# The positions stay 1 and 2, only the UIDs change
+@pytest.mark.parametrize("imap_search", [("OK", [b"1 2", b"Search completed"])])
+@pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_TEXT_PLAIN])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+async def test_event_uses_uid(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
+) -> None:
+    """Test a new message on a reused position in the folder is not missed."""
+    pushed = asyncio.Event()
+
+    async def _wait_server_push() -> None:
+        """Wait for a pushed update (needed for pushed coordinator)."""
+        await pushed.wait()
+        pushed.clear()
+
+    idle_future = hass.loop.create_future()
+    idle_future.set_result(None)
+    mock_imap_protocol.idle_start = AsyncMock(return_value=idle_future)
+    mock_imap_protocol.wait_server_push.side_effect = _wait_server_push
+    mock_imap_protocol.uid_search.return_value = Response(
+        "OK", [b"7 9", b"Search completed"]
+    )
+
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "2"
+
+    # The oldest message is removed and a new message is received
+    mock_imap_protocol.uid_search.return_value = Response(
+        "OK", [b"9 12", b"Search completed"]
+    )
+    mock_imap_protocol.fetch.return_value = Response(*TEST_FETCH_RESPONSE_OTHER_MESSAGE)
+    pushed.set()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+    # The push loop is a background task and needs an extra cycle
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "2"
+    assert [(event.data["uid"], event.data["initial"]) for event in events] == [
+        ("9", True),
+        ("12", True),
+    ]
+    assert mock_imap_protocol.uid.call_args_list == [
+        call("FETCH", "9", "BODY.PEEK[]"),
+        call("FETCH", "12", "BODY.PEEK[]"),
+    ]
+
+
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
 @pytest.mark.parametrize("imap_fetch", [TEST_FETCH_RESPONSE_TEXT_PLAIN])
 @pytest.mark.parametrize("imap_has_capability", [False], ids=["poll"])
