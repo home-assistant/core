@@ -1,6 +1,6 @@
 """Config flow for ONVIF."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import logging
 from pprint import pformat
 from typing import Any, override
@@ -51,7 +51,12 @@ from .const import (
     GET_CAPABILITIES_EXCEPTIONS,
     LOGGER,
 )
-from .device import ONVIFConfigEntry, get_device, get_mac_address
+from .device import (
+    ONVIFConfigEntry,
+    async_get_registered_macs,
+    get_device,
+    get_mac_address,
+)
 
 CONF_MANUAL_INPUT = "Manually configure ONVIF device"
 
@@ -160,8 +165,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self.onvif_config = reauth_entry.data | user_input
             errors, description_placeholders = await self.async_setup_profiles(
-                configure_unique_id=False,
-                preferred_mac=reauth_entry.unique_id,
+                configure_unique_id=False
             )
             if not errors:
                 return self.async_update_reload_and_abort(
@@ -196,7 +200,9 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
             self.device_id = None
             errors, description_placeholders = await self.async_setup_profiles(
                 configure_unique_id=False,
-                preferred_mac=reconfigure_entry.unique_id,
+                preferred_macs=async_get_registered_macs(
+                    self.hass, reconfigure_entry.entry_id
+                ),
             )
             if not errors:
                 if not self._is_same_device(reconfigure_entry):
@@ -376,7 +382,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
     async def _async_fetch_device_info(
         self,
         device: ONVIFCamera,
-        preferred_mac: str | None = None,
+        preferred_macs: Sequence[str] = (),
     ) -> None:
         """Fetch ONVIF device name and unique identifier."""
         await device.update_xaddrs()
@@ -400,7 +406,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         if not self.device_id:
             try:
                 network_interfaces = await device_mgmt.GetNetworkInterfaces()
-                self.device_id = get_mac_address(network_interfaces, preferred_mac)
+                self.device_id = get_mac_address(network_interfaces, preferred_macs)
             except Fault as fault:
                 if "not implemented" not in fault.message:
                     raise
@@ -448,7 +454,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
     async def async_setup_profiles(
         self,
         configure_unique_id: bool = True,
-        preferred_mac: str | None = None,
+        preferred_macs: Sequence[str] = (),
     ) -> tuple[dict[str, str], dict[str, str]]:
         """Fetch ONVIF device profiles."""
         if LOGGER.isEnabledFor(logging.DEBUG):
@@ -466,7 +472,9 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
 
         try:
             try:
-                await self._async_fetch_device_info(device, preferred_mac=preferred_mac)
+                await self._async_fetch_device_info(
+                    device, preferred_macs=preferred_macs
+                )
             except SETUP_PROFILES_EXCEPTIONS as err:
                 return self._handle_onvif_error(err)
 

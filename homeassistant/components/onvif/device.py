@@ -1,6 +1,7 @@
 """ONVIF device abstraction."""
 
 import asyncio
+from collections.abc import Sequence
 from contextlib import suppress
 import datetime as dt
 import os
@@ -31,6 +32,7 @@ from .const import (
     CONF_ENABLE_WEBHOOKS,
     CONTINUOUS_MOVE,
     DEFAULT_ENABLE_WEBHOOKS,
+    DOMAIN,
     GET_CAPABILITIES_EXCEPTIONS,
     GOTOPRESET_MOVE,
     LOGGER,
@@ -348,7 +350,10 @@ class ONVIFDevice:
         mac = None
         try:
             network_interfaces = await device_mgmt.GetNetworkInterfaces()
-            mac = get_mac_address(network_interfaces, self.config_entry.unique_id)
+            mac = get_mac_address(
+                network_interfaces,
+                async_get_registered_macs(self.hass, self.config_entry.entry_id),
+            )
         except Fault as fault:
             if "not implemented" not in fault.message:
                 raise
@@ -702,30 +707,47 @@ def get_device(
     )
 
 
+@callback
+def async_get_registered_macs(hass: HomeAssistant, config_entry_id: str) -> list[str]:
+    """Return registered MAC addresses for a config entry, oldest device first."""
+    device_registry = dr.async_get(hass)
+    devices = sorted(
+        dr.async_entries_for_config_entry(device_registry, config_entry_id),
+        key=lambda device: (device.created_at, device.id),
+    )
+    macs: list[str] = []
+    for device in devices:
+        for conn_type, conn_id in sorted(device.connections):
+            if conn_type == dr.CONNECTION_NETWORK_MAC:
+                macs.append(conn_id)
+        for domain, identifier in sorted(device.identifiers):
+            if domain == DOMAIN:
+                macs.append(identifier)
+    return macs
+
+
 def get_mac_address(
     network_interfaces: list[Any],
-    preferred_mac: str | None = None,
+    preferred_macs: Sequence[str] = (),
 ) -> str | None:
     """Get the MAC address of an enabled network interface.
 
-    If preferred_mac matches an enabled interface (after normalization), return
-    it so cameras returning multiple enabled interfaces in a non-deterministic
-    order keep the same identifier across reloads. Otherwise fall back to the
-    last enabled interface, which existing entries and entities are keyed on
-    and avoids dummy interfaces listed first.
+    If any enabled interface matches preferred_macs (after normalization),
+    return the interface matching the earliest entry in preferred_macs so
+    cameras returning multiple enabled interfaces in a non-deterministic
+    order keep the same registered device across reloads. Otherwise fall back
+    to the last enabled interface, which existing entries and entities are
+    keyed on and avoids dummy interfaces listed first.
     """
-    normalized_preferred = (
-        dr.format_mac(preferred_mac) if preferred_mac is not None else None
-    )
+    enabled_by_mac: dict[str, str] = {}
     mac = None
     for interface in network_interfaces:
         if interface.Enabled:
             hw_address = interface.Info.HwAddress
-            if (
-                normalized_preferred is not None
-                and hw_address is not None
-                and dr.format_mac(hw_address) == normalized_preferred
-            ):
-                return hw_address
+            if hw_address is not None:
+                enabled_by_mac[dr.format_mac(hw_address)] = hw_address
             mac = hw_address
+    for preferred in preferred_macs:
+        if (matched := enabled_by_mac.get(dr.format_mac(preferred))) is not None:
+            return matched
     return mac

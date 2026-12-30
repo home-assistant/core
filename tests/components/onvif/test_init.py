@@ -1,8 +1,10 @@
 """Tests for the ONVIF integration __init__ module."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from onvif.exceptions import ONVIFTimeoutError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -188,14 +190,14 @@ async def test_setup_entry_snapshot_probe_timeout(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("interfaces", "preferred_mac", "expected_mac"),
+    ("interfaces", "preferred_macs", "expected_mac"),
     [
         (
             [
                 (True, "7C:AA:DE:01:02:03"),
                 (True, "C6:E8:35:04:05:06"),
             ],
-            None,
+            (),
             "C6:E8:35:04:05:06",
         ),
         (
@@ -203,7 +205,7 @@ async def test_setup_entry_snapshot_probe_timeout(hass: HomeAssistant) -> None:
                 (True, "7C:AA:DE:01:02:03"),
                 (True, "C6:E8:35:04:05:06"),
             ],
-            "7c:aa:de:01:02:03",
+            ("7c:aa:de:01:02:03",),
             "7C:AA:DE:01:02:03",
         ),
         (
@@ -211,7 +213,7 @@ async def test_setup_entry_snapshot_probe_timeout(hass: HomeAssistant) -> None:
                 (False, "7C:AA:DE:01:02:03"),
                 (True, "C6:E8:35:04:05:06"),
             ],
-            "7C:AA:DE:01:02:03",
+            ("7C:AA:DE:01:02:03",),
             "C6:E8:35:04:05:06",
         ),
         (
@@ -219,14 +221,22 @@ async def test_setup_entry_snapshot_probe_timeout(hass: HomeAssistant) -> None:
                 (True, "7C:AA:DE:01:02:03"),
                 (True, "C6:E8:35:04:05:06"),
             ],
-            "SERIAL123",
+            ("SERIAL123",),
             "C6:E8:35:04:05:06",
+        ),
+        (
+            [
+                (True, "C6:E8:35:04:05:06"),
+                (True, "7C:AA:DE:01:02:03"),
+            ],
+            ("7C:AA:DE:01:02:03", "C6:E8:35:04:05:06"),
+            "7C:AA:DE:01:02:03",
         ),
     ],
 )
 def test_get_mac_address_prefers_existing_enabled_mac(
     interfaces: list[tuple[bool, str]],
-    preferred_mac: str | None,
+    preferred_macs: tuple[str, ...],
     expected_mac: str,
 ) -> None:
     """Test get_mac_address preserves a matching enabled MAC regardless of order."""
@@ -234,14 +244,14 @@ def test_get_mac_address_prefers_existing_enabled_mac(
         SimpleNamespace(Enabled=enabled, Info=SimpleNamespace(HwAddress=mac))
         for enabled, mac in interfaces
     ]
-    assert get_mac_address(network_interfaces, preferred_mac) == expected_mac
+    assert get_mac_address(network_interfaces, preferred_macs) == expected_mac
 
 
 async def test_setup_entry_preserves_mac_when_interface_order_changes(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test setup keeps the config entry MAC when enabled interfaces reorder."""
+    """Test setup keeps the registered device MAC when enabled interfaces reorder."""
     other_mac = "c6:e8:35:04:05:06"
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -256,6 +266,11 @@ async def test_setup_entry_preserves_mac_when_interface_order_changes(
         },
     )
     entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC)},
+    )
 
     iface_existing = SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=MAC))
     iface_other = SimpleNamespace(
@@ -279,3 +294,119 @@ async def test_setup_entry_preserves_mac_when_interface_order_changes(
     devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
     assert len(devices) == 1
     assert (DOMAIN, MAC) in devices[0].identifiers
+
+
+@pytest.mark.parametrize(
+    "interface_macs",
+    [
+        ("7c:aa:de:01:02:03", MAC),
+        (MAC, "7c:aa:de:01:02:03"),
+    ],
+)
+async def test_setup_entry_prefers_registered_mac_over_unique_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    interface_macs: tuple[str, str],
+) -> None:
+    """Test setup prefers the registered device MAC when unique_id differs."""
+    first_mac = "7c:aa:de:01:02:03"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=first_mac,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC)},
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=mac))
+        for mac in interface_macs
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 1
+    assert (DOMAIN, MAC) in devices[0].identifiers
+
+
+@pytest.mark.parametrize(
+    "interface_macs",
+    [
+        (MAC, "c6:e8:35:04:05:06"),
+        ("c6:e8:35:04:05:06", MAC),
+    ],
+)
+async def test_setup_entry_prefers_oldest_device_when_both_exist(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    interface_macs: tuple[str, str],
+) -> None:
+    """Test setup stably picks the oldest registered device when several match."""
+    newer_mac = "c6:e8:35:04:05:06"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=NAME,
+        unique_id=newer_mac,
+        data={
+            CONF_NAME: NAME,
+            CONF_HOST: HOST,
+            CONF_PORT: PORT,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        identifiers={(DOMAIN, MAC)},
+    )
+    freezer.tick(timedelta(seconds=10))
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, newer_mac)},
+        identifiers={(DOMAIN, newer_mac)},
+    )
+
+    interfaces = [
+        SimpleNamespace(Enabled=True, Info=SimpleNamespace(HwAddress=mac))
+        for mac in interface_macs
+    ]
+
+    with patch(
+        "homeassistant.components.onvif.device.ONVIFCamera"
+    ) as mock_onvif_camera_cls:
+        setup_mock_onvif_camera(mock_onvif_camera_cls, with_full_setup=True)
+        devicemgmt = mock_onvif_camera_cls.create_devicemgmt_service.return_value
+        devicemgmt.GetNetworkInterfaces = AsyncMock(return_value=interfaces)
+
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.info.mac == MAC
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert len(devices) == 2
