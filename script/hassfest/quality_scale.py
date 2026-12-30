@@ -1436,7 +1436,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "lutron",
     "lutron_caseta",
     "lw12wifi",
-    "lyric",
     "madvr",
     "mailbox",
     "mailgun",
