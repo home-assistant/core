@@ -234,9 +234,9 @@ class VeSyncFryerCookTempNumberEntity(VeSyncFryerNumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Select a temperature, rounded to the step of the selected mode."""
-        temperature = self.device.round_temperature(
-            round(value), self._settings.cook_mode
-        )
+        # The value has decimals when it was converted from another unit
+        step = temp_limits(self.device, self._settings).step
+        temperature = round(value / step) * step
         self._store(replace(self._settings, temperature=temperature))
 
 

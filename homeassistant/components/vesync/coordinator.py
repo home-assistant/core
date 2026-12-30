@@ -12,11 +12,12 @@ from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .common import device_id
 from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
@@ -123,7 +124,14 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Store the cook settings for a fryer basket and update its entities."""
         self._fryer_settings[(device.cid, chamber)] = settings
-        self.async_update_listeners()
+        self.async_update_device_listeners(device)
+
+    @callback
+    def async_update_device_listeners(self, device: VeSyncBaseDevice[Any]) -> None:
+        """Update the entities of one device, without touching the others."""
+        for update_callback, context in list(self._listeners.values()):
+            if context == device_id(device):
+                update_callback()
 
     @override
     async def _async_update_data(self) -> None:

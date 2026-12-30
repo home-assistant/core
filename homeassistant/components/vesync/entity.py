@@ -26,7 +26,7 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice[Any]](
 
     def __init__(self, device: T, coordinator: VeSyncDataCoordinator) -> None:
         """Initialize the VeSync device."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, device_id(device))
         self.device = device
         self._attr_unique_id = self.base_unique_id
         self._attr_device_info = DeviceInfo(
