@@ -34,7 +34,7 @@ class IcloudDeviceEntity(Entity):
     @override
     def available(self) -> bool:
         """Return False while the user has to log in to iCloud again."""
-        return self._account.available
+        return super().available and self._account.available
 
     @callback
     def _async_device_updated(self) -> None:

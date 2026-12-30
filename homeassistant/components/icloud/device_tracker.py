@@ -77,7 +77,7 @@ class IcloudTrackerEntity(TrackerEntity):
     @override
     def available(self) -> bool:
         """Return False while the user has to log in to iCloud again."""
-        return self._account.available
+        return super().available and self._account.available
 
     @property
     @override

@@ -267,6 +267,7 @@ class IcloudAccount:
 
         self.api: PyiCloudService | None = None
         self.available = True
+        self._reauth_requests = 0
         # Read by the reauth flow when api.requires_2fa cannot be trusted.
         self.requires_verification_code = False
         self._owner_fullname: str | None = None
@@ -586,10 +587,10 @@ class IcloudAccount:
 
     def update_devices(self, locate: bool = True) -> None:
         """Update iCloud devices."""
-        service = self.api
-        if service is None:
+        if self.api is None:
             return
         _LOGGER.debug("Updating devices")
+        reauth_requests = self._reauth_requests
 
         if self.api.requires_2fa:
             self.requires_verification_code = True
@@ -731,7 +732,8 @@ class IcloudAccount:
             self._fetch_interval = self._determine_interval()
             self._retried_fetch = False
 
-        if self.api is service:
+        # A poll running alongside this one may have asked for a login since.
+        if self._reauth_requests == reauth_requests:
             self.available = True
         dispatcher_send(self.hass, self.signal_device_update)
         if new_device:
@@ -793,6 +795,7 @@ class IcloudAccount:
 
     def _require_reauth(self):
         """Require the user to log in again."""
+        self._reauth_requests += 1
         self.available = False
         dispatcher_send(self.hass, self.signal_device_update)
         self.hass.add_job(self._config_entry.async_start_reauth, self.hass)
