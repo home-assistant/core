@@ -1,5 +1,6 @@
 """Tests for the button module."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -510,6 +511,52 @@ async def test_fryer_send_cook_without_fresh_status(
         )
 
     send_mock.assert_not_called()
+    # The last reported status is kept
+    assert fryer.state_chamber_1.cook_status == AirFryerCookStatus.STANDBY
+
+
+async def test_fryer_send_cook_waits_for_poll(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a poll can't run while the basket is checked and the cook is sent."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data
+    calls: list[str] = []
+
+    async def update(fryer: VeSyncFryer) -> None:
+        hass.async_create_task(coordinator.async_refresh())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        fryer.state_chamber_1.cook_status = AirFryerCookStatus.STANDBY
+        calls.append("update")
+
+    async def send(*args: Any, **kwargs: Any) -> bool:
+        calls.append("send")
+        return True
+
+    async def poll() -> None:
+        calls.append("poll")
+
+    with (
+        patch(f"{FRYER_CLASS}.update", autospec=True, side_effect=update),
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe", side_effect=send),
+        patch(UPDATE_ALL_DEVICES, side_effect=poll),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_standby_send_to_fryer"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert calls[:3] == ["update", "send", "poll"]
 
 
 def _status(status: AirFryerCookStatus | None) -> Callable[[VeSyncFryer], None]:

@@ -84,6 +84,8 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.firmware_update_time = time.time()
         self._fryer_settings: dict[tuple[str, int], FryerCookSettings] = {}
         self.device_list_lock = asyncio.Lock()
+        # Held while devices are polled, or while a cook is checked and sent
+        self.update_lock = asyncio.Lock()
 
         super().__init__(
             hass,
@@ -137,7 +139,8 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Fetch data from API endpoint."""
         try:
-            await self.manager.update_all_devices()
+            async with self.update_lock:
+                await self.manager.update_all_devices()
 
             if self.should_update_energy():
                 self.update_time = time.time()
