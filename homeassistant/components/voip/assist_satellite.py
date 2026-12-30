@@ -525,7 +525,7 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                     await self._send_tts(
                         stream, wait_for_tone=False, complete_turn=False
                     )
-        except HomeAssistantError, TimeoutError, ValueError, wave.Error:
+        except EOFError, HomeAssistantError, TimeoutError, ValueError, wave.Error:
             _LOGGER.warning("Unable to play the incoming-call greeting", exc_info=True)
 
         # Discard audio received while speaking, before starting STT.

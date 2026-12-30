@@ -182,6 +182,47 @@ async def test_incoming_greeting_failure(
         accept.assert_awaited_once()
 
 
+@pytest.mark.parametrize("audio", [b"", b"RIFF"], ids=["empty", "truncated"])
+async def test_incoming_greeting_invalid_audio(
+    hass: HomeAssistant, satellite: VoipAssistSatellite, audio: bytes
+) -> None:
+    """Continue listening if the greeting WAV result is incomplete."""
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
+    stream = MockResultStream(hass, "wav", audio)
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        assert not satellite._tts_done.is_set()
+        satellite._tts_done.set()
+
+    with (
+        patch.object(
+            satellite,
+            "_resolve_announcement_media_id",
+            return_value=Mock(tts_token=stream.token),
+        ) as resolve,
+        patch.object(satellite, "_async_send_audio") as send,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        task = satellite._run_pipeline_task
+        assert task is not None
+        async with asyncio.timeout(1):
+            await task
+        resolve.assert_awaited_once()
+        send.assert_not_awaited()
+        accept.assert_awaited_once()
+
+
 async def test_hangup_during_greeting(
     hass: HomeAssistant, satellite: VoipAssistSatellite
 ) -> None:
