@@ -2,8 +2,10 @@
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from functools import partial
 import logging
 import time
 from typing import Any, override
@@ -18,6 +20,7 @@ from bosch_shc_camera_client.cameras import (
 )
 from bosch_shc_camera_client.client import BoschCameraClient
 from bosch_shc_camera_client.cloud import cloud_set_camera_light
+from bosch_shc_camera_client.live_sessions import LiveSessions
 from bosch_shc_camera_client.settings import (
     DEFAULT_WHITE_BALANCE,
     AudioSettings,
@@ -36,7 +39,7 @@ from bosch_shc_camera_client.states import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -44,10 +47,11 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
     async_get_config_entry_implementation,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.ssl import create_no_verify_ssl_context
 
 from .const import DOMAIN
-from .live_sessions import LiveSessions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,7 +105,32 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self._motion_unreachable: set[str] = set()
         self._snapshots: dict[str, tuple[float, bytes | None]] = {}
         self._snapshot_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        self.live_sessions = LiveSessions(self)
+        self.live_sessions = LiveSessions(
+            async_get_clientsession(hass),
+            self.async_get_access_token,
+            create_task=self._create_live_task,
+            call_later=self._call_later,
+            # Building the context reads the CA store, which blocks.
+            create_ssl_context=partial(
+                hass.async_add_executor_job, create_no_verify_ssl_context
+            ),
+            on_auth_error=partial(config_entry.async_start_reauth_if_available, hass),
+            token_errors=(HomeAssistantError,),
+        )
+
+    def _create_live_task[_T](
+        self, coroutine: Coroutine[Any, Any, _T], name: str
+    ) -> asyncio.Task[_T]:
+        return self.config_entry.async_create_background_task(
+            self.hass, coroutine, f"{DOMAIN} {name}"
+        )
+
+    def _call_later(self, delay: float, action: Callable[[], None]) -> CALLBACK_TYPE:
+        @callback
+        def run(_now: datetime) -> None:
+            action()
+
+        return async_call_later(self.hass, delay, run)
 
     @override
     async def _async_setup(self) -> None:

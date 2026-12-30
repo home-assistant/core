@@ -5,6 +5,12 @@ from dataclasses import replace
 import logging
 from typing import override
 
+from bosch_shc_camera_client.cameras import (
+    BoschCameraAuthError,
+    BoschCameraConnectionError,
+    BoschCameraInvalidResponseError,
+)
+
 from homeassistant.components.camera import (
     Camera,
     CameraEntityFeature,
@@ -77,9 +83,18 @@ class BoschCamera(BoschCameraEntity, Camera):
         if self._removing:
             # A queued stream request must not open a session after removal began.
             return None
-        url = await self.coordinator.live_sessions.async_get_url(
-            self._camera_id, self._is_streaming, self._session_changed
-        )
+        try:
+            url = await self.coordinator.live_sessions.async_get_url(
+                self._camera_id, self._is_streaming, self._session_changed
+            )
+        except BoschCameraAuthError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="stream_failed"
+            ) from err
         # Removal may have begun while the session opened.
         return None if self._removing else url
 

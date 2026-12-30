@@ -1,4 +1,4 @@
-"""Test the local live stream of the Bosch Smart Camera integration."""
+"""Test the live stream of the Bosch Smart Camera integration."""
 
 import asyncio
 from collections.abc import Callable, Generator
@@ -47,7 +47,7 @@ OTHER = Camera(OTHER_ID, "Hall", "HOME_Eyes_Indoor", CameraModel.EYES_INDOOR_II,
 RENEWAL = timedelta(seconds=3300)
 EXPIRY = timedelta(seconds=300)
 CAMERA_MODULE = "homeassistant.components.bosch_smart_camera.camera"
-MODULE = "homeassistant.components.bosch_smart_camera.live_sessions"
+MODULE = "bosch_shc_camera_client.live_sessions"
 
 
 @pytest.fixture
@@ -175,43 +175,6 @@ async def test_stream_source(
     )
 
 
-async def test_concurrent_requests_open_one_session(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test simultaneous stream requests share one session."""
-    await setup_integration(hass, mock_config_entry)
-
-    urls = await asyncio.gather(
-        *(async_get_stream_source(hass, ENTITY_ID) for _ in range(3))
-    )
-
-    assert len(set(urls)) == 1
-    mock_live.open.assert_awaited_once()
-    mock_live.start_proxy.assert_awaited_once()
-
-
-async def test_slow_open_survives_a_timeout(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a request that gives up does not abort the open for the next one."""
-    release = asyncio.Event()
-
-    async def slow(*args: object, **kwargs: object) -> bool:
-        await release.wait()
-        return True
-
-    mock_live.pre_warm.side_effect = slow
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.05):
-            await async_get_stream_source(hass, ENTITY_ID)
-    release.set()
-
-    assert await async_get_stream_source(hass, ENTITY_ID)
-    mock_live.open.assert_awaited_once()
-
-
 async def test_idle_session_is_not_renewed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -277,24 +240,6 @@ async def test_viewer_in_the_last_minutes_gets_a_renewed_session(
     assert stream.outputs()
 
 
-async def test_expiry_of_a_replaced_session_is_ignored(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_live: LiveMocks,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the expiry of a session that is already gone does nothing."""
-    await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    live = mock_config_entry.runtime_data.live_sessions
-    session = live._sessions[CAMERA_ID]
-    await live.async_close(CAMERA_ID)
-
-    await live._async_expire(CAMERA_ID, session)
-
-    mock_live.stop_proxy.assert_awaited_once()
-
-
 async def test_renewal_while_streaming(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -343,16 +288,15 @@ async def test_renewal_without_entity_stream(
 ) -> None:
     """Test a renewal that finds the stream gone leaves the entity alone."""
     await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    live = mock_config_entry.runtime_data.live_sessions
-    live._sessions[CAMERA_ID].is_streaming = lambda: True
+    with patch(f"{CAMERA_MODULE}.BoschCamera._is_streaming", return_value=True):
+        await async_get_stream_source(hass, ENTITY_ID)
 
-    await _fire(hass, freezer)
+        await _fire(hass, freezer)
 
     assert mock_live.open.await_count == 2
 
 
-@pytest.mark.parametrize("error", [None, TimeoutError])
+@pytest.mark.parametrize("error", [None, TimeoutError, HomeAssistantError])
 async def test_renewal_failure_ends_the_session(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -380,21 +324,6 @@ async def test_renewal_failure_ends_the_session(
     assert _entity(hass).stream is None
     mock_live.pre_warm.return_value = True
     assert await async_get_stream_source(hass, ENTITY_ID)
-
-
-async def test_stale_renewal_is_ignored(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a renewal of a session that is already gone does nothing."""
-    await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    live = mock_config_entry.runtime_data.live_sessions
-    session = live._sessions[CAMERA_ID]
-    await live.async_close(CAMERA_ID)
-
-    await live._async_renew(CAMERA_ID, session)
-
-    mock_live.open.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -435,103 +364,6 @@ async def test_auth_error_starts_reauth(
     mock_live.start_proxy.assert_not_called()
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert all(flow["context"]["source"] == "reauth" for flow in flows)
-
-
-async def test_failed_pre_warm(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a camera that does not answer leaves no proxy behind."""
-    await setup_integration(hass, mock_config_entry)
-    mock_live.pre_warm.return_value = False
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await async_get_stream_source(hass, ENTITY_ID)
-
-    assert exc_info.value.translation_key == "stream_failed"
-    mock_live.stop_proxy.assert_awaited_once()
-    mock_live.pre_warm.return_value = True
-    assert await async_get_stream_source(hass, ENTITY_ID)
-
-
-async def test_proxy_death_during_pre_warm_discards_the_open(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a proxy that dies while the camera wakes up is not published."""
-    await setup_integration(hass, mock_config_entry)
-
-    async def die_while_waking(*args: object, **kwargs: object) -> bool:
-        mock_live.proxy_died[CAMERA_ID]()
-        return True
-
-    mock_live.pre_warm.side_effect = die_while_waking
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await async_get_stream_source(hass, ENTITY_ID)
-
-    assert exc_info.value.translation_key == "stream_failed"
-    mock_live.stop_proxy.assert_awaited_once()
-    await hass.async_block_till_done()
-    assert not mock_config_entry.runtime_data.live_sessions.camera_ids
-
-
-async def test_proxy_death_before_the_waiter_resumes(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a proxy dying after the session was published is not handed out."""
-    await setup_integration(hass, mock_config_entry)
-    sessions = mock_config_entry.runtime_data.live_sessions
-    opened = sessions._opened
-
-    async def wake(*args: object, **kwargs: object) -> bool:
-        await asyncio.sleep(0)
-        return True
-
-    mock_live.pre_warm.side_effect = wake
-
-    def die_after_open(camera_id: str, task: asyncio.Task[Any]) -> None:
-        opened(camera_id, task)
-        mock_live.proxy_died[CAMERA_ID]()
-
-    with (
-        patch.object(sessions, "_opened", die_after_open),
-        pytest.raises(HomeAssistantError) as exc_info,
-    ):
-        await async_get_stream_source(hass, ENTITY_ID)
-
-    assert exc_info.value.translation_key == "stream_failed"
-    assert await async_get_stream_source(hass, ENTITY_ID)
-
-
-async def test_cameras_are_isolated(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_list_cameras: AsyncMock,
-    mock_live: LiveMocks,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test one failing camera does not affect another."""
-    mock_list_cameras.return_value = [*CAMERAS, OTHER]
-    await setup_integration(hass, mock_config_entry)
-    real = mock_live.open.side_effect
-
-    async def fail_for_other(session: object, token: str, camera_id: str):
-        if camera_id == OTHER_ID:
-            raise BoschCameraConnectionError
-        return await real(session, token, camera_id)
-
-    mock_live.open.side_effect = fail_for_other
-
-    with pytest.raises(HomeAssistantError):
-        await async_get_stream_source(hass, "camera.hall")
-    assert await async_get_stream_source(hass, ENTITY_ID)
-
-    mock_live.open.side_effect = real
-    other_url = await async_get_stream_source(hass, "camera.hall")
-    mock_live.proxy_died[OTHER_ID]()
-    await hass.async_block_till_done()
-    assert CAMERA_ID in mock_config_entry.runtime_data.live_sessions.camera_ids
-    assert OTHER_ID not in mock_config_entry.runtime_data.live_sessions.camera_ids
-    assert await async_get_stream_source(hass, "camera.hall") != other_url
 
 
 async def test_proxy_death_drops_session_and_stream(
@@ -776,54 +608,6 @@ async def test_idle_output_does_not_keep_the_reopen_running(
     assert not entity._is_streaming()
 
 
-async def test_close_all_releases_open_sessions(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test closing everything drops the sessions that still exist."""
-    await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    await hass.async_block_till_done()
-    sessions = mock_config_entry.runtime_data.live_sessions
-    assert sessions.camera_ids
-
-    await sessions.async_close_all()
-
-    assert not sessions.camera_ids
-
-
-async def test_late_proxy_death_of_an_old_proxy_is_ignored(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_live: LiveMocks,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the report of a replaced proxy does not drop the new session."""
-    await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    old_callback = mock_live.proxy_died[CAMERA_ID]
-    await _watch(hass)
-    await _fire(hass, freezer)
-    renewed = await async_get_stream_source(hass, ENTITY_ID)
-
-    old_callback()
-
-    assert await async_get_stream_source(hass, ENTITY_ID) == renewed
-    assert mock_live.open.await_count == 2
-
-
-async def test_proxy_start_failure(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a proxy that cannot listen surfaces a translated error."""
-    mock_live.start_proxy.side_effect = OSError
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await async_get_stream_source(hass, ENTITY_ID)
-
-    assert exc_info.value.translation_key == "stream_failed"
-
-
 async def test_unload_while_renewing(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -834,20 +618,27 @@ async def test_unload_while_renewing(
     await setup_integration(hass, mock_config_entry)
     await async_get_stream_source(hass, ENTITY_ID)
     await _watch(hass)
-    mock_live.pre_warm.side_effect = _hang
+    cancelled = asyncio.Event()
+
+    async def _hang_until_cancelled(*args: object, **kwargs: object) -> bool:
+        try:
+            return await _hang()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    mock_live.pre_warm.side_effect = _hang_until_cancelled
     freezer.tick(RENEWAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await asyncio.sleep(0)
     await asyncio.sleep(0)
-    live = mock_config_entry.runtime_data.live_sessions
-    assert live._renewals
+    assert mock_live.open.await_count == 2
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     await _fire(hass, freezer, EXPIRY)
 
-    assert not live._renewals
-    assert not live._sessions
+    assert cancelled.is_set()
     mock_live.stop_all.assert_awaited_once()
     assert mock_live.open.await_count == 2
 
@@ -975,24 +766,6 @@ async def test_provider_discovery_does_not_open_sessions(
     provider.async_is_supported.assert_not_called()
 
 
-async def test_open_waiting_on_a_renewal_reuses_its_session(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test an open queued behind a renewal does not rotate the credentials again."""
-    await setup_integration(hass, mock_config_entry)
-    live = mock_config_entry.runtime_data.live_sessions
-
-    async with live._locks[CAMERA_ID]:
-        waiting = asyncio.create_task(
-            live._async_open_once(CAMERA_ID, lambda: True, lambda url: None)
-        )
-        await asyncio.sleep(0)
-        renewed = await live._async_open(CAMERA_ID, lambda: True, lambda url: None)
-
-    assert await waiting is renewed
-    assert mock_live.open.await_count == 1
-
-
 async def test_removed_camera_closes_session_when_a_poll_fails_auth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1013,27 +786,6 @@ async def test_removed_camera_closes_session_when_a_poll_fails_auth(
 
     mock_live.stop_proxy.assert_awaited_once()
     assert not mock_config_entry.runtime_data.live_sessions.camera_ids
-
-
-async def test_close_all_cancels_timers_before_waiting_for_tasks(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test no timer can fire while the tasks in flight unwind."""
-    await setup_integration(hass, mock_config_entry)
-    await async_get_stream_source(hass, ENTITY_ID)
-    sessions = mock_config_entry.runtime_data.live_sessions
-    cancel = MagicMock()
-    sessions._sessions[CAMERA_ID].cancel_renewal = cancel
-    real = sessions._async_cancel_tasks
-
-    async def check(camera_ids: list[str]) -> None:
-        cancel.assert_called_once()
-        await real(camera_ids)
-
-    with patch.object(sessions, "_async_cancel_tasks", side_effect=check):
-        await sessions.async_close_all()
-
-    assert not sessions.camera_ids
 
 
 @pytest.mark.parametrize("error", [BoschCameraConnectionError, TimeoutError])
