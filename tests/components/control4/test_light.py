@@ -98,13 +98,14 @@ async def test_light_created_when_other_light_type_missing(
     "light_variables", [[{"id": 345, "varName": "LIGHT_STATE", "value": 1}]]
 )
 @pytest.mark.parametrize(
-    ("parent_name", "shared", "device_name", "friendly_name"),
+    ("parent_name", "model", "categories"),
     [
-        ("Extend Light", False, "Kitchen Light", "Kitchen Light"),
-        ("Kitchen Light", False, "Kitchen Light", "Kitchen Light"),
-        ("Kitchen", False, "Kitchen Light", "Kitchen Light"),
-        ("Kitchen Panel", False, "Kitchen Panel", "Kitchen Panel Kitchen Light"),
-        ("Extend Light", True, "Extend Light", "Extend Light Kitchen Light"),
+        ("Extend Light", "Extend Light", ["lights"]),
+        ("Home Assistant Light", "HA Light", ["lights"]),
+        ("Kitchen Light", "C4-SW120277", ["lights"]),
+        ("Wireless Switch", "LSZ-101", []),
+        ("Wireless Dimmer", "LDZ-102", []),
+        ("Relay", "ZWave Relay", ["lights"]),
     ],
 )
 async def test_light_device_name(
@@ -114,26 +115,21 @@ async def test_light_device_name(
     mock_c4_director: MagicMock,
     mock_config_entry: MockConfigEntry,
     parent_name: str,
-    shared: bool,
-    device_name: str,
-    friendly_name: str,
+    model: str,
+    categories: list[str],
 ) -> None:
-    """Use the light proxy name only for a single proxy with a generic parent."""
-    items = mock_c4_director.get_all_item_info.return_value
-    items.extend(
+    """Use the single light proxy name even if the parent has no category."""
+    mock_c4_director.get_all_item_info.return_value.extend(
         [
             LIGHT_ITEMS[0],
             {
                 **LIGHT_ITEMS[1],
                 "name": parent_name,
-                "model": "Extend Light",
-                "roomName": "Kitchen",
+                "model": model,
+                "categories": categories,
             },
         ]
     )
-    if shared:
-        items.append({**LIGHT_ITEMS[0], "id": 346, "name": "Hall Light"})
-
     await setup_integration(hass, mock_config_entry)
 
     entity_id = entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, "345")
@@ -141,9 +137,52 @@ async def test_light_device_name(
     assert (entity := entity_registry.async_get(entity_id))
     assert entity.device_id is not None
     assert (device := device_registry.async_get(entity.device_id))
-    assert device.name == device_name
-    assert device.model == "Extend Light"
-    assert hass.states.get(entity_id).attributes["friendly_name"] == friendly_name
+    assert device.name == "Kitchen Light"
+    assert device.model == model
+    assert device.manufacturer == "Control4"
+    assert hass.states.get(entity_id).attributes["friendly_name"] == "Kitchen Light"
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+@pytest.mark.parametrize(
+    ("sibling_category", "expected_names"),
+    [
+        ("lights", {"Outlet Kitchen Light", "Outlet Fan"}),
+        ("other", {"Outlet Kitchen Light"}),
+    ],
+)
+async def test_shared_light_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    sibling_category: str,
+    expected_names: set[str],
+) -> None:
+    """A second proxy in any category keeps the shared device name."""
+    mock_c4_director.get_all_item_info.return_value.extend(
+        [
+            LIGHT_ITEMS[0],
+            {**LIGHT_ITEMS[1], "name": "Outlet"},
+            {
+                **LIGHT_ITEMS[0],
+                "id": 346,
+                "name": "Fan",
+                "categories": [sibling_category],
+            },
+        ]
+    )
+    mock_director_variables(
+        mock_c4_director, {345: {"LIGHT_STATE": 1}, 346: {"LIGHT_STATE": 0}}
+    )
+    await setup_integration(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "678"), mock_config_entry.entry_id
+    )
+    assert device and device.name == "Outlet"
+    assert {
+        state.name for state in hass.states.async_all(Platform.LIGHT)
+    } == expected_names
 
 
 @pytest.mark.usefixtures("mock_c4_account", "mock_light_items")

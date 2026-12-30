@@ -16,13 +16,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import Control4ConfigEntry, Control4RuntimeData
-from .const import CONTROL4_DIMMER_VARS, CONTROL4_NON_DIMMER_VAR
+from .const import (
+    CONTROL4_CATEGORY_LIGHTS,
+    CONTROL4_DIMMER_VARS,
+    CONTROL4_NON_DIMMER_VAR,
+)
 from .coordinator import Control4DataUpdateCoordinator
 from .entity import Control4Entity, Control4EntityInfo, iter_proxies
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "lights"
 
 
 async def async_setup_entry(
@@ -37,7 +39,7 @@ async def async_setup_entry(
     non_dimmer_coordinator = runtime_data.non_dimmer_coordinator
 
     entity_list = []
-    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY):
+    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_LIGHTS):
         if proxy.idx in dimmer_coordinator.data:
             item_is_dimmer = True
             item_coordinator = dimmer_coordinator

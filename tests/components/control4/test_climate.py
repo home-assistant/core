@@ -15,14 +15,15 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.control4.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import setup_integration
 
-ENTITY_ID = "climate.residential_thermostat_v2"
+ENTITY_ID = "climate.studio_residential_thermostat_v2"
 
 
 def _make_climate_data(
@@ -531,3 +532,44 @@ async def test_set_temperature_calls_correct_api(
     )
     getattr(mock_c4_climate, expected_method).assert_called_once_with(70.0)
     getattr(mock_c4_climate, unexpected_method).assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_climate_update_variables")
+@pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SENSOR]])
+@pytest.mark.parametrize(
+    ("proxy_name", "device_name", "friendly_name"),
+    [
+        ("Residential Thermostat V2", "Studio", "Studio Residential Thermostat V2"),
+        ("Studio Temperature", "Studio", "Studio Temperature"),
+        ("Studio Humidity", "Studio", "Studio Humidity"),
+        ("Studio Sensor", "Studio Sensor", "Studio Sensor"),
+        ("Studio Floor", "Studio Floor", "Studio Floor"),
+        ("StudioThermostat", "StudioThermostat", "StudioThermostat"),
+        ("Fireplace", "Studio", "Studio Fireplace"),
+    ],
+)
+async def test_thermostat_names(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    proxy_name: str,
+    device_name: str,
+    friendly_name: str,
+) -> None:
+    """Keep room context for the thermostat and its readings without repeating it."""
+    items = mock_c4_director.get_all_item_info.return_value
+    next(item for item in items if item["id"] == 123)["name"] = proxy_name
+    next(item for item in items if item["id"] == 456)["name"] = "Thermostat"
+    await setup_integration(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "456"), mock_config_entry.entry_id
+    )
+    assert device and device.name == device_name
+    assert [state.name for state in hass.states.async_all(Platform.CLIMATE)] == [
+        friendly_name
+    ]
+    assert {state.name for state in hass.states.async_all(Platform.SENSOR)} == {
+        f"{device_name} Temperature",
+        f"{device_name} Humidity",
+    }

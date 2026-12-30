@@ -22,8 +22,8 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import mock_director_variables, setup_integration
 
-TEMPERATURE_ENTITY_ID = "sensor.residential_thermostat_v2_temperature"
-HUMIDITY_ENTITY_ID = "sensor.residential_thermostat_v2_humidity"
+TEMPERATURE_ENTITY_ID = "sensor.studio_temperature"
+HUMIDITY_ENTITY_ID = "sensor.studio_humidity"
 
 pytestmark = pytest.mark.usefixtures(
     "mock_c4_account", "mock_climate_update_variables", "init_integration"
@@ -73,7 +73,7 @@ async def test_shared_device(
     )
     assert device
     assert (device.name, device.manufacturer, device.model) == (
-        "Residential Thermostat V2",
+        "Studio",
         "Control4",
         "C4-TSTAT",
     )

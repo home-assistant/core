@@ -12,7 +12,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import Control4RuntimeData
-from .const import CONTROL4_ENTITY_TYPE, DOMAIN
+from .const import (
+    CONTROL4_CATEGORY_COMFORT,
+    CONTROL4_CATEGORY_LIGHTS,
+    CONTROL4_ENTITY_TYPE,
+    DOMAIN,
+)
 from .coordinator import Control4DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +34,21 @@ class Control4EntityInfo:
     manufacturer: str | None = None
     model: str | None = None
     suggested_area: str | None = None
+
+
+def _thermostat_names(room: str, name: str | None) -> tuple[str, str | None]:
+    """Keep room context for the thermostat and its temperature and humidity sensors."""
+    if not name or not name.casefold().startswith(room.casefold()):
+        return room, name
+
+    # A measurement belongs on the entity so the sensors don't repeat it.
+    prefix, _, measurement = name.rpartition(" ")
+    if prefix.casefold() == room.casefold() and measurement.casefold() in (
+        "temperature",
+        "humidity",
+    ):
+        return room, measurement
+    return name, None
 
 
 def iter_proxies(
@@ -66,7 +86,13 @@ def iter_proxies(
         # A shared device must have the same name for all its proxies.
         if counts[parent_id] == 1:
             room = room or item.get("roomName")
-            if name and (not device_name or device_name in (model, room)):
+            if category == CONTROL4_CATEGORY_COMFORT and room:
+                device_name, name = _thermostat_names(room, name)
+            elif name and (
+                category == CONTROL4_CATEGORY_LIGHTS
+                or not device_name
+                or device_name in (model, room)
+            ):
                 device_name = name
             if device_name == name:
                 name = None
