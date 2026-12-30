@@ -1,0 +1,162 @@
+"""Tests for the Modbus LLM tools."""
+
+from typing import Any
+from unittest.mock import AsyncMock
+
+from modbus_connection import ModbusSerialParams, ModbusTcpParams
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockUser,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
+
+from homeassistant.components.modbus import DOMAIN, async_get_unit
+from homeassistant.config_entries import ConfigFlow
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers import llm
+from homeassistant.setup import async_setup_component
+
+LIST_CONNECTIONS_TOOL = "modbus__list_connections"
+
+YAML_HUB = {
+    "name": "yaml_hub",
+    "type": "tcp",
+    "host": "gateway.local",
+    "port": 502,
+    "sensors": [
+        {"name": "on unit 3", "address": 10, "slave": 3},
+        {"name": "on the default unit", "address": 12},
+    ],
+}
+
+
+class MockFlow(ConfigFlow):
+    """A config flow for the integration that uses the connections."""
+
+
+async def _async_get_api(
+    hass: HomeAssistant, hass_admin_user: MockUser, api_id: str
+) -> llm.APIInstance:
+    """Return an LLM API."""
+    assert await async_setup_component(hass, "llm", {})
+    llm_context = llm.LLMContext(
+        platform="test",
+        context=Context(user_id=hass_admin_user.id),
+        language="*",
+        assistant="conversation",
+        device_id=None,
+    )
+    return await llm.async_get_api(hass, api_id, llm_context)
+
+
+async def _async_call_tool(
+    hass: HomeAssistant, hass_admin_user: MockUser, name: str
+) -> Any:
+    """Call a tool of the Home Assistant API."""
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    result = await llm_api.async_call_tool(llm.ToolInput(tool_name=name, tool_args={}))
+    return result.data
+
+
+async def test_tool_exposure(hass: HomeAssistant, hass_admin_user: MockUser) -> None:
+    """Test the tool is only exposed on the Home Assistant API."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    assist_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_ASSIST)
+    assert all(tool.integration != DOMAIN for tool in assist_api.tools)
+
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+    tools = [tool for tool in llm_api.tools if tool.integration == DOMAIN]
+    assert [tool.name for tool in tools] == [LIST_CONNECTIONS_TOOL]
+    assert tools[0].annotations == llm.ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+
+
+async def test_list_connections(
+    hass: HomeAssistant, hass_admin_user: MockUser, mock_pymodbus: AsyncMock
+) -> None:
+    """Test the shared connections and the YAML hubs are listed with their users."""
+    mock_pymodbus.connected = True
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: [YAML_HUB]})
+    mock_integration(
+        hass, MockModule("test", async_setup_entry=AsyncMock(return_value=None))
+    )
+    mock_platform(hass, "test.config_flow")
+    inverter = MockConfigEntry(domain="test", title="Inverter")
+    meter = MockConfigEntry(domain="test", title="Meter")
+    with mock_config_flow("test", MockFlow):
+        for entry in (inverter, meter):
+            entry.add_to_hass(hass)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+
+    gateway = ModbusTcpParams(host="gateway.local", port=502)
+    async_get_unit(hass, inverter, gateway, 1)
+    async_get_unit(hass, inverter, gateway, 2)
+    async_get_unit(hass, meter, gateway, 5)
+    async_get_unit(
+        hass, meter, ModbusSerialParams(device="/dev/ttyUSB0", baudrate=9600), 1
+    )
+
+    result = await _async_call_tool(hass, hass_admin_user, LIST_CONNECTIONS_TOOL)
+
+    assert result == {
+        "connections": [
+            {
+                "type": "tcp",
+                "address": "gateway.local",
+                "port": 502,
+                "connected": False,
+                "used_by": [
+                    {
+                        "config_entry_id": inverter.entry_id,
+                        "domain": "test",
+                        "title": "Inverter",
+                        "unit_ids": [1, 2],
+                    },
+                    {
+                        "config_entry_id": meter.entry_id,
+                        "domain": "test",
+                        "title": "Meter",
+                        "unit_ids": [5],
+                    },
+                ],
+            },
+            {
+                "type": "serial",
+                "address": "/dev/ttyUSB0",
+                "port": None,
+                "connected": False,
+                "used_by": [
+                    {
+                        "config_entry_id": meter.entry_id,
+                        "domain": "test",
+                        "title": "Meter",
+                        "unit_ids": [1],
+                    }
+                ],
+            },
+            # The YAML hub talks to the same gateway over a connection of its own
+            {
+                "type": "tcp",
+                "address": "gateway.local",
+                "port": 502,
+                "connected": True,
+                "used_by": [{"hub": "yaml_hub", "unit_ids": [1, 3]}],
+            },
+        ]
+    }
+
+
+async def test_list_connections_none(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test an empty list is returned when nothing uses Modbus."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    result = await _async_call_tool(hass, hass_admin_user, LIST_CONNECTIONS_TOOL)
+
+    assert result == {"connections": []}
