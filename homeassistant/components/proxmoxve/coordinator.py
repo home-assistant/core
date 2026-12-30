@@ -931,6 +931,8 @@ class ProxmoxGuestMacCoordinator(
     def _reachable_guests(self) -> dict[tuple[str, int], str]:
         """Return the node of each guest on a node that answered."""
         status = self.status
+        if not status.last_update_success:
+            return {}
         return {
             self._key(vmid): node_name
             for node_name, node_data in status.data.items()
