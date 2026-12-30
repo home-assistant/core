@@ -62,15 +62,15 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
     ) -> None:
         """Initialize the event entity."""
         super().__init__(coordinator, description, system_info)
-        self._previous_calls: set[str] = set()
+        self._previous_calls: set[str] | None = None
 
     @override
     async def async_added_to_hass(self) -> None:
         """Handle entity added to Home Assistant."""
         await super().async_added_to_hass()
         # Initialize with current calls to avoid firing events on first load
-        if (calls := self.coordinator.data.calls) is not None:
-            self._previous_calls = {self._call_id(call) for call in calls}
+        if self.coordinator.last_update_success:
+            self._previous_calls = self._get_call_ids()
 
     @override
     @callback
@@ -78,6 +78,11 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
         """Handle coordinator update - fire events for new calls."""
         # Triggers ignore changes from unavailable, so recover before triggering
         super()._handle_coordinator_update()
+
+        if self._previous_calls is None:
+            # The first load failed, these calls are not new
+            self._previous_calls = self._get_call_ids()
+            return
 
         if calls := self.coordinator.data.calls:
             new_calls = [
@@ -92,7 +97,11 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
                 )
                 # Write each event, otherwise only the last one is recorded
                 self.async_write_ha_state()
-            self._previous_calls = {self._call_id(call) for call in calls}
+            self._previous_calls = self._get_call_ids()
+
+    def _get_call_ids(self) -> set[str]:
+        """Get the identifiers of the current calls."""
+        return {self._call_id(call) for call in self.coordinator.data.calls or []}
 
     @staticmethod
     def _call_id(call: VoipCallHistoryCall) -> str:
