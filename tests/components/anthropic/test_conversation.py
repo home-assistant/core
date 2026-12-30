@@ -1987,7 +1987,6 @@ async def test_unsupported_server_tools_preserve_saved_options(
         pytest.param("claude-sonnet-4-6", id="claude-sonnet-4-6"),
     ],
 )
-@freeze_time("2024-05-24 12:00:00")
 @pytest.mark.usefixtures("mock_init_component")
 async def test_extended_thinking(
     hass: HomeAssistant,

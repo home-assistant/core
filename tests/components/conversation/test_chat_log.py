@@ -711,6 +711,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert llm.GET_DATE_TIME_PROMPT not in chat_log.content[0].content
 
     # Case 2: Single API (not assist) -> prompt should contain the time
     with (
@@ -725,8 +726,9 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert llm.GET_DATE_TIME_PROMPT not in chat_log.content[0].content
 
-    # Case 3: Single API (assist) -> prompt should only contain the date
+    # Case 3: Single API (assist) -> prompt should NOT contain the time
     with (
         chat_session.async_get_chat_session(hass, context=None) as session,
         async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
@@ -739,7 +741,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT not in rendered_prompts
-        assert llm.DATE_PROMPT in rendered_prompts
+        assert llm.GET_DATE_TIME_PROMPT in chat_log.content[0].content
 
     # Case 4: Merged API (without assist) -> prompt should contain the time
     with (
@@ -754,8 +756,9 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT in rendered_prompts
+        assert llm.GET_DATE_TIME_PROMPT not in chat_log.content[0].content
 
-    # Case 5: Merged API (with assist) -> prompt should only contain the date
+    # Case 5: Merged API (with assist) -> prompt should NOT contain the time
     with (
         chat_session.async_get_chat_session(hass, context=None) as session,
         async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
@@ -768,28 +771,7 @@ async def test_dynamic_time_injection(
             user_llm_prompt=None,
         )
         assert llm.DATE_TIME_PROMPT not in rendered_prompts
-        assert llm.DATE_PROMPT in rendered_prompts
-
-
-@pytest.mark.freeze_time("2026-12-30 03:00:00+00:00")
-async def test_date_in_prompt(
-    hass: HomeAssistant, mock_conversation_input: ConversationInput
-) -> None:
-    """Test the prompt has the local date when a tool provides the time."""
-    await hass.config.async_set_time_zone("America/New_York")
-    with (
-        chat_session.async_get_chat_session(hass, context=None) as session,
-        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
-    ):
-        await chat_log.async_provide_llm_data(
-            mock_conversation_input.as_llm_context("test"),
-            user_llm_hass_api=[llm.LLM_API_ASSIST],
-        )
-
-    assert (
-        "Today is Tuesday 2026-12-29. The time zone is America/New_York."
-        in chat_log.content[0].content
-    )
+        assert llm.GET_DATE_TIME_PROMPT in chat_log.content[0].content
 
 
 async def test_template_error(

@@ -57,10 +57,9 @@ DATE_TIME_PROMPT = (
     'Today\'s date is {{ now().strftime("%Y-%m-%d") }}.\n'
 )
 
-# Only changes once a day, so that LLM providers can cache the prompt.
-DATE_PROMPT = (
-    'Today is {{ now().strftime("%A %Y-%m-%d") }}. '
-    "The time zone is {{ now().tzinfo }}.\n"
+# Has no date, so that LLM providers can cache the prompt.
+GET_DATE_TIME_PROMPT = (
+    "Before you use a date or time, call the `GetDateTime` tool to get the current one."
 )
 
 DEFAULT_INSTRUCTIONS_PROMPT = """You are a voice assistant for Home Assistant.
