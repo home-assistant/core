@@ -374,6 +374,7 @@ class GoogleConfigStore:
             self._STORAGE_VERSION,
             self._STORAGE_KEY,
             minor_version=self._STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     async def async_initialize(self) -> None:

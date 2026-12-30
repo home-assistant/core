@@ -6,7 +6,7 @@ from typing import Any, override
 
 import probatio
 import pylacrosse
-from serial import SerialException
+from serialx import SerialException
 
 from homeassistant.components.sensor import (
     ENTITY_ID_FORMAT,
@@ -91,22 +91,22 @@ def setup_platform(
     try:
         lacrosse = pylacrosse.LaCrosse(usb_device, baud)
         lacrosse.open()
-    except SerialException as exc:
+    except (OSError, SerialException) as exc:
         _LOGGER.warning("Unable to open serial port: %s", exc)
         return
 
     hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, lambda event: lacrosse.close())
 
     if CONF_JEELINK_LED in config:
-        lacrosse.led_mode_state(config.get(CONF_JEELINK_LED))
+        lacrosse.led_mode_state(config[CONF_JEELINK_LED])
     if CONF_FREQUENCY in config:
-        lacrosse.set_frequency(config.get(CONF_FREQUENCY))
+        lacrosse.set_frequency(config[CONF_FREQUENCY])
     if CONF_DATARATE in config:
-        lacrosse.set_datarate(config.get(CONF_DATARATE))
+        lacrosse.set_datarate(config[CONF_DATARATE])
     if CONF_TOGGLE_INTERVAL in config:
-        lacrosse.set_toggle_interval(config.get(CONF_TOGGLE_INTERVAL))
+        lacrosse.set_toggle_interval(config[CONF_TOGGLE_INTERVAL])
     if CONF_TOGGLE_MASK in config:
-        lacrosse.set_toggle_mask(config.get(CONF_TOGGLE_MASK))
+        lacrosse.set_toggle_mask(config[CONF_TOGGLE_MASK])
 
     # pylacrosse's register_callback stores callbacks in a dict shared by all
     # receivers; register_all stores the callback on this receiver only.

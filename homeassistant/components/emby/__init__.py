@@ -7,7 +7,7 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HassJob, HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -29,7 +29,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
     try:
         server_info = await emby.get_server_info()
     except EmbyAuthError as err:
-        raise ConfigEntryError(
+        raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
     except EmbyConnectionError as err:

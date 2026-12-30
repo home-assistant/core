@@ -528,6 +528,9 @@
     "set_user_failed": {
       "message": "Failed to set user: {error}"
     },
+    "setpoint_not_supported": {
+      "message": "{entity_id} doesn't support setting a temperature in its current mode"
+    },
     "user_rejected_add_occupied": {
       "message": "Cannot add user: the target slot is already in use."
     },
