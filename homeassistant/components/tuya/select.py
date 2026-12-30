@@ -276,6 +276,10 @@ SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
     ),
     DeviceCategory.QCCDZ: (
         TuyaSelectEntityDescription(
+            key=DPCode.CHARGE_DISCHARGE,
+            translation_key="charge_discharge",
+        ),
+        TuyaSelectEntityDescription(
             key=DPCode.WORK_MODE,
             translation_key="charger_work_mode",
         ),
@@ -440,6 +444,12 @@ SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
             key=DPCode.WORK_MODE,
             translation_key="inverter_work_mode",
             entity_category=EntityCategory.CONFIG,
+        ),
+    ),
+    DeviceCategory.ZBJ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.MODE,
+            translation_key="ice_size",
         ),
     ),
     DeviceCategory.ZNJDQ: (

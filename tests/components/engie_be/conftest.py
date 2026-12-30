@@ -20,6 +20,9 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     EpexSlot,
+    FeatureFlag,
+    HappyHourEvent,
+    HappyHourWindow,
     MeteringServicePoint,
     MeteringServicePointsResponse,
     MonthlyPeaks,
@@ -48,6 +51,7 @@ from homeassistant.components.engie_be.const import (
     CONF_MFA_METHOD,
     CONF_REFRESH_TOKEN,
     DOMAIN,
+    EngieBeTouSource,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL, Platform
 from homeassistant.core import HomeAssistant, State
@@ -68,6 +72,8 @@ OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
+NETWORK_OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_network_offtake"
+NETWORK_INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_network_injection"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -304,10 +310,13 @@ def build_single_rate_tou_schedule(
 
 
 def build_tou_schedules(
-    ban: str = BAN, *, supplier: TouSchedule | None = None
+    ban: str = BAN,
+    *,
+    supplier: TouSchedule | None = None,
+    network: TouSchedule | None = None,
 ) -> TouSchedulesResponse:
-    """Build a ToU schedules response with the given supplier schedule on the electricity EAN."""
-    if supplier is None:
+    """Build a ToU schedules response with the given schedules on the electricity EAN."""
+    if supplier is None and network is None:
         supplier = TouSchedule(
             active_configuration_id="supplier-config-1",
             offtake=build_bi_horaire_tou_schedule(),
@@ -322,6 +331,7 @@ def build_tou_schedules(
                     TouGridMeterSchedule(
                         grid_meter_number="meter-1",
                         supplier=supplier,
+                        dgo_tgo=network,
                     ),
                 ),
             ),
@@ -329,12 +339,31 @@ def build_tou_schedules(
     )
 
 
-def build_offtake_tou_schedules(
-    *eans: str, offtake: TouDirectionSchedule | None = None
+def build_source_tou_schedules(
+    source: EngieBeTouSource,
+    *eans: str,
+    offtake: TouDirectionSchedule | None = None,
+    injection: TouDirectionSchedule | None = None,
 ) -> TouSchedulesResponse:
-    """Build a ToU schedules response with the given supplier offtake schedule on each EAN, bi-horaire by default."""
-    if offtake is None:
+    """Build a ToU schedules response for one source on the given EANs.
+
+    When neither offtake nor injection is given, both default to bi-horaire.
+    Pass only offtake for an offtake-only schedule.
+    """
+    if not eans:
+        eans = (OFFTAKE_INJECTION_EAN,)
+    if offtake is None and injection is None:
         offtake = build_bi_horaire_tou_schedule()
+        injection = build_bi_horaire_tou_schedule()
+    schedule = TouSchedule(
+        active_configuration_id=(
+            "supplier-config-1"
+            if source is EngieBeTouSource.SUPPLIER
+            else "dgo-config-1"
+        ),
+        offtake=offtake,
+        injection=injection,
+    )
     return TouSchedulesResponse(
         items=tuple(
             TouScheduleItem(
@@ -342,9 +371,11 @@ def build_offtake_tou_schedules(
                 grid_meter_schedules=(
                     TouGridMeterSchedule(
                         grid_meter_number=f"meter-{ean}",
-                        supplier=TouSchedule(
-                            active_configuration_id="supplier-config-1",
-                            offtake=offtake,
+                        supplier=(
+                            schedule if source is EngieBeTouSource.SUPPLIER else None
+                        ),
+                        dgo_tgo=(
+                            schedule if source is EngieBeTouSource.NETWORK else None
                         ),
                     ),
                 ),
@@ -381,6 +412,21 @@ def build_epex_payload(
         )
         moment = moment + step
     return EpexPayload(slots=tuple(slots), slot_duration=step)
+
+
+def build_happy_hours_flag(*, enrolled: bool = False) -> FeatureFlag:
+    """Build a Happy Hours feature flag response."""
+    return FeatureFlag(
+        value=enrolled,
+        reason="HAPPY_HOUR_ACTIVE" if enrolled else "HAPPY_HOUR_NOT_ACTIVE",
+    )
+
+
+def build_happy_hour_event(*windows: tuple[datetime, datetime]) -> HappyHourEvent:
+    """Build a Happy Hours event response with the given start and end pairs."""
+    return HappyHourEvent(
+        windows=tuple(HappyHourWindow(start=start, end=end) for start, end in windows)
+    )
 
 
 def build_peak(start: datetime, *, power_kw: float = 4.2) -> Peak:
@@ -453,6 +499,8 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
+        client.async_get_feature_flag.return_value = build_happy_hours_flag()
+        client.async_get_happy_hour_event.return_value = build_happy_hour_event()
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 
@@ -497,7 +545,14 @@ def price_sensors(
         entry
         for entry in entries
         if "_capacity_tariff_" not in entry.unique_id
-        and not entry.unique_id.endswith(("_supplier_offtake", "_supplier_injection"))
+        and not entry.unique_id.endswith(
+            (
+                "_supplier_offtake",
+                "_supplier_injection",
+                "_network_offtake",
+                "_network_injection",
+            )
+        )
     ]
 
 

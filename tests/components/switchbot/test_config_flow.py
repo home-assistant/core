@@ -22,6 +22,7 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
 )
 from homeassistant.components.switchbot.const import (
+    CONF_BOT_PRESS_BUTTON,
     CONF_CURTAIN_SPEED,
     CONF_ENCRYPTION_KEY,
     CONF_KEY_ID,
@@ -54,6 +55,7 @@ from . import (
     KEYPAD_SERVICE_INFO,
     LOCK_ULTRA_MAX_SERVICE_INFO,
     NOT_SWITCHBOT_INFO,
+    OUTDOOR_PLUG_EU_SERVICE_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
     USER_INPUT,
     WOCURTAIN3_SERVICE_INFO,
@@ -1836,6 +1838,61 @@ async def test_options_flow_lock_pro(hass: HomeAssistant) -> None:
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True
 
 
+async def test_options_flow_bot_press_button(hass: HomeAssistant) -> None:
+    """Test updating the Bot press button option."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_ADDRESS: "aa:bb:cc:dd:ee:ff",
+            CONF_NAME: "test-name",
+            CONF_SENSOR_TYPE: "bot",
+        },
+        options={CONF_RETRY_COUNT: 3},
+        unique_id="aabbccddeeff",
+    )
+    entry.add_to_hass(hass)
+
+    # The press button option should be disabled by default.
+    with patch_async_setup_entry() as mock_setup_entry:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "init"
+        assert result["errors"] is None
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_RETRY_COUNT: 3,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BOT_PRESS_BUTTON] is False
+
+    assert len(mock_setup_entry.mock_calls) == 2
+
+    # Enable the press button option.
+    with patch_async_setup_entry() as mock_setup_entry:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_BOT_PRESS_BUTTON: True,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BOT_PRESS_BUTTON] is True
+    assert entry.options[CONF_BOT_PRESS_BUTTON] is True
+
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
 @pytest.mark.parametrize("sensor_type", ["curtain", "curtain_3"])
 async def test_options_flow_curtain_speed(
     hass: HomeAssistant, sensor_type: str
@@ -2737,3 +2794,49 @@ async def test_options_flow_lock_with_night_latch(
     assert len(mock_setup_entry.mock_calls) == 1
 
     assert entry.options[CONF_LOCK_NIGHTLATCH] is True
+
+
+async def test_bluetooth_discovery_outdoor_plug_eu_key(hass: HomeAssistant) -> None:
+    """Test discovery via bluetooth with a encrypted device."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=OUTDOOR_PLUG_EU_SERVICE_INFO,
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "encrypted_choose_method"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "encrypted_key"}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "encrypted_key"
+    assert result["errors"] == {}
+
+    with (
+        patch_async_setup_entry() as mock_setup_entry,
+        patch(
+            "switchbot.SwitchbotOutdoorPlug.verify_encryption_key", return_value=True
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_KEY_ID: "ff",
+                CONF_ENCRYPTION_KEY: "ffffffffffffffffffffffffffffffff",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Outdoor Plug (EU) EEFF"
+    assert result["data"] == {
+        CONF_ADDRESS: "AA:BB:CC:DD:EE:FF",
+        CONF_KEY_ID: "ff",
+        CONF_ENCRYPTION_KEY: "ffffffffffffffffffffffffffffffff",
+        CONF_SENSOR_TYPE: "outdoor_plug_eu",
+    }
+    assert result["result"].unique_id == "aabbccddeeff"
+
+    assert len(mock_setup_entry.mock_calls) == 1

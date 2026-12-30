@@ -1,7 +1,7 @@
 """Test function in __init__.py."""
 
 from collections.abc import Callable
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from mysensors import BaseSyncGateway
 from mysensors.sensor import Sensor
@@ -15,20 +15,6 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
-
-
-async def test_gateway_setup_failed(
-    hass: HomeAssistant, serial_entry: MockConfigEntry
-) -> None:
-    """Test setup fails when the gateway can't be set up."""
-    serial_entry.add_to_hass(hass)
-
-    with patch("homeassistant.components.mysensors.setup_gateway", return_value=None):
-        await hass.config_entries.async_setup(serial_entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert serial_entry.state is ConfigEntryState.SETUP_ERROR
-    assert serial_entry.reason == "Gateway setup failed"
 
 
 async def test_load_unload(
@@ -322,3 +308,25 @@ async def test_remove_config_entry_device_stale_device_entry_not_loaded(
 
     assert response["success"]
     assert not device_registry.async_get(stale_device.id)
+
+
+@pytest.mark.parametrize("config_entry", ["1.4"], indirect=True)
+@pytest.mark.usefixtures("text_node")
+async def test_persistent_child_with_unknown_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a persistent child with a type the protocol version does not know."""
+    assert integration.state is ConfigEntryState.LOADED
+    # S_INFO (36) is not in protocol 1.4.
+    assert "Child type 36 is not supported" in [
+        record.getMessage() for record in caplog.get_records("setup")
+    ]
+    assert [
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+    ] == [f"{integration.entry_id}-1-battery"]

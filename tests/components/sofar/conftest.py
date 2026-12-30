@@ -10,7 +10,16 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.sofar.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
-from . import MOCK_ENTRY_DATA, MOCK_MODEL, MOCK_SERIAL, seed_pv_inverter
+from . import (
+    MOCK_ENTRY_DATA,
+    MOCK_LEGACY_ENTRY_DATA,
+    MOCK_LEGACY_MODEL,
+    MOCK_LEGACY_SERIAL,
+    MOCK_MODEL,
+    MOCK_SERIAL,
+    seed_legacy_inverter,
+    seed_pv_inverter,
+)
 
 
 @pytest.fixture
@@ -66,3 +75,41 @@ async def init_integration(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     return mock_config_entry
+
+
+@pytest.fixture
+def mock_legacy_connection() -> MockModbusConnection:
+    """A fake Modbus connection seeded as an older-generation KTL-X."""
+    connection = MockModbusConnection()
+    seed_legacy_inverter(connection.for_unit(1))
+    return connection
+
+
+@pytest.fixture
+def mock_legacy_config_entry() -> MockConfigEntry:
+    """Mock a config entry for an older-generation inverter."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_LEGACY_SERIAL,
+        data=MOCK_LEGACY_ENTRY_DATA,
+        title=MOCK_LEGACY_MODEL,
+    )
+
+
+@pytest.fixture
+async def init_legacy_integration(
+    hass: HomeAssistant,
+    mock_legacy_config_entry: MockConfigEntry,
+    mock_legacy_connection: MockModbusConnection,
+) -> MockConfigEntry:
+    """Set up the Sofar integration for an older-generation inverter."""
+    with patch(
+        "homeassistant.components.sofar.async_get_unit",
+        side_effect=lambda hass, entry, params, unit_id: (
+            mock_legacy_connection.for_unit(unit_id)
+        ),
+    ):
+        mock_legacy_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    return mock_legacy_config_entry

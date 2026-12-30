@@ -6,7 +6,14 @@ from datetime import datetime, timedelta
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import EpexGranularity, EpexSlot, Peak, TouSlotCode, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    EpexSlot,
+    HappyHourWindow,
+    Peak,
+    TouSlotCode,
+    bare_ean,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -14,16 +21,29 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    Platform,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER, EngieBeTouDirection
+from .const import (
+    ATTRIBUTION,
+    BRUSSELS_TIME_ZONE,
+    LOGGER,
+    EngieBeTouDirection,
+    EngieBeTouSource,
+)
 from .coordinator import (
     EngieBeEpexCoordinator,
+    EngieBeHappyHoursCoordinator,
     EngieBePeaksCoordinator,
     EngieBePeaksData,
     EngieBePricesCoordinator,
@@ -72,6 +92,7 @@ class _TouSensorKey(NamedTuple):
     ban: str
     device_ean: str
     ean: str
+    source: EngieBeTouSource
     direction: EngieBeTouDirection
 
 
@@ -210,7 +231,7 @@ async def async_setup_entry(
 
     @callback
     def _async_add_new_tou_sensors(ean: str | None = None) -> None:
-        """Add slot sensors for any household/EAN/direction combination not yet known."""
+        """Add slot sensors for any household/EAN/source/direction combination not yet known."""
         new_entities: list[EngieBeTouSlotSensor] = []
         for ban, household in runtime_data.households.items():
             tou = household.tou
@@ -219,24 +240,26 @@ async def async_setup_entry(
             for raw_ean, canonical, meter in _iter_scanned(
                 household, tou.data.meters.items(), ean
             ):
-                if (supplier := meter.supplier) is None:
-                    continue
-                for direction in EngieBeTouDirection:
-                    slots = direction.schedule(supplier)
-                    if slots is None or not slots.has_multiple_slot_codes():
+                for source in EngieBeTouSource:
+                    if (tou_schedule := source.schedule(meter)) is None:
                         continue
-                    key = _TouSensorKey(ban, canonical, raw_ean, direction)
-                    if key in tracker.known_tou:
-                        continue
-                    tracker.known_tou.add(key)
-                    new_entities.append(
-                        EngieBeTouSlotSensor(
-                            tou,
-                            device_info=household.ean_device_info(canonical),
-                            meter_ean=raw_ean,
-                            direction=direction,
+                    for direction in EngieBeTouDirection:
+                        slots = direction.schedule(tou_schedule)
+                        if slots is None or not slots.has_multiple_slot_codes():
+                            continue
+                        key = _TouSensorKey(ban, canonical, raw_ean, source, direction)
+                        if key in tracker.known_tou:
+                            continue
+                        tracker.known_tou.add(key)
+                        new_entities.append(
+                            EngieBeTouSlotSensor(
+                                tou,
+                                device_info=household.ean_device_info(canonical),
+                                meter_ean=raw_ean,
+                                source=source,
+                                direction=direction,
+                            )
                         )
-                    )
         if new_entities:
             async_add_entities(new_entities)
 
@@ -303,6 +326,37 @@ async def async_setup_entry(
     )
     entry.async_on_unload(
         runtime_data.async_add_ean_device_removed_listener(tracker.clear_ean)
+    )
+    _async_setup_happy_hours_sensors(entry, async_add_entities)
+
+
+@callback
+def _async_setup_happy_hours_sensors(
+    entry: EngieBeConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add and remove the Happy Hours sensors as households enroll and leave."""
+    runtime_data = entry.runtime_data
+
+    @callback
+    def _async_add_happy_hours_sensors(bans: list[str]) -> None:
+        """Add the Happy Hours timestamp sensors for the given households."""
+        async_add_entities(
+            EngieBeHappyHoursSensor(
+                runtime_data.households[ban].happy_hours,
+                device_info=runtime_data.households[ban].ban_device_info,
+                description=description,
+            )
+            for ban in bans
+            for description in _HAPPY_HOURS_SENSORS
+        )
+
+    entry.async_on_unload(
+        runtime_data.async_add_happy_hours_entities(
+            Platform.SENSOR,
+            tuple(description.key for description in _HAPPY_HOURS_SENSORS),
+            _async_add_happy_hours_sensors,
+        )
     )
 
 
@@ -504,7 +558,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
 
 
 class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
-    """Supplier time-of-use slot sensor on an EAN child device."""
+    """Time-of-use slot sensor on an EAN child device."""
 
     _attr_attribution = ATTRIBUTION
     _attr_device_class = SensorDeviceClass.ENUM
@@ -517,27 +571,27 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
         *,
         device_info: ChildDeviceInfo,
         meter_ean: str,
+        source: EngieBeTouSource,
         direction: EngieBeTouDirection,
     ) -> None:
         """Initialize the slot sensor."""
         super().__init__(coordinator)
         self._attr_device_info = device_info
-        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
-        self._attr_translation_key = f"supplier_{direction}_slot"
+        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_{source}_{direction}"
+        self._attr_translation_key = f"{source}_{direction}_slot"
         self._meter_ean = meter_ean
+        self._source = source
         self._direction = direction
         self._warned_codes: set[str] = set()
 
     @property
     @override
     def native_value(self) -> str | None:
-        """Return the supplier slot code covering now, or None in a schedule gap."""
+        """Return the slot code covering now, or None in a schedule gap."""
         meter = self.coordinator.data.meters.get(self._meter_ean)
-        if (
-            meter is None
-            or meter.supplier is None
-            or (direction_schedule := self._direction.schedule(meter.supplier)) is None
-        ):
+        if meter is None or (tou_schedule := self._source.schedule(meter)) is None:
+            return None
+        if (direction_schedule := self._direction.schedule(tou_schedule)) is None:
             return None
         code, _ = direction_schedule.current_slot(
             dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE
@@ -641,3 +695,59 @@ class EngieBePeaksSensor(CoordinatorEntity[EngieBePeaksCoordinator], SensorEntit
     def native_value(self) -> float | datetime | None:
         """Return the sensor value derived from the peaks data."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+
+@dataclass(frozen=True, kw_only=True)
+class EngieBeHappyHoursSensorEntityDescription(SensorEntityDescription):
+    """Describes a Happy Hours timestamp sensor entity."""
+
+    value_fn: Callable[[HappyHourWindow], datetime]
+
+
+_HAPPY_HOURS_SENSORS: tuple[EngieBeHappyHoursSensorEntityDescription, ...] = (
+    EngieBeHappyHoursSensorEntityDescription(
+        key="happy_hours_next_start",
+        translation_key="happy_hours_next_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda window: window.start,
+    ),
+    EngieBeHappyHoursSensorEntityDescription(
+        key="happy_hours_next_end",
+        translation_key="happy_hours_next_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda window: window.end,
+    ),
+)
+
+
+class EngieBeHappyHoursSensor(
+    CoordinatorEntity[EngieBeHappyHoursCoordinator], SensorEntity
+):
+    """Happy Hours timestamp sensor on a business-agreement device."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+
+    entity_description: EngieBeHappyHoursSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: EngieBeHappyHoursCoordinator,
+        *,
+        device_info: DeviceInfo,
+        description: EngieBeHappyHoursSensorEntityDescription,
+    ) -> None:
+        """Initialize the Happy Hours timestamp sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_device_info = device_info
+        self._attr_unique_id = coordinator.unique_id(description.key)
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return the bound of the running or next Happy Hours window."""
+        window = self.coordinator.data.current_or_next_window(dt_util.utcnow())
+        return None if window is None else self.entity_description.value_fn(window)

@@ -4,9 +4,11 @@ import asyncio
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from aioshelly.ble import get_name_from_model_id
+from aioshelly.ble.const import BLE_MAX_ALLOWED_ADDRESSES
 from aioshelly.ble.manufacturer_data import (
     has_rpc_over_ble,
     parse_shelly_manufacturer_data,
@@ -40,6 +42,7 @@ from homeassistant.components.bluetooth import (
     async_ble_device_from_address,
     async_clear_address_from_match_history,
     async_discovered_service_info,
+    async_scanner_by_source,
 )
 from homeassistant.config_entries import (
     SOURCE_BLUETOOTH,
@@ -57,12 +60,16 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -80,6 +87,9 @@ from .ble_provisioning import (
     async_register_zeroconf_discovery,
 )
 from .const import (
+    CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
+    CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
     CONF_SLEEP_PERIOD,
@@ -114,6 +124,8 @@ CONFIG_SCHEMA: Final = probatio.Schema(
     }
 )
 
+
+BLE_ADDRESS_RE: Final = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
 BLE_SCANNER_OPTIONS = [
     BLEScannerMode.DISABLED,
@@ -1442,26 +1454,112 @@ class OptionsFlowHandler(OptionsFlowWithReload):
             return self.async_abort(reason="no_scripts_support")
         if self.config_entry.runtime_data.rpc_zigbee_firmware:
             return self.async_abort(reason="zigbee_firmware")
+        if (coordinator := self.config_entry.runtime_data.rpc) is None:
+            return self.async_abort(reason="cannot_connect")
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            ble_filter = user_input.get(CONF_BLE_FILTER, {}).copy()
+            addresses: list[str] = []
+            for address in ble_filter.pop(CONF_BLE_ALLOWED_ADDRESSES, []):
+                formatted = format_mac(address.strip()).upper()
+                if not BLE_ADDRESS_RE.match(formatted):
+                    errors["base"] = "invalid_ble_address"
+                    break
+                if formatted not in addresses:
+                    addresses.append(formatted)
+            if not errors and len(addresses) > BLE_MAX_ALLOWED_ADDRESSES:
+                errors["base"] = "too_many_ble_addresses"
+            if not errors:
+                options = {CONF_BLE_SCANNER_MODE: user_input[CONF_BLE_SCANNER_MODE]}
+                # Leave unset filter options out of the entry so the
+                # scanner keeps its default forward-everything behavior.
+                if addresses:
+                    ble_filter[CONF_BLE_ALLOWED_ADDRESSES] = addresses
+                if ble_filter:
+                    options[CONF_BLE_FILTER] = ble_filter
+                return self.async_create_entry(data=options)
 
+        current = user_input or self.config_entry.options
+        current_filter = current.get(CONF_BLE_FILTER, {})
+        data_schema = probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_BLE_SCANNER_MODE,
+                    default=self.config_entry.options.get(
+                        CONF_BLE_SCANNER_MODE, BLEScannerMode.DISABLED
+                    ),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=BLE_SCANNER_OPTIONS,
+                        translation_key=CONF_BLE_SCANNER_MODE,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    ),
+                ),
+                probatio.Optional(CONF_BLE_FILTER): section(
+                    probatio.Schema(
+                        {
+                            probatio.Optional(
+                                CONF_BLE_ALLOWED_ADDRESSES
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=self._async_ble_address_options(
+                                        coordinator.bluetooth_source,
+                                        current_filter.get(
+                                            CONF_BLE_ALLOWED_ADDRESSES, []
+                                        ),
+                                    ),
+                                    multiple=True,
+                                    custom_value=True,
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                ),
+                            ),
+                            probatio.Optional(CONF_BLE_MIN_RSSI): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=-100,
+                                    max=-30,
+                                    step=1,
+                                    mode=NumberSelectorMode.BOX,
+                                    unit_of_measurement=(
+                                        SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+                                    ),
+                                ),
+                            ),
+                        }
+                    ),
+                    SectionConfig(collapsed=True),
+                ),
+            }
+        )
         return self.async_show_form(
             step_id="init",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(
-                        CONF_BLE_SCANNER_MODE,
-                        default=self.config_entry.options.get(
-                            CONF_BLE_SCANNER_MODE, BLEScannerMode.DISABLED
-                        ),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=BLE_SCANNER_OPTIONS,
-                            translation_key=CONF_BLE_SCANNER_MODE,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        ),
-                    ),
-                }
-            ),
+            data_schema=self.add_suggested_values_to_schema(data_schema, current),
+            errors=errors or None,
+            description_placeholders={"max_addresses": str(BLE_MAX_ALLOWED_ADDRESSES)},
         )
+
+    @callback
+    def _async_ble_address_options(
+        self, source: str, selected: list[str]
+    ) -> list[SelectOptionDict]:
+        """Return the Bluetooth devices this Shelly currently hears.
+
+        Addresses that are already selected are always included, so a
+        device that is temporarily out of range stays in the list.
+        """
+        names: dict[str, str] = dict.fromkeys(selected, "")
+        # Use this scanner's own cache: the global discovery list keeps only
+        # one source per address and would hide devices another adapter hears.
+        if scanner := async_scanner_by_source(self.hass, source):
+            for address, (
+                device,
+                advertisement,
+            ) in scanner.discovered_devices_and_advertisement_data.items():
+                names[address] = advertisement.local_name or device.name or ""
+        return [
+            SelectOptionDict(
+                value=address,
+                label=f"{name} ({address})" if name and name != address else address,
+            )
+            for address, name in sorted(names.items())
+        ]
