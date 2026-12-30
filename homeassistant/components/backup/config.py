@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Self, TypedDict
 
 from cronsim import CronSim
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.typing import Undefined
@@ -35,6 +35,10 @@ DEFAULT_BACKUP_TIME = dt.time(4, 45)
 # Randomize the start time of the backup by up to 60 minutes to avoid
 # all backups running at the same time.
 BACKUP_START_TIME_JITTER = 60 * 60
+
+# How often to check again for a backup which is due before Home Assistant has
+# started. The backup manager refuses to create backups until then.
+BACKUP_STARTUP_RETRY = 60
 
 
 class StoredBackupConfig(TypedDict):
@@ -574,6 +578,7 @@ class BackupSchedule:
         """Schedule the next backup."""
         self._unschedule_next(manager)
         now = dt_util.now()
+        first_schedule = self.cron_event is None
         if (cron_event := self.cron_event) is None:
             # The stored timestamp has a fixed UTC offset, which does not follow DST
             seed_time = dt_util.as_local(
@@ -586,17 +591,27 @@ class BackupSchedule:
             # schedule a backup at next daily time once
             # if we missed the last scheduled backup
             time = self.time if self.time is not None else DEFAULT_BACKUP_TIME
+            search_from = now
+            if first_schedule and self.time is None:
+                # Today's backup may still be due: without a set time it starts
+                # at a random point in the hour after the default time.
+                last_attempted = manager.config.data.last_attempted_automatic_backup
+                if (
+                    last_attempted is None
+                    or dt_util.as_local(last_attempted).date() < now.date()
+                ):
+                    search_from -= timedelta(seconds=BACKUP_START_TIME_JITTER)
             cron_event = CronSim(
-                CRON_PATTERN_DAILY.format(m=time.minute, h=time.hour), now
+                CRON_PATTERN_DAILY.format(m=time.minute, h=time.hour), search_from
             )
             next_time = next(cron_event)
             # reseed the cron event attribute
             # add a day to the next time to avoid scheduling at the same time again
-            self.cron_event = CronSim(cron_pattern, now + timedelta(days=1))
+            self.cron_event = CronSim(cron_pattern, search_from + timedelta(days=1))
 
             # Compare the computed next time with the next time from the cron pattern
             # to determine if an additional backup has been scheduled
-            cron_event_configured = CronSim(cron_pattern, now)
+            cron_event_configured = CronSim(cron_pattern, search_from)
             next_configured_time = next(cron_event_configured)
             self.next_automatic_backup_additional = next_time < next_configured_time
         else:
@@ -604,6 +619,12 @@ class BackupSchedule:
 
         async def _create_backup(now: datetime) -> None:
             """Create backup."""
+            if manager.hass.state in (CoreState.not_running, CoreState.starting):
+                manager.remove_next_backup_event = async_call_later(
+                    manager.hass, BACKUP_STARTUP_RETRY, _create_backup
+                )
+                return
+
             manager.remove_next_backup_event = None
             self._schedule_next(cron_pattern, manager)
 
@@ -618,7 +639,13 @@ class BackupSchedule:
         if self.time is None:
             # randomize the start time of the backup by up to 60 minutes if the time is
             # not set to avoid all backups running at the same time
-            next_time += timedelta(seconds=random.randint(0, BACKUP_START_TIME_JITTER))
+            # Do not pick a time which has already passed
+            earliest = max(0, int((now - next_time).total_seconds()))
+            next_time += timedelta(
+                seconds=random.randint(
+                    earliest, max(earliest, BACKUP_START_TIME_JITTER)
+                )
+            )
         LOGGER.debug("Scheduling next automatic backup at %s", next_time)
         self.next_automatic_backup = next_time
         manager.remove_next_backup_event = async_track_point_in_time(
@@ -755,7 +782,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             return dict(
                 sorted(
                     backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(backups) - global_copies, 0)]
             )
 
@@ -791,7 +820,9 @@ async def delete_backups_exceeding_configured_count(manager: BackupManager) -> N
             backups_to_delete_by_agent[agent_id] = dict(
                 sorted(
                     agent_backups.items(),
-                    key=lambda backup_item: backup_item[1].date,
+                    key=lambda backup_item: dt_util.parse_datetime(
+                        backup_item[1].date, raise_on_error=True
+                    ),
                 )[: max(len(agent_backups) - copies, 0)]
             )
 

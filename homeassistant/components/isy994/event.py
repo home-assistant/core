@@ -23,11 +23,11 @@ from pyisy.helpers import NodeProperty
 from pyisy.nodes import Node, NodeChangedEvent
 
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     ButtonEventType,
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,
+    EventEntityStateAttribute,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -199,6 +199,8 @@ class ISYButtonEvent(ISYNodeEntity, EventEntity):
             ATTR_DIRECTION: control_event.direction
         }
         if control_event.press_count is not None:
-            event_attributes[ATTR_PRESS_COUNT] = control_event.press_count
+            event_attributes[EventEntityStateAttribute.PRESS_COUNT] = (
+                control_event.press_count
+            )
         self._trigger_event(control_event.event_type, event_attributes)
         self.async_write_ha_state()

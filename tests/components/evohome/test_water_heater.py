@@ -3,55 +3,55 @@
 Not all evohome systems will have a DHW zone.
 """
 
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterService,
     WaterHeaterServiceArgument,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .conftest import setup_evohome
 from .const import TEST_INSTALLS_WITH_DHW
 
+pytestmark = pytest.mark.usefixtures("water_heater_only", "evohome")
 
-@pytest.mark.parametrize("install", TEST_INSTALLS_WITH_DHW)
+
+@pytest.fixture
+def water_heater_only() -> Generator[None]:
+    """Set up only the water heater platform."""
+    with patch("homeassistant.components.evohome.PLATFORMS", [Platform.WATER_HEATER]):
+        yield
+
+
+@pytest.mark.parametrize("install", ["sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
-    config: dict[str, str],
-    install: str,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test entities and their states after setup of evohome."""
+    """Test the water heaters created after setup of evohome."""
 
-    # Cannot use the evohome fixture, as need to set dtm first
-    #  - some extended state attrs are relative the current time
-    freezer.move_to("2024-07-10T12:00:00Z")
-
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
-
-    water_heater_states = hass.states.async_all(WATER_HEATER_DOMAIN)
-    assert water_heater_states
-
-    for x in water_heater_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
-@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("install", "setup_time"),
+    [pytest.param("default", "2024-07-10T05:30:00Z", id="default")],
+)
 async def test_entities_update_over_time(
     hass: HomeAssistant,
-    config: dict[str, str],
-    install: str,
     snapshot: SnapshotAssertion,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -60,21 +60,15 @@ async def test_entities_update_over_time(
     Verifies that time-dependent state attrs (e.g. schedules) vary as time advances.
     """
 
-    # Cannot use the evohome fixture here, as need to set dtm first
-    #  - some extended state attrs are relative the current time
-    freezer.move_to("2024-07-10T05:30:00Z")
+    for x in hass.states.async_all(WATER_HEATER_DOMAIN):
+        assert x == snapshot(name=f"{x.entity_id}-state-initial")
 
-    # stay inside this context to have the mocked RESTful API
-    async for _ in setup_evohome(hass, config, install=install):
-        for x in hass.states.async_all(WATER_HEATER_DOMAIN):
-            assert x == snapshot(name=f"{x.entity_id}-state-initial")
+    freezer.tick(timedelta(hours=12))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-        freezer.tick(timedelta(hours=12))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        for x in hass.states.async_all(WATER_HEATER_DOMAIN):
-            assert x == snapshot(name=f"{x.entity_id}-state-updated")
+    for x in hass.states.async_all(WATER_HEATER_DOMAIN):
+        assert x == snapshot(name=f"{x.entity_id}-state-updated")
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS_WITH_DHW)

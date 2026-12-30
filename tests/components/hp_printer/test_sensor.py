@@ -4,7 +4,7 @@ from collections.abc import Generator
 from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
-from aiohpprinter import HpPrinterData, HpPrinterStatus
+from aiohpprinter import HpConsumable, HpPrinterData, HpPrinterStatus
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -143,3 +143,64 @@ async def test_consumable_removed(
 
     assert (state := hass.states.get(CYAN_LEVEL))
     assert state.state == "40.0"
+
+
+@pytest.mark.parametrize(
+    ("consumable_id", "color"),
+    [
+        pytest.param("K", "black", id="black"),
+        pytest.param("C", "cyan", id="cyan"),
+        pytest.param("M", "magenta", id="magenta"),
+        pytest.param("Y", "yellow", id="yellow"),
+    ],
+)
+async def test_ink_tank(
+    hass: HomeAssistant,
+    mock_hp_printer: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_data: HpPrinterData,
+    entity_registry: er.EntityRegistry,
+    consumable_id: str,
+    color: str,
+) -> None:
+    """Test an ink tank gets only a level sensor, named apart from its cartridge."""
+    tank_id = f"{consumable_id}_tank"
+    mock_hp_printer.update.return_value = replace(
+        mock_data,
+        consumables={
+            consumable_id: HpConsumable(
+                consumable_id=consumable_id,
+                percentage_level_remaining=40.0,
+            ),
+            tank_id: HpConsumable(
+                consumable_id=tank_id,
+                percentage_level_remaining=100.0,
+                estimated_pages_remaining=6000,
+            ),
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert (
+        state := hass.states.get(f"sensor.hp_officejet_pro_9020_series_{color}_level")
+    )
+    assert state.state == "40.0"
+    assert state.name == f"HP OfficeJet Pro 9020 series {color.capitalize()} level"
+    assert (
+        state := hass.states.get(
+            f"sensor.hp_officejet_pro_9020_series_{color}_tank_level"
+        )
+    )
+    assert state.state == "100.0"
+    assert state.name == f"HP OfficeJet Pro 9020 series {color.capitalize()} tank level"
+    # The tank reports a page estimate, but only gets a level sensor.
+    assert {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.unique_id.startswith(f"{mock_config_entry.unique_id}_{consumable_id}_")
+    } == {
+        f"{mock_config_entry.unique_id}_{consumable_id}_level",
+        f"{mock_config_entry.unique_id}_{tank_id}_level",
+    }

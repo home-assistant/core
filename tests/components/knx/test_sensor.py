@@ -31,9 +31,12 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
+
+_HVAC_MODE_OPTIONS = ["auto", "comfort", "standby", "economy", "building_protection"]
 
 
 async def test_sensor(hass: HomeAssistant, knx: KNXTestKit) -> None:
@@ -157,6 +160,275 @@ async def test_sensor_restore_ignores_stale_attributes(
     )
 
 
+@pytest.mark.parametrize(
+    ("value_type", "payload", "expected_state", "device_class"),
+    [
+        (
+            "datetime",
+            # 2024-06-15 12:30:45 local time (US/Pacific in tests)
+            (0x7C, 0x06, 0x0F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+            "2024-06-15T19:30:45+00:00",
+            SensorDeviceClass.TIMESTAMP,
+        ),
+        (
+            "19.001",
+            (0x7C, 0x06, 0x0F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+            "2024-06-15T19:30:45+00:00",
+            SensorDeviceClass.TIMESTAMP,
+        ),
+        ("date", (0x0F, 0x06, 0x18), "2024-06-15", SensorDeviceClass.DATE),
+        ("11.001", (0x0F, 0x06, 0x18), "2024-06-15", SensorDeviceClass.DATE),
+    ],
+)
+async def test_sensor_date_datetime(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    value_type: str,
+    payload: tuple[int, ...],
+    expected_state: str,
+    device_class: SensorDeviceClass,
+) -> None:
+    """Test date and datetime KNX sensors."""
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "1/1/1",
+                CONF_TYPE: value_type,
+            }
+        }
+    )
+    knx.assert_state("sensor.test", STATE_UNKNOWN)
+    await knx.assert_read("1/1/1")
+    await knx.receive_response("1/1/1", payload)
+    knx.assert_state("sensor.test", expected_state, device_class=device_class)
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+
+
+@pytest.mark.parametrize(
+    ("value_type", "valid_payload", "invalid_payload"),
+    [
+        (
+            "datetime",
+            (0x7C, 0x06, 0x0F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+            # time fields flagged as invalid
+            (0x7C, 0x06, 0x0F, 0xC0, 0x00, 0x00, 0x02, 0x00),
+        ),
+        (
+            "datetime",
+            (0x7C, 0x06, 0x0F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+            (0x7C, 0x02, 0x1F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+        ),
+        ("date", (0x0F, 0x06, 0x18), (0x1F, 0x02, 0x18)),  # 31st of February
+    ],
+)
+async def test_sensor_date_datetime_invalid_value(
+    knx: KNXTestKit,
+    value_type: str,
+    valid_payload: tuple[int, ...],
+    invalid_payload: tuple[int, ...],
+) -> None:
+    """Test values not resolving to a date or point in time yield unknown state."""
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "1/1/1",
+                CONF_TYPE: value_type,
+            }
+        }
+    )
+    await knx.assert_read("1/1/1")
+    await knx.receive_response("1/1/1", valid_payload)
+    assert knx.hass.states.get("sensor.test").state != STATE_UNKNOWN
+    await knx.receive_write("1/1/1", invalid_payload)
+    knx.assert_state("sensor.test", STATE_UNKNOWN)
+
+
+@pytest.mark.parametrize(
+    ("value_type", "native_value", "expected_state"),
+    [
+        (
+            "datetime",
+            {
+                "__type": "<class 'datetime.datetime'>",
+                "isoformat": "2024-06-15T19:30:45+00:00",
+            },
+            "2024-06-15T19:30:45+00:00",
+        ),
+        (
+            "date",
+            {"__type": "<class 'datetime.date'>", "isoformat": "2024-06-15"},
+            "2024-06-15",
+        ),
+    ],
+)
+async def test_sensor_date_datetime_restore(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    value_type: str,
+    native_value: dict[str, str],
+    expected_state: str,
+) -> None:
+    """Test restoring date and datetime KNX sensor state."""
+    fake_state = State("sensor.test", "ignored in favour of native_value")
+    extra_data = {"native_value": native_value, "native_unit_of_measurement": None}
+    mock_restore_cache_with_extra_data(hass, [(fake_state, extra_data)])
+
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "2/2/2",
+                CONF_TYPE: value_type,
+                CONF_SYNC_STATE: False,
+            }
+        }
+    )
+    knx.assert_state("sensor.test", expected_state)
+
+
+@pytest.mark.parametrize(
+    ("value_type", "translation_key", "payload", "expected_state", "options"),
+    [
+        ("hvac_mode", "hvac_mode", (0x01,), "comfort", _HVAC_MODE_OPTIONS),
+        ("20.102", "hvac_mode", (0x04,), "building_protection", _HVAC_MODE_OPTIONS),
+        (
+            "20.105",
+            "hvac_controller_mode",
+            (0x14,),
+            "nodem",
+            [
+                "auto",
+                "heat",
+                "morning_warmup",
+                "cool",
+                "night_purge",
+                "precool",
+                "off",
+                "test",
+                "emergency_heat",
+                "fan_only",
+                "free_cool",
+                "ice",
+                "maximum_heating_mode",
+                "economic_heat_cool_mode",
+                "dehumidification",
+                "calibration_mode",
+                "emergency_cool_mode",
+                "emergency_steam_mode",
+                "nodem",
+            ],
+        ),
+        (
+            "changeover_mode",
+            "changeover_mode",
+            (0x02,),
+            "heating_only",
+            ["auto", "cooling_only", "heating_only"],
+        ),
+        (
+            "enable_hc_stage",
+            "enable_hc_stage",
+            (0x03,),
+            "both_stages",
+            ["disabled", "stage_a", "stage_b", "both_stages"],
+        ),
+    ],
+)
+async def test_sensor_enum(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    knx: KNXTestKit,
+    value_type: str,
+    translation_key: str,
+    payload: tuple[int, ...],
+    expected_state: str,
+    options: list[str],
+) -> None:
+    """Test enum KNX sensors."""
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "1/1/1",
+                CONF_TYPE: value_type,
+            }
+        }
+    )
+    knx.assert_state("sensor.test", STATE_UNKNOWN)
+    await knx.assert_read("1/1/1")
+    await knx.receive_response("1/1/1", payload)
+    knx.assert_state(
+        "sensor.test",
+        expected_state,
+        device_class=SensorDeviceClass.ENUM,
+        friendly_name="test",
+        options=options,
+    )
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    entity_entry = entity_registry.async_get("sensor.test")
+    assert entity_entry is not None
+    # state translations are provided per DPT
+    assert entity_entry.translation_key == translation_key
+
+
+async def test_sensor_enum_invalid_value(knx: KNXTestKit) -> None:
+    """Test values not defined in an enum DPT do not update the state."""
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "1/1/1",
+                CONF_TYPE: "hvac_mode",
+            }
+        }
+    )
+    await knx.assert_read("1/1/1")
+    await knx.receive_response("1/1/1", (0x01,))
+    knx.assert_state("sensor.test", "comfort")
+    await knx.receive_write("1/1/1", (0xFF,))
+    knx.assert_state("sensor.test", "comfort")
+
+
+@pytest.mark.parametrize(
+    ("native_value", "expected_state"),
+    [
+        pytest.param("economy", "economy", id="valid_option"),
+        pytest.param("ECONOMY", STATE_UNKNOWN, id="not_in_options"),
+        pytest.param(21.0, STATE_UNKNOWN, id="numeric_value"),
+    ],
+)
+async def test_sensor_enum_restore(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    native_value: str | float,
+    expected_state: str,
+) -> None:
+    """Test restoring enum KNX sensor state only if it is a valid option."""
+    fake_state = State("sensor.test", "ignored in favour of native_value")
+    extra_data = {"native_value": native_value, "native_unit_of_measurement": None}
+    mock_restore_cache_with_extra_data(hass, [(fake_state, extra_data)])
+
+    await knx.setup_integration(
+        {
+            SensorSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CONF_STATE_ADDRESS: "2/2/2",
+                CONF_TYPE: "hvac_mode",
+                CONF_SYNC_STATE: False,
+            }
+        }
+    )
+    knx.assert_state("sensor.test", expected_state, options=_HVAC_MODE_OPTIONS)
+
+
 async def test_last_reported(
     hass: HomeAssistant,
     knx: KNXTestKit,
@@ -246,6 +518,17 @@ async def test_always_callback(hass: HomeAssistant, knx: KNXTestKit) -> None:
         {"unit_of_measurement": "invalid"},
         {"device_class": "energy", "unit_of_measurement": "invalid"},
         {"entity_category": "config"},  # sensors can not be added as config entities
+        # attributes of enum sensors can not be overridden
+        {CONF_TYPE: "hvac_mode", "device_class": "temperature"},
+        {CONF_TYPE: "20.105", "state_class": "measurement"},
+        {CONF_TYPE: "changeover_mode", "unit_of_measurement": "mode"},
+        {CONF_TYPE: "switch"},  # 1-bit enum DPTs are not supported for sensors
+        # attributes of date and datetime sensors can not be overridden
+        {CONF_TYPE: "datetime", "device_class": "date"},
+        {CONF_TYPE: "datetime", "state_class": "measurement"},
+        {CONF_TYPE: "date", "unit_of_measurement": "d"},
+        {CONF_TYPE: "time"},  # time of day is not supported for sensors
+        {CONF_TYPE: "color_rgb"},  # other complex DPTs are not supported
     ],
 )
 async def test_sensor_yaml_attribute_validation(
@@ -315,6 +598,43 @@ async def test_sensor_yaml_attribute_validation(
                 "device_class": SensorDeviceClass.ENERGY,
                 "state_class": SensorStateClass.TOTAL_INCREASING,
             },
+        ),
+        (
+            {"ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "20.102"}},
+            (0x03,),
+            {
+                "state": "economy",
+                "device_class": SensorDeviceClass.ENUM,
+                "options": _HVAC_MODE_OPTIONS,
+            },
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "20.107"},
+                "device_class": "enum",  # default may be set explicitly
+            },
+            (0x01,),
+            {
+                "state": "cooling_only",
+                "device_class": SensorDeviceClass.ENUM,
+                "options": ["auto", "cooling_only", "heating_only"],
+            },
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "19.001"},
+                "device_class": "timestamp",  # default may be set explicitly
+            },
+            (0x7C, 0x06, 0x0F, 0xCC, 0x1E, 0x2D, 0x00, 0x00),
+            {
+                "state": "2024-06-15T19:30:45+00:00",
+                "device_class": SensorDeviceClass.TIMESTAMP,
+            },
+        ),
+        (
+            {"ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "11.001"}},
+            (0x0F, 0x06, 0x18),
+            {"state": "2024-06-15", "device_class": SensorDeviceClass.DATE},
         ),
     ],
 )
@@ -397,6 +717,34 @@ async def test_sensor_ui_load(knx: KNXTestKit) -> None:
                     "dpt": "9.001",  # temperature 2 byte float
                 },
                 "device_class": "enum",  # options can not be configured
+                "sync_state": True,
+            }
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "20.102"},
+                "device_class": "temperature",  # can not be overridden for enum
+                "sync_state": True,
+            }
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "20.105"},
+                "state_class": "measurement",  # can not be set for enum
+                "sync_state": True,
+            }
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "19.001"},
+                "device_class": "date",  # can not be overridden for datetime
+                "sync_state": True,
+            }
+        ),
+        (
+            {
+                "ga_sensor": {"state": "1/1/1", "passive": [], "dpt": "11.001"},
+                "unit_of_measurement": "d",  # can not be set for date
                 "sync_state": True,
             }
         ),

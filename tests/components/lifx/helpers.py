@@ -154,6 +154,18 @@ def assert_color_written(
     )
 
 
+def written_brightness(device: MockDevice) -> set[float]:
+    """Return every brightness the only color write left on a device's zones."""
+    if isinstance(device, MultiZoneLight):
+        device.set_all_color_zones.assert_awaited_once()
+        return {
+            color.brightness for color in device.set_all_color_zones.await_args.args[0]
+        }
+    device.set_waveform_optional.assert_awaited_once()
+    assert device.set_waveform_optional.await_args.kwargs["set_brightness"]
+    return {device.set_waveform_optional.await_args.args[0].brightness}
+
+
 def set_connectivity(device: MockDevice, connectivity: Connectivity) -> None:
     """Report the radio as discovery metadata would."""
     device._set_connectivity(connectivity)

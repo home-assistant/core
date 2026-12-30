@@ -1,7 +1,5 @@
 """Tests for PAJ GPS device tracker."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch

@@ -36,18 +36,14 @@ from homeassistant.components.fully_kiosk.coordinator import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_TITLE,
-    ATTR_VERSION,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
     UpdateEntityFeature,
     UpdateEntityStateAttribute,
+    UpdateService,
+    UpdateServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -98,8 +94,10 @@ async def install(hass: HomeAssistant, version: str | None = None) -> None:
     """Install an update."""
     data = {ATTR_ENTITY_ID: ENTITY_ID}
     if version is not None:
-        data[ATTR_VERSION] = version
-    await hass.services.async_call(UPDATE_DOMAIN, SERVICE_INSTALL, data, blocking=True)
+        data[UpdateServiceArgument.VERSION] = version
+    await hass.services.async_call(
+        UPDATE_DOMAIN, UpdateService.INSTALL, data, blocking=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -177,12 +175,15 @@ async def test_install_latest(
     entity_state = hass.states.get(ENTITY_ID)
     assert entity_state.state == state
     assert (
-        entity_state.attributes[ATTR_INSTALLED_VERSION]
+        entity_state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == (device_info["appVersionName"])
     )
-    assert entity_state.attributes[ATTR_LATEST_VERSION] == latest_version
-    assert entity_state.attributes[ATTR_TITLE] == title
-    assert entity_state.attributes[ATTR_IN_PROGRESS] is False
+    assert (
+        entity_state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == latest_version
+    )
+    assert entity_state.attributes[UpdateEntityStateAttribute.TITLE] == title
+    assert entity_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     assert entity_state.attributes[ATTR_SUPPORTED_FEATURES] == (
         UpdateEntityFeature.INSTALL
         | UpdateEntityFeature.SPECIFIC_VERSION
@@ -191,7 +192,12 @@ async def test_install_latest(
     )
 
     async def install_release(release: Release, **kwargs: Any) -> None:
-        assert hass.states.get(ENTITY_ID).attributes[ATTR_IN_PROGRESS] is True
+        assert (
+            hass.states.get(ENTITY_ID).attributes[
+                UpdateEntityStateAttribute.IN_PROGRESS
+            ]
+            is True
+        )
         device_info["appVersionName"] = latest_version
 
     mock_fully_kiosk.installRelease.side_effect = install_release
@@ -204,8 +210,11 @@ async def test_install_latest(
     )
     entity_state = hass.states.get(ENTITY_ID)
     assert entity_state.state == STATE_OFF
-    assert entity_state.attributes[ATTR_INSTALLED_VERSION] == latest_version
-    assert entity_state.attributes[ATTR_IN_PROGRESS] is False
+    assert (
+        entity_state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == latest_version
+    )
+    assert entity_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 async def test_firmware_version_updated(
@@ -400,8 +409,10 @@ async def test_google_play_edition(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.54.1-play"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.61.4"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.54.1-play"
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.61.4"
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
 
     with pytest.raises(
@@ -440,7 +451,7 @@ async def test_install_error(
     assert excinfo.value.translation_key == translation_key
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.parametrize("device_info", [{"isRooted": False}], indirect=True)
@@ -496,7 +507,7 @@ async def test_install_restart(
         await refreshed.wait()
         state = hass.states.get(ENTITY_ID)
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
         mock_fully_kiosk.getDeviceInfo.side_effect = None
         mock_fully_kiosk.getDeviceInfo.return_value = {
             **device_info,
@@ -509,7 +520,7 @@ async def test_install_restart(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     # The restart is expected, so it is not logged as an error
     assert "is unavailable: The device cannot be reached" in caplog.text
     assert not [record for record in caplog.records if record.levelname == "ERROR"]
@@ -591,7 +602,10 @@ async def test_feed_without_matching_release(
         RELEASES_URL, text="<rss><item><title>Empty</title></item></rss>"
     )
     await setup_integration()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_LATEST_VERSION] is None
+    assert (
+        hass.states.get(ENTITY_ID).attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        is None
+    )
 
 
 async def test_manual_check(
@@ -606,7 +620,7 @@ async def test_manual_check(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {ATTR_ENTITY_ID: ENTITY_ID},
         blocking=True,
     )

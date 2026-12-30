@@ -1,4 +1,11 @@
 {
+  "entity": {
+    "sensor": {
+      "service_messages": {
+        "default": "mdi:gradient-vertical"
+      }
+    }
+  },
   "services": {
     "put_paramset": {
       "service": "mdi:cog"

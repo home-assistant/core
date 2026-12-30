@@ -15,12 +15,12 @@ from homeassistant.util import slugify
 from .audio_enhancer import AudioEnhancer, EnhancedAudioChunk, MicroVadSpeexEnhancer
 from .const import BYTES_PER_CHUNK, MS_PER_CHUNK, SAMPLE_WIDTH, SATELLITE_ABORT
 from .controller import PipelineController
-from .error import SpeechToTextError
+from .error import PipelineRunValidationError, SpeechToTextError
 from .models import PipelineEvent, PipelineEventType, PipelineStage
 from .vad import AudioBuffer, chunk_samples
 
 if TYPE_CHECKING:
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +51,18 @@ async def _take_audio(
     return bytes(taken), _rest_of_stream()
 
 
+def validate_audio_input(request: PipelineInput) -> None:
+    """Check that the input of a run has the audio of the user."""
+    if request.stt_metadata is None:
+        raise PipelineRunValidationError("stt_metadata is required for speech-to-text")
+    if request.stt_stream is None:
+        raise PipelineRunValidationError("stt_stream is required for speech-to-text")
+    if (request.wake_word_audio_ms is not None) and (request.wake_word_phrase is None):
+        raise PipelineRunValidationError(
+            "wake_word_phrase is required with wake_word_audio_ms"
+        )
+
+
 @dataclass
 class AudioInput:
     """The audio of the user, from the satellite to the stages that hear it."""
@@ -78,7 +90,7 @@ class AudioInput:
             )
 
     async def async_open(
-        self, request: _PipelineProcessorRequest
+        self, request: PipelineInput
     ) -> AsyncIterable[EnhancedAudioChunk] | None:
         """Return the processed audio, or None if its wake word was refused."""
         stt_stream = request.stt_stream
@@ -127,6 +139,12 @@ class AudioInput:
         # pipeline detects the wake word itself
         return self._async_process_audio(stt_stream, skipped_ms)
 
+    @callback
+    def stop_vad(self) -> None:
+        """Stop voice activity detection when nothing reads its result."""
+        if self.audio_enhancer is not None:
+            self.audio_enhancer.stop_vad()
+
     async def async_close_run(self) -> None:
         """Let the run go, once the command is over or the pipeline is."""
         if self.audio_run is None:
@@ -155,7 +173,7 @@ class AudioInput:
 
     async def _async_start_audio_run(
         self,
-        request: _PipelineProcessorRequest,
+        request: PipelineInput,
         audio_stream: AsyncIterable[bytes],
     ) -> voice_support.AudioRun | None:
         """Open an audio run over the stream, or None to go on without one."""

@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import datetime, time, timedelta
+import errno
 from unittest import mock
 from unittest.mock import MagicMock, patch
 
@@ -337,8 +338,33 @@ async def test_xiaomi_vacuum_battery_sensor_missing(
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "message"),
+    [
+        pytest.param(
+            DeviceException("dummy exception"),
+            "Error fetching test_vacuum_cleaner_error data: dummy exception",
+            id="device_exception",
+        ),
+        pytest.param(
+            OSError(errno.ENETUNREACH, "Network is unreachable"),
+            "Error fetching test_vacuum_cleaner_error data: "
+            "[Errno 101] Network is unreachable",
+            id="network_unreachable",
+        ),
+        pytest.param(
+            TimeoutError,
+            "Timeout fetching test_vacuum_cleaner_error data",
+            id="timeout",
+        ),
+    ],
+)
 async def test_xiaomi_exceptions(
-    hass: HomeAssistant, mock_mirobo_is_on: MagicMock
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_mirobo_is_on: MagicMock,
+    side_effect: Exception | type[Exception],
+    message: str,
 ) -> None:
     """Test error logging on exceptions."""
     entity_name = "test_vacuum_cleaner_error"
@@ -355,7 +381,7 @@ async def test_xiaomi_exceptions(
     assert_availability(True)
 
     # Second update causes an exception, which should be logged
-    mock_mirobo_is_on.status.side_effect = DeviceException("dummy exception")
+    mock_mirobo_is_on.status.side_effect = side_effect
     future = dt_util.utcnow() + timedelta(seconds=60)
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -371,6 +397,8 @@ async def test_xiaomi_exceptions(
 
     assert_availability(False)
     assert mock_mirobo_is_on.status.call_count == 1
+    assert caplog.text.count(message) == 1
+    assert "Unexpected error" not in caplog.text
 
 
 async def test_xiaomi_vacuum_services(
@@ -652,6 +680,31 @@ async def test_xiaomi_vacuum_fanspeeds(
         )
     assert exc_info.value.translation_key == "invalid_fan_speed"
     mock_mirobo_fanspeeds.set_fan_speed.assert_not_called()
+
+
+async def test_reconnect_uses_new_message_ids(
+    hass: HomeAssistant, mock_mirobo_is_on: MagicMock
+) -> None:
+    """Test a new connection does not start with already used message IDs."""
+    with (
+        patch(
+            "homeassistant.components.xiaomi_miio.RoborockVacuum",
+            return_value=mock_mirobo_is_on,
+        ) as mock_vacuum,
+        patch(
+            "homeassistant.components.xiaomi_miio.device.random",
+            mock.Mock(randrange=mock.Mock(side_effect=[100, 2000])),
+        ),
+    ):
+        await setup_component(hass, "test_vacuum")
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert [call.kwargs["start_id"] for call in mock_vacuum.call_args_list] == [
+        100,
+        2000,
+    ]
 
 
 async def setup_component(hass: HomeAssistant, entity_name: str) -> str:

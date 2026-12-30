@@ -3,6 +3,7 @@
 from datetime import datetime, time
 from typing import Any, override
 
+from pyschlage import Lock
 from pyschlage.code import (
     AccessCode,
     MultiRecurringSchedule,
@@ -112,16 +113,20 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
                 translation_key="schlage_code_exists",
             )
 
-    async def _async_fetch_access_codes(self) -> dict[str, AccessCode] | None:
+    async def _async_fetch_access_codes(
+        self,
+    ) -> tuple[Lock, dict[str, AccessCode] | None]:
         """Fetch access codes from the lock on demand."""
+        # A coordinator refresh may replace self._lock while this is in flight.
+        lock = self._lock
         try:
-            await self.hass.async_add_executor_job(self._lock.refresh_access_codes)
+            await self.hass.async_add_executor_job(lock.refresh_access_codes)
         except SchlageError as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="schlage_refresh_failed",
             ) from ex
-        return self._lock.access_codes
+        return lock, lock.access_codes
 
     async def add_code(
         self,
@@ -143,24 +148,31 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
 
         schedule = None
         if start_datetime is not None and end_datetime is not None:
-            start_utc = dt_util.as_utc(start_datetime)
-            end_utc = dt_util.as_utc(end_datetime)
-            if start_utc >= end_utc:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="schlage_start_after_end",
-                )
+            tz = dt_util.get_default_time_zone()
+            start_aware = (
+                start_datetime.replace(tzinfo=tz)
+                if start_datetime.tzinfo is None
+                else start_datetime
+            )
+            end_aware = (
+                end_datetime.replace(tzinfo=tz)
+                if end_datetime.tzinfo is None
+                else end_datetime
+            )
             try:
-                schedule = TemporarySchedule.from_aware(
-                    start_utc, end_utc, dt_util.get_default_time_zone()
-                )
+                schedule = TemporarySchedule.from_aware(start_aware, end_aware, tz)
             except ValueError as ex:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="schlage_invalid_schedule_timezone",
                 ) from ex
+            if dt_util.as_utc(start_aware) >= dt_util.as_utc(end_aware):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="schlage_start_after_end",
+                )
 
-        codes = await self._async_fetch_access_codes()
+        lock, codes = await self._async_fetch_access_codes()
         self._validate_code_name(codes, name)
         self._validate_code_value(codes, code)
 
@@ -171,9 +183,7 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
             schedule=schedule,
         )
         try:
-            await self.hass.async_add_executor_job(
-                self._lock.add_access_code, access_code
-            )
+            await self.hass.async_add_executor_job(lock.add_access_code, access_code)
         except SchlageError as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -183,7 +193,7 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
 
     async def delete_code(self, name: str) -> None:
         """Delete a lock code."""
-        codes = await self._async_fetch_access_codes()
+        _, codes = await self._async_fetch_access_codes()
         if not codes:
             return
 
@@ -233,10 +243,14 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
     ) -> dict[str, Any] | None:
         """Serialize a pyschlage schedule."""
         if isinstance(schedule, TemporarySchedule):
+            try:
+                start, end = schedule.to_aware(dt_util.get_default_time_zone())
+            except ValueError:
+                start, end = schedule.start, schedule.end
             return {
                 "type": "temporary",
-                "start_datetime": schedule.start.isoformat(),
-                "end_datetime": schedule.end.isoformat(),
+                "start_datetime": start.isoformat(),
+                "end_datetime": end.isoformat(),
             }
         if isinstance(schedule, MultiRecurringSchedule):
             schedules: list[RecurringSchedule] = []
@@ -256,18 +270,16 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
 
     async def get_codes(self) -> ServiceResponse:
         """Get lock codes."""
-        await self._async_fetch_access_codes()
+        _, codes = await self._async_fetch_access_codes()
 
-        if self._lock.access_codes:
+        if codes:
             return {
-                code: {
-                    "name": self._lock.access_codes[code].name,
-                    "code": self._lock.access_codes[code].code,
-                    "access_code_id": self._lock.access_codes[code].access_code_id,
-                    "schedule": self._serialize_schedule(
-                        self._lock.access_codes[code].schedule
-                    ),
+                code_id: {
+                    "name": code.name,
+                    "code": code.code,
+                    "access_code_id": code.access_code_id,
+                    "schedule": self._serialize_schedule(code.schedule),
                 }
-                for code in self._lock.access_codes
+                for code_id, code in codes.items()
             }
         return {}

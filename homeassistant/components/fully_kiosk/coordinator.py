@@ -133,7 +133,9 @@ class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.fully.getDeviceInfo(), self.fully.getSettings()
                 )
         except FullyKioskError as error:
-            raise UpdateFailed(error) from error
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="update_failed"
+            ) from error
         except (TimeoutError, aiohttp.ClientError) as error:
             # Also expected while the app restarts after an update
             raise UpdateFailedUnreachable(

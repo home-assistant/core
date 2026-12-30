@@ -40,6 +40,7 @@ STATE_MAP = {
     "hmMidMsn": VacuumActivity.CLEANING,  # Recharging at the middle of a cycle
     "hmPostMsn": VacuumActivity.RETURNING,  # Cycle finished
     "hmUsrDock": VacuumActivity.RETURNING,
+    "padWash": VacuumActivity.DOCKED,  # Washing the mop pad in the dock
     "pause": VacuumActivity.PAUSED,
     "refill": VacuumActivity.CLEANING,  # Refilling the tank
     "run": VacuumActivity.CLEANING,
