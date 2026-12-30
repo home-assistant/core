@@ -2,7 +2,7 @@
   "domain": "repetier",
   "name": "Repetier-Server",
   "categories": ["computers_network.printers"],
-  "codeowners": ["@ShadowBr0ther"],
+  "codeowners": ["@ShadowBr0ther", "@zackcornelius"],
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/repetier",
   "iot_class": "local_polling",
