@@ -274,6 +274,7 @@ class PortainerCoordinator(
         # Last successful fetch per endpoint, kept across failed polls
         self._last_endpoint_data: dict[int, PortainerCoordinatorData] = {}
         self._unavailable_endpoints: set[int] = set()
+        self._uninspectable_containers: set[tuple[int, str]] = set()
 
     @override
     async def update_data(self) -> dict[int, PortainerCoordinatorData]:
@@ -370,9 +371,7 @@ class PortainerCoordinator(
                         container_names,
                         await asyncio.gather(
                             *(
-                                self.portainer.inspect_container(
-                                    endpoint.id, container.id
-                                )
+                                self._inspect_container(endpoint.id, container)
                                 for container in containers
                             )
                         ),
@@ -681,6 +680,30 @@ class PortainerCoordinator(
             ]
             for stack_callback in self.new_stacks_callbacks:
                 stack_callback(new_stack_data)
+
+    async def _inspect_container(
+        self, endpoint_id: int, container: DockerContainer
+    ) -> DockerInspect:
+        """Inspect a container, without failing the endpoint if Docker can't.
+
+        Docker answers with a server error for a container with a missing layer,
+        and with not found for one removed since the containers were listed.
+        """
+        key = (endpoint_id, container.id)
+        try:
+            inspect = await self.portainer.inspect_container(endpoint_id, container.id)
+        except (PortainerConnectionError, PortainerNotFoundError) as err:
+            if key not in self._uninspectable_containers:
+                self._uninspectable_containers.add(key)
+                _LOGGER.info(
+                    "Unable to inspect container %s on endpoint %d: %s",
+                    sanitize_container_name(container.names[0]),
+                    endpoint_id,
+                    err,
+                )
+            return DockerInspect(id=container.id, image=container.image_id)
+        self._uninspectable_containers.discard(key)
+        return inspect
 
     async def _get_local_image(
         self, endpoint_id: int, image: str
