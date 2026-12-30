@@ -228,14 +228,16 @@ async def test_stop_queued_before_event_loop(
 
     def _hold_before_event_loop() -> None:
         before_event_loop.set()
-        stop_queued.wait(5)
+        stop_queued.wait()
         adjust_lru_size()
 
     with patch.object(instance, "_adjust_lru_size", _hold_before_event_loop):
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-        assert await hass.async_add_executor_job(before_event_loop.wait, 5)
-        instance.queue_task(recorder.tasks.StopTask())
-        stop_queued.set()
+        try:
+            assert await hass.async_add_executor_job(before_event_loop.wait, 5)
+            instance.queue_task(recorder.tasks.StopTask())
+        finally:
+            stop_queued.set()
         await hass.async_add_executor_job(instance.join, 5)
 
     assert not instance.is_alive()
