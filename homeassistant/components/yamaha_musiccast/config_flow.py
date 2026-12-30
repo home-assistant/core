@@ -9,7 +9,6 @@ from aiomusiccast import MusicCastConnectionException, MusicCastDevice
 import probatio
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -33,6 +32,7 @@ from .const import (
     CONF_UPNP_DESC,
     DOMAIN,
 )
+from .coordinator import MusicCastConfigEntry
 from .entity import get_source_label
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ class MusicCastFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: MusicCastConfigEntry,
     ) -> MusicCastOptionsFlowHandler:
         """Get the options flow for this handler."""
         return MusicCastOptionsFlowHandler()
