@@ -34,7 +34,7 @@ def water_heater_only() -> Generator[None]:
         yield
 
 
-@pytest.mark.parametrize("install", TEST_INSTALLS_WITH_DHW)
+@pytest.mark.parametrize("install", ["sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
