@@ -93,6 +93,10 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle zeroconf discovery of a local Mill heater."""
+        # A disabled entry does not migrate, so it can still have the IP
+        # address as unique ID.
+        self._async_abort_entries_match({CONF_IP_ADDRESS: discovery_info.host})
+
         mill_data_connection = MillLocal(
             discovery_info.host,
             websession=async_get_clientsession(self.hass),

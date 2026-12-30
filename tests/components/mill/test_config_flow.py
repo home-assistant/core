@@ -249,6 +249,27 @@ async def test_zeroconf_updates_ip_address(
     assert mock_config_entry.data[CONF_IP_ADDRESS] == LOCAL_IP_ADDRESS
 
 
+async def test_zeroconf_unmigrated_entry(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
+) -> None:
+    """Test discovery aborts for a disabled entry with the IP address as unique ID."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=LOCAL_IP_ADDRESS,
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_mill_local_client.connect.assert_not_called()
+
+
 @pytest.mark.parametrize("side_effect", [TimeoutError, ClientError])
 async def test_zeroconf_cannot_connect(
     hass: HomeAssistant,
