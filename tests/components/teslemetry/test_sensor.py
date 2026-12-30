@@ -73,6 +73,7 @@ from .const import (
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 
 AC_CHARGING_ENERGY_IN_ENTITY = "sensor.test_ac_charging_energy_in"
+AC_CHARGING_POWER_ENTITY = "sensor.test_ac_charging_power"
 CHARGE_ENERGY_ADDED_ENTITY = "sensor.test_charge_energy_added"
 CHARGER_POWER_ENTITY = "sensor.test_charger_power"
 ENERGY_HISTORY_ENTITY = "sensor.energy_site_battery_discharged"
@@ -381,6 +382,7 @@ async def test_sensors_streaming(
     "entity_id",
     [
         pytest.param(AC_CHARGING_ENERGY_IN_ENTITY, id="ac_charging_energy_in"),
+        pytest.param(AC_CHARGING_POWER_ENTITY, id="ac_charging_power"),
         pytest.param(
             "sensor.test_lifetime_energy_gained_regen",
             id="lifetime_energy_gained_regen",
@@ -590,6 +592,50 @@ async def test_sensors_streaming_ac_charging_energy_added(
     await hass.async_block_till_done()
     assert hass.states.get(CHARGE_ENERGY_ADDED_ENTITY).state == "1.24"
     assert hass.states.get(CHARGER_POWER_ENTITY).state == "7"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors_streaming_ac_charging_power(
+    hass: HomeAssistant,
+    mock_add_listener: AsyncMock,
+) -> None:
+    """Test AC charging power reports only the AC draw beside charger power."""
+    await setup_platform(hass, [Platform.SENSOR])
+    vin = VEHICLE_DATA_ALT["response"]["vin"]
+
+    mock_add_listener.send(
+        {
+            "vin": vin,
+            "data": {
+                Signal.DETAILED_CHARGE_STATE: "DetailedChargeStateCharging",
+                Signal.AC_CHARGING_POWER: 7.2,
+                Signal.DC_CHARGING_POWER: 0,
+            },
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(AC_CHARGING_POWER_ENTITY))
+    assert state.state == "7.2"
+    assert state.attributes["friendly_name"] == "Test AC charging power"
+    assert state.attributes["device_class"] == "power"
+    assert state.attributes["state_class"] == "measurement"
+    assert state.attributes["unit_of_measurement"] == "kW"
+    assert hass.states.get(CHARGER_POWER_ENTITY).state == "7.2"
+
+    mock_add_listener.send(
+        {
+            "vin": vin,
+            "data": {
+                Signal.AC_CHARGING_POWER: 0,
+                Signal.DC_CHARGING_POWER: 148.2,
+            },
+            "createdAt": "2024-10-04T10:45:18.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(AC_CHARGING_POWER_ENTITY).state == "0"
+    assert hass.states.get(CHARGER_POWER_ENTITY).state == "148.2"
 
 
 async def test_sensors_streaming_dc_charging_ended(

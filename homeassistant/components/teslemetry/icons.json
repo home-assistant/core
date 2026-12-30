@@ -337,6 +337,9 @@
       "ac_charging_energy_in": {
         "default": "mdi:ev-station"
       },
+      "ac_charging_power": {
+        "default": "mdi:lightning-bolt"
+      },
       "battery_energy_exported": {
         "default": "mdi:battery-arrow-down"
       },
