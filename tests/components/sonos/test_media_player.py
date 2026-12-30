@@ -1313,8 +1313,10 @@ async def _setup_hass(hass: HomeAssistant):
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("with_group", [True, False])
 async def test_service_snapshot_restore(
     hass: HomeAssistant,
+    with_group: bool,
     soco_factory: SoCoMockFactory,
 ) -> None:
     """Test the snapshot and restore services."""
@@ -1328,6 +1330,7 @@ async def test_service_snapshot_restore(
             DOMAIN,
             SonosService.SNAPSHOT,
             {
+                SonosServiceArgument.WITH_GROUP: with_group,
                 TargetKey.ENTITY_ID: [
                     "media_player.living_room",
                     "media_player.bedroom",
@@ -1344,6 +1347,7 @@ async def test_service_snapshot_restore(
             DOMAIN,
             SonosService.RESTORE,
             {
+                SonosServiceArgument.WITH_GROUP: with_group,
                 TargetKey.ENTITY_ID: [
                     "media_player.living_room",
                     "media_player.bedroom",
@@ -2498,3 +2502,118 @@ async def test_media_info_attributes(
 
     # Use the snapshot assertion
     assert filtered_attrs == snapshot
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_sleep_timer(hass: HomeAssistant, soco: MockSoCo) -> None:
+    """Set and clear the speaker sleep timer."""
+    target = {TargetKey.ENTITY_ID: "media_player.zone_a"}
+    await hass.services.async_call(
+        DOMAIN,
+        SonosService.SET_SLEEP_TIMER,
+        {**target, SonosServiceArgument.SLEEP_TIME: 900},
+        blocking=True,
+    )
+    soco.set_sleep_timer.assert_called_once_with(900)
+    await hass.services.async_call(
+        DOMAIN, SonosService.CLEAR_SLEEP_TIMER, target, blocking=True
+    )
+    soco.set_sleep_timer.assert_called_with(None)
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_queue_position_actions(hass: HomeAssistant, soco: MockSoCo) -> None:
+    """Use the requested queue index for playback and removal."""
+    data = {
+        TargetKey.ENTITY_ID: "media_player.zone_a",
+        SonosServiceArgument.QUEUE_POSITION: 2,
+    }
+    await hass.services.async_call(DOMAIN, SonosService.PLAY_QUEUE, data, blocking=True)
+    soco.play_from_queue.assert_called_once_with(2)
+    await hass.services.async_call(
+        DOMAIN, SonosService.REMOVE_FROM_QUEUE, data, blocking=True
+    )
+    soco.remove_from_queue.assert_called_once_with(2)
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_mute(hass: HomeAssistant, soco: MockSoCo) -> None:
+    """Mute the selected speaker."""
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: "media_player.zone_a",
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
+        blocking=True,
+    )
+    assert soco.mute is True
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_seek(
+    hass: HomeAssistant, soco: MockSoCo, media_event: SonosMockEvent
+) -> None:
+    """Translate a seek position in seconds to the Sonos timestamp."""
+    media_event.variables["current_transport_actions"] = "Play,Seek"
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.MEDIA_SEEK,
+        {
+            TargetKey.ENTITY_ID: "media_player.zone_a",
+            MediaPlayerServiceArgument.SEEK_POSITION: 125.5,
+        },
+        blocking=True,
+    )
+    soco.seek.assert_called_once_with("0:02:05")
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+async def test_restore_without_snapshot(hass: HomeAssistant) -> None:
+    """Identify the speaker that has no snapshot."""
+    with pytest.raises(HomeAssistantError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            SonosService.RESTORE,
+            {TargetKey.ENTITY_ID: "media_player.zone_a"},
+            blocking=True,
+        )
+    assert exc.value.translation_key == "restore_missing_snapshots"
+    assert exc.value.translation_placeholders == {"speakers": "Zone A"}
+
+
+@pytest.mark.usefixtures("async_autosetup_sonos")
+@pytest.mark.parametrize(
+    "pause_error",
+    [
+        pytest.param(None, id="success"),
+        pytest.param(
+            SoCoUPnPException("Transition not available", "701", ""), id="rejected"
+        ),
+    ],
+)
+async def test_restore_playing_speaker(
+    hass: HomeAssistant,
+    soco: MockSoCo,
+    media_event: SonosMockEvent,
+    pause_error: SoCoUPnPException | None,
+) -> None:
+    """Restore a snapshot even when the playing speaker rejects pause."""
+    data = {TargetKey.ENTITY_ID: "media_player.zone_a"}
+    with patch("homeassistant.components.sonos.speaker.Snapshot.snapshot"):
+        await hass.services.async_call(
+            DOMAIN, SonosService.SNAPSHOT, data, blocking=True
+        )
+    soco.available_actions = ["Pause"]
+    soco.avTransport.subscribe.return_value.callback(media_event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    soco.pause.side_effect = pause_error
+    with patch("homeassistant.components.sonos.speaker.Snapshot.restore") as restore:
+        await hass.services.async_call(
+            DOMAIN, SonosService.RESTORE, data, blocking=True
+        )
+    soco.pause.assert_called_once_with()
+    restore.assert_called_once_with()

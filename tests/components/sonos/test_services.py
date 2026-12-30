@@ -13,6 +13,7 @@ from homeassistant.components.media_player import (
     MediaPlayerService,
 )
 from homeassistant.components.sonos.const import DOMAIN, LONG_SERVICE_TIMEOUT
+from homeassistant.components.sonos.services import SonosService
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -356,3 +357,37 @@ async def test_unjoin_completes_when_coordinator_receives_event_first(
     assert state.attributes["group_members"] == ["media_player.living_room"]
     state = hass.states.get("media_player.bedroom")
     assert state.attributes["group_members"] == ["media_player.bedroom"]
+
+
+@pytest.mark.parametrize("originally_grouped", [True, False])
+async def test_restore_changed_group(
+    hass: HomeAssistant,
+    sonos_setup_two_speakers: list[MockSoCo],
+    originally_grouped: bool,
+) -> None:
+    """Restore the original group after the rooms have been regrouped."""
+    living_room, bedroom = sonos_setup_two_speakers
+    data = {TargetKey.ENTITY_ID: ["media_player.living_room", "media_player.bedroom"]}
+    original = group_speakers if originally_grouped else ungroup_speakers
+    original(living_room, bedroom)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    with patch("homeassistant.components.sonos.speaker.Snapshot.snapshot"):
+        await hass.services.async_call(
+            DOMAIN, SonosService.SNAPSHOT, data, blocking=True
+        )
+    change = ungroup_speakers if originally_grouped else group_speakers
+    change(living_room, bedroom)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    bedroom.join.side_effect = lambda _: hass.loop.call_soon_threadsafe(
+        group_speakers, living_room, bedroom
+    )
+    bedroom.unjoin.side_effect = lambda **kwargs: hass.loop.call_soon_threadsafe(
+        ungroup_speakers, living_room, bedroom
+    )
+    with patch("homeassistant.components.sonos.speaker.Snapshot.restore") as restore:
+        await hass.services.async_call(
+            DOMAIN, SonosService.RESTORE, data, blocking=True
+        )
+    assert restore.call_count == 2
+    members = hass.states.get("media_player.living_room").attributes["group_members"]
+    assert ("media_player.bedroom" in members) is originally_grouped
