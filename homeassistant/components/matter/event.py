@@ -237,10 +237,10 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
-        super().__init__(*args, **kwargs)
         # the count of presses (detents) of the current multi-press sequence
         # already reported, per endpoint
         self._reported_counts: dict[int, int] = {}
+        super().__init__(*args, **kwargs)
 
     @override
     @callback
@@ -265,6 +265,12 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
         down = [ep for ep in same_layer if SWITCH_DOWN_TAG.on_endpoint(ep)]
         if up == [self._endpoint] and len(down) == 1:
             self._directions[down[0].endpoint_id] = DIRECTION_COUNTER_CLOCKWISE
+        # an endpoint that isn't paired anymore starts over if it's paired again
+        self._reported_counts = {
+            endpoint_id: count
+            for endpoint_id, count in self._reported_counts.items()
+            if endpoint_id in self._directions
+        }
 
     @property
     @override

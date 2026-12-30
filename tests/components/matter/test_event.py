@@ -773,27 +773,45 @@ async def test_scroll_wheel_pairing_endpoint_changes(
     matter_node: MatterNode,
 ) -> None:
     """Test the pairing follows endpoints that are removed and added at runtime."""
-    entity_id = "event.bilresa_scroll_wheel_rotary_1"
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
 
+    # the counter-clockwise endpoint is removed in the middle of a sequence
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *INITIAL_PRESS, endpoint_id=2
+    )
     down_endpoint = matter_node.endpoints.pop(2)
     await trigger_subscription_callback(
         hass, matter_client, EventType.NODE_UPDATED, matter_node
     )
+    state_changes.clear()
     await trigger_switch_event(
-        hass, matter_client, matter_node, *_complete(2), endpoint_id=2
+        hass, matter_client, matter_node, *_complete(3), endpoint_id=2
     )
-    assert hass.states.get(entity_id).state == "unknown"
+    assert not state_changes
 
+    # once it's back, a new sequence is reported in full
     matter_node.endpoints[2] = down_endpoint
     await trigger_subscription_callback(
         hass, matter_client, EventType.NODE_UPDATED, matter_node
     )
+    state_changes.clear()
     await trigger_switch_event(
-        hass, matter_client, matter_node, *_complete(2), endpoint_id=2
+        hass, matter_client, matter_node, *INITIAL_PRESS, endpoint_id=2
     )
-    state = hass.states.get(entity_id)
-    assert state.attributes["direction"] == "counter_clockwise"
-    assert state.attributes["steps"] == 2
+    await trigger_switch_event(
+        hass, matter_client, matter_node, *_complete(3), endpoint_id=2
+    )
+    assert [
+        (
+            event.data["entity_id"],
+            event.data["new_state"].attributes["direction"],
+            event.data["new_state"].attributes["steps"],
+        )
+        for event in state_changes
+    ] == [
+        ("event.bilresa_scroll_wheel_rotary_1", "counter_clockwise", 1),
+        ("event.bilresa_scroll_wheel_rotary_1", "counter_clockwise", 2),
+    ]
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
