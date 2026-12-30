@@ -62,7 +62,7 @@ class SFRBoxFlowHandler(ConfigFlow, domain=DOMAIN):
             )
             try:
                 system_info = await box.system_get_info()
-            except SFRBoxError:
+            except SFRBoxError, TimeoutError:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "cannot_connect"
             else:
@@ -114,7 +114,7 @@ class SFRBoxFlowHandler(ConfigFlow, domain=DOMAIN):
                 )
             except SFRBoxAuthenticationError:
                 errors["base"] = "invalid_auth"
-            except SFRBoxError:
+            except SFRBoxError, TimeoutError:
                 errors["base"] = "cannot_connect"
             else:
                 if self.source == SOURCE_REAUTH:
