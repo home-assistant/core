@@ -86,6 +86,14 @@ class NewBackup:
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
+class ExternalBackup:
+    """A backup that another integration created without the backup manager."""
+
+    backup_id: str
+    size: int | None
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
 class AgentBackupStatus:
     """Agent specific backup attributes."""
 
@@ -1143,6 +1151,56 @@ class BackupManager:
             password=config_data.create_backup.password,
             with_automatic_settings=True,
         )
+
+    async def async_track_external_backup(
+        self,
+        create_backup: Callable[[], Coroutine[Any, Any, ExternalBackup]],
+        *,
+        include_homeassistant: bool,
+    ) -> ExternalBackup:
+        """Report a backup that another integration creates as a manual backup.
+
+        For example the hassio backup actions, which create the backup in the
+        Supervisor. While the manager is busy, the backup runs without create
+        events, and whoever creates it decides if it can run.
+        """
+        send_events = self.state is BackupManagerState.IDLE
+        if send_events:
+            self.async_on_backup_event(
+                CreateBackupEvent(
+                    reason=None, stage=None, state=CreateBackupState.IN_PROGRESS
+                )
+            )
+        if include_homeassistant:
+            self.config.data.last_attempted_manual_backup = dt_util.now()
+            self.store.save()
+
+        try:
+            backup = await create_backup()
+        except BaseException:
+            if send_events:
+                self.async_on_backup_event(
+                    CreateBackupEvent(
+                        reason="unknown_error",
+                        stage=None,
+                        state=CreateBackupState.FAILED,
+                    )
+                )
+                self.async_on_backup_event(IdleEvent())
+            raise
+
+        if include_homeassistant:
+            self.config.data.last_completed_manual_backup = dt_util.now()
+            self.config.data.last_completed_manual_backup_size = backup.size
+            self.store.save()
+        if send_events:
+            self.async_on_backup_event(
+                CreateBackupEvent(
+                    reason=None, stage=None, state=CreateBackupState.COMPLETED
+                )
+            )
+            self.async_on_backup_event(IdleEvent())
+        return backup
 
     async def async_initiate_backup(
         self,
