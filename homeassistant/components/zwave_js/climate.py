@@ -36,12 +36,12 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN, EVENT_METADATA_UPDATED
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .helpers import get_value_of_zwave_value
 from .models import (
     FirmwareVersionRange,
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -118,7 +118,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_climate(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_climate(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Climate."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -145,7 +145,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -708,7 +708,7 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -739,9 +739,9 @@ DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION = ClimateEntityDescription(
 
 # The device-specific schemas must come before the generic ones, since the
 # generic thermostat mode schema also matches their primary value.
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Heatit Z-TRM6 / Z-TRM7 (same sensor-mode / endpoint mapping)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x3001, 0x3006},
@@ -801,7 +801,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Heatit Z-TRM3
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x0203},
@@ -846,7 +846,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Heatit Z-TRM2fx
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x0202},
@@ -881,7 +881,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Namron 16A Touch Thermostat (4512744 white, 4512745 black)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x0438},
         product_id={0xD013, 0xD025},
@@ -914,14 +914,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # thermostats supporting mode (and optional setpoint)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         primary_value=THERMOSTAT_MODE_SCHEMA,
         entity_description=ClimateEntityDescription(key="thermostat_mode"),
         entity_class=ZWaveClimate,
     ),
     # thermostats supporting setpoint only (and thus not mode)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.THERMOSTAT_SETPOINT},

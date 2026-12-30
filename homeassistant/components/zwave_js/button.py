@@ -20,10 +20,10 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo, ZWaveNodeBaseEntity
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -40,7 +40,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_button(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_button(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Button."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -80,7 +80,7 @@ class ZwaveBooleanNodeButton(ZWaveBaseEntity, ButtonEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize entity."""
         super().__init__(config_entry, driver, info)
@@ -116,7 +116,7 @@ class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveNotificationIdleButton entity."""
         super().__init__(config_entry, driver, info)
@@ -135,9 +135,9 @@ class ZWaveNotificationIdleButton(ZWaveBaseEntity, ButtonEntity):
         )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Indicator CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BUTTON,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.INDICATOR},
@@ -152,7 +152,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveBooleanNodeButton,
     ),
     # Notification CC idle
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BUTTON,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -168,7 +168,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveNotificationIdleButton,
     ),
     # Meter CC reset
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BUTTON,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.METER},

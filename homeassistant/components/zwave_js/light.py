@@ -46,10 +46,10 @@ from .const import (
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -79,7 +79,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_light(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_light(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Light."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -115,7 +115,7 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the light."""
         super().__init__(config_entry, driver, info)
@@ -529,7 +529,7 @@ class ZwaveColorOnOffLight(ZwaveLight):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the light."""
         super().__init__(config_entry, driver, info)
@@ -686,7 +686,7 @@ class ZWA2LEDColorLight(ZwaveColorOnOffLight):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the ZWA-2 LED entity."""
         super().__init__(config_entry, driver, info)
@@ -702,17 +702,17 @@ class ZWA2LEDOnOffLight(ZwaveLight):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the ZWA-2 LED entity."""
         super().__init__(config_entry, driver, info)
         self._attr_name = "LED"
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # ZWA-2, discover LED control as configuration, enabled by default
     ## Production firmware (1.0) -> Color Switch CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         manufacturer_id={0x0466},
         product_id={0x0001},
@@ -729,7 +729,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWA2LEDColorLight,
     ),
     ## Day-1 firmware update (1.1) -> Binary Switch CC
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         manufacturer_id={0x0466},
         product_id={0x0001},
@@ -753,10 +753,10 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
 # - couple Color Switch CC with Multilevel Switch CC if possible
 # - couple Color Switch CC with Binary Switch CC as the first fallback
 # - use Color Switch CC standalone as the last fallback
-GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Multilevel Switch CC (+ Color Switch CC) ->
     # Dimmable light with or without color support.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
         entity_description=LightEntityDescription(key="multilevel_switch"),
@@ -764,7 +764,7 @@ GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # Binary Switch CC and Color Switch CC ->
     # Colored light that uses Binary Switch CC for turning on/off.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
         required_values=[COLOR_SWITCH_CURRENT_VALUE_SCHEMA],
@@ -772,7 +772,7 @@ GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveColorOnOffLight,
     ),
     # Colored light (legacy device) that can only be controlled through Color Switch CC.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         primary_value=COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
         absent_values=[
@@ -783,7 +783,7 @@ GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZwaveColorOnOffLight,
     ),
     # Basic CC with target value
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.LIGHT,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BASIC},

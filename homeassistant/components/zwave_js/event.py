@@ -17,12 +17,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import ATTR_VALUE, DOMAIN
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
-from .models import (
-    NewZWaveDiscoverySchema,
-    ZwaveJSConfigEntry,
-    ZWaveValueDiscoverySchema,
-)
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
+from .models import ZWaveDiscoverySchema, ZwaveJSConfigEntry, ZWaveValueDiscoverySchema
 
 PARALLEL_UPDATES = 0
 
@@ -41,7 +37,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_event(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_event(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave event entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -74,7 +70,7 @@ class ZwaveEventEntity(ZWaveBaseEntity, EventEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveEventEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -118,8 +114,8 @@ class ZwaveEventEntity(ZWaveBaseEntity, EventEntity):
         )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
-    NewZWaveDiscoverySchema(
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
+    ZWaveDiscoverySchema(
         platform=Platform.EVENT,
         primary_value=ZWaveValueDiscoverySchema(
             stateful=False,
