@@ -281,6 +281,56 @@ async def test_effect_state_update(
     )
 
 
+async def test_color_mode_state_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mocked_device_client: MagicMock,
+) -> None:
+    """Test reported color changes update the color mode.
+
+    The device reports color temperature and RGBW color separately.
+    Switching to a white color temperature after an RGB color must
+    move the entity to color_temp mode, and switching back to an
+    RGB color must move it back to rgbw mode.
+    """
+    await async_init_integration(hass, mock_config_entry)
+
+    state = hass.states.get(ENTITY_LIGHT)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbw"
+
+    coordinator = mock_config_entry.runtime_data.device_coordinators["device_id"]
+
+    # Device reports a new color temperature, RGBW color unchanged.
+    status = Mock(spec=DeviceStatusData)
+    status.online = True
+    status.on = True
+    status.dimming = 255
+    status.cct = 4000
+    status.rgbw = (255, 255, 255, 255)
+    status.effect = ""
+    coordinator.async_set_updated_data(status)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_LIGHT)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
+
+    # Device reports a new RGBW color, color temperature unchanged.
+    status = Mock(spec=DeviceStatusData)
+    status.online = True
+    status.on = True
+    status.dimming = 255
+    status.cct = 4000
+    status.rgbw = (255, 0, 0, 0)
+    status.effect = ""
+    coordinator.async_set_updated_data(status)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_LIGHT)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "rgbw"
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (255, 0, 0, 0)
+
+
 @pytest.mark.parametrize(
     ("color_data", "applied_call", "ignored_call"),
     [
