@@ -12,19 +12,18 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .config_flow import apply_province
+from .config_flow import apply_province, same_region
 from .const import AREA_SEPARATOR, CONF_PROVINCE, PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION
-from .coordinator import monitored_area
 
 
 class PartialProvinceRepairFlow(RepairsFlow):
     """Pick the whole area name for a region that is only part of one."""
 
-    def __init__(self, entry_id: str, areas: list[str]) -> None:
+    def __init__(self, issue_data: dict[str, Any]) -> None:
         """Initialize the flow."""
-        self._entry_id = entry_id
-        self._areas = areas
-        self._area: tuple[Any, ...] | None = None
+        self._issue_data = issue_data
+        self._entry_id: str = issue_data["entry_id"]
+        self._areas: list[str] = issue_data["areas"].split(AREA_SEPARATOR)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -40,10 +39,8 @@ class PartialProvinceRepairFlow(RepairsFlow):
         if entry is None:
             return self.async_abort(reason="entry_removed")
 
-        area = monitored_area(entry.data)
-        if self._area is None:
-            self._area = area
-        if area != self._area:
+        # The areas are only for the region the issue was raised for
+        if not same_region(entry.data, self._issue_data):
             return self.async_abort(reason="region_changed")
 
         province = entry.data[CONF_PROVINCE]
@@ -80,6 +77,4 @@ async def async_create_fix_flow(
     """Create a fix flow for a MeteoAlarm issue."""
     if TYPE_CHECKING:
         assert data is not None
-    return PartialProvinceRepairFlow(
-        str(data["entry_id"]), str(data["areas"]).split(AREA_SEPARATOR)
-    )
+    return PartialProvinceRepairFlow(data)

@@ -91,6 +91,16 @@ def _same_name(first: str, second: str) -> bool:
     return first.strip().casefold() == second.strip().casefold()
 
 
+def same_region(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    """Return whether both are for the same region, not a location."""
+    return (
+        CONF_PROVINCE in first
+        and CONF_PROVINCE in second
+        and first[CONF_COUNTRY] == second[CONF_COUNTRY]
+        and _same_name(first[CONF_PROVINCE], second[CONF_PROVINCE])
+    )
+
+
 def apply_province(
     hass: HomeAssistant, entry: MeteoAlarmConfigEntry, province: str
 ) -> bool:
@@ -208,12 +218,7 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(title=title, data=data)
 
         entry = self._get_reconfigure_entry()
-        if (
-            CONF_PROVINCE in data
-            and CONF_PROVINCE in entry.data
-            and data[CONF_COUNTRY] == entry.data[CONF_COUNTRY]
-            and _same_name(data[CONF_PROVINCE], entry.data[CONF_PROVINCE])
-        ):
+        if same_region(data, entry.data):
             # Still the same region: keep what the repair and updates stored
             data = {**entry.data, **data}
         else:

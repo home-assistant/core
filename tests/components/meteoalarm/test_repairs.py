@@ -112,7 +112,12 @@ async def test_partial_name_raises_issue(
     assert issue.config_entry_id == partial_entry.entry_id
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.translation_placeholders == {"province": "Rogaland"}
-    assert issue.data == {"entry_id": partial_entry.entry_id, "areas": AREA}
+    assert issue.data == {
+        "entry_id": partial_entry.entry_id,
+        "areas": AREA,
+        CONF_COUNTRY: "norway",
+        CONF_PROVINCE: "Rogaland",
+    }
     assert CONF_PROVINCE_CONFIRMED not in partial_entry.data
 
 
@@ -142,6 +147,8 @@ async def test_partial_name_keeps_areas_seen(
     assert issue.data == {
         "entry_id": partial_entry.entry_id,
         "areas": f"{AREA}|{OTHER_AREA}",
+        CONF_COUNTRY: "norway",
+        CONF_PROVINCE: "Rogaland",
     }
 
 
@@ -160,6 +167,8 @@ async def test_partial_name_issue_kept_across_restarts(
     assert issue.to_json()["data"] == {
         "entry_id": partial_entry.entry_id,
         "areas": AREA,
+        CONF_COUNTRY: "norway",
+        CONF_PROVINCE: "Rogaland",
     }
 
 
@@ -403,7 +412,7 @@ async def test_repair_entry_removed(
     assert data["reason"] == "entry_removed"
 
 
-@pytest.mark.parametrize(
+region_changes = pytest.mark.parametrize(
     "new_data",
     [
         {CONF_COUNTRY: "norway", CONF_PROVINCE: "Oslo", CONF_LANGUAGE: "en"},
@@ -417,6 +426,9 @@ async def test_repair_entry_removed(
     ],
     ids=["region", "location"],
 )
+
+
+@region_changes
 async def test_repair_region_changed(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -434,6 +446,41 @@ async def test_repair_region_changed(
     assert data["type"] == "abort"
     assert data["reason"] == "region_changed"
     assert partial_entry.data == new_data
+
+
+@region_changes
+async def test_repair_region_changed_while_loading(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+    new_data: dict[str, Any],
+) -> None:
+    """Test the flow aborts when the issue it loaded was for another region."""
+    await _setup(hass, partial_entry)
+    hass.config_entries.async_update_entry(partial_entry, data=new_data)
+
+    _, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "region_changed"
+
+
+async def test_repair_region_case_changed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the repair still opens when only the case of the name has changed."""
+    await _setup(hass, partial_entry)
+    hass.config_entries.async_update_entry(
+        partial_entry, data={**partial_entry.data, CONF_PROVINCE: "ROGALAND"}
+    )
+
+    _, data = await _start_fix_flow(hass, hass_client, partial_entry)
+
+    assert data["step_id"] == "pick_area"
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

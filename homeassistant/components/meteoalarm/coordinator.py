@@ -248,7 +248,12 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             issue_id,
             breaks_in_ha_version=PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION,
             config_entry_id=entry.entry_id,
-            data={"entry_id": entry.entry_id, "areas": AREA_SEPARATOR.join(areas)},
+            data={
+                "entry_id": entry.entry_id,
+                "areas": AREA_SEPARATOR.join(areas),
+                CONF_COUNTRY: entry.data[CONF_COUNTRY],
+                CONF_PROVINCE: entry.data[CONF_PROVINCE],
+            },
             is_fixable=True,
             is_persistent=True,
             severity=ir.IssueSeverity.WARNING,
