@@ -147,6 +147,13 @@ async def test_realtime_follows_the_meter_the_library_streams(
         ),
     ],
 )
+@pytest.mark.parametrize(
+    "next_day",
+    [
+        pytest.param(timedelta(hours=12, minutes=1), id="after_midnight"),
+        pytest.param(timedelta(hours=21), id="next_morning"),
+    ],
+)
 async def test_realtime_meter_replacement_starts_a_new_total(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -155,6 +162,7 @@ async def test_realtime_meter_replacement_starts_a_new_total(
     field: str,
     first_reset: str | None,
     next_day_reset: str,
+    next_day: timedelta,
 ) -> None:
     """The total of a replacement meter is not a decrease of the old meter's total."""
     await hass.config.async_set_time_zone("UTC")
@@ -213,7 +221,7 @@ async def test_realtime_meter_replacement_starts_a_new_total(
     on_update(
         LiveMeasurement(
             device_id="replacement",
-            timestamp=noon + timedelta(hours=12, minutes=1),
+            timestamp=noon + next_day,
             **{field: 0.1},
         )
     )
@@ -300,6 +308,25 @@ async def test_realtime_invalid_login_after_measurement_is_a_first_one(
 
     on_error(InvalidLoginError(401, "Invalid token"))
     subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
+    on_error(InvalidLoginError(401, "Invalid token"))
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_realtime_invalid_login_after_other_error_is_a_first_one(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+) -> None:
+    """An ignored error between two rejected tokens ends the streak."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_error = realtime_home.subscribe_live_measurements.call_args.kwargs["on_error"]
+
+    on_error(InvalidLoginError(401, "Invalid token"))
+    on_error(RealTimeConsumptionDisabledError("No live devices"))
     on_error(InvalidLoginError(401, "Invalid token"))
     await hass.async_block_till_done()
 

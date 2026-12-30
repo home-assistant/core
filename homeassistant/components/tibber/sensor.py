@@ -997,10 +997,7 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
             if self.last_reset is None or (
                 # native_value is float
                 state < 0.5 * self.native_value  # type: ignore[operator]
-                and (
-                    ts_local.hour == 0
-                    or (ts_local - self.last_reset) > timedelta(hours=24)
-                )
+                and ts_local.date() > dt_util.as_local(self.last_reset).date()
             ):
                 self._attr_last_reset = dt_util.as_utc(
                     ts_local.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1110,6 +1107,7 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         """Initialize the data handler."""
         self._add_sensor_callback = add_sensor_callback
         self.meter_id: str | None = None
+        self._invalid_login = False
         super().__init__(
             hass,
             _LOGGER,
@@ -1176,6 +1174,7 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         if data and measurement.timestamp is not None:
             data["timestamp"] = measurement.timestamp
         self.meter_id = measurement.device_id
+        self._invalid_login = False
         self.async_set_updated_data(data)
 
     @callback
@@ -1190,14 +1189,13 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         if self._async_remove_device_updates_handler is None:
             # Unloaded or stopping, and the library may still report an error.
             return
+        # The library retries a first 401 at once with a fresh token.
+        invalid_login = isinstance(error, InvalidLoginError)
+        repeated_invalid_login = invalid_login and self._invalid_login
+        self._invalid_login = invalid_login
         if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
             return
-        # The library retries a first 401 at once with a fresh token.
-        if isinstance(error, InsufficientScopeError) or (
-            isinstance(error, InvalidLoginError)
-            and isinstance(self.last_exception, InvalidLoginError)
-            and not self.last_update_success
-        ):
+        if isinstance(error, InsufficientScopeError) or repeated_invalid_login:
             self.config_entry.async_start_reauth(self.hass)
         self.async_set_update_error(error)
 
