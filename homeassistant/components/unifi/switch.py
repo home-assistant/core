@@ -4,6 +4,7 @@ Support for controlling power supply of clients which are powered over Ethernet 
 Support for controlling network access of clients selected in option flow.
 Support for controlling deep packet inspection (DPI) restriction groups.
 Support for controlling WLAN availability.
+Support for controlling internet access of networks.
 Support for controlling zone based traffic rules.
 Support for controlling Policy Engine rules.
 """
@@ -11,6 +12,7 @@ Support for controlling Policy Engine rules.
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, override
 
 import aiounifi
@@ -18,6 +20,7 @@ from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.clients import Clients
 from aiounifi.interfaces.dpi_restriction_groups import DPIRestrictionGroups
 from aiounifi.interfaces.firewall_policies import FirewallPolicies
+from aiounifi.interfaces.networks import Networks
 from aiounifi.interfaces.object_oriented_network_configs import (
     ObjectOrientedNetworkConfigs,
 )
@@ -36,7 +39,8 @@ from aiounifi.models.device import (
 from aiounifi.models.dpi_restriction_app import DPIRestrictionAppEnableRequest
 from aiounifi.models.dpi_restriction_group import DPIRestrictionGroup
 from aiounifi.models.event import Event, EventKey
-from aiounifi.models.firewall_policy import FirewallPolicy, FirewallPolicyUpdateRequest
+from aiounifi.models.firewall_policy import SCHEDULE_WEEKDAYS, FirewallPolicy
+from aiounifi.models.network import Network
 from aiounifi.models.object_oriented_network_config import (
     ObjectOrientedNetworkConfig,
     ObjectOrientedNetworkInternetMode,
@@ -55,7 +59,7 @@ from homeassistant.components.switch import (
     SwitchEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, async_noop, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -63,12 +67,18 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import UnifiConfigEntry
 from .const import ATTR_MANUFACTURER, DOMAIN
 from .entity import (
-    SubscriptionType,
     UnifiEntity,
     UnifiEntityDescription,
     async_client_device_info_fn,
     async_device_available_fn,
-    async_device_device_info_fn,
+    async_device_supported_fn,
+    async_firewall_policy_device_info_fn,
+    async_firewall_policy_supported_fn,
+    async_outlet_device_info_fn,
+    async_port_device_info_fn,
+    async_port_poe_supported_fn,
+    async_save_firewall_policy_schedule,
+    async_unifi_network_device_info_fn,
     async_wlan_device_info_fn,
 )
 from .hub import UnifiHub
@@ -110,25 +120,11 @@ def async_dpi_group_device_info_fn(hub: UnifiHub, obj_id: str) -> DeviceInfo:
     )
 
 
-@callback
-def async_unifi_network_device_info_fn(hub: UnifiHub, obj_id: str) -> DeviceInfo:
-    """Create device registry entry for the UniFi Network application."""
-    unique_id = hub.config.entry.unique_id
-    assert unique_id is not None
-    return DeviceInfo(
-        entry_type=DeviceEntryType.SERVICE,
-        identifiers={(SWITCH_DOMAIN, unique_id)},
-        manufacturer=ATTR_MANUFACTURER,
-        model="UniFi Network",
-        name="UniFi Network",
-    )
-
-
 async def async_block_client_control_fn(
     hub: UnifiHub, obj_id: str, target: bool
 ) -> None:
     """Control network access of client."""
-    await hub.api.request(ClientBlockRequest.create(obj_id, not target))
+    await hub.api.request(ClientBlockRequest.create(obj_id, target))
 
 
 async def async_dpi_group_control_fn(hub: UnifiHub, obj_id: str, target: bool) -> None:
@@ -146,16 +142,39 @@ async def async_firewall_policy_control_fn(
     hub: UnifiHub, obj_id: str, target: bool
 ) -> None:
     """Control firewall policy state."""
-    policy = hub.api.firewall_policies[obj_id].raw
-    policy["enabled"] = target
-    await hub.api.request(FirewallPolicyUpdateRequest.create(policy))
+    await hub.async_save_firewall_policy(obj_id, enabled=target)
 
 
 @callback
-def async_firewall_policy_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if firewall policy can be controlled."""
-    policy = hub.api.firewall_policies[obj_id]
-    return not policy.predefined and policy.name != ""
+def async_firewall_policy_schedule_day_is_on_fn(
+    day: str, hub: UnifiHub, policy: FirewallPolicy
+) -> bool | None:
+    """Return whether a firewall policy's schedule includes a day."""
+    if (days := policy.schedule_settings.days) is None:
+        return None
+    return day in days
+
+
+async def async_firewall_policy_schedule_day_control_fn(
+    day: str, hub: UnifiHub, obj_id: str, target: bool
+) -> None:
+    """Add a day to a firewall policy's schedule, or remove it."""
+    await async_save_firewall_policy_schedule(hub, obj_id, set_day=(day, target))
+
+
+async def async_network_internet_access_control_fn(
+    hub: UnifiHub, obj_id: str, target: bool
+) -> None:
+    """Allow or block internet access of a network."""
+    network = hub.api.networks[obj_id]
+    await hub.api.networks.save(network, internet_access_enabled=target)
+
+
+@callback
+def async_network_internet_access_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Check if the internet access of a network can be controlled."""
+    network = hub.api.networks[obj_id]
+    return not network.is_wan and network.internet_access_enabled is not None
 
 
 async def async_object_oriented_network_config_control_fn(
@@ -184,7 +203,10 @@ def async_object_oriented_network_config_supported_fn(
 @callback
 def async_outlet_switching_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
     """Determine if an outlet supports switching."""
-    return hub.api.outlets[obj_id].has_relay is True
+    return (
+        async_device_supported_fn(hub, obj_id)
+        and hub.api.outlets[obj_id].has_relay is True
+    )
 
 
 @callback
@@ -192,7 +214,7 @@ def async_port_control_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
     """Determine if a port supports switching."""
     port = hub.api.ports[obj_id]
     # Only allow switching for physical ports that exist
-    return port.port_idx is not None
+    return async_device_supported_fn(hub, obj_id) and port.port_idx is not None
 
 
 async def async_outlet_control_fn(hub: UnifiHub, obj_id: str, target: bool) -> None:
@@ -258,13 +280,35 @@ class UnifiSwitchEntityDescription[HandlerT: APIHandler, ApiItemT: ApiItem](
     """Class describing UniFi switch entity."""
 
     control_fn: Callable[[UnifiHub, str, bool], Coroutine[Any, Any, None]]
-    is_on_fn: Callable[[UnifiHub, ApiItemT], bool]
+    is_on_fn: Callable[[UnifiHub, ApiItemT], bool | None]
 
     # Optional
-    custom_subscribe: Callable[[aiounifi.Controller], SubscriptionType] | None = None
-    """Callback for additional subscriptions to any UniFi handler."""
+    additional_handler_fn: Callable[[aiounifi.Controller], APIHandler] | None = None
+    """Provide an additional handler used to calculate the switch state."""
     only_event_for_state_change: bool = False
     """Use only UniFi events to trigger state changes."""
+
+
+def _schedule_switch_description(
+    name: str,
+    control_fn: Callable[[UnifiHub, str, bool], Coroutine[Any, Any, None]],
+    is_on_fn: Callable[[UnifiHub, FirewallPolicy], bool | None],
+) -> UnifiSwitchEntityDescription[FirewallPolicies, FirewallPolicy]:
+    """Describe a switch for one setting of a firewall policy's schedule."""
+    return UnifiSwitchEntityDescription[FirewallPolicies, FirewallPolicy](
+        key=f"Firewall policy schedule {name}",
+        translation_key=f"firewall_policy_schedule_{name}",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.firewall_policies,
+        control_fn=control_fn,
+        device_info_fn=async_firewall_policy_device_info_fn,
+        is_on_fn=is_on_fn,
+        object_fn=lambda api, obj_id: api.firewall_policies[obj_id],
+        supported_fn=async_firewall_policy_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"firewall_policy_schedule_{name}-{obj_id}",
+    )
 
 
 ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
@@ -277,9 +321,9 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         api_handler_fn=lambda api: api.clients,
         control_fn=async_block_client_control_fn,
         device_info_fn=async_client_device_info_fn,
-        event_is_on=set(CLIENT_UNBLOCKED),
+        event_is_on=set(CLIENT_BLOCKED),
         event_to_subscribe=CLIENT_BLOCKED + CLIENT_UNBLOCKED,
-        is_on_fn=lambda hub, client: not client.blocked,
+        is_on_fn=lambda hub, client: bool(client.blocked),
         object_fn=lambda api, obj_id: api.clients[obj_id],
         only_event_for_state_change=True,
         unique_id_fn=lambda hub, obj_id: f"block-{obj_id}",
@@ -290,7 +334,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         allowed_fn=lambda hub, obj_id: hub.config.option_dpi_restrictions,
         api_handler_fn=lambda api: api.dpi_groups,
         control_fn=async_dpi_group_control_fn,
-        custom_subscribe=lambda api: api.dpi_apps.subscribe,
+        additional_handler_fn=lambda api: api.dpi_apps,
         device_info_fn=async_dpi_group_device_info_fn,
         is_on_fn=async_dpi_group_is_on_fn,
         name_fn=lambda group: group.name,
@@ -300,16 +344,33 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
     ),
     UnifiSwitchEntityDescription[FirewallPolicies, FirewallPolicy](
         key="Firewall policy control",
+        name=None,
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
         api_handler_fn=lambda api: api.firewall_policies,
         control_fn=async_firewall_policy_control_fn,
-        device_info_fn=async_unifi_network_device_info_fn,
+        device_info_fn=async_firewall_policy_device_info_fn,
         is_on_fn=lambda hub, firewall_policy: firewall_policy.enabled,
-        name_fn=lambda firewall_policy: firewall_policy.name,
         object_fn=lambda api, obj_id: api.firewall_policies[obj_id],
         unique_id_fn=lambda hub, obj_id: f"firewall_policy-{obj_id}",
         supported_fn=async_firewall_policy_supported_fn,
+    ),
+    UnifiSwitchEntityDescription[Networks, Network](
+        key="Network internet access",
+        translation_key="network_internet_access",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        api_handler_fn=lambda api: api.networks,
+        control_fn=async_network_internet_access_control_fn,
+        device_info_fn=async_unifi_network_device_info_fn,
+        is_on_fn=lambda hub, network: network.internet_access_enabled,
+        object_fn=lambda api, obj_id: api.networks[obj_id],
+        supported_fn=async_network_internet_access_supported_fn,
+        translation_placeholders_fn=lambda network: {
+            "network": network.name or network.id
+        },
+        unique_id_fn=lambda hub, obj_id: f"network_internet_access-{obj_id}",
     ),
     UnifiSwitchEntityDescription[
         ObjectOrientedNetworkConfigs, ObjectOrientedNetworkConfig
@@ -332,9 +393,8 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         api_handler_fn=lambda api: api.outlets,
         available_fn=async_device_available_fn,
         control_fn=async_outlet_control_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_outlet_device_info_fn,
         is_on_fn=lambda hub, outlet: outlet.relay_state,
-        name_fn=lambda outlet: outlet.name,
         object_fn=lambda api, obj_id: api.outlets[obj_id],
         supported_fn=async_outlet_switching_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"outlet-{obj_id}",
@@ -384,11 +444,10 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
         control_fn=async_poe_port_control_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         is_on_fn=lambda hub, port: port.poe_mode != "off",
         object_fn=lambda api, obj_id: api.ports[obj_id],
-        supported_fn=lambda hub, obj_id: bool(hub.api.ports[obj_id].port_poe),
-        translation_placeholders_fn=lambda port: {"port_name": port.name},
+        supported_fn=async_port_poe_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"poe-{obj_id}",
     ),
     UnifiSwitchEntityDescription[Ports, Port](
@@ -399,9 +458,8 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
         control_fn=async_port_control_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         is_on_fn=lambda hub, port: bool(port.enabled),
-        name_fn=lambda port: port.name,
         object_fn=lambda api, obj_id: api.ports[obj_id],
         supported_fn=async_port_control_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"port-{obj_id}",
@@ -417,6 +475,21 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         is_on_fn=lambda hub, wlan: wlan.enabled,
         object_fn=lambda api, obj_id: api.wlans[obj_id],
         unique_id_fn=lambda hub, obj_id: f"wlan-{obj_id}",
+    ),
+    _schedule_switch_description(
+        "all_day",
+        lambda hub, obj_id, target: async_save_firewall_policy_schedule(
+            hub, obj_id, all_day=target
+        ),
+        lambda hub, policy: policy.schedule_settings.all_day,
+    ),
+    *(
+        _schedule_switch_description(
+            f"day_{day}",
+            partial(async_firewall_policy_schedule_day_control_fn, day),
+            partial(async_firewall_policy_schedule_day_is_on_fn, day),
+        )
+        for day in SCHEDULE_WEEKDAYS
     ),
 )
 
@@ -511,9 +584,13 @@ class UnifiSwitchEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         """Register callbacks."""
         await super().async_added_to_hass()
 
-        if self.entity_description.custom_subscribe is not None:
+        if self.entity_description.additional_handler_fn is not None:
+            handler = self.entity_description.additional_handler_fn(self.api)
             self.async_on_remove(
-                self.entity_description.custom_subscribe(self.api)(
-                    self.async_signalling_callback, ItemEvent.CHANGED
-                ),
+                handler.subscribe(self.async_signalling_callback, ItemEvent.CHANGED)
+            )
+            self.async_on_remove(
+                self.hub.entity_loader.get_data_update_coordinator(
+                    handler
+                ).async_add_listener(async_noop)
             )

@@ -13,15 +13,14 @@ from pytest_homeassistant.common import async_fire_time_changed, mock_component
 from pytest_homeassistant.components.common import assert_trigger_options_supported
 
 from homeassistant.components import automation, sun
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.components.sun.trigger import _next_polar_transition
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.sun import (
@@ -105,8 +104,8 @@ async def test_sunset_trigger(
 
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 1
@@ -118,8 +117,8 @@ async def test_sunset_trigger(
     with freeze_time(now):
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 2
@@ -1085,3 +1084,72 @@ async def test_golden_blue_hour_period_validation(
     config = {"platform": trigger_key, "options": {"period": period}}
     with expectation:
         await async_validate_trigger_config(hass, [config])
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "sun", "event": "bad"},
+            [([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "sun", "event": "bad", "offset": "bad"},
+            [
+                ([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'"),
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {"event": "bad"}},
+            [
+                (
+                    [0, "options", "event"],
+                    "expected 'sunset' or 'sunrise' at '[0].options.event'",
+                )
+            ],
+            id="options",
+        ),
+        pytest.param(
+            {"platform": "sun"},
+            [([0, "event"], "required key not provided at '[0].event'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "offset": "bad"},
+            [
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+                ([0, "event"], "required key not provided at '[0].event'"),
+            ],
+            id="top_level_missing_field_and_invalid_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {}},
+            [
+                (
+                    [0, "options", "event"],
+                    "required key not provided at '[0].options.event'",
+                )
+            ],
+            id="options_missing_field",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

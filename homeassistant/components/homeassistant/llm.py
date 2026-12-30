@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     async_rounded_state,
 )
 from homeassistant.const import EntityStateAttribute
-from homeassistant.core import HomeAssistant, SupportsResponse, callback
+from homeassistant.core import HomeAssistant, State, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -35,6 +35,8 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    rank_name_match,
+    substitute_translation_placeholders,
 )
 from homeassistant.helpers.service import (
     async_get_all_descriptions,
@@ -42,9 +44,10 @@ from homeassistant.helpers.service import (
 )
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util, yaml as yaml_util
+from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from .const import DOMAIN
-from .exposed_entities import async_should_expose
+from .const import DATA_EXPOSED_ENTITIES, DOMAIN
+from .exposed_entities import KNOWN_ASSISTANTS, async_expose_entity, async_should_expose
 
 # Domains bucketed out of the exposed-entity overview.
 CALENDAR_DOMAIN = "calendar"
@@ -85,6 +88,10 @@ DYNAMIC_CONTEXT_PROMPT = (
     "    3.  Use the tool's response to answer the"
     " user accurately, stating the actual value or"
     " state it returned.\n"
+    "    4.  You MUST call the live context tool again for every new"
+    " question about current state. This includes repeated questions"
+    " and questions about devices already listed in an earlier result."
+    " The data from previous turns could be outdated.\n"
     "For general knowledge questions not about the"
     " home: Answer truthfully from internal"
     " knowledge.\n"
@@ -106,11 +113,14 @@ def async_get_exposed_entities(
         "current_temperature",
         "temperature_unit",
         "brightness",
+        "color_temp_kelvin",
         "humidity",
         "unit_of_measurement",
         "device_class",
         "current_position",
         "percentage",
+        "fan_mode",
+        "fan_modes",
         "volume_level",
         "media_title",
         "media_artist",
@@ -184,6 +194,8 @@ def async_get_exposed_entities(
                 str(attr_name): (
                     str(attr_value)
                     if isinstance(attr_value, (Enum, Decimal, int))
+                    else [str(item) for item in attr_value]
+                    if isinstance(attr_value, (list, tuple))
                     else attr_value
                 )
                 for attr_name, attr_value in state.attributes.items()
@@ -203,6 +215,25 @@ def async_get_exposed_entities(
         entities[state.entity_id] = info
 
     return entities
+
+
+def _search_name_matches(
+    hass: HomeAssistant, name_filter: str, states: list[State]
+) -> list[State]:
+    """Return the states whose name, alias or entity ID contains the filter."""
+    if not (query := name_filter.strip().casefold()):
+        return []
+    entity_registry = er.async_get(hass)
+    found = []
+    for state in states:
+        entry = entity_registry.async_get(state.entity_id)
+        aliases = er.async_get_entity_aliases(hass, entry) if entry else ()
+        if (
+            rank_name_match(query, (state.name,), aliases, (state.entity_id,))
+            is not None
+        ):
+            found.append(state)
+    return found
 
 
 def _live_context_match_error(
@@ -258,7 +289,11 @@ class GetLiveContextTool(Tool):
         {
             probatio.Optional(
                 "name",
-                description="Filter entities by name or alias (case-insensitive).",
+                description=(
+                    "Filter entities by name or alias (case-insensitive)."
+                    " Without an exact match, returns the entities whose name,"
+                    " alias or entity ID contains it."
+                ),
             ): cv.string,
             probatio.Optional(
                 "domain",
@@ -322,6 +357,30 @@ class GetLiveContextTool(Tool):
                 ),
                 states=exposed_states,
             )
+
+            if name_filter and match_result.no_match_reason in (
+                intent.MatchFailedReason.NAME,
+                intent.MatchFailedReason.AREA,
+                intent.MatchFailedReason.DOMAIN,
+            ):
+                # No exact name match, or only outside the area or domain
+                # filters: fall back to the entities whose names contain the
+                # filter. Only the entities the other filters allow are
+                # searched, and without a hit the original error is kept.
+                candidates = exposed_states
+                if area_filter or domain_filter:
+                    candidates = intent.async_match_targets(
+                        hass,
+                        intent.MatchTargetsConstraints(
+                            area_name=area_filter,
+                            domains=domain_filter,
+                        ),
+                        states=exposed_states,
+                    ).states
+                if found := _search_name_matches(hass, name_filter, candidates):
+                    match_result = intent.MatchTargetsResult(
+                        is_match=True, states=found
+                    )
 
             if not match_result.is_match:
                 return ToolResult(
@@ -434,9 +493,7 @@ def _describe_action(
     def text(config: dict[str, Any], item: str, translation_key: str) -> str:
         """Return a text of the description, else its translation."""
         value = config.get(item) or translations.get(translation_key, "")
-        for placeholder, replacement in placeholders.items():
-            value = value.replace(f"{{{placeholder}}}", replacement)
-        return value
+        return substitute_translation_placeholders(value, placeholders) or ""
 
     fields: dict[str, dict[str, Any]] = {}
     for field, config in _action_fields(action_description["fields"]):
@@ -632,6 +689,206 @@ class CallActionTool(Tool):
         return ToolResult(data={"success": True})
 
 
+def _unknown_entities_error(
+    hass: HomeAssistant, entity_ids: list[str]
+) -> ToolResult | None:
+    """Return an error when an entity is not known to Home Assistant."""
+    entity_registry = er.async_get(hass)
+    legacy_entities = hass.data[DATA_EXPOSED_ENTITIES].entities
+    if unknown := [
+        entity_id
+        for entity_id in entity_ids
+        if entity_registry.async_get(entity_id) is None
+        and hass.states.get(entity_id) is None
+        and entity_id not in legacy_entities
+    ]:
+        return ToolResult(
+            data={"error": f"Entities not found: {', '.join(unknown)}"}, error=True
+        )
+    return None
+
+
+class GetExposedEntitiesTool(Tool):
+    """Tool for getting the entities that are exposed to the assistants."""
+
+    name = "homeassistant__get_exposed_entities"
+    title = "Get exposed entities"
+    description = (
+        "Get the entities that are exposed to the voice assistants. An assistant "
+        "can only see and control the entities that are exposed to it. "
+        "'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are "
+        "Alexa and Google Assistant through Home Assistant Link. Returns the "
+        "exposed entity IDs of each assistant, and 'expose_new', which tells if "
+        "Home Assistant exposes new entities of common types to that assistant. "
+        "The result uses each entity's stored exposure setting, or the default "
+        "if no setting is stored. An assistant cannot use a disabled entity."
+    )
+    annotations = ToolAnnotations(
+        read_only=True, destructive=False, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "assistants", description="Only get these assistants (default: all)."
+            ): probatio.All([probatio.In(KNOWN_ASSISTANTS)], probatio.Length(min=1)),
+            probatio.Optional(
+                "entity_ids",
+                description=(
+                    "Only check these entities. An entity that is not in the "
+                    "result is not exposed."
+                ),
+            ): probatio.All([cv.entity_id], probatio.Length(min=1)),
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the exposed entities of the assistants."""
+        args = self.parameters(tool_input.tool_args)
+        exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+        entity_ids: set[str]
+        if "entity_ids" in args:
+            if error := _unknown_entities_error(hass, args["entity_ids"]):
+                return error
+            entity_ids = set(args["entity_ids"])
+        else:
+            entity_ids = {
+                *er.async_get(hass).entities,
+                *exposed_entities.entities,
+                *hass.states.async_entity_ids(),
+            }
+
+        assistants: JsonObjectType = {
+            assistant: {
+                "expose_new": exposed_entities.async_get_expose_new_entities(assistant),
+                "entity_ids": list[JsonValueType](
+                    sorted(
+                        entity_id
+                        for entity_id in entity_ids
+                        if exposed_entities.async_get_should_expose(
+                            assistant, entity_id
+                        )
+                    )
+                ),
+            }
+            for assistant in args.get("assistants", KNOWN_ASSISTANTS)
+        }
+        return ToolResult(data={"assistants": assistants})
+
+
+class ExposeEntitiesTool(Tool):
+    """Tool for exposing entities to the assistants."""
+
+    name = "homeassistant__expose_entities"
+    title = "Expose entities"
+    description = (
+        "Expose entities to voice assistants, or stop exposing them. An assistant "
+        "can see and control the entities that are exposed to it, so only change "
+        "this when the user asks for it. Do not expose locks, alarms, garage doors "
+        "or other security devices unless the user names them. 'conversation' is "
+        "Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google "
+        "Assistant through Home Assistant Link. Returns the entity IDs that "
+        "changed."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=True
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entity_ids"): probatio.All(
+                [cv.entity_id], probatio.Length(min=1)
+            ),
+            probatio.Required("assistants"): probatio.All(
+                [probatio.In(KNOWN_ASSISTANTS)], probatio.Length(min=1)
+            ),
+            probatio.Required(
+                "should_expose",
+                description="True to expose the entities, false to stop exposing them.",
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Expose the entities to the assistants, or stop exposing them."""
+        args = self.parameters(tool_input.tool_args)
+        entity_ids: list[str] = args["entity_ids"]
+        should_expose: bool = args["should_expose"]
+        if error := _unknown_entities_error(hass, entity_ids):
+            return error
+
+        exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+        changed_entity_ids: set[str] = set()
+        for entity_id in entity_ids:
+            for assistant in args["assistants"]:
+                if (
+                    exposed_entities.async_get_should_expose(assistant, entity_id)
+                    != should_expose
+                ):
+                    changed_entity_ids.add(entity_id)
+                async_expose_entity(hass, assistant, entity_id, should_expose)
+        return ToolResult(
+            data={"changed_entity_ids": list[JsonValueType](sorted(changed_entity_ids))}
+        )
+
+
+class SetExposeNewEntitiesTool(Tool):
+    """Tool for setting if the assistants expose new entities."""
+
+    name = "homeassistant__set_expose_new_entities"
+    title = "Set expose new entities"
+    description = (
+        "Set if Home Assistant exposes new entities of common types, like lights "
+        "and switches, to voice assistants. This also changes the existing "
+        "entities without a stored exposure setting, not only new entities, so "
+        "only change it when the user asks for it. Use "
+        "homeassistant__get_exposed_entities before and after to see what "
+        "changes. 'conversation' is Assist. 'cloud.alexa' and "
+        "'cloud.google_assistant' are Alexa and Google Assistant through Home "
+        "Assistant Link. Returns the assistants that changed."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=True
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("assistants"): probatio.All(
+                [probatio.In(KNOWN_ASSISTANTS)], probatio.Length(min=1)
+            ),
+            probatio.Required(
+                "expose_new",
+                description=(
+                    "True to expose new entities, false to stop exposing them."
+                ),
+            ): bool,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Set if the assistants expose new entities."""
+        args = self.parameters(tool_input.tool_args)
+        expose_new: bool = args["expose_new"]
+        exposed_entities = hass.data[DATA_EXPOSED_ENTITIES]
+        changed_assistants: set[str] = set()
+        for assistant in args["assistants"]:
+            if exposed_entities.async_get_expose_new_entities(assistant) != expose_new:
+                changed_assistants.add(assistant)
+                exposed_entities.async_set_expose_new_entities(assistant, expose_new)
+        return ToolResult(
+            data={"changed_assistants": list[JsonValueType](sorted(changed_assistants))}
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -639,7 +896,14 @@ def async_get_tools(
     """Return the homeassistant LLM tools for the given API."""
     if api_id == LLM_API_HOME_ASSISTANT:
         return LLMTools(
-            tools=[RenderTemplateTool(), SearchActionsTool(), CallActionTool()]
+            tools=[
+                RenderTemplateTool(),
+                SearchActionsTool(),
+                CallActionTool(),
+                GetExposedEntitiesTool(),
+                ExposeEntitiesTool(),
+                SetExposeNewEntitiesTool(),
+            ]
         )
 
     if api_id != LLM_API_ASSIST:

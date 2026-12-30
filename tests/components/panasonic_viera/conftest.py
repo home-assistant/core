@@ -92,6 +92,7 @@ def get_mock_remote(
 
     mock_remote.send_key = Mock()
 
+    mock_remote.get_mute = Mock(return_value=False)
     mock_remote.get_volume = Mock(return_value=100)
 
     mock_remote.list_inputs = Mock(return_value=list(MOCK_INPUTS))
@@ -99,6 +100,7 @@ def get_mock_remote(
 
     def set_input(input_name, timeout=5):
         mock_remote.get_input.return_value = input_name
+        return input_name
 
     mock_remote.set_input = Mock(side_effect=set_input)
 

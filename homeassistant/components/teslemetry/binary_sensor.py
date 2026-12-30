@@ -20,8 +20,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 
-from . import TeslemetryConfigEntry
-from .const import TeslemetryState
+from .const import CHARGE_STATES, TeslemetryState
 from .entity import (
     TeslemetryEnergyInfoEntity,
     TeslemetryEnergyLiveEntity,
@@ -31,7 +30,7 @@ from .entity import (
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import async_remove_stale_vehicle_entities
-from .models import TeslemetryEnergyData, TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 PARALLEL_UPDATES = 0
 
@@ -40,6 +39,12 @@ WINDOW_STATES = {
     "PartiallyOpen": True,
     "Closed": False,
 }
+
+
+def _is_charging(value: StateType) -> bool | None:
+    """Return if the battery is charging, or None for an unrecognized state."""
+    state = CHARGE_STATES.get(str(value))
+    return None if state is None else state == "charging"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,6 +60,7 @@ class TeslemetryBinarySensorEntityDescription(BinarySensorEntityDescription):
         ]
         | None
     ) = None
+    streaming_nullable: bool = False
     streaming_firmware: str = "2024.26"
     requires_location_scope: bool = False
 
@@ -127,6 +133,16 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryBinarySensorEntityDescription, ...] = (
         polling=True,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+    ),
+    TeslemetryBinarySensorEntityDescription(
+        key="charge_state_charging_state",
+        polling=True,
+        polling_value_fn=_is_charging,
+        streaming_listener=lambda vehicle, callback: vehicle.listen_DetailedChargeState(
+            lambda value: callback(_is_charging(value))
+        ),
+        streaming_nullable=True,
+        device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
     ),
     TeslemetryBinarySensorEntityDescription(
         key="charge_state_conn_charge_cable",
@@ -779,7 +795,9 @@ class TeslemetryVehicleStreamingBinarySensorEntity(
 
     def _async_value_from_stream(self, value: bool | None) -> None:
         """Update the value of the entity."""
-        self._attr_available = value is not None
+        self._attr_available = (
+            value is not None or self.entity_description.streaming_nullable
+        )
         self._attr_is_on = value
         self.async_write_ha_state()
 

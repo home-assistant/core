@@ -7,7 +7,6 @@ import switchbot
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_ADDRESS,
     CONF_MAC,
@@ -50,7 +49,7 @@ PLATFORMS_BY_TYPE = {
     SupportedModels.LIGHT_STRIP.value: [Platform.SENSOR, Platform.LIGHT],
     SupportedModels.CEILING_LIGHT.value: [Platform.SENSOR, Platform.LIGHT],
     SupportedModels.CEILING_LIGHT_PRO.value: [Platform.SENSOR, Platform.LIGHT],
-    SupportedModels.BOT.value: [Platform.SWITCH, Platform.SENSOR],
+    SupportedModels.BOT.value: [Platform.BUTTON, Platform.SWITCH, Platform.SENSOR],
     SupportedModels.PLUG_MINI_US.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.PLUG_MINI_JP.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.CURTAIN.value: [
@@ -65,7 +64,11 @@ PLATFORMS_BY_TYPE = {
     ],
     SupportedModels.METER.value: [Platform.SENSOR],
     SupportedModels.METER_PLUS.value: [Platform.SENSOR],
-    SupportedModels.METER_PRO.value: [Platform.BUTTON, Platform.SENSOR],
+    SupportedModels.METER_PRO.value: [
+        Platform.BUTTON,
+        Platform.SENSOR,
+        Platform.SELECT,
+    ],
     SupportedModels.INDOOR_OUTDOOR_THERMO_HYGROMETER.value: [Platform.SENSOR],
     SupportedModels.METER_PRO_CO2.value: [
         Platform.BUTTON,
@@ -129,6 +132,7 @@ PLATFORMS_BY_TYPE = {
     SupportedModels.K11_PLUS_VACUUM.value: [Platform.VACUUM, Platform.SENSOR],
     SupportedModels.K20_VACUUM.value: [Platform.VACUUM, Platform.SENSOR],
     SupportedModels.HUB3.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
+    SupportedModels.HUB4.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
     SupportedModels.LOCK_LITE.value: [
         Platform.BINARY_SENSOR,
         Platform.LOCK,
@@ -179,6 +183,8 @@ PLATFORMS_BY_TYPE = {
     SupportedModels.RGBICWW_STRIP_LIGHT.value: [Platform.LIGHT, Platform.SENSOR],
     SupportedModels.PERMANENT_OUTDOOR_LIGHT.value: [Platform.LIGHT, Platform.SENSOR],
     SupportedModels.PLUG_MINI_EU.value: [Platform.SWITCH, Platform.SENSOR],
+    SupportedModels.OUTDOOR_PLUG_EU.value: [Platform.SWITCH, Platform.SENSOR],
+    SupportedModels.PLUG_MINI_IT.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.RELAY_SWITCH_2PM.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.GARAGE_DOOR_OPENER.value: [Platform.COVER, Platform.SENSOR],
     SupportedModels.CLIMATE_PANEL.value: [
@@ -195,6 +201,17 @@ PLATFORMS_BY_TYPE = {
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
     ],
+    SupportedModels.ART_FRAME_2.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
+    SupportedModels.E_INK_PHOTO_MAGNET.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
+    SupportedModels.KEYPAD.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
     SupportedModels.KEYPAD_VISION.value: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
@@ -216,6 +233,11 @@ PLATFORMS_BY_TYPE = {
         Platform.SENSOR,
     ],
     SupportedModels.LOCK_PRO_WIFI.value: [
+        Platform.BINARY_SENSOR,
+        Platform.LOCK,
+        Platform.SENSOR,
+    ],
+    SupportedModels.LOCK_NANO.value: [
         Platform.BINARY_SENSOR,
         Platform.LOCK,
         Platform.SENSOR,
@@ -266,7 +288,7 @@ CLASS_BY_DEVICE = {
     SupportedModels.K11_PLUS_VACUUM.value: switchbot.SwitchbotVacuum,
     SupportedModels.K20_VACUUM.value: switchbot.SwitchbotVacuum,
     SupportedModels.LOCK_LITE.value: switchbot.SwitchbotLock,
-    SupportedModels.LOCK_ULTRA.value: switchbot.SwitchbotLock,
+    SupportedModels.LOCK_ULTRA.value: switchbot.SwitchbotLockUltra,
     SupportedModels.AIR_PURIFIER_JP.value: switchbot.SwitchbotAirPurifier,
     SupportedModels.AIR_PURIFIER_US.value: switchbot.SwitchbotAirPurifier,
     SupportedModels.AIR_PURIFIER_TABLE_JP.value: switchbot.SwitchbotAirPurifier,
@@ -283,12 +305,16 @@ CLASS_BY_DEVICE = {
         switchbot.SwitchbotPermanentOutdoorLight
     ),
     SupportedModels.PLUG_MINI_EU.value: switchbot.SwitchbotRelaySwitch,
+    SupportedModels.OUTDOOR_PLUG_EU.value: switchbot.SwitchbotOutdoorPlug,
+    SupportedModels.PLUG_MINI_IT.value: switchbot.SwitchbotRelaySwitch,
     SupportedModels.RELAY_SWITCH_2PM.value: switchbot.SwitchbotRelaySwitch2PM,
     SupportedModels.GARAGE_DOOR_OPENER.value: switchbot.SwitchbotGarageDoorOpener,
     SupportedModels.SMART_THERMOSTAT_RADIATOR.value: (
         switchbot.SwitchbotSmartThermostatRadiator
     ),
     SupportedModels.ART_FRAME.value: switchbot.SwitchbotArtFrame,
+    SupportedModels.ART_FRAME_2.value: switchbot.SwitchbotArtFrame2,
+    SupportedModels.E_INK_PHOTO_MAGNET.value: switchbot.SwitchbotEInkPhotoMagnet,
     SupportedModels.KEYPAD_VISION.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.KEYPAD_VISION_PRO.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.METER_PRO.value: switchbot.SwitchbotMeterPro,
@@ -296,7 +322,8 @@ CLASS_BY_DEVICE = {
     SupportedModels.LOCK_VISION_PRO.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_VISION.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_PRO_WIFI.value: switchbot.SwitchbotLock,
-    SupportedModels.LOCK_ULTRA_MAX.value: switchbot.SwitchbotLock,
+    SupportedModels.LOCK_NANO.value: switchbot.SwitchbotLock,
+    SupportedModels.LOCK_ULTRA_MAX.value: switchbot.SwitchbotLockUltra,
     SupportedModels.CANDLE_WARMER_LAMP.value: switchbot.SwitchbotCandleWarmerLamp,
     SupportedModels.RGBIC_NEON_ROPE_LIGHT.value: switchbot.SwitchbotRgbicNeonLight,
     SupportedModels.RGBIC_NEON_WIRE_ROPE_LIGHT.value: switchbot.SwitchbotRgbicNeonLight,
@@ -445,6 +472,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
         switchbot_model,
         entry,
     )
+    entry.async_on_unload(
+        device.subscribe(coordinator.async_update_device_registry_versions)
+    )
     entry.async_on_unload(coordinator.async_start())
     if not await coordinator.async_wait_ready():
         raise ConfigEntryNotReady(
@@ -453,10 +483,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
             translation_placeholders={"address": address},
         )
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(
         entry, PLATFORMS_BY_TYPE[sensor_type]
     )
+    # The device registry entry only exists once the platforms above have
+    # created their entities, so apply any version already learned by the
+    # initial poll that ran while the device was starting up.
+    coordinator.async_update_device_registry_versions()
 
 
 def _entry_address(entry: SwitchbotConfigEntry) -> str:
@@ -550,12 +583,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) 
         _LOGGER.debug("Migration to version 2.1 successful")
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Handle options update."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) -> None:
     """Unload a config entry."""
     sensor_type = entry.data[CONF_SENSOR_TYPE]
     await hass.config_entries.async_unload_platforms_or_raise(

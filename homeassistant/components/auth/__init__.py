@@ -42,11 +42,13 @@ Request a new access token using a refresh token.
 }
 
 Return value will be a new access token. The access token will have
-a limited expiration.
+a limited expiration. The response also has the refresh token to use for the
+next request. Clients must store it.
 
 {
     "access_token": "ABCDEFGH",
     "expires_in": 1800,
+    "refresh_token": "IJKLMNOPQRST",
     "token_type": "Bearer"
 }
 
@@ -140,7 +142,11 @@ from aiohttp import web
 from multidict import MultiDictProxy
 import probatio
 
-from homeassistant.auth import DuplicateCredentialsError, InvalidAuthError
+from homeassistant.auth import (
+    DuplicateCredentialsError,
+    InvalidAuthError,
+    StaleCredentialsError,
+)
 from homeassistant.auth.models import (
     TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
     Credentials,
@@ -384,7 +390,7 @@ class TokenView(HomeAssistantView):
         credential = entry.credentials
         try:
             user = await hass.auth.async_get_or_create_user(credential)
-        except DuplicateCredentialsError:
+        except DuplicateCredentialsError, StaleCredentialsError:
             return self.json(
                 {"error": "invalid_grant", "error_description": "Sign in again"},
                 status_code=HTTPStatus.BAD_REQUEST,
@@ -486,6 +492,9 @@ class TokenView(HomeAssistantView):
             {
                 "access_token": access_token,
                 "token_type": "Bearer",
+                # RFC 6749 section 6 lets the server name the refresh token
+                # to use for the next request.
+                "refresh_token": refresh_token.token,
                 "expires_in": int(
                     refresh_token.access_token_expiration.total_seconds()
                 ),
@@ -530,7 +539,12 @@ class LinkUserView(HomeAssistantView):
 
         # No-op if credential is already linked to the user it will be linked to
         if linked_user != user:
-            await hass.auth.async_link_user(user, entry.credentials)
+            try:
+                await hass.auth.async_link_user(user, entry.credentials)
+            except DuplicateCredentialsError, StaleCredentialsError:
+                return self.json_message(
+                    "Invalid code", status_code=HTTPStatus.BAD_REQUEST
+                )
         return self.json_message("User linked")
 
 

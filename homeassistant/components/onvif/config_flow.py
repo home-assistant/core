@@ -6,13 +6,14 @@ from pprint import pformat
 from typing import Any, override
 from urllib.parse import urlparse
 
+from onvif import ONVIFCamera
 from onvif.util import is_auth_error, stringify_onvif_error
 import probatio
 from wsdiscovery.discovery import ThreadedWSDiscovery as WSDiscovery
 from wsdiscovery.qname import QName
 from wsdiscovery.scope import Scope
 from wsdiscovery.service import Service
-from zeep.exceptions import Fault
+from zeep.exceptions import Fault, TransportError, XMLParseError, XMLSyntaxError
 
 from homeassistant.components.ffmpeg import CONF_EXTRA_ARGUMENTS
 from homeassistant.components.stream import (
@@ -21,7 +22,6 @@ from homeassistant.components.stream import (
     RTSP_TRANSPORTS,
 )
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -51,9 +51,11 @@ from .const import (
     GET_CAPABILITIES_EXCEPTIONS,
     LOGGER,
 )
-from .device import get_device, get_mac_address
+from .device import ONVIFConfigEntry, get_device, get_mac_address
 
 CONF_MANUAL_INPUT = "Manually configure ONVIF device"
+
+SETUP_PROFILES_EXCEPTIONS = (AttributeError, *GET_CAPABILITIES_EXCEPTIONS)
 
 
 def wsdiscovery() -> list[Service]:
@@ -113,7 +115,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: ONVIFConfigEntry,
     ) -> OnvifOptionsFlowHandler:
         """Get the options flow for this handler."""
         return OnvifOptionsFlowHandler(config_entry)
@@ -122,6 +124,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         """Initialize the ONVIF config flow."""
         self.device_id: str | None = None
         self.devices: list[dict[str, Any]] = []
+        self.discovered_name: str | None = None
         self.onvif_config: dict[str, Any] = {}
 
     @override
@@ -230,7 +233,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         )
 
     @callback
-    def _is_same_device(self, entry: ConfigEntry) -> bool:
+    def _is_same_device(self, entry: ONVIFConfigEntry) -> bool:
         """Return whether the reached device belongs to the config entry."""
         if self.device_id == entry.unique_id:
             return True
@@ -289,8 +292,8 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
             for device in self.devices:
                 if device[CONF_HOST] == user_input[CONF_HOST]:
                     self.device_id = device[CONF_DEVICE_ID]
+                    self.discovered_name = device[CONF_NAME]
                     self.onvif_config = {
-                        CONF_NAME: device[CONF_NAME],
                         CONF_HOST: device[CONF_HOST],
                         CONF_PORT: device[CONF_PORT],
                     }
@@ -334,6 +337,8 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         description_placeholders: dict[str, str] = {}
         if user_input:
             self.onvif_config = user_input
+            if self.discovered_name:
+                self.onvif_config[CONF_NAME] = self.discovered_name
             errors, description_placeholders = await self.async_setup_profiles()
             if not errors:
                 title = f"{self.onvif_config[CONF_NAME]} - {self.device_id}"
@@ -350,9 +355,6 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="configure",
             data_schema=probatio.Schema(
                 {
-                    # Name field is no longer allowed in config flow schemas
-                    # pylint: disable-next=home-assistant-config-flow-name-field
-                    probatio.Required(CONF_NAME, default=conf(CONF_NAME)): str,
                     probatio.Required(CONF_HOST, default=conf(CONF_HOST)): str,
                     probatio.Required(
                         CONF_PORT, default=conf(CONF_PORT, DEFAULT_PORT)
@@ -368,6 +370,74 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders=description_placeholders,
         )
+
+    async def _async_fetch_device_info(self, device: ONVIFCamera) -> None:
+        """Fetch ONVIF device name and unique identifier."""
+        await device.update_xaddrs()
+        device_mgmt = await device.create_devicemgmt_service()
+        device_info = None
+        if CONF_NAME not in self.onvif_config:
+            try:
+                device_info = await device_mgmt.GetDeviceInformation()
+            except (XMLParseError, XMLSyntaxError, TransportError) as err:
+                LOGGER.debug(
+                    "%s: Could not get device information: %s",
+                    self.onvif_config[CONF_HOST],
+                    err,
+                )
+                self.onvif_config[CONF_NAME] = self.onvif_config[CONF_HOST]
+            else:
+                self.onvif_config[CONF_NAME] = (
+                    f"{device_info.Manufacturer} {device_info.Model}"
+                )
+        # Get the MAC address to use as the unique ID for the config flow
+        if not self.device_id:
+            try:
+                network_interfaces = await device_mgmt.GetNetworkInterfaces()
+                self.device_id = get_mac_address(network_interfaces)
+            except Fault as fault:
+                if "not implemented" not in fault.message:
+                    raise
+                LOGGER.debug(
+                    "%s: Could not get network interfaces: %s",
+                    self.onvif_config[CONF_HOST],
+                    stringify_onvif_error(fault),
+                )
+        # If no network interfaces are exposed, fallback to serial number
+        if not self.device_id:
+            device_info = device_info or await device_mgmt.GetDeviceInformation()
+            self.device_id = device_info.SerialNumber
+
+    @callback
+    def _handle_onvif_error(
+        self, err: Exception
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Log and map an ONVIF exception to config flow errors."""
+        if isinstance(err, AttributeError):
+            # Likely an empty document or 404 from the wrong port
+            LOGGER.debug(
+                "No ONVIF service found at %s:%s",
+                self.onvif_config[CONF_HOST],
+                self.onvif_config[CONF_PORT],
+                exc_info=True,
+            )
+            return {CONF_PORT: "no_onvif_service"}, {}
+        stringified_error = stringify_onvif_error(err)
+        description_placeholders = {"error": stringified_error}
+        if isinstance(err, Fault) and is_auth_error(err):
+            LOGGER.debug(
+                "%s: Could not authenticate with camera: %s",
+                self.onvif_config[CONF_HOST],
+                stringified_error,
+            )
+            return {CONF_PASSWORD: "auth_failed"}, description_placeholders
+        LOGGER.debug(
+            "%s: Could not determine camera capabilities: %s",
+            self.onvif_config[CONF_HOST],
+            stringified_error,
+            exc_info=True,
+        )
+        return {"base": "onvif_error"}, description_placeholders
 
     async def async_setup_profiles(
         self, configure_unique_id: bool = True
@@ -387,80 +457,32 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
         )
 
         try:
-            await device.update_xaddrs()
-            device_mgmt = await device.create_devicemgmt_service()
-            # Get the MAC address to use as the unique ID for the config flow
-            if not self.device_id:
-                try:
-                    network_interfaces = await device_mgmt.GetNetworkInterfaces()
-                    self.device_id = get_mac_address(network_interfaces)
-                except Fault as fault:
-                    if "not implemented" not in fault.message:
-                        raise
-                    LOGGER.debug(
-                        "%s: Could not get network interfaces: %s",
-                        self.onvif_config[CONF_NAME],
-                        stringify_onvif_error(fault),
-                    )
-            # If no network interfaces are exposed, fallback to serial number
-            if not self.device_id:
-                device_info = await device_mgmt.GetDeviceInformation()
-                self.device_id = device_info.SerialNumber
+            try:
+                await self._async_fetch_device_info(device)
+            except SETUP_PROFILES_EXCEPTIONS as err:
+                return self._handle_onvif_error(err)
 
             if not self.device_id:
                 raise AbortFlow(reason="no_mac")
 
             if configure_unique_id:
-                # pylint: disable-next=home-assistant-flow-call-in-try
                 await self.async_set_unique_id(self.device_id, raise_on_progress=False)
-                # pylint: disable-next=home-assistant-flow-call-in-try
                 self._abort_if_unique_id_configured(
                     updates={
                         CONF_HOST: self.onvif_config[CONF_HOST],
                         CONF_PORT: self.onvif_config[CONF_PORT],
-                        CONF_NAME: self.onvif_config[CONF_NAME],
                         CONF_USERNAME: self.onvif_config[CONF_USERNAME],
                         CONF_PASSWORD: self.onvif_config[CONF_PASSWORD],
                     }
                 )
-            # Verify there is an H264 profile
-            media_service = await device.create_media_service()
-            profiles = await media_service.GetProfiles()
-        except AttributeError:  # Likely an empty document or 404 from the wrong port
-            LOGGER.debug(
-                "%s: No ONVIF service found at %s:%s",
-                self.onvif_config[CONF_NAME],
-                self.onvif_config[CONF_HOST],
-                self.onvif_config[CONF_PORT],
-                exc_info=True,
-            )
-            return {CONF_PORT: "no_onvif_service"}, {}
-        except Fault as err:
-            stringified_error = stringify_onvif_error(err)
-            description_placeholders = {"error": stringified_error}
-            if is_auth_error(err):
-                LOGGER.debug(
-                    "%s: Could not authenticate with camera: %s",
-                    self.onvif_config[CONF_NAME],
-                    stringified_error,
-                )
-                return {CONF_PASSWORD: "auth_failed"}, description_placeholders
-            LOGGER.debug(
-                "%s: Could not determine camera capabilities: %s",
-                self.onvif_config[CONF_NAME],
-                stringified_error,
-                exc_info=True,
-            )
-            return {"base": "onvif_error"}, description_placeholders
-        except GET_CAPABILITIES_EXCEPTIONS as err:
-            LOGGER.debug(
-                "%s: Could not determine camera capabilities: %s",
-                self.onvif_config[CONF_NAME],
-                stringify_onvif_error(err),
-                exc_info=True,
-            )
-            return {"base": "onvif_error"}, {"error": stringify_onvif_error(err)}
-        else:
+
+            try:
+                # Verify there is an H264 profile
+                media_service = await device.create_media_service()
+                profiles = await media_service.GetProfiles()
+            except SETUP_PROFILES_EXCEPTIONS as err:
+                return self._handle_onvif_error(err)
+
             if not any(
                 profile.VideoEncoderConfiguration
                 and profile.VideoEncoderConfiguration.Encoding == "H264"
@@ -475,7 +497,7 @@ class OnvifFlowHandler(ConfigFlow, domain=DOMAIN):
 class OnvifOptionsFlowHandler(OptionsFlow):
     """Handle ONVIF options."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
+    def __init__(self, config_entry: ONVIFConfigEntry) -> None:
         """Initialize ONVIF options flow."""
         self.options = dict(config_entry.options)
 

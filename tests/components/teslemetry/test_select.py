@@ -8,18 +8,18 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
-from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
+from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode, Seat
 from tesla_fleet_api.exceptions import InvalidCommand
 from teslemetry_stream.const import Signal
 
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
 from homeassistant.components.teslemetry.select import HIGH, LEVEL, LOW, MEDIUM, OFF
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -123,6 +123,41 @@ async def test_rear_seat_heater_configurations(
     assert (created & ALL_REAR_KEYS) == expected
 
 
+@pytest.mark.parametrize(
+    ("config", "created"),
+    [
+        pytest.param({"car_type": "models"}, False, id="models"),
+        pytest.param({"car_type": "models2"}, False, id="models2"),
+        pytest.param({"car_type": "modelx"}, False, id="modelx"),
+        pytest.param({"car_type": "model3"}, True, id="model3"),
+        pytest.param({"car_type": "tamarind"}, True, id="tamarind"),
+        pytest.param({}, True, id="missing"),
+    ],
+)
+async def test_steering_wheel_heat_level_car_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_metadata: AsyncMock,
+    config: dict[str, str],
+    created: bool,
+) -> None:
+    """Older Model S and X never report the steering wheel heat level."""
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VEHICLE_VIN]["config"] = config
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.SELECT])
+
+    assert (
+        entity_registry.async_get_entity_id(
+            SELECT_DOMAIN,
+            "teslemetry",
+            f"{VEHICLE_VIN}-climate_state_steering_wheel_heat_level",
+        )
+        is not None
+    ) is created
+
+
 async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     """Tests that the select services work."""
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
@@ -135,8 +170,11 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: LOW},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: LOW,
+            },
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -150,8 +188,11 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: LOW},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: LOW,
+            },
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -165,10 +206,10 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_OPTION: EnergyOperationMode.AUTONOMOUS.value,
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: EnergyOperationMode.AUTONOMOUS.value,
             },
             blocking=True,
         )
@@ -183,8 +224,11 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: EnergyExportMode.BATTERY_OK.value},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: EnergyExportMode.BATTERY_OK.value,
+            },
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -195,8 +239,8 @@ async def test_select_services(hass: HomeAssistant, mock_vehicle_data) -> None:
 @pytest.mark.parametrize(
     ("entity_id", "seat_position"),
     [
-        ("select.test_seat_cooler_front_left", 1),
-        ("select.test_seat_cooler_front_right", 2),
+        ("select.test_seat_cooler_front_left", Seat.FRONT_LEFT),
+        ("select.test_seat_cooler_front_right", Seat.FRONT_RIGHT),
     ],
 )
 async def test_seat_cooler_services(
@@ -204,13 +248,9 @@ async def test_seat_cooler_services(
     mock_metadata: AsyncMock,
     mock_vehicle_data: AsyncMock,
     entity_id: str,
-    seat_position: int,
+    seat_position: Seat,
 ) -> None:
-    """Test the seat cooler entities send the 1-indexed seat position.
-
-    remote_seat_cooler_request is 1-indexed (front-left=1, front-right=2),
-    unlike the 0-indexed Seat enum used for the seat heaters.
-    """
+    """Test the seat cooler entities send the Seat position."""
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
     metadata = deepcopy(METADATA)
     metadata["vehicles"][VEHICLE_VIN]["config"] = {"has_seat_cooling": True}
@@ -224,12 +264,16 @@ async def test_seat_cooler_services(
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: LOW},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: LOW,
+            },
             blocking=True,
         )
         assert hass.states.get(entity_id).state == LOW
         call.assert_called_once_with(seat_position, LEVEL[LOW])
+        assert call.call_args.args[0] is seat_position
 
 
 async def test_seat_cooler_polling(
@@ -271,8 +315,11 @@ async def test_select_command_errors(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: "select.test_seat_heater_front_left", ATTR_OPTION: LOW},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: "select.test_seat_heater_front_left",
+                SelectServiceArgument.OPTION: LOW,
+            },
             blocking=True,
         )
 
@@ -290,10 +337,10 @@ async def test_select_command_exception(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                ATTR_OPTION: EnergyOperationMode.AUTONOMOUS.value,
+                TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                SelectServiceArgument.OPTION: EnergyOperationMode.AUTONOMOUS.value,
             },
             blocking=True,
         )
@@ -401,8 +448,11 @@ async def test_select_streaming_climate_start(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: "select.test_seat_heater_front_left", ATTR_OPTION: LOW},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: "select.test_seat_heater_front_left",
+                SelectServiceArgument.OPTION: LOW,
+            },
             blocking=True,
         )
     assert start.call_count == call_count
@@ -508,10 +558,10 @@ async def test_export_rule_restore(
     ) as call:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_OPTION: EnergyExportMode.BATTERY_OK.value,
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: EnergyExportMode.BATTERY_OK.value,
             },
             blocking=True,
         )

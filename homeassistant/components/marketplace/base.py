@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, overload
 from aiogithubapi import (
     GitHubAPI,
     GitHubAuthenticationException,
+    GitHubConnectionException,
     GitHubException,
     GitHubNotModifiedException,
     GitHubRatelimitException,
@@ -46,9 +47,9 @@ from .const import (
     CLIENT_NAME,
     CONF_PROFILE,
     CONF_WARNING_ACCEPTED,
+    DATA_PENDING_RESTART,
     DOMAIN,
     LEGACY_HACS_INTEGRATION_REPOSITORY,
-    RESTART_ISSUE_PREFIX,
     WARNING_VERSION,
 )
 from .coordinator import MarketplaceUpdateCoordinator
@@ -65,6 +66,8 @@ from .enums import (
 from .exceptions import (
     AppRepositoryError,
     CoreRepositoryError,
+    DownloadFailedError,
+    DownloadTooLargeError,
     ExecutionInProgressError,
     ExpectedError,
     GitHubAnonymousRateLimitError,
@@ -87,7 +90,7 @@ from .repositories.base import (
     REPOSITORY_MANIFEST_KEYS_TO_EXPORT,
     RepositoryData,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
@@ -595,6 +598,8 @@ class MarketplaceManager:
                         gzip.open(compressed, "wb") as f_out,
                     ):
                         shutil.copyfileobj(f_in, f_out)
+                    # mkstemp creates the file readable by its owner only
+                    shutil.copymode(file_path, compressed)
                     os.replace(compressed, f"{file_path}.gz")
                 finally:
                     if os.path.exists(compressed):
@@ -627,8 +632,15 @@ class MarketplaceManager:
                 f"{reset.hour}:{reset.minute}:{reset.second}",
             )
             self.disable(DisabledReason.RATE_LIMIT)
-        except MarketplaceError:
-            LOGGER.exception("Could not get the GitHub API rate limit")
+        except MarketplaceError as err:
+            # The queue tries again on its next run, a network hiccup needs no traceback
+            if isinstance(err.__cause__, GitHubConnectionException):
+                LOGGER.debug(
+                    "Could not reach GitHub to get the API rate limit: %s",
+                    err.__cause__,
+                )
+            else:
+                LOGGER.exception("Could not get the GitHub API rate limit")
 
         return 0
 
@@ -716,7 +728,11 @@ class MarketplaceManager:
             self.common.custom_repositories.discard(previous_id)
             self.common.custom_repositories.add(repo_id)
 
-        self._async_move_restart_issues(previous_id, repo_id)
+        pending_restart = self.hass.data.get(DATA_PENDING_RESTART, set())
+        if previous_id in pending_restart:
+            pending_restart.discard(previous_id)
+            pending_restart.add(repo_id)
+
         self._async_move_entities(previous_id, repo_id)
         self._async_move_device(previous_id, repo_id)
 
@@ -726,30 +742,6 @@ class MarketplaceManager:
             previous_id,
             repo_id,
         )
-
-    def _async_move_restart_issues(self, previous_id: str, repo_id: str) -> None:
-        """Move the restart repairs of a repository to its new id."""
-        # The repair is how a reload knows the install still waits for a restart
-        previous_prefix = f"{RESTART_ISSUE_PREFIX}{previous_id}_"
-        issue_registry = ir.async_get(self.hass)
-        for domain, issue_id in list(issue_registry.issues):
-            if domain != DOMAIN or not issue_id.startswith(previous_prefix):
-                continue
-
-            issue = issue_registry.issues[(domain, issue_id)]
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                issue_id.replace(
-                    previous_prefix, f"{RESTART_ISSUE_PREFIX}{repo_id}_", 1
-                ),
-                is_fixable=True,
-                issue_domain=issue.issue_domain,
-                severity=IssueSeverity.WARNING,
-                translation_key="restart_required",
-                translation_placeholders=issue.translation_placeholders,
-            )
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
     def _async_move_entities(self, previous_id: str, repo_id: str) -> None:
         """Move the entities of a repository to its new id."""
@@ -812,7 +804,9 @@ class MarketplaceManager:
         if RepositoryFile.REPOSITORY_MANIFEST in probe.treefiles and (
             manifest := await probe.async_get_repository_manifest()
         ):
-            probe.repository_manifest = RepositoryManifest.from_dict(manifest)
+            probe.repository_manifest = RepositoryManifest.from_dict(
+                manifest, probe.data.full_name
+            )
 
         categories: list[RepositoryCategory] = []
         for category, repository_class in REPOSITORY_CLASSES.items():
@@ -975,36 +969,61 @@ class MarketplaceManager:
         handle_rate_limit: bool = False,
         limit: int | None = None,
     ) -> bytes | None:
-        """Download a file, from the first endpoint of the profile that has it.
-
-        A mirror can be down or lag behind, any failure tries the next
-        endpoint. Only the last one retries, and reports what went wrong.
-        """
+        """Download a file, None when it could not be downloaded."""
         if remote_file is None:
             return None
 
-        bases = self.endpoints.bases(remote_file.endpoint)
-        last_base = bases[-1]
-        failed: list[str] = []
-
-        for base in bases:
-            # Trying the next endpoint is quicker than retrying this one
-            final = base == last_base
-            filecontent = await self._async_download_url(
-                f"{base}/{remote_file.path}",
-                final=final,
-                nolog=nolog or not final,
+        try:
+            return await self.async_download_file_or_raise(
+                remote_file,
+                nolog=nolog,
                 handle_rate_limit=handle_rate_limit,
                 limit=limit,
             )
+        except DownloadFailedError:
+            return None
 
-            if filecontent is not None:
-                self.endpoints.worked(remote_file.endpoint, base, failed)
-                return filecontent
+    async def async_download_file_or_raise(
+        self,
+        remote_file: RemoteFile,
+        *,
+        nolog: bool = False,
+        handle_rate_limit: bool = False,
+        limit: int | None = None,
+    ) -> bytes:
+        """Download a file, from the first endpoint of the profile that has it.
 
-            failed.append(base)
+        A relay can be down or lag behind, any failure tries the next
+        endpoint. Only the last one retries, and reports what went wrong.
+        """
+        *bases, last_base = self.endpoints.bases(remote_file.endpoint)
+        failed: list[str] = []
 
-        return None
+        for base in bases:
+            try:
+                filecontent = await self._async_download_url(
+                    f"{base}/{remote_file.path}",
+                    final=False,
+                    nolog=True,
+                    handle_rate_limit=handle_rate_limit,
+                    limit=limit,
+                )
+            except DownloadFailedError:
+                failed.append(base)
+                continue
+
+            self.endpoints.worked(remote_file.endpoint, base, failed)
+            return filecontent
+
+        filecontent = await self._async_download_url(
+            f"{last_base}/{remote_file.path}",
+            final=True,
+            nolog=nolog,
+            handle_rate_limit=handle_rate_limit,
+            limit=limit,
+        )
+        self.endpoints.worked(remote_file.endpoint, last_base, failed)
+        return filecontent
 
     async def _async_download_url(
         self,
@@ -1014,13 +1033,14 @@ class MarketplaceManager:
         nolog: bool,
         handle_rate_limit: bool,
         limit: int | None,
-    ) -> bytes | None:
+    ) -> bytes:
         """Download a file from a URL, retrying on timeouts and rate limits.
 
         Not when another endpoint is left to try, that one is quicker.
         """
         LOGGER.debug("Trying to download %s", url)
         attempt_count = 0
+        failure = DownloadFailedError(url, timed_out=True)
 
         while attempt_count < 5:
             try:
@@ -1033,9 +1053,10 @@ class MarketplaceManager:
                     status = response.status
                     retry_after_header = response.headers.get("retry-after")
             except TimeoutError:
+                failure = DownloadFailedError(url, timed_out=True)
                 if not final:
                     LOGGER.debug("Downloading %s timed out", url)
-                    return None
+                    raise failure from None
 
                 LOGGER.warning(
                     "Downloading %s timed out, %s tries left",
@@ -1045,11 +1066,19 @@ class MarketplaceManager:
                 attempt_count += 1
                 await asyncio.sleep(1)
                 continue
-            except Exception:  # noqa: BLE001
-                if not nolog:
+            except Exception as exception:
+                if nolog:
+                    LOGGER.debug("Download of %s failed: %r", url, exception)
+                else:
                     LOGGER.exception("Download of %s failed", url)
-                return None
+                raise DownloadFailedError(
+                    url,
+                    size_limit=exception.limit
+                    if isinstance(exception, DownloadTooLargeError)
+                    else None,
+                ) from exception
 
+            failure = DownloadFailedError(url, status=status)
             if final and handle_rate_limit and status == 429:
                 try:
                     header = int(retry_after_header or 10)
@@ -1071,8 +1100,8 @@ class MarketplaceManager:
                 LOGGER.error(
                     "Got status code %s when trying to download %s", status, url
                 )
-            return None
-        return None
+            raise failure
+        raise failure
 
     async def async_wait_for_installs(self) -> None:
         """Wait for the installs that are running to finish."""
@@ -1136,7 +1165,11 @@ class MarketplaceManager:
         LOGGER.info("The catalog of %s can not be reached: %s", category, exception)
         self.unreachable_categories.add(category)
         self.coordinators[category].async_update_listeners()
-        async_suggest_profile(self.hass, self.configuration.profile)
+        async_suggest_profile(
+            self.hass,
+            self.configuration.config_entry.entry_id,
+            self.configuration.profile,
+        )
 
     @callback
     def _async_catalog_reached(self, category: RepositoryCategory) -> None:
@@ -1236,7 +1269,7 @@ class MarketplaceManager:
         # The catalog calls them categories, here that word means the kind of
         # repository. Taken on every pass: storage from before they existed
         # has none, and the catalog entry need not be newer than that.
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repo_data.get("categories")
         )
 
@@ -1257,6 +1290,17 @@ class MarketplaceManager:
             # Storage keeps versions for installed repositories only
             repository.data.last_version = repo_data.get("last_version")
             repository.data.last_commit = repo_data.get("last_commit")
+            if repository.data.last_fetched.timestamp() == repo_data["last_fetched"]:
+                if repository.data.manifest_name is None:
+                    repository.data.manifest_name = repo_data.get("manifest_name")
+                if repository.repository_manifest.name is None:
+                    repository.repository_manifest.name = (
+                        repo_data.get("manifest") or {}
+                    ).get("name")
+
+        # Set on every pass, like the categories. It comes after update_data,
+        # because update_data takes the catalog value without a check.
+        repository.data.connectivity = valid_string_list(repo_data.get("connectivity"))
 
     def _async_unregister_stale_custom_repositories(
         self, category: RepositoryCategory
@@ -1390,6 +1434,7 @@ class MarketplaceManager:
             hass=self.hass,
             domain=DOMAIN,
             issue_id=f"removed_{repository.data.id}",
+            config_entry_id=self.configuration.config_entry.entry_id,
             is_fixable=False,
             issue_domain=DOMAIN,
             severity=IssueSeverity.WARNING,

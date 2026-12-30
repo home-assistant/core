@@ -45,6 +45,7 @@ from .const import (
 from .errors import (
     MediaNotFound,
     NoServersFound,
+    ServerNotFound,
     ServerNotSpecified,
     ShouldUpdateConfigEntry,
 )
@@ -76,6 +77,7 @@ class PlexServer:
         self._created_clients = set()
         self._known_clients = set()
         self._known_idle = set()
+        self._session_clients: set[str] = set()
         self._url = server_config.get(CONF_URL)
         self._token = server_config.get(CONF_TOKEN)
         self._server_name = server_config.get(CONF_SERVER)
@@ -154,11 +156,13 @@ class PlexServer:
                 raise ServerNotSpecified(available_servers)
 
             self.server_choice = self._server_id or available_servers[0][1]
-            self._plex_server = next(
-                x.connect(timeout=10)
-                for x in all_servers
-                if x.clientIdentifier == self.server_choice
+            server = next(
+                (x for x in all_servers if x.clientIdentifier == self.server_choice),
+                None,
             )
+            if server is None:
+                raise ServerNotFound
+            self._plex_server = server.connect(timeout=10)
 
         def _connect_with_url():
             session = None
@@ -243,6 +247,26 @@ class PlexServer:
 
         if config_entry_update_needed:
             raise ShouldUpdateConfigEntry
+
+    def is_client_available(self, machine_identifier: str) -> bool:
+        """Return whether a client with a media_player entity is currently available."""
+        if (
+            machine_identifier not in self._created_clients
+            or machine_identifier in self._known_idle
+        ):
+            return False
+        # Clients only known from a session are gone as soon as that session stops
+        return (
+            machine_identifier not in self._session_clients
+            or f"{self.machine_identifier}:{machine_identifier}" in self.active_sessions
+        )
+
+    @callback
+    def async_forget_client(self, machine_identifier: str) -> None:
+        """Forget a client so a new entity is created if it is seen again."""
+        self._created_clients.discard(machine_identifier)
+        self._known_clients.discard(machine_identifier)
+        self._known_idle.discard(machine_identifier)
 
     @callback
     def async_refresh_entity(self, machine_identifier, device, session, source):
@@ -482,6 +506,12 @@ class PlexServer:
             process_sessions()
 
         await self.hass.async_add_executor_job(sync_tasks)
+
+        self._session_clients = {
+            client_id
+            for client_id, client_data in available_clients.items()
+            if client_data[PLAYER_SOURCE] == "session"
+        }
 
         new_entity_configs = []
         for client_id, client_data in available_clients.items():

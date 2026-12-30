@@ -2,7 +2,7 @@
 
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.fan import FanEntityFeature
-from homeassistant.components.light import ATTR_SUPPORTED_COLOR_MODES, ColorMode
+from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.components.lock import LockState
 from homeassistant.components.siren import SirenEntityFeature
 from homeassistant.components.valve import ValveEntityFeature
@@ -20,7 +20,9 @@ PLATFORMS_TO_TEST = (
 CAPABILITY_MAP = {
     Platform.COVER: None,
     Platform.FAN: {},
-    Platform.LIGHT: {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]},
+    Platform.LIGHT: {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]
+    },
     Platform.LOCK: None,
     Platform.SIREN: None,
     Platform.VALVE: None,

@@ -1,5 +1,6 @@
 """Tests for the homeassistant LLM tools platform."""
 
+from enum import StrEnum
 from typing import Any
 from unittest.mock import patch
 
@@ -11,7 +12,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import llm as llm_component
 from homeassistant.components.homeassistant import llm as ha_llm
-from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.components.homeassistant.exposed_entities import (
+    async_expose_entity,
+    async_should_expose,
+)
 from homeassistant.components.homeassistant.llm import async_get_exposed_entities
 from homeassistant.core import (
     Context,
@@ -34,6 +38,9 @@ ENTITY_ID = "light.kitchen"
 RENDER_TEMPLATE_TOOL = "homeassistant__render_template"
 SEARCH_ACTIONS_TOOL = "homeassistant__search_actions"
 CALL_ACTION_TOOL = "homeassistant__call_action"
+GET_EXPOSED_ENTITIES_TOOL = "homeassistant__get_exposed_entities"
+EXPOSE_ENTITIES_TOOL = "homeassistant__expose_entities"
+SET_EXPOSE_NEW_ENTITIES_TOOL = "homeassistant__set_expose_new_entities"
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +83,9 @@ async def test_home_assistant_api_tools(hass: HomeAssistant) -> None:
         RENDER_TEMPLATE_TOOL,
         SEARCH_ACTIONS_TOOL,
         CALL_ACTION_TOOL,
+        GET_EXPOSED_ENTITIES_TOOL,
+        EXPOSE_ENTITIES_TOOL,
+        SET_EXPOSE_NEW_ENTITIES_TOOL,
     ]
     assert result.prompt is None
 
@@ -526,6 +536,57 @@ async def test_get_live_context_tool(hass: HomeAssistant) -> None:
     assert "Kitchen Light" in response.data["result"]
 
 
+async def test_get_exposed_entities_includes_light_color_temperature(
+    hass: HomeAssistant,
+) -> None:
+    """Test that exposed lights include their color temperature."""
+    hass.states.async_set(
+        ENTITY_ID,
+        "on",
+        {"friendly_name": "Kitchen Light", "color_temp_kelvin": 2700},
+    )
+
+    exposed = async_get_exposed_entities(hass, "conversation", include_state=True)
+
+    assert exposed[ENTITY_ID]["attributes"]["color_temp_kelvin"] == "2700"
+
+
+class MockFanMode(StrEnum):
+    """Fan mode reported as an enum member."""
+
+    HIGH = "high"
+
+
+async def test_get_exposed_entities_includes_climate_fan_modes(
+    hass: HomeAssistant,
+) -> None:
+    """Test that exposed climate entities include their fan mode and fan modes."""
+    entity_id = "climate.living_room"
+    hass.states.async_set(
+        entity_id,
+        "heat",
+        {
+            "friendly_name": "Living room AC",
+            "fan_mode": "high",
+            # Integrations may report enum members as fan modes
+            "fan_modes": ["auto", MockFanMode.HIGH, "silent"],
+        },
+    )
+    async_expose_entity(hass, "conversation", entity_id, True)
+
+    exposed = async_get_exposed_entities(hass, "conversation", include_state=True)
+
+    assert exposed[entity_id]["attributes"] == {
+        "fan_mode": "high",
+        "fan_modes": ["auto", "high", "silent"],
+    }
+
+    # Values must be plain strings to be serializable in the live context
+    assert all(
+        type(mode) is str for mode in exposed[entity_id]["attributes"]["fan_modes"]
+    )
+
+
 async def test_get_exposed_entities_timestamp_conversion(hass: HomeAssistant) -> None:
     """Test that async_get_exposed_entities converts timestamp states to local time."""
     # Set the timezone to something other than UTC to ensure conversion is tested
@@ -659,6 +720,13 @@ async def test_get_live_context_tool_filter(
         device_id=kitchen_device.id,
         suggested_object_id="kitchen_ac",
     )
+    ac_booster = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "ac_booster",
+        original_name="AC Booster",
+        suggested_object_id="ac_booster",
+    )
     entity_registry.async_update_entity(
         kitchen_light.entity_id, aliases=[er.COMPUTED_NAME, "Cooking Lamp"]
     )
@@ -670,6 +738,7 @@ async def test_get_live_context_tool_filter(
         front_door.entity_id,
         office_ac.entity_id,
         kitchen_ac.entity_id,
+        ac_booster.entity_id,
     ):
         async_expose_entity(hass, "conversation", entity_id, True)
 
@@ -679,6 +748,7 @@ async def test_get_live_context_tool_filter(
     hass.states.async_set(front_door.entity_id, "locked")
     hass.states.async_set(office_ac.entity_id, "cool")
     hass.states.async_set(kitchen_ac.entity_id, "heat")
+    hass.states.async_set(ac_booster.entity_id, "off")
 
     await hass.async_block_till_done()
     tools = await llm_component.async_get_tools(hass, llm_context, "assist")
@@ -746,6 +816,61 @@ async def test_get_live_context_tool_filter(
     result = await _get_live_context({"name": "Does Not Exist"})
     assert result == llm.ToolResult(
         data={"error": "No exposed entities matched name 'Does Not Exist'"},
+        error=True,
+    )
+
+    # Without an exact match, the name filter returns the entities whose
+    # names contain it
+    result = await _get_live_context({"name": "light"})
+    assert result.error is False
+    assert "Office Light" in result.data["result"]
+    assert "Kitchen Light" in result.data["result"]
+    assert "Office Switch" not in result.data["result"]
+    assert "Front Door" not in result.data["result"]
+
+    # Aliases and entity IDs are searched too, alongside names
+    result = await _get_live_context({"name": "lamp"})
+    assert result.error is False
+    assert "Cooking Lamp" in result.data["result"]
+    assert "Office Light" not in result.data["result"]
+
+    result = await _get_live_context({"name": "office"})
+    assert result.error is False
+    assert "Office Light" in result.data["result"]
+    assert "state: cool" in result.data["result"]
+    assert "state: heat" not in result.data["result"]
+
+    result = await _get_live_context({"name": "office_ac"})
+    assert result.error is False
+    assert "state: cool" in result.data["result"]
+    assert "state: heat" not in result.data["result"]
+
+    # The search honours the other filters
+    result = await _get_live_context({"name": "office", "domain": "switch"})
+    assert result.error is False
+    assert "Office Switch" in result.data["result"]
+    assert "Office Light" not in result.data["result"]
+
+    result = await _get_live_context({"name": "light", "area": "Kitchen"})
+    assert result.error is False
+    assert "Kitchen Light" in result.data["result"]
+    assert "Office Light" not in result.data["result"]
+
+    # An exact match outside the area or domain filters doesn't stop the search
+    result = await _get_live_context({"name": "AC", "domain": "switch"})
+    assert result.error is False
+    assert "AC Booster" in result.data["result"]
+    assert "climate" not in result.data["result"]
+
+    result = await _get_live_context({"name": "door", "domain": "light"})
+    assert result == llm.ToolResult(
+        data={"error": "No exposed entities matched name 'door'"},
+        error=True,
+    )
+
+    result = await _get_live_context({"name": "door", "domain": "fan"})
+    assert result == llm.ToolResult(
+        data={"error": "No exposed entities found in domain(s): fan"},
         error=True,
     )
 
@@ -890,3 +1015,336 @@ async def test_get_exposed_entities_brightness_percentage(hass: HomeAssistant) -
     exposed = async_get_exposed_entities(hass, "conversation", include_state=True)
     assert exposed["fan.kitchen"]["attributes"]["brightness"] == "128"
     assert "brightness_pct" not in exposed["fan.kitchen"]["attributes"]
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [GET_EXPOSED_ENTITIES_TOOL, EXPOSE_ENTITIES_TOOL, SET_EXPOSE_NEW_ENTITIES_TOOL],
+)
+async def test_exposed_entities_tools_schema(
+    hass: HomeAssistant, snapshot: SnapshotAssertion, tool_name: str
+) -> None:
+    """Test the exposed entities tools and their OpenAPI schemas."""
+    result = await llm_component.async_get_tools(
+        hass, _llm_context(), llm.LLM_API_HOME_ASSISTANT
+    )
+    tool = next(t for t in result.tools if t.name == tool_name)
+
+    api = await llm.async_get_api(hass, "assist", _llm_context())
+    assert {
+        "title": tool.title,
+        "description": tool.description,
+        "annotations": tool.annotations,
+        "parameters": to_openapi(
+            tool.parameters,
+            custom_serializer=api.custom_serializer,
+            openapi_version="3.1.0",
+        ),
+    } == snapshot
+
+
+@pytest.fixture
+def exposed_entities(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
+    """Create entities with different expose settings.
+
+    The kitchen light of the autouse fixture has a state and no registry entry.
+    """
+    # Exposed to Assist by default, and exposed to Alexa by the user
+    entity_registry.async_get_or_create("light", "test", "bedroom")
+    async_expose_entity(hass, "cloud.alexa", "light.test_bedroom", True)
+    # Not exposed by default
+    entity_registry.async_get_or_create("lock", "test", "door")
+    # Exposed by default, but the user stopped that
+    entity_registry.async_get_or_create("fan", "test", "office")
+    async_expose_entity(hass, "conversation", "fan.test_office", False)
+    hass.states.async_set("camera.yard", "off")
+    async_expose_entity(hass, "cloud.google_assistant", "camera.yard", True)
+
+
+@pytest.mark.usefixtures("exposed_entities")
+@pytest.mark.parametrize(
+    ("tool_args", "expected"),
+    [
+        pytest.param(
+            {},
+            {
+                "cloud.alexa": {
+                    "expose_new": False,
+                    "entity_ids": ["light.test_bedroom"],
+                },
+                "cloud.google_assistant": {
+                    "expose_new": False,
+                    "entity_ids": ["camera.yard"],
+                },
+                "conversation": {
+                    "expose_new": True,
+                    "entity_ids": ["light.kitchen", "light.test_bedroom"],
+                },
+            },
+            id="all",
+        ),
+        pytest.param(
+            {"assistants": ["conversation"]},
+            {
+                "conversation": {
+                    "expose_new": True,
+                    "entity_ids": ["light.kitchen", "light.test_bedroom"],
+                },
+            },
+            id="one_assistant",
+        ),
+        pytest.param(
+            {
+                "assistants": ["conversation", "cloud.alexa"],
+                "entity_ids": ["light.test_bedroom", "fan.test_office"],
+            },
+            {
+                "conversation": {
+                    "expose_new": True,
+                    "entity_ids": ["light.test_bedroom"],
+                },
+                "cloud.alexa": {
+                    "expose_new": False,
+                    "entity_ids": ["light.test_bedroom"],
+                },
+            },
+            id="entities",
+        ),
+    ],
+)
+async def test_get_exposed_entities_tool(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    tool_args: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test the exposed entities of the assistants are returned."""
+    options = {
+        entity_id: entry.options
+        for entity_id, entry in entity_registry.entities.items()
+    }
+
+    result = await _async_call_tool(hass, GET_EXPOSED_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"assistants": expected})
+    # Reading does not store the default expose settings
+    assert {
+        entity_id: entry.options
+        for entity_id, entry in entity_registry.entities.items()
+    } == options
+
+
+@pytest.mark.usefixtures("exposed_entities")
+async def test_set_expose_new_entities_tool(hass: HomeAssistant) -> None:
+    """Test the default exposure of the assistants is changed."""
+    exposed_entities = hass.data[ha_llm.DATA_EXPOSED_ENTITIES]
+    # Assist exposes new entities by default, the cloud assistants do not
+    tool_args = {"assistants": ["conversation", "cloud.alexa"], "expose_new": True}
+
+    result = await _async_call_tool(hass, SET_EXPOSE_NEW_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_assistants": ["cloud.alexa"]})
+    assert exposed_entities.async_get_expose_new_entities("conversation") is True
+    assert exposed_entities.async_get_expose_new_entities("cloud.alexa") is True
+    assert (
+        exposed_entities.async_get_expose_new_entities("cloud.google_assistant")
+        is False
+    )
+    # An entity without its own setting follows the new default
+    assert exposed_entities.async_get_should_expose("cloud.alexa", ENTITY_ID) is True
+
+    result = await _async_call_tool(hass, SET_EXPOSE_NEW_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_assistants": []})
+
+    result = await _async_call_tool(
+        hass,
+        SET_EXPOSE_NEW_ENTITIES_TOOL,
+        {"assistants": ["conversation"], "expose_new": False},
+    )
+
+    assert result == llm.ToolResult(data={"changed_assistants": ["conversation"]})
+    assert exposed_entities.async_get_expose_new_entities("conversation") is False
+
+
+@pytest.mark.usefixtures("exposed_entities")
+async def test_get_exposed_entities_tool_expose_new(hass: HomeAssistant) -> None:
+    """Test the entities that an assistant exposes by default are returned."""
+    hass.data[ha_llm.DATA_EXPOSED_ENTITIES].async_set_expose_new_entities(
+        "cloud.alexa", True
+    )
+
+    result = await _async_call_tool(
+        hass, GET_EXPOSED_ENTITIES_TOOL, {"assistants": ["cloud.alexa"]}
+    )
+
+    assert result == llm.ToolResult(
+        data={
+            "assistants": {
+                "cloud.alexa": {
+                    "expose_new": True,
+                    "entity_ids": [
+                        "fan.test_office",
+                        "light.kitchen",
+                        "light.test_bedroom",
+                    ],
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.usefixtures("exposed_entities")
+@pytest.mark.parametrize(
+    ("tool_args", "changed_entity_ids", "exposed"),
+    [
+        pytest.param(
+            {
+                "entity_ids": ["lock.test_door", "camera.yard", "light.kitchen"],
+                "assistants": ["conversation"],
+                "should_expose": True,
+            },
+            ["camera.yard", "lock.test_door"],
+            {
+                ("conversation", "lock.test_door"): True,
+                ("conversation", "camera.yard"): True,
+                ("conversation", "light.kitchen"): True,
+                ("cloud.alexa", "lock.test_door"): False,
+            },
+            id="expose",
+        ),
+        pytest.param(
+            {
+                "entity_ids": ["light.test_bedroom", "fan.test_office"],
+                "assistants": ["conversation", "cloud.alexa"],
+                "should_expose": False,
+            },
+            ["light.test_bedroom"],
+            {
+                ("conversation", "light.test_bedroom"): False,
+                ("cloud.alexa", "light.test_bedroom"): False,
+                ("conversation", "fan.test_office"): False,
+                ("cloud.alexa", "fan.test_office"): False,
+            },
+            id="stop_exposing",
+        ),
+    ],
+)
+async def test_expose_entities_tool(
+    hass: HomeAssistant,
+    tool_args: dict[str, Any],
+    changed_entity_ids: list[str],
+    exposed: dict[tuple[str, str], bool],
+) -> None:
+    """Test entities are exposed to assistants, and no longer exposed."""
+    result = await _async_call_tool(hass, EXPOSE_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_entity_ids": changed_entity_ids})
+    assert {
+        (assistant, entity_id): async_should_expose(hass, assistant, entity_id)
+        for assistant, entity_id in exposed
+    } == exposed
+
+    result = await _async_call_tool(hass, EXPOSE_ENTITIES_TOOL, tool_args)
+
+    assert result == llm.ToolResult(data={"changed_entity_ids": []})
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_args"),
+    [
+        pytest.param(
+            GET_EXPOSED_ENTITIES_TOOL,
+            {"entity_ids": ["light.kitchen", "light.unknown", "switch.unknown"]},
+            id="get",
+        ),
+        pytest.param(
+            EXPOSE_ENTITIES_TOOL,
+            {
+                "entity_ids": ["light.kitchen", "light.unknown", "switch.unknown"],
+                "assistants": ["conversation"],
+                "should_expose": True,
+            },
+            id="expose",
+        ),
+    ],
+)
+async def test_exposed_entities_tools_unknown_entity(
+    hass: HomeAssistant, tool_name: str, tool_args: dict[str, Any]
+) -> None:
+    """Test unknown entities are rejected, and nothing is exposed."""
+    result = await _async_call_tool(hass, tool_name, tool_args)
+
+    assert result == llm.ToolResult(
+        data={"error": "Entities not found: light.unknown, switch.unknown"},
+        error=True,
+    )
+    assert "light.unknown" not in hass.data[ha_llm.DATA_EXPOSED_ENTITIES].entities
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_args"),
+    [
+        pytest.param(
+            GET_EXPOSED_ENTITIES_TOOL, {"assistants": []}, id="get_no_assistants"
+        ),
+        pytest.param(
+            GET_EXPOSED_ENTITIES_TOOL,
+            {"assistants": ["alexa"]},
+            id="get_unknown_assistant",
+        ),
+        pytest.param(
+            GET_EXPOSED_ENTITIES_TOOL, {"entity_ids": []}, id="get_no_entities"
+        ),
+        pytest.param(
+            GET_EXPOSED_ENTITIES_TOOL,
+            {"entity_ids": ["kitchen"]},
+            id="get_invalid_entity_id",
+        ),
+        pytest.param(
+            EXPOSE_ENTITIES_TOOL,
+            {"entity_ids": [], "assistants": ["conversation"], "should_expose": True},
+            id="expose_no_entities",
+        ),
+        pytest.param(
+            EXPOSE_ENTITIES_TOOL,
+            {"entity_ids": [ENTITY_ID], "assistants": [], "should_expose": True},
+            id="expose_no_assistants",
+        ),
+        pytest.param(
+            EXPOSE_ENTITIES_TOOL,
+            {
+                "entity_ids": [ENTITY_ID],
+                "assistants": ["alexa"],
+                "should_expose": True,
+            },
+            id="expose_unknown_assistant",
+        ),
+        pytest.param(
+            EXPOSE_ENTITIES_TOOL,
+            {"entity_ids": [ENTITY_ID], "assistants": ["conversation"]},
+            id="expose_no_should_expose",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": [], "expose_new": True},
+            id="expose_new_no_assistants",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": ["alexa"], "expose_new": True},
+            id="expose_new_unknown_assistant",
+        ),
+        pytest.param(
+            SET_EXPOSE_NEW_ENTITIES_TOOL,
+            {"assistants": ["conversation"]},
+            id="expose_new_no_value",
+        ),
+    ],
+)
+async def test_exposed_entities_tools_invalid_args(
+    hass: HomeAssistant, tool_name: str, tool_args: dict[str, Any]
+) -> None:
+    """Test invalid arguments are rejected by the tool schemas."""
+    with pytest.raises(probatio.Invalid):
+        await _async_call_tool(hass, tool_name, tool_args)

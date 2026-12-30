@@ -32,7 +32,7 @@ class WatergateBinarySensorEntityDescription(BinarySensorEntityDescription):
 
 DESCRIPTIONS: list[WatergateBinarySensorEntityDescription] = [
     WatergateBinarySensorEntityDescription(
-        value_fn=lambda data: data.state.water_flow_indicator if data.state else None,
+        value_fn=lambda data: data.state.water_flow_indicator,
         translation_key="water_flowing",
         key="water_flowing",
         device_class=BinarySensorDeviceClass.RUNNING,
@@ -56,6 +56,13 @@ DESCRIPTIONS: list[WatergateBinarySensorEntityDescription] = [
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+    ),
+    WatergateBinarySensorEntityDescription(
+        value_fn=lambda data: "external" in data.state.power_supply,
+        translation_key="external_power",
+        key="external_power",
+        device_class=BinarySensorDeviceClass.PLUG,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
 ]
 

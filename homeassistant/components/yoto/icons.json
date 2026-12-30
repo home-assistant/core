@@ -46,9 +46,18 @@
           "day": "mdi:weather-sunny",
           "night": "mdi:weather-night"
         }
+      },
+      "sleep_timer": {
+        "default": "mdi:timer-outline"
       }
     },
     "switch": {
+      "alarm": {
+        "default": "mdi:alarm",
+        "state": {
+          "off": "mdi:alarm-off"
+        }
+      },
       "bluetooth_pairing": {
         "default": "mdi:bluetooth"
       },
@@ -63,12 +72,23 @@
       }
     },
     "time": {
+      "alarm_time": {
+        "default": "mdi:alarm"
+      },
       "day_mode_start": {
         "default": "mdi:weather-sunny"
       },
       "night_mode_start": {
         "default": "mdi:weather-night"
       }
+    }
+  },
+  "services": {
+    "clear_sleep_timer": {
+      "service": "mdi:timer-off-outline"
+    },
+    "set_sleep_timer": {
+      "service": "mdi:timer-outline"
     }
   }
 }

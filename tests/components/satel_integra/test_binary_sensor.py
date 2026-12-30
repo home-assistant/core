@@ -1,6 +1,8 @@
 """Test Satel Integra Binary Sensor."""
 
 from collections.abc import AsyncGenerator
+from dataclasses import replace
+from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -19,7 +21,7 @@ from satel_integra import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.satel_integra.const import DOMAIN
+from homeassistant.components.satel_integra.const import CONF_ZONE_TYPE, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -35,6 +37,8 @@ from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.helpers.entity_registry import EntityRegistry
 
 from . import (
+    MOCK_OUTPUT_SUBENTRY,
+    MOCK_ZONE_SUBENTRY,
     get_output_changed_callback,
     get_system_status_callback,
     get_zone_changed_callback,
@@ -151,6 +155,39 @@ async def test_binary_sensors(
     assert device_entry == snapshot(name="device-output")
 
 
+@pytest.mark.usefixtures("mock_satel")
+async def test_binary_sensors_without_device_class(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """Register generic binary sensors when no device class is configured."""
+    mock_config_entry.subentries = {
+        subentry.subentry_id: replace(
+            subentry,
+            data=MappingProxyType(
+                {
+                    key: value
+                    for key, value in subentry.data.items()
+                    if key != CONF_ZONE_TYPE
+                }
+            ),
+        )
+        for subentry in (MOCK_ZONE_SUBENTRY, MOCK_OUTPUT_SUBENTRY)
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    for suffix in ("zones_1", "outputs_1"):
+        entity_id = entity_registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, f"{mock_config_entry.entry_id}_{suffix}"
+        )
+        assert entity_id is not None
+        registry_entry = entity_registry.async_get(entity_id)
+        assert registry_entry is not None
+        assert registry_entry.original_device_class is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("device_state", "expected_state"),
     [
@@ -172,6 +209,12 @@ async def test_binary_sensor_initial_state(
     async def mock_start(**_: object) -> None:
         mock_satel.state.outputs[1].active = device_state
         mock_satel.state.zones[1].violated = device_state
+        mock_satel.state.zones[1].tampered = device_state
+        mock_satel.state.zones[1].bypassed = device_state
+        mock_satel.state.zones[1].alarm = device_state
+        mock_satel.state.zones[1].alarm_memory = device_state
+        mock_satel.state.zones[1].tamper_alarm = device_state
+        mock_satel.state.zones[1].tamper_alarm_memory = device_state
         get_output_changed_callback(mock_satel)()
         get_zone_changed_callback(mock_satel)()
 
@@ -181,35 +224,29 @@ async def test_binary_sensor_initial_state(
 
     assert hass.states.get("binary_sensor.zone").state == expected_state
     assert hass.states.get("binary_sensor.output").state == expected_state
+    assert hass.states.get("binary_sensor.zone_tamper").state == expected_state
+    assert hass.states.get("binary_sensor.zone_bypass").state == expected_state
+    assert hass.states.get("binary_sensor.zone_alarm").state == expected_state
+    assert hass.states.get("binary_sensor.zone_alarm_memory").state == expected_state
+    assert hass.states.get("binary_sensor.zone_tamper_alarm").state == expected_state
+    assert (
+        hass.states.get("binary_sensor.zone_tamper_alarm_memory").state
+        == expected_state
+    )
 
 
-async def test_binary_sensor_callback(
+async def test_output_callback(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry_with_subentries: MockConfigEntry,
 ) -> None:
-    """Test binary sensors correctly change state after a callback from the panel."""
+    """Test output state updates after callbacks."""
     await setup_integration(hass, mock_config_entry_with_subentries)
 
-    assert hass.states.get("binary_sensor.zone").state == STATE_OFF
-    assert hass.states.get("binary_sensor.output").state == STATE_OFF
-
-    zone_update_method = get_zone_changed_callback(mock_satel)
-    output_update_method = get_output_changed_callback(mock_satel)
-
-    mock_satel.state.outputs[1].active = True
-    mock_satel.state.zones[1].violated = True
-    output_update_method()
-    zone_update_method()
-    assert hass.states.get("binary_sensor.zone").state == STATE_ON
-    assert hass.states.get("binary_sensor.output").state == STATE_ON
-
-    mock_satel.state.outputs[1].active = False
-    mock_satel.state.zones[1].violated = False
-    output_update_method()
-    zone_update_method()
-    assert hass.states.get("binary_sensor.zone").state == STATE_OFF
-    assert hass.states.get("binary_sensor.output").state == STATE_OFF
+    for value, state in (True, STATE_ON), (False, STATE_OFF), (None, STATE_UNKNOWN):
+        mock_satel.state.outputs[1].active = value
+        get_output_changed_callback(mock_satel)()
+        assert hass.states.is_state("binary_sensor.output", state)
 
 
 @pytest.mark.parametrize(
@@ -316,6 +353,65 @@ async def test_other_specific_trouble_sensors_disabled_by_default(
         registry_entry = entity_registry.async_get(entity_id)
         assert registry_entry is not None
         assert registry_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("entity_id", "field"),
+    [
+        ("binary_sensor.zone", "violated"),
+        ("binary_sensor.zone_tamper", "tampered"),
+        ("binary_sensor.zone_bypass", "bypassed"),
+        ("binary_sensor.zone_alarm", "alarm"),
+        ("binary_sensor.zone_alarm_memory", "alarm_memory"),
+        ("binary_sensor.zone_tamper_alarm", "tamper_alarm"),
+        ("binary_sensor.zone_tamper_alarm_memory", "tamper_alarm_memory"),
+    ],
+)
+async def test_zone_status_callback(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry_with_subentries: MockConfigEntry,
+    entity_id: str,
+    field: str,
+) -> None:
+    """Test zone status updates after callbacks."""
+    await setup_integration(hass, mock_config_entry_with_subentries)
+
+    for value, state in (True, STATE_ON), (False, STATE_OFF), (None, STATE_UNKNOWN):
+        setattr(mock_satel.state.zones[1], field, value)
+        get_zone_changed_callback(mock_satel)()
+        assert hass.states.is_state(entity_id, state)
+
+
+async def test_zone_statuses_disabled_by_default(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry_with_subentries: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """Test extra zone statuses are disabled on the existing zone device."""
+    await setup_integration(hass, mock_config_entry_with_subentries)
+    zone = entity_registry.async_get("binary_sensor.zone")
+    assert zone is not None
+    assert zone.disabled_by is None
+    for key in (
+        "tamper",
+        "bypass",
+        "alarm",
+        "alarm_memory",
+        "tamper_alarm",
+        "tamper_alarm_memory",
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, f"1234567890_zones_1_{key}"
+        )
+        assert entity_id is not None
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert entry.device_id == zone.device_id
+        assert entry.config_subentry_id == zone.config_subentry_id
 
 
 async def test_binary_sensor_last_reported(

@@ -5,13 +5,13 @@ from contextlib import suppress
 import logging
 import math
 import os
-from typing import Any, NamedTuple, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import probatio
 
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
-    ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -21,7 +21,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.typing import Undefined
 
-from . import list_input_devices
+from . import KeyboardRemoteConfigEntry, get_key_names, list_input_devices
 from .const import (
     CONF_DEVICE_DESCRIPTOR,
     CONF_DEVICE_NAME,
@@ -30,10 +30,13 @@ from .const import (
     CONF_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT,
+    CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    DEFAULT_EXCLUSIVE,
     DEFAULT_KEY_TYPES,
     DEVINPUT_BY_ID,
     DOMAIN,
@@ -42,6 +45,9 @@ from .const import (
     EMULATE_KEY_HOLD_REPEAT_MAX,
     EMULATE_KEY_HOLD_REPEAT_MIN,
 )
+
+if TYPE_CHECKING:
+    from evdev import InputDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +102,30 @@ def _by_id_links() -> dict[str, str]:
             if entry.is_symlink():
                 links[os.path.realpath(entry.path)] = entry.path
     return links
+
+
+def _key_options(
+    dev: InputDevice | None, selected: list[str]
+) -> list[selector.SelectOptionDict]:
+    """List the keys to offer: the device's own, and those already selected.
+
+    Only a connected device reports its keys (runs in executor).
+    """
+    from evdev import ecodes  # noqa: PLC0415
+
+    codes = {int(code) for code in selected}
+    if dev is not None:
+        # Unplugged since the form was requested
+        with suppress(OSError):
+            codes.update(dev.capabilities().get(ecodes.EV_KEY, []))
+    names = get_key_names(codes)
+    return [
+        selector.SelectOptionDict(
+            value=str(code),
+            label=f"{name} ({code})" if (name := names[code]) else str(code),
+        )
+        for code in sorted(codes)
+    ]
 
 
 class _FoundDevice(NamedTuple):
@@ -235,6 +265,7 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Keyboard Remote."""
 
     VERSION = 1
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -245,7 +276,7 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: KeyboardRemoteConfigEntry,
     ) -> KeyboardRemoteOptionsFlow:
         """Get the options flow for this handler."""
         return KeyboardRemoteOptionsFlow()
@@ -293,6 +324,8 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=data,
                     options={
                         CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+                        CONF_KEYS: [],
+                        CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
                         CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
                         CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
                         CONF_EMULATE_KEY_HOLD_REPEAT: DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -397,6 +430,8 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
             data=data,
             options={
                 CONF_KEY_TYPES: key_types,
+                CONF_KEYS: [],
+                CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
                 CONF_EMULATE_KEY_HOLD: import_data[CONF_EMULATE_KEY_HOLD],
                 CONF_EMULATE_KEY_HOLD_DELAY: _clamp_imported(
                     CONF_EMULATE_KEY_HOLD_DELAY,
@@ -416,7 +451,7 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def _async_imported_entry(
         self, descriptor: str | None, name: str | None
-    ) -> ConfigEntry | None:
+    ) -> KeyboardRemoteConfigEntry | None:
         """Return the entry an earlier import of this YAML block created."""
         for entry in self._async_current_entries():
             if entry.source != SOURCE_IMPORT:
@@ -431,7 +466,7 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def _async_adopt_or_abort(
         self,
-        entry: ConfigEntry,
+        entry: KeyboardRemoteConfigEntry,
         descriptor: str | None,
         device_path: str | None,
         device_name: str | None,
@@ -476,6 +511,8 @@ class KeyboardRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
 class KeyboardRemoteOptionsFlow(OptionsFlowWithReload):
     """Handle options for a Keyboard Remote device."""
 
+    config_entry: KeyboardRemoteConfigEntry
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -488,8 +525,14 @@ class KeyboardRemoteOptionsFlow(OptionsFlowWithReload):
             errors[CONF_KEY_TYPES] = "no_key_types"
 
         # Entries matched by name store no path
-        data = self.config_entry.data
+        entry = self.config_entry
+        data = entry.data
         device = data.get(CONF_DEVICE_PATH) or data[CONF_DEVICE_NAME]
+        key_options = await self.hass.async_add_executor_job(
+            _key_options,
+            entry.runtime_data.dev if entry.state is ConfigEntryState.LOADED else None,
+            entry.options.get(CONF_KEYS, []),
+        )
 
         return self.async_show_form(
             step_id="init",
@@ -505,6 +548,21 @@ class KeyboardRemoteOptionsFlow(OptionsFlowWithReload):
                                 mode=selector.SelectSelectorMode.LIST,
                             )
                         ),
+                        probatio.Optional(
+                            CONF_KEYS, default=[]
+                        ): selector.SelectSelector(
+                            selector.SelectSelectorConfig(
+                                options=key_options,
+                                multiple=True,
+                                mode=selector.SelectSelectorMode.DROPDOWN,
+                                sort=False,
+                            )
+                        ),
+                        # Suggested values come from the entry options, which have
+                        # no exclusive value until the entry is set up and migrated
+                        probatio.Required(
+                            CONF_EXCLUSIVE, default=DEFAULT_EXCLUSIVE
+                        ): selector.BooleanSelector(),
                         probatio.Required(
                             CONF_EMULATE_KEY_HOLD,
                         ): selector.BooleanSelector(),
@@ -532,7 +590,7 @@ class KeyboardRemoteOptionsFlow(OptionsFlowWithReload):
                         ),
                     }
                 ),
-                user_input or self.config_entry.options,
+                user_input or entry.options,
             ),
             errors=errors,
         )

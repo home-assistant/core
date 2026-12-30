@@ -7,7 +7,6 @@ from google.genai.errors import APIError
 from google.genai.types import GenerateContentConfig, Part, PartUnionDict
 
 from homeassistant.components import ai_task, conversation
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -23,6 +22,7 @@ from .const import (
 from .entity import (
     ERROR_GETTING_RESPONSE,
     GoogleGenerativeAILLMBaseEntity,
+    TokenUsage,
     async_prepare_files_for_prompt,
 )
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: GoogleGenerativeAIConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up AI Task entities."""
@@ -152,6 +152,11 @@ class GoogleGenerativeAITaskEntity(
             )
         except (APIError, ValueError) as err:
             raise HomeAssistantError(f"Error generating image: {err}") from err
+
+        if response.usage_metadata is not None:
+            self._async_report_usage(
+                TokenUsage.from_generate_content_usage(response.usage_metadata)
+            )
 
         if response.prompt_feedback:
             raise HomeAssistantError(

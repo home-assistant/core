@@ -38,6 +38,11 @@
         "default": "mdi:alert-circle"
       }
     },
+    "button": {
+      "panic_alarm": {
+        "default": "mdi:alarm-light"
+      }
+    },
     "sensor": {
       "alarms_burglary": {
         "default": "mdi:alert-circle"
@@ -53,6 +58,12 @@
       }
     },
     "switch": {
+      "bypassed": {
+        "default": "mdi:shield-check",
+        "state": {
+          "on": "mdi:shield-off"
+        }
+      },
       "cycling": {
         "default": "mdi:lock",
         "state": {

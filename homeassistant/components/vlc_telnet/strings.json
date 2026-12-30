@@ -1,6 +1,7 @@
 {
   "config": {
     "abort": {
+      "addon_managed": "This entry is managed by the VLC app and cannot be reconfigured.",
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
@@ -22,6 +23,16 @@
         },
         "description": "Please enter the correct password for host: {host}"
       },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "host": "[%key:component::vlc_telnet::config::step::user::data_description::host%]"
+        }
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
@@ -41,6 +52,9 @@
     },
     "connect_error": {
       "message": "Connection error: {error}"
+    },
+    "enqueue_next_not_supported": {
+      "message": "Playing media next in the queue is not supported"
     }
   }
 }

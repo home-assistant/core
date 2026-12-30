@@ -5,6 +5,7 @@ from collections.abc import Generator
 import dataclasses
 from datetime import UTC, datetime
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -23,6 +24,7 @@ from homeassistant import config_entries, data_entry_flow
 from homeassistant.components.usb import SerialDevice, USBDevice
 from homeassistant.components.zwave_js.config_flow import (
     TITLE,
+    ZWAVE_JS_SERVER_INSTRUCTIONS,
     SecurityKeys,
     async_get_usb_ports,
 )
@@ -41,6 +43,7 @@ from homeassistant.components.zwave_js.const import (
     DOMAIN,
 )
 from homeassistant.components.zwave_js.helpers import SERVER_VERSION_TIMEOUT
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
@@ -49,8 +52,11 @@ from homeassistant.helpers.service_info.esphome import ESPHomeServiceInfo
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.setup import async_setup_component
 
 from .common import TEST_SENSITIVE_NETWORK_KEY
+
+from tests.components.usb import patch_scanned_serial_ports
 
 ADDON_DISCOVERY_INFO = {
     "addon": "Z-Wave JS",
@@ -88,6 +94,15 @@ NORTEK_ZIGBEE_DISCOVERY_INFO = UsbServiceInfo(
     serial_number="1234",
     description="nortek zigbee radio",
     manufacturer="nortek",
+)
+
+ZWA2_USB_DEVICE = USBDevice(
+    device="/dev/ttyACM0",
+    vid="303A",
+    pid="4001",
+    serial_number="1234",
+    manufacturer="Nabu Casa",
+    description="ZWA-2 - Nabu Casa ZWA-2",
 )
 
 CP2652_ZIGBEE_DISCOVERY_INFO = UsbServiceInfo(
@@ -254,6 +269,40 @@ def mock_scan_serial_ports_fixture(serial_port: USBDevice) -> Generator[MagicMoc
 
         mock_scan.return_value = [serial_port, another_port, no_vid_port]
         yield mock_scan
+
+
+@pytest.fixture(name="zwa2_connected")
+def zwa2_connected_fixture() -> Generator[None]:
+    """Connect a ZWA-2 to the scanned USB ports."""
+    with patch_scanned_serial_ports(return_value=[ZWA2_USB_DEVICE]):
+        yield
+
+
+async def _async_wait_for_discovery_flows(hass: HomeAssistant) -> None:
+    """Wait for the discovery flows to be initialized."""
+    await hass.async_block_till_done()
+    # The loaded entry's listen task never finishes, so wait_background_tasks can't be used
+    await asyncio.gather(
+        *(
+            task
+            for task in asyncio.all_tasks()
+            if task.get_name().startswith("discovery flow")
+        )
+    )
+
+
+async def _async_usb_discovery(hass: HomeAssistant) -> None:
+    """Set up USB discovery and run the initial scan."""
+    assert await async_setup_component(hass, "usb", {})
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _async_wait_for_discovery_flows(hass)
+
+
+def _usb_flows(hass: HomeAssistant) -> list[config_entries.ConfigFlowResult]:
+    """Return the Z-Wave JS USB discovery flows in progress."""
+    return hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": config_entries.SOURCE_USB}
+    )
 
 
 @pytest.fixture(name="mock_usb_serial_by_id", autouse=True)
@@ -473,6 +522,7 @@ async def test_manual_already_configured(hass: HomeAssistant) -> None:
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -675,6 +725,7 @@ async def test_abort_discovery_with_existing_entry(
         data={"url": "ws://localhost:3000"},
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2067,6 +2118,7 @@ async def test_esphome_discovery_usb_same_home_id(
         },
         title=TITLE,
         unique_id="1234",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -2947,8 +2999,66 @@ async def test_abort_usb_discovery_addon_required(hass: HomeAssistant) -> None:
     assert result["reason"] == "addon_required"
 
 
+@pytest.mark.usefixtures("supervisor")
+async def test_abort_usb_discovery_adapter_of_external_server(
+    hass: HomeAssistant,
+) -> None:
+    """Test usb discovery of the adapter a server not managed by the app uses."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "usb_path": USB_DISCOVERY_INFO.device},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("supervisor")
+@pytest.mark.parametrize("discovered", ["usb-zwave-if00", "ttyACM0"])
+async def test_abort_usb_discovery_adapter_other_link(
+    hass: HomeAssistant, tmp_path: Path, discovered: str
+) -> None:
+    """Test usb discovery of a stored adapter under another link or its node."""
+    (tmp_path / "ttyACM0").touch()
+    for link in ("usb-zwave-if00", "usb-zwave_1234-if00"):
+        (tmp_path / link).symlink_to(tmp_path / "ttyACM0")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "url": "ws://localhost:3000",
+            "usb_path": str(tmp_path / "usb-zwave_1234-if00"),
+        },
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=dataclasses.replace(USB_DISCOVERY_INFO, device=str(tmp_path / discovered)),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_usb_discovery_requires_supervisor(hass: HomeAssistant) -> None:
-    """Test usb discovery flow is aborted when there is no supervisor."""
+    """Test usb discovery is aborted without Supervisor when an entry exists."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    ).add_to_hass(hass)
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_USB},
@@ -2956,6 +3066,132 @@ async def test_usb_discovery_requires_supervisor(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "discovery_requires_supervisor"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_usb_discovery_supervisor_required(
+    hass: HomeAssistant,
+    addon_info: AsyncMock,
+    mock_usb_serial_by_id: MagicMock,
+) -> None:
+    """Test usb discovery is shown but aborts when there is no Supervisor."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "usb_supervisor_required"
+    assert mock_usb_serial_by_id.call_count == 1
+    assert addon_info.call_count == 0
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["title_placeholders"] == {"name": "zwave radio"}
+    assert flows[0]["context"]["unique_id"] == "AAAA:AAAA_1234_test_zwave radio"
+
+    # Opening the discovered flow in the frontend fetches the current step.
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "usb_supervisor_required"
+    assert result["description_placeholders"] == {
+        "add_integration_url": "/config/integrations/dashboard/add?domain=zwave_js",
+        "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
+    }
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_usb_discovery_supervisor_required_removed_on_manual_entry(
+    hass: HomeAssistant,
+) -> None:
+    """Test a waiting usb discovery is removed when the manual flow creates an entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "usb_supervisor_required"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "manual"
+
+    with (
+        patch("homeassistant.components.zwave_js.async_setup", return_value=True),
+        patch("homeassistant.components.zwave_js.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": "ws://localhost:3000"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "1234"
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_usb_discovery_supervisor_required_ignored(hass: HomeAssistant) -> None:
+    """Test usb discovery without Supervisor aborts when the discovery was ignored."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IGNORE,
+        unique_id="AAAA:AAAA_1234_test_zwave radio",
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=USB_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_usb_discovery_keeps_discovery_info(
+    hass: HomeAssistant,
+    mock_usb_serial_by_id: MagicMock,
+) -> None:
+    """Test usb discovery doesn't change the discovery info of the flow."""
+    mock_usb_serial_by_id.side_effect = lambda _: "/dev/serial/by-id/zwave"
+    discovery_info = dataclasses.replace(USB_DISCOVERY_INFO)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=discovery_info,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "usb_supervisor_required"
+    assert discovery_info == USB_DISCOVERY_INFO
+    # USB discovery finds the flow by its discovery info to abort it when
+    # the adapter is removed.
+    flows = hass.config_entries.flow.async_progress_by_init_data_type(
+        UsbServiceInfo, lambda info: info == USB_DISCOVERY_INFO
+    )
+    assert [flow["flow_id"] for flow in flows] == [result["flow_id"]]
+
+
+@pytest.mark.usefixtures("supervisor")
+async def test_usb_discovery_serial_proxy(hass: HomeAssistant) -> None:
+    """Test usb discovery of an ESPHome serial proxy port is aborted."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USB},
+        data=dataclasses.replace(
+            USB_DISCOVERY_INFO,
+            device="esphome-hass://esphome/abc123?port_udev_id=usb-test_zwave-if00",
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "serial_proxy_not_supported"
 
 
 @pytest.mark.usefixtures("supervisor", "addon_running")
@@ -3364,13 +3600,20 @@ async def test_addon_running_already_configured(
     assert entry.data["lr_s2_authenticated_key"] == "old321"
 
 
-@pytest.mark.usefixtures("supervisor", "addon_installed", "addon_info")
+@pytest.mark.usefixtures("supervisor", "addon_installed")
+@pytest.mark.parametrize(
+    "addon_state",
+    [pytest.param("stopped", id="stopped"), pytest.param("startup", id="startup")],
+)
 async def test_addon_installed(
     hass: HomeAssistant,
+    addon_info: AsyncMock,
     set_addon_options: AsyncMock,
     start_addon: AsyncMock,
+    addon_state: str,
 ) -> None:
     """Test add-on already installed but not running on Supervisor."""
+    addon_info.return_value.state = addon_state
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -6620,6 +6863,42 @@ async def test_get_usb_ports_all_na(hass: HomeAssistant) -> None:
         assert "/dev/ttyUSB2" in device_paths
 
 
+async def test_get_usb_ports_skips_serial_proxy(hass: HomeAssistant) -> None:
+    """Test get_usb_ports leaves out ESPHome serial proxy ports."""
+    mock_ports = [
+        USBDevice(
+            device="/dev/ttyUSB0",
+            vid="1234",
+            pid="5678",
+            serial_number=None,
+            manufacturer=None,
+            description="Device A",
+        ),
+        SerialDevice(
+            device="esphome-hass://esphome/abc123?port_name=uart",
+            serial_number=None,
+            manufacturer=None,
+            description="uart",
+        ),
+        USBDevice(
+            device="esphome-hass://esphome/abc123?port_udev_id=usb-test_zwave-if00",
+            vid="1234",
+            pid="5678",
+            serial_number=None,
+            manufacturer=None,
+            description="Device B",
+        ),
+    ]
+
+    with patch(
+        "homeassistant.components.zwave_js.config_flow.usb.async_scan_serial_ports",
+        return_value=mock_ports,
+    ):
+        result = await async_get_usb_ports(hass)
+
+    assert list(result) == ["/dev/ttyUSB0"]
+
+
 async def test_get_usb_ports_mixed_case_filtering(hass: HomeAssistant) -> None:
     """Test get_usb_ports filters 'n/a' case-insensitively."""
     mock_ports = [
@@ -7408,3 +7687,360 @@ async def test_addon_skip_rf_region(
     entry = result["result"]
     await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_not_installed", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_after_removing_entry_without_app(
+    hass: HomeAssistant,
+) -> None:
+    """Test a connected adapter is discovered when an entry without the app is removed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+        state=config_entries.ConfigEntryState.SETUP_RETRY,
+    )
+    entry.add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    # The discovery aborts because the entry doesn't use the app
+    assert _usb_flows(hass) == []
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "installation_type"
+    assert flows[0]["context"]["title_placeholders"] == {
+        "name": "Home Assistant Connect ZWA-2"
+    }
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_installed", "force_usb_polling_watcher", "zwa2_connected"
+)
+@pytest.mark.parametrize(
+    (
+        "integration_created_addon",
+        "stop_addon_calls",
+        "stop_addon_side_effect",
+        "create_backup_side_effect",
+        "uninstall_addon_side_effect",
+    ),
+    [
+        pytest.param(False, 0, None, None, None, id="app_not_created"),
+        pytest.param(True, 1, None, None, None, id="app_removed"),
+        pytest.param(True, 1, SupervisorError(), None, None, id="stop_app_failure"),
+        pytest.param(True, 1, RuntimeError(), None, None, id="stop_app_crash"),
+        pytest.param(True, 1, None, SupervisorError(), None, id="backup_failure"),
+        pytest.param(
+            True, 1, None, None, SupervisorError(), id="uninstall_app_failure"
+        ),
+    ],
+)
+async def test_usb_rediscovery_after_removing_entry_with_app(
+    hass: HomeAssistant,
+    stop_addon: AsyncMock,
+    create_backup: AsyncMock,
+    uninstall_addon: AsyncMock,
+    integration_created_addon: bool,
+    stop_addon_calls: int,
+    stop_addon_side_effect: Exception | None,
+    create_backup_side_effect: Exception | None,
+    uninstall_addon_side_effect: Exception | None,
+) -> None:
+    """Test a migration prompt is replaced when its entry is removed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "url": "ws://localhost:3000",
+            "use_addon": True,
+            "usb_path": "/dev/ttyUSB0",
+            "integration_created_addon": integration_created_addon,
+        },
+        title=TITLE,
+        unique_id="3245146787",
+    )
+    entry.add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+    stale_flow_id = flows[0]["flow_id"]
+
+    stop_addon.side_effect = stop_addon_side_effect
+    create_backup.side_effect = create_backup_side_effect
+    uninstall_addon.side_effect = uninstall_addon_side_effect
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    assert stop_addon.call_count == stop_addon_calls
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] != stale_flow_id
+    assert flows[0]["step_id"] == "installation_type"
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_installed",
+    "stop_addon",
+    "create_backup",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_usb_rediscovery_after_removing_entry_of_connected_adapter(
+    hass: HomeAssistant,
+    addon_options: dict[str, Any],
+    addon_store_info: AsyncMock,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test the adapter of a removed entry is discovered after the app is uninstalled."""
+    addon_options["device"] = ZWA2_USB_DEVICE.device
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "url": "ws://localhost:3000",
+            "use_addon": True,
+            "usb_path": ZWA2_USB_DEVICE.device,
+            "integration_created_addon": True,
+        },
+        title=TITLE,
+        unique_id="3245146787",
+    )
+    entry.add_to_hass(hass)
+
+    def mock_uninstall(*args: Any) -> None:
+        addon_store_info.return_value.installed = False
+
+    uninstall_addon.side_effect = mock_uninstall
+
+    await _async_usb_discovery(hass)
+
+    # The discovery aborts because the app is configured for the adapter
+    assert _usb_flows(hass) == []
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    assert uninstall_addon.call_count == 1
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "installation_type"
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_usb_rediscovery_binds_prompt_to_remaining_entry(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a migration prompt is bound to the remaining entry after a removal."""
+    removed_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3001", "use_addon": True},
+        title=TITLE,
+        unique_id="1111",
+    )
+    removed_entry.add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+    stale_flow_id = flows[0]["flow_id"]
+
+    hass.config_entries.async_update_entry(
+        integration,
+        data={
+            "url": "ws://localhost:3000",
+            "use_addon": True,
+            "usb_path": "/dev/ttyUSB0",
+        },
+    )
+
+    await hass.config_entries.async_remove(removed_entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] != stale_flow_id
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+
+    # The new prompt can be submitted against the remaining, loaded entry
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {})
+
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "backup_nvm"
+
+    with patch("pathlib.Path.write_bytes"):
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_remaining_entry_without_app(
+    hass: HomeAssistant,
+) -> None:
+    """Test no migration prompt remains when the remaining entry doesn't use the app."""
+    removed_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3001", "use_addon": True},
+        title=TITLE,
+        unique_id="1111",
+    )
+    removed_entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="2222",
+    ).add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+
+    await hass.config_entries.async_remove(removed_entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    # The rediscovery aborts because the remaining entry doesn't use the app
+    assert _usb_flows(hass) == []
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_keeps_prompt_of_remaining_entry(
+    hass: HomeAssistant,
+) -> None:
+    """Test a migration prompt bound to a remaining entry is kept."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "use_addon": True},
+        title=TITLE,
+        unique_id="1111",
+    ).add_to_hass(hass)
+    removed_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3001"},
+        title=TITLE,
+        unique_id="2222",
+    )
+    removed_entry.add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+    flow_id = flows[0]["flow_id"]
+
+    await hass.config_entries.async_remove(removed_entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] == flow_id
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_rediscovery_after_removing_entry_with_esphome_prompt(
+    hass: HomeAssistant,
+) -> None:
+    """Test an ESPHome migration prompt doesn't block the USB rediscovery."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000", "use_addon": True},
+        title=TITLE,
+        unique_id="3245146787",
+    )
+    entry.add_to_hass(hass)
+
+    await _async_usb_discovery(hass)
+
+    usb_flows = _usb_flows(hass)
+    assert len(usb_flows) == 1
+    assert usb_flows[0]["step_id"] == "confirm_usb_migration"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ESPHOME},
+        data=ESPHOME_DISCOVERY_INFO,
+    )
+
+    assert result["step_id"] == "confirm_usb_migration"
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] not in (usb_flows[0]["flow_id"], result["flow_id"])
+    assert flows[0]["context"]["source"] == config_entries.SOURCE_USB
+    assert flows[0]["step_id"] == "installation_type"
+
+
+@pytest.mark.usefixtures(
+    "supervisor",
+    "addon_running",
+    "backup_nvm",
+    "force_usb_polling_watcher",
+    "zwa2_connected",
+)
+async def test_remove_entry_keeps_started_migration(
+    hass: HomeAssistant,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a migration past the prompt isn't aborted when its entry is removed."""
+    hass.config_entries.async_update_entry(
+        integration,
+        data={
+            "url": "ws://localhost:3000",
+            "use_addon": True,
+            "usb_path": "/dev/ttyUSB0",
+        },
+    )
+
+    await _async_usb_discovery(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "confirm_usb_migration"
+    flow_id = flows[0]["flow_id"]
+
+    with patch("pathlib.Path.write_bytes"):
+        result = await hass.config_entries.flow.async_configure(flow_id, {})
+        assert result["step_id"] == "backup_nvm"
+        await hass.async_block_till_done()
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "instruct_unplug"
+
+    await hass.config_entries.async_remove(integration.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["flow_id"] == flow_id
+    assert flows[0]["step_id"] == "instruct_unplug"

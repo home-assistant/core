@@ -12,15 +12,8 @@ from pycec.network import PhysicalAddress
 import pytest
 
 from homeassistant.components.hdmi_cec import EVENT_HDMI_CEC_UNAVAILABLE
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import MockHDMIDevice, assert_cec_command
@@ -86,7 +79,10 @@ async def test_service_on(
     assert state.state != STATE_ON
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: "switch.hdmi_3"}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.hdmi_3"},
+        blocking=True,
     )
 
     mock_hdmi_device.turn_on.assert_called_once_with()
@@ -109,8 +105,8 @@ async def test_service_off(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.hdmi_3"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.hdmi_3"},
         blocking=True,
     )
 
@@ -194,16 +190,7 @@ async def test_friendly_name(
             {"physical_address": PhysicalAddress("3.0.0.0")},
             {"physical_address": "3.0.0.0"},
         ),
-        pytest.param(
-            {},
-            {},
-            marks=pytest.mark.xfail(
-                reason=(
-                    "physical address logic returns a string"
-                    " 'None' instead of not being set."
-                )
-            ),
-        ),
+        ({}, {}),
         (
             {"physical_address": PhysicalAddress("3.0.0.0"), "vendor_id": 5},
             {"physical_address": "3.0.0.0", "vendor_id": 5, "vendor_name": None},

@@ -17,6 +17,7 @@ from collections.abc import (
     ValuesView,
 )
 import concurrent.futures
+from contextlib import suppress
 from dataclasses import dataclass
 import datetime as dt
 import enum
@@ -52,10 +53,6 @@ from typing_extensions import Sentinel as sentinel
 
 from . import util
 from .const import (
-    ATTR_DOMAIN,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SERVICE,
-    ATTR_SERVICE_DATA,
     COMPRESSED_STATE_ATTRIBUTES,
     COMPRESSED_STATE_CONTEXT,
     COMPRESSED_STATE_LAST_CHANGED,
@@ -78,6 +75,7 @@ from .const import (
     MAX_LENGTH_EVENT_EVENT_TYPE,
     MAX_LENGTH_STATE_STATE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     __version__,
 )
 from .exceptions import (
@@ -158,6 +156,19 @@ class EventStateReportedData(EventStateEventData):
     last_reported: dt.datetime
     new_state: State
     old_last_reported: dt.datetime
+
+
+class EventServiceEventData(TypedDict):
+    """EVENT_SERVICE_REGISTERED and EVENT_SERVICE_REMOVED data."""
+
+    domain: str
+    service: str
+
+
+class EventCallServiceData(EventServiceEventData):
+    """EVENT_CALL_SERVICE data."""
+
+    service_data: dict[str, Any]
 
 
 # How long to wait until things that run on startup have to finish.
@@ -250,7 +261,7 @@ def verify_event_loop_thread[**_P, _R](
 
         def resolve_get_hass(obj: Any) -> HomeAssistant:
             nonlocal get_hass
-            if isinstance(obj, HomeAssistant):
+            if isinstance(obj, _HomeAssistantType):
                 get_hass = _get_hass_identity
             elif hasattr(obj, "hass"):
                 get_hass = _get_hass_public
@@ -1345,6 +1356,10 @@ class HomeAssistant:
             _LOGGER.warning("Shutdown stage '%s': still running: %s", stage, task)
 
 
+# Tests patch HomeAssistant, so the decorator keeps the real class.
+_HomeAssistantType = HomeAssistant
+
+
 class Context:
     """The context that triggered something."""
 
@@ -2023,9 +2038,9 @@ class State:
     @under_cached_property
     def name(self) -> str:
         """Name of this state."""
-        return self.attributes.get(ATTR_FRIENDLY_NAME) or self.object_id.replace(
-            "_", " "
-        )
+        return self.attributes.get(
+            EntityStateAttribute.FRIENDLY_NAME
+        ) or self.object_id.replace("_", " ")
 
     @under_cached_property
     def last_changed_timestamp(self) -> float:
@@ -2752,7 +2767,9 @@ class ServiceRegistry:
         the context. Will return NONE if the service does not exist as there is
         other error handling when calling the service if it does not exist.
         """
-        if not (handler := self._services[domain.lower()][service.lower()]):
+        if (
+            handler := self._services.get(domain.lower(), {}).get(service.lower())
+        ) is None:
             return SupportsResponse.NONE
         return handler.supports_response
 
@@ -2856,9 +2873,11 @@ class ServiceRegistry:
         else:
             self._services[domain] = {service: service_obj}
 
-        self._hass.bus.async_fire_internal(
-            EVENT_SERVICE_REGISTERED, {ATTR_DOMAIN: domain, ATTR_SERVICE: service}
-        )
+        service_event_data: EventServiceEventData = {
+            "domain": domain,
+            "service": service,
+        }
+        self._hass.bus.async_fire_internal(EVENT_SERVICE_REGISTERED, service_event_data)
 
     def remove(self, domain: str, service: str) -> None:
         """Remove a registered service from service handler."""
@@ -2893,9 +2912,11 @@ class ServiceRegistry:
         if not self._services[domain]:
             self._services.pop(domain)
 
-        self._hass.bus.async_fire_internal(
-            EVENT_SERVICE_REMOVED, {ATTR_DOMAIN: domain, ATTR_SERVICE: service}
-        )
+        service_event_data: EventServiceEventData = {
+            "domain": domain,
+            "service": service,
+        }
+        self._hass.bus.async_fire_internal(EVENT_SERVICE_REMOVED, service_event_data)
 
     def call(
         self,
@@ -2911,18 +2932,41 @@ class ServiceRegistry:
 
         See description of async_call for details.
         """
-        return asyncio.run_coroutine_threadsafe(
-            self.async_call(
-                domain,
-                service,
-                service_data,
-                blocking,
-                context,
-                target,
-                return_response,
-            ),
-            self._hass.loop,
-        ).result()
+
+        async def async_call() -> ServiceResponse:
+            try:
+                return await self.async_call(
+                    domain,
+                    service,
+                    service_data,
+                    blocking,
+                    context,
+                    target,
+                    return_response,
+                )
+            except Exception as err:
+                # A translated message can only be rendered in the event loop,
+                # so render every one a traceback of the error would format,
+                # walking it as the traceback module does (causes, contexts
+                # and exception group members), before the error reaches the
+                # calling thread. A message that fails to render is left as it
+                # is, for the traceback to show as it would have, and never
+                # replaces the service's error
+                seen: set[int] = set()
+                stack: list[BaseException | None] = [err]
+                while stack:
+                    if (exc := stack.pop()) is None or id(exc) in seen:
+                        continue
+                    seen.add(id(exc))
+                    if isinstance(exc, HomeAssistantError):
+                        with suppress(Exception):
+                            str(exc)
+                    stack += (exc.__cause__, exc.__context__)
+                    if isinstance(exc, BaseExceptionGroup):
+                        stack += exc.exceptions
+                raise
+
+        return asyncio.run_coroutine_threadsafe(async_call(), self._hass.loop).result()
 
     async def async_call(
         self,
@@ -2946,7 +2990,7 @@ class ServiceRegistry:
         This method will fire an event to indicate the service has been called.
 
         Because the service is sent as an event you are not allowed to use
-        the keys ATTR_DOMAIN and ATTR_SERVICE in your service_data.
+        the keys `domain` and `service` in your service_data.
 
         This method is a coroutine.
         """
@@ -3011,14 +3055,13 @@ class ServiceRegistry:
             self._hass, domain, service, processed_data, context, return_response
         )
 
+        call_service_data: EventCallServiceData = {
+            "domain": domain,
+            "service": service,
+            "service_data": service_data,
+        }
         self._hass.bus.async_fire_internal(
-            EVENT_CALL_SERVICE,
-            {
-                ATTR_DOMAIN: domain,
-                ATTR_SERVICE: service,
-                ATTR_SERVICE_DATA: service_data,
-            },
-            context=context,
+            EVENT_CALL_SERVICE, call_service_data, context=context
         )
 
         coro = self._execute_service(handler, service_call)

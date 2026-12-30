@@ -11,20 +11,14 @@ from pytest_homeassistant.common import (
 from switchbot_api import Device, Remote, SmartRadiatorThermostatCommands, SwitchBotAPI
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, UnitOfTemperature
+from homeassistant.const import TargetKey, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util.unit_system import (
@@ -57,8 +51,8 @@ async def test_air_conditioner_set_hvac_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: "cool"},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.HVAC_MODE: "cool"},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -70,8 +64,8 @@ async def test_air_conditioner_set_hvac_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: "off"},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.HVAC_MODE: "off"},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -100,14 +94,17 @@ async def test_air_conditioner_set_fan_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_FAN_MODE: "high"},
+            ClimateService.SET_FAN_MODE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.FAN_MODE: "high"},
             blocking=True,
         )
         mock_send_command.assert_called_once()
         assert "21,4,4,on" in str(mock_send_command.call_args)
 
-    assert hass.states.get(entity_id).attributes[ATTR_FAN_MODE] == "high"
+    assert (
+        hass.states.get(entity_id).attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == "high"
+    )
 
 
 async def test_air_conditioner_set_temperature(
@@ -130,27 +127,35 @@ async def test_air_conditioner_set_temperature(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 25},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 25},
             blocking=True,
         )
         mock_send_command.assert_called_once()
         assert "25,4,1,on" in str(mock_send_command.call_args)
 
-    assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 25
+    assert (
+        hass.states.get(entity_id).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 @pytest.mark.parametrize(
     ("service_data", "expected_command", "expected_state"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 27, ATTR_HVAC_MODE: HVACMode.DRY},
+            {
+                ClimateServiceArgument.TEMPERATURE: 27,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+            },
             "27,3,1,on",
             HVACMode.DRY,
             id="with_hvac_mode",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 27},
+            {ClimateServiceArgument.TEMPERATURE: 27},
             "27,4,1,off",
             HVACMode.OFF,
             id="without_hvac_mode",
@@ -185,8 +190,8 @@ async def test_air_conditioner_set_temperature_while_off(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -194,7 +199,7 @@ async def test_air_conditioner_set_temperature_while_off(
 
     state = hass.states.get(entity_id)
     assert state.state == expected_state
-    assert state.attributes[ATTR_TEMPERATURE] == 27
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
 
 
 async def test_air_conditioner_set_temperature_unsupported_hvac_mode(
@@ -222,11 +227,11 @@ async def test_air_conditioner_set_temperature_unsupported_hvac_mode(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_TEMPERATURE: 27,
-                ATTR_HVAC_MODE: HVACMode.AUTO,
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.TEMPERATURE: 27,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
             },
             blocking=True,
         )
@@ -252,8 +257,8 @@ async def test_air_conditioner_restore_state(
         "climate.climate_1",
         "cool",
         {
-            ATTR_FAN_MODE: "high",
-            ATTR_TEMPERATURE: 25,
+            ClimateEntityStateAttribute.FAN_MODE: "high",
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 25,
         },
     )
 
@@ -263,8 +268,8 @@ async def test_air_conditioner_restore_state(
     entity_id = "climate.climate_1"
     state = hass.states.get(entity_id)
     assert state.state == "cool"
-    assert state.attributes[ATTR_FAN_MODE] == "high"
-    assert state.attributes[ATTR_TEMPERATURE] == 25
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "high"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25
 
 
 @pytest.mark.parametrize(
@@ -313,7 +318,11 @@ async def test_air_conditioner_restore_state_in_fahrenheit(
         (
             (
                 State(
-                    entity_id, HVACMode.COOL, {ATTR_TEMPERATURE: restored_temperature}
+                    entity_id,
+                    HVACMode.COOL,
+                    {
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: restored_temperature
+                    },
                 ),
                 extra_data,
             ),
@@ -324,39 +333,62 @@ async def test_air_conditioner_restore_state_in_fahrenheit(
     assert entry.state is ConfigEntryState.LOADED
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
 @pytest.mark.parametrize(
     ("restored_attributes", "unit_system", "expected_temperature"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             METRIC_SYSTEM,
             17,
             id="celsius_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="celsius_to_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             METRIC_SYSTEM,
             17,
             id="fahrenheit_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="fahrenheit_to_fahrenheit",
         ),
-        pytest.param({ATTR_TEMPERATURE: 17}, METRIC_SYSTEM, 17, id="legacy_celsius"),
         pytest.param(
-            {ATTR_TEMPERATURE: 63}, US_CUSTOMARY_SYSTEM, 63, id="legacy_fahrenheit"
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17},
+            METRIC_SYSTEM,
+            17,
+            id="legacy_celsius",
+        ),
+        pytest.param(
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63},
+            US_CUSTOMARY_SYSTEM,
+            63,
+            id="legacy_fahrenheit",
         ),
     ],
 )
@@ -386,13 +418,19 @@ async def test_air_conditioner_restore_temperature_unit(
     assert entry.state is ConfigEntryState.LOADED
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
     mock_send_command.assert_called_once()
@@ -418,8 +456,8 @@ async def test_air_conditioner_no_last_state(
     entity_id = "climate.climate_1"
     state = hass.states.get(entity_id)
     assert state.state == "fan_only"
-    assert state.attributes[ATTR_FAN_MODE] == "auto"
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "auto"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
 
 async def test_air_conditioner_turn_off(
@@ -444,8 +482,8 @@ async def test_air_conditioner_turn_off(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_id},
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -471,8 +509,8 @@ async def test_air_conditioner_turn_on(
         "climate.climate_1",
         "cool",
         {
-            ATTR_FAN_MODE: "high",
-            ATTR_TEMPERATURE: 25,
+            ClimateEntityStateAttribute.FAN_MODE: "high",
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 25,
         },
     )
     mock_restore_cache(hass, (mock_state,))
@@ -485,8 +523,8 @@ async def test_air_conditioner_turn_on(
     with patch.object(SwitchBotAPI, "send_command") as mock_turn_on_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         mock_turn_on_command.assert_called_once()
@@ -512,8 +550,8 @@ async def test_air_conditioner_turn_on_from_hvac_mode_off(
         "climate.climate_1",
         "off",
         {
-            ATTR_FAN_MODE: "high",
-            ATTR_TEMPERATURE: 25,
+            ClimateEntityStateAttribute.FAN_MODE: "high",
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 25,
         },
     )
     mock_restore_cache(hass, (mock_state,))
@@ -526,8 +564,8 @@ async def test_air_conditioner_turn_on_from_hvac_mode_off(
     with patch.object(SwitchBotAPI, "send_command") as mock_turn_on_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         mock_turn_on_command.assert_called_once()
@@ -572,8 +610,8 @@ async def test_smart_radiator_thermostat_set_temperature(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: entity_id, "temperature": 27},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, "temperature": 27},
         )
     mock_send_command.assert_called_once_with(
         "ac-device-id-1",
@@ -619,8 +657,8 @@ async def test_smart_radiator_thermostat_set_preset_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "none"},
+            ClimateService.SET_PRESET_MODE,
+            {TargetKey.ENTITY_ID: entity_id, "preset_mode": "none"},
         )
     mock_send_command.assert_called_once_with(
         "ac-device-id-1",
@@ -632,8 +670,8 @@ async def test_smart_radiator_thermostat_set_preset_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "home"},
+            ClimateService.SET_PRESET_MODE,
+            {TargetKey.ENTITY_ID: entity_id, "preset_mode": "home"},
         )
     mock_send_command.assert_called_once_with(
         "ac-device-id-1",
@@ -679,8 +717,8 @@ async def test_smart_radiator_thermostat_set_hvac_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, "hvac_mode": HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: entity_id, "hvac_mode": HVACMode.OFF},
         )
     mock_send_command.assert_called_once_with(
         "ac-device-id-1",
@@ -692,8 +730,8 @@ async def test_smart_radiator_thermostat_set_hvac_mode(
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, "hvac_mode": HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: entity_id, "hvac_mode": HVACMode.HEAT},
         )
     mock_send_command.assert_called_once_with(
         "ac-device-id-1",

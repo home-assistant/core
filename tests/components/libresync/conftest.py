@@ -7,6 +7,7 @@ from aiolibresync import (
     DeviceState,
     DiscoveredDevice,
     LibreSyncClient,
+    LssdpInfo,
     NowPlaying,
     PlayState,
     Source,
@@ -35,6 +36,7 @@ STATE = DeviceState(
     ),
     play_state=PlayState.PAUSED,
     audio_state=PlayState.PAUSED,
+    eq_preset=2,
     model="Stereo Hub",
     serial=SERIAL,
     now_playing=NowPlaying(
@@ -54,6 +56,24 @@ FOUND = DiscoveredDevice(
     manufacturer="LibreWireless",
     description_url=f"http://{HOST}:38400/description.xml",
 )
+
+
+LS9 = LssdpInfo(
+    module="LS9", model="Stereo Hub", firmware="p15262.515.0", media_port=7777
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_lssdp() -> Generator[AsyncMock]:
+    """Mock the LSSDP query, answered by the original Stereo Hub."""
+    lssdp = AsyncMock(return_value=LS9)
+    with (
+        patch("homeassistant.components.libresync.async_query_lssdp", lssdp),
+        patch(
+            "homeassistant.components.libresync.config_flow.async_query_lssdp", lssdp
+        ),
+    ):
+        yield lssdp
 
 
 @pytest.fixture
@@ -106,7 +126,12 @@ def mock_client() -> Generator[MagicMock]:
 
     def subscribe(callback: Callable[[DeviceState], None]) -> Callable[[], None]:
         client.subscribers.append(callback)
-        return lambda: client.subscribers.remove(callback)
+
+        def unsubscribe() -> None:
+            if callback in client.subscribers:
+                client.subscribers.remove(callback)
+
+        return unsubscribe
 
     client.subscribe = subscribe
     with patch(

@@ -1,4 +1,40 @@
 {
+  "common": {
+    "location_bottom": "Bottom",
+    "location_burner_1": "Burner 1",
+    "location_burner_2": "Burner 2",
+    "location_burner_3": "Burner 3",
+    "location_burner_4": "Burner 4",
+    "location_burner_5": "Burner 5",
+    "location_burner_6": "Burner 6",
+    "location_burner_7": "Burner 7",
+    "location_burner_8": "Burner 8",
+    "location_center": "Center",
+    "location_center_front": "Center front",
+    "location_center_rear": "Center rear",
+    "location_convertible": "Convertible",
+    "location_dryer": "Dryer",
+    "location_freezer": "Freezer",
+    "location_fridge": "Fridge",
+    "location_induction_1": "Induction 1",
+    "location_induction_2": "Induction 2",
+    "location_left": "Left",
+    "location_left_front": "Left front",
+    "location_left_rear": "Left rear",
+    "location_lower": "Lower",
+    "location_main": "Main",
+    "location_middle": "Middle",
+    "location_mini": "Mini",
+    "location_oven": "Oven",
+    "location_right": "Right",
+    "location_right_front": "Right front",
+    "location_right_rear": "Right rear",
+    "location_single": "Single",
+    "location_sousvide_1": "Sous vide 1",
+    "location_top": "Top",
+    "location_upper": "Upper",
+    "location_washer": "Washer"
+  },
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
@@ -241,9 +277,6 @@
       }
     },
     "number": {
-      "fan_speed": {
-        "name": "Fan"
-      },
       "lamp_brightness": {
         "name": "[%key:component::lg_thinq::entity::number::light_status::name%]"
       },
@@ -1171,32 +1204,11 @@
     "connection_error": {
       "message": "Failed to connect to the LG ThinQ cloud. Please try again later."
     },
+    "device_not_connected": {
+      "message": "Device is not connected to the LG ThinQ cloud"
+    },
     "failed_to_connect_mqtt": {
       "message": "Failed to connect MQTT: {error}"
-    }
-  },
-  "issues": {
-    "deprecated_fan_speed_number": {
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "description": "The number entity {entity_name} (`{entity_id}`) is deprecated because it has been replaced with a fan entity.\n\nPlease update your dashboards and templates to use the new fan entity.\n\nAfter updating, select **Submit** to disable the number entity and fix this issue.",
-            "title": "Fan speed number entity deprecated"
-          }
-        }
-      },
-      "title": "[%key:component::lg_thinq::issues::deprecated_fan_speed_number::fix_flow::step::confirm::title%]"
-    },
-    "deprecated_fan_speed_number_scripts": {
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "description": "The number entity {entity_name} (`{entity_id}`) is deprecated because it has been replaced with a fan entity.\n\nThe entity was used in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the new fan entity.\n\nAfter updating, select **Submit** to disable the number entity and fix this issue.",
-            "title": "[%key:component::lg_thinq::issues::deprecated_fan_speed_number::fix_flow::step::confirm::title%]"
-          }
-        }
-      },
-      "title": "[%key:component::lg_thinq::issues::deprecated_fan_speed_number::fix_flow::step::confirm::title%]"
     }
   }
 }

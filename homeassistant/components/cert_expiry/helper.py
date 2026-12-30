@@ -2,22 +2,53 @@
 
 import asyncio
 import datetime as dt
+import logging
 import socket
 import ssl
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-from homeassistant.util.ssl import get_default_context
+from homeassistant.util.ssl import (
+    SSL_ALPN_HTTP11,
+    SSLCipherList,
+    client_context,
+    get_default_context,
+)
 
 from .const import TIMEOUT
 from .errors import (
+    ConnectionFailed,
     ConnectionRefused,
     ConnectionReset,
     ConnectionTimeout,
     ResolveFailed,
     ValidationFailure,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _async_fetch_cert(
+    hass: HomeAssistant,
+    host: str,
+    port: int,
+    context: ssl.SSLContext,
+) -> dict[str, Any]:
+    """Connect with the given SSL context and return the peer certificate."""
+    async with asyncio.timeout(TIMEOUT):
+        transport, _ = await hass.loop.create_connection(
+            asyncio.Protocol,
+            host,
+            port,
+            ssl=context,
+            happy_eyeballs_delay=0.25,
+            server_hostname=host,
+        )
+    try:
+        return transport.get_extra_info("peercert")  # type: ignore[no-any-return]
+    finally:
+        transport.close()
 
 
 async def async_get_cert(
@@ -26,19 +57,24 @@ async def async_get_cert(
     port: int,
 ) -> dict[str, Any]:
     """Get the certificate for the host and port combination."""
-    async with asyncio.timeout(TIMEOUT):
-        transport, _ = await hass.loop.create_connection(
-            asyncio.Protocol,
+    try:
+        return await _async_fetch_cert(hass, host, port, get_default_context())
+    except ssl.SSLCertVerificationError:
+        # A trust problem, not a cipher problem: retrying cannot help.
+        raise
+    except ssl.SSLError as err:
+        _LOGGER.debug(
+            "TLS handshake with %s:%s failed (%s), retrying with intermediate ciphers",
             host,
             port,
-            ssl=get_default_context(),
-            happy_eyeballs_delay=0.25,
-            server_hostname=host,
+            err,
         )
-    try:
-        return transport.get_extra_info("peercert")  # type: ignore[no-any-return]
-    finally:
-        transport.close()
+        # Some devices (printers, NAS, embedded web servers) only offer TLS 1.2
+        # with static-RSA key exchange, which current OpenSSL does not enable
+        # by default. The intermediate profile includes those suites.
+        # Certificate verification stays enabled; only the cipher list differs.
+        context = client_context(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11)
+        return await _async_fetch_cert(hass, host, port, context)
 
 
 async def get_cert_expiry_timestamp(
@@ -65,6 +101,10 @@ async def get_cert_expiry_timestamp(
         raise ValidationFailure(err.verify_message) from err
     except ssl.SSLError as err:
         raise ValidationFailure(err.args[0]) from err
+    except OSError as err:
+        raise ConnectionFailed(
+            f"Connection failed with server: {hostname}:{port}"
+        ) from err
 
     if not cert or "notAfter" not in cert:
         raise ValidationFailure(

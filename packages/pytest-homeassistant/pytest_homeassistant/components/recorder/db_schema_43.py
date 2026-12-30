@@ -52,7 +52,7 @@ from homeassistant.components.recorder.models import (
     ulid_to_bytes_or_none,
     uuid_hex_to_bytes_or_none,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_FRIENDLY_NAME,
@@ -148,7 +148,7 @@ _DEFAULT_TABLE_ARGS = {
 
 _MATCH_ALL_KEEP = {
     ATTR_DEVICE_CLASS,
-    ATTR_STATE_CLASS,
+    SensorEntityCapabilityAttribute.STATE_CLASS,
     ATTR_UNIT_OF_MEASUREMENT,
     ATTR_FRIENDLY_NAME,
 }

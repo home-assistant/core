@@ -18,7 +18,7 @@ from pytest_homeassistant.components.common import (
 )
 
 from homeassistant.components.motion.condition import CONDITIONS
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -74,13 +74,13 @@ def test_condition_target_support() -> None:
             condition="motion.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "motion"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "motion"},
         ),
         *parametrize_condition_states_any(
             condition="motion.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "motion"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "motion"},
         ),
     ],
 )
@@ -118,13 +118,13 @@ async def test_motion_binary_sensor_condition_behavior_any(
             condition="motion.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "motion"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "motion"},
         ),
         *parametrize_condition_states_all(
             condition="motion.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "motion"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "motion"},
         ),
     ],
 )
@@ -185,19 +185,19 @@ async def test_motion_condition_excludes_non_motion_device_class(
 
     # Set matching states on all entities
     hass.states.async_set(
-        entity_id_motion, state_matching, {ATTR_DEVICE_CLASS: "motion"}
+        entity_id_motion, state_matching, {EntityStateAttribute.DEVICE_CLASS: "motion"}
     )
     hass.states.async_set(
         entity_id_occupancy,
         state_non_matching,
-        {ATTR_DEVICE_CLASS: "occupancy"},
+        {EntityStateAttribute.DEVICE_CLASS: "occupancy"},
     )
     await hass.async_block_till_done()
 
     condition_any = await create_target_condition(
         hass,
         condition=condition_key,
-        target={CONF_ENTITY_ID: [entity_id_motion, entity_id_occupancy]},
+        target={TargetKey.ENTITY_ID: [entity_id_motion, entity_id_occupancy]},
         behavior="any",
     )
 
@@ -208,7 +208,7 @@ async def test_motion_condition_excludes_non_motion_device_class(
     hass.states.async_set(
         entity_id_motion,
         state_non_matching,
-        {ATTR_DEVICE_CLASS: "motion"},
+        {EntityStateAttribute.DEVICE_CLASS: "motion"},
     )
     await hass.async_block_till_done()
 

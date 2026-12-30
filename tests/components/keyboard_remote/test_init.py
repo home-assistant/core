@@ -17,7 +17,9 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
 )
+from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.keyboard_remote import KeyboardRemoteManager
 from homeassistant.components.keyboard_remote.const import (
     CONF_DEVICE_DESCRIPTOR,
@@ -27,10 +29,13 @@ from homeassistant.components.keyboard_remote.const import (
     CONF_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT,
+    CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    DEFAULT_EXCLUSIVE,
     DEFAULT_KEY_TYPES,
     DEVINPUT,
     DEVINPUT_BY_ID,
@@ -42,8 +47,17 @@ from homeassistant.components.keyboard_remote.const import (
     KEY_CODE,
     KEY_VALUE,
 )
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_START, EVENT_HOMEASSISTANT_STOP
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_USER,
+    ConfigEntry,
+    ConfigEntryState,
+)
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_START,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     CoreState,
@@ -51,7 +65,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -73,6 +87,8 @@ OTHER_LINK = "/dev/input/by-id/usb-Other-event-kbd"
 
 OPTIONS = {
     CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+    CONF_KEYS: [],
+    CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
     CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT: DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -591,6 +607,20 @@ async def test_events_report_the_pre_migration_descriptor(
     assert [e.data[CONF_DEVICE_DESCRIPTOR] for e in commands] == [expected_descriptor]
 
 
+async def test_read_only_device_connects(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+) -> None:
+    """Test the startup scan connects a device that can only be read."""
+    connected = async_capture_events(hass, EVENT_KEYBOARD_REMOTE_CONNECTED)
+    remote = fake_input.add(REMOTE_PATH, REMOTE_NAME, read_only=True)
+
+    await _set_up(hass, fake_input, _remote_entry())
+
+    remote.grab.assert_called_once()
+    assert [e.data for e in connected] == [_connected(REMOTE_PATH, REMOTE_NAME)]
+
+
 async def test_plugged_device_connects(
     hass: HomeAssistant,
     fake_input: FakeInput,
@@ -986,6 +1016,145 @@ async def test_unexpected_read_error_releases_device(
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.parametrize(
+    ("options", "expected_grabbed", "expected_log"),
+    [
+        pytest.param(
+            {CONF_EXCLUSIVE: True},
+            True,
+            "Start exclusive monitoring of Test Keyboard (/dev/input/event5)",
+            id="exclusive",
+        ),
+        pytest.param(
+            {CONF_EXCLUSIVE: False},
+            False,
+            "Start non-exclusive monitoring of Test Keyboard (/dev/input/event5)",
+            id="non_exclusive",
+        ),
+    ],
+)
+async def test_exclusive_option_decides_the_grab(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    caplog: pytest.LogCaptureFixture,
+    options: dict[str, bool],
+    expected_grabbed: bool,
+    expected_log: str,
+) -> None:
+    """Test the device is only grabbed when the entry is exclusive.
+
+    Either way the device is read and released, and the mode is logged.
+    """
+    kbd = fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    commands = async_capture_events(hass, EVENT_KEYBOARD_REMOTE_COMMAND_RECEIVED)
+    disconnected = async_capture_events(hass, EVENT_KEYBOARD_REMOTE_DISCONNECTED)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=FAKE_DEVICE_PATH,
+        data={CONF_DEVICE_PATH: FAKE_DEVICE_PATH, CONF_DEVICE_NAME: FAKE_DEVICE_NAME},
+        options={
+            **{key: value for key, value in OPTIONS.items() if key != CONF_EXCLUSIVE},
+            **options,
+        },
+    )
+
+    await _set_up(hass, fake_input, entry)
+
+    assert kbd.grab.called is expected_grabbed
+    assert expected_log in caplog.text
+
+    await fake_input.press(kbd, 30, KEY_VALUE["key_up"])
+
+    assert len(commands) == 1
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await fake_input.settle()
+
+    assert kbd.ungrab.called is expected_grabbed
+    kbd.close.assert_called_once()
+    assert len(disconnected) == 1
+
+
+@pytest.mark.parametrize(
+    ("stored_options", "expected_exclusive"),
+    [
+        pytest.param({}, DEFAULT_EXCLUSIVE, id="option_added"),
+        pytest.param({CONF_EXCLUSIVE: False}, False, id="stored_value_kept"),
+    ],
+)
+async def test_migration_adds_the_exclusive_option(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    stored_options: dict[str, bool],
+    expected_exclusive: bool,
+) -> None:
+    """Test an entry from before the exclusive option is migrated.
+
+    Entries created by the first config flow release have no exclusive option.
+    The migration adds the default, so they keep grabbing the device, and
+    leaves a value a stored entry already carries alone.
+    """
+    kbd = fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=FAKE_DEVICE_PATH,
+        data={CONF_DEVICE_PATH: FAKE_DEVICE_PATH, CONF_DEVICE_NAME: FAKE_DEVICE_NAME},
+        options={
+            **{key: value for key, value in OPTIONS.items() if key != CONF_EXCLUSIVE},
+            **stored_options,
+        },
+        version=1,
+        minor_version=1,
+    )
+
+    await _set_up(hass, fake_input, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 3
+    assert entry.options[CONF_EXCLUSIVE] is expected_exclusive
+    assert kbd.grab.called is expected_exclusive
+
+
+async def test_device_is_registered(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test an entry has a device, also while no key has an entity."""
+    await _set_up(hass, fake_input, mock_config_entry)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
+        )
+        == snapshot
+    )
+
+
+async def test_migration_adds_the_keys_option(
+    hass: HomeAssistant, fake_input: FakeInput
+) -> None:
+    """Test an entry from before the keys option gets no key entities."""
+    fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=FAKE_DEVICE_PATH,
+        data={CONF_DEVICE_PATH: FAKE_DEVICE_PATH, CONF_DEVICE_NAME: FAKE_DEVICE_NAME},
+        options={key: value for key, value in OPTIONS.items() if key != CONF_KEYS},
+        version=1,
+        minor_version=2,
+    )
+
+    await _set_up(hass, fake_input, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 3
+    assert entry.options[CONF_KEYS] == []
+    assert hass.states.async_entity_ids("event") == []
+
+
 async def test_grab_failure_warns_and_releases(
     hass: HomeAssistant,
     fake_input: FakeInput,
@@ -999,9 +1168,7 @@ async def test_grab_failure_warns_and_releases(
 
     await _set_up(hass, fake_input, mock_config_entry)
 
-    assert "Unable to grab Test Keyboard, it may be in use by another program" in (
-        caplog.text
-    )
+    assert "Unable to grab Test Keyboard" in caplog.text
     kbd.close.assert_called_once()
     assert len(disconnected) == 1
 
@@ -1165,6 +1332,117 @@ async def _wait_in_executor(hass: HomeAssistant, event: threading.Event) -> None
     assert await hass.async_add_executor_job(event.wait, 5)
 
 
+async def test_last_entry_unloaded_while_another_sets_up(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an entry still works if the last loaded one unloads during its setup.
+
+    An entry is not loaded yet while its platforms set up. Stopping the manager
+    it registered with would leave it loaded but unable to connect its device.
+    """
+    await _set_up(hass, fake_input, mock_config_entry)
+    remote_entry = _remote_entry()
+    remote_entry.add_to_hass(hass)
+    setting_up, release = fake_input.new_gate()
+
+    def _get_key_names(codes: list[int]) -> dict[int, str | None]:
+        setting_up.set()
+        release.wait(5)
+        return {}
+
+    with patch(
+        "homeassistant.components.keyboard_remote.event.get_key_names", _get_key_names
+    ):
+        setup = hass.async_create_task(
+            hass.config_entries.async_setup(remote_entry.entry_id)
+        )
+        await _wait_in_executor(hass, setting_up)
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        release.set()
+        assert await setup
+    await fake_input.settle()
+
+    assert remote_entry.state is ConfigEntryState.LOADED
+    remote = await fake_input.plug(REMOTE_PATH, REMOTE_NAME)
+    remote.grab.assert_called_once()
+
+
+async def test_last_entry_unloaded_while_another_unloads(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an entry unloads if the other one unloads while its platforms unload.
+
+    Neither entry is loaded then, but the manager is still needed by the entry
+    that has not released its device yet.
+    """
+    kbd = fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    remote = fake_input.add(REMOTE_PATH, REMOTE_NAME)
+    remote_entry = _remote_entry()
+    await _set_up(hass, fake_input, mock_config_entry)
+    await _set_up(hass, fake_input, remote_entry)
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
+    async def _unload_other_entry_first(
+        entry: ConfigEntry, platforms: list[Platform]
+    ) -> None:
+        # Only for the first call, which is the one of the remote's entry
+        unload_platforms_mock.side_effect = unload_platforms
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await unload_platforms(entry, platforms)
+
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=_unload_other_entry_first,
+    ) as unload_platforms_mock:
+        assert await hass.config_entries.async_unload(remote_entry.entry_id)
+    await fake_input.settle()
+
+    kbd.ungrab.assert_called_once()
+    remote.ungrab.assert_called_once()
+    assert fake_input.inotify is not None
+    assert fake_input.inotify.closed
+
+
+async def test_unload_ending_after_a_new_manager_started_keeps_it(
+    hass: HomeAssistant,
+    fake_input: FakeInput,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an unload that ends late leaves the manager of a newer entry alone.
+
+    While the keyboard is still being released, the remote's entry unloads and
+    stops the manager, and a new entry sets up with a manager of its own.
+    """
+    kbd = fake_input.add(FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH)
+    fake_input.add(REMOTE_PATH, REMOTE_NAME)
+    remote_entry = _remote_entry()
+    await _set_up(hass, fake_input, mock_config_entry)
+    await _set_up(hass, fake_input, remote_entry)
+    ungrabbing, release = kbd.ungrab.hold()
+
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(mock_config_entry.entry_id)
+    )
+    await _wait_in_executor(hass, ungrabbing)
+    assert await hass.config_entries.async_unload(remote_entry.entry_id)
+    new_entry = _entry({CONF_DEVICE_PATH: OTHER_LINK, CONF_DEVICE_NAME: "Other"})
+    new_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(new_entry.entry_id)
+    release.set()
+    assert await unload
+    await fake_input.settle()
+
+    other = await fake_input.plug("/dev/input/event2", "Other", link=OTHER_LINK)
+    other.grab.assert_called_once()
+    assert await hass.config_entries.async_unload(new_entry.entry_id)
+    other.ungrab.assert_called_once()
+
+
 async def test_read_failure_during_unplug_teardown(
     hass: HomeAssistant,
     fake_input: FakeInput,
@@ -1219,7 +1497,7 @@ async def test_device_found_during_teardown_stays_connected(
     await _wait_in_executor(hass, listing)
     old = fake_input.add("/dev/input/event9", REMOTE_NAME)
     await fake_input.touch("/dev/input/event9", wait_for_executor=False)
-    await fake_input.wait_until(lambda: old.grab.called)
+    await fake_input.wait_until(lambda: old.async_read_loop.called)
     ungrabbing, release_ungrab = old.ungrab.hold()
     remote = fake_input.add(REMOTE_PATH, REMOTE_NAME)
 
@@ -1871,6 +2149,8 @@ async def test_unload_removes_the_stop_listener(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test unloading the last entry removes its Home Assistant stop listener."""
+    # The event component keeps a stop listener of its own once it is set up
+    assert await async_setup_component(hass, EVENT_DOMAIN, {})
     before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
     await _set_up(hass, fake_input, mock_config_entry)
 

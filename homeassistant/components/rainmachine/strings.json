@@ -71,6 +71,9 @@
       },
       "rain_sensor_rain_start": {
         "name": "Rain sensor rain start"
+      },
+      "watering_queue_completion_time": {
+        "name": "Watering queue completion time"
       }
     },
     "switch": {
@@ -80,6 +83,11 @@
       "hot_days_extra_watering": {
         "name": "Extra water on hot days"
       }
+    }
+  },
+  "exceptions": {
+    "action_failed": {
+      "message": "An error occurred while running the RainMachine action {action}."
     }
   },
   "options": {

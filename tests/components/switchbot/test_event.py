@@ -14,11 +14,9 @@ from pytest_homeassistant.components.bluetooth import (
 )
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.components.switchbot.const import DOMAIN
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.setup import async_setup_component
 
 from . import (
     CLIMATE_PANEL_SERVICE_INFO,
@@ -99,7 +97,6 @@ async def test_keypad_vision_pro_doorbell_event(
         datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=i) for i in count()
     )
 
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, KEYPAD_VISION_PRO_INFO)
 
     entry = mock_entry_encrypted_factory(sensor_type="keypad_vision_pro")
@@ -185,7 +182,6 @@ async def test_contact_sensor_button_event(
         datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=i) for i in count()
     )
 
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, CONTACT_SENSOR_SERVICE_INFO)
 
     entry = mock_entry_factory(sensor_type="contact")
@@ -298,7 +294,6 @@ async def test_climate_panel_keystate_event(
         datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=i) for i in count()
     )
 
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, CLIMATE_PANEL_SERVICE_INFO)
 
     entry = mock_entry_encrypted_factory(sensor_type="climate_panel")

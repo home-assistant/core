@@ -22,14 +22,17 @@ FIXTURES = [
     "aqara_camera_hub_g350",
     "aqara_door_window_p2",
     "aqara_led_strip_t2",
+    "aqara_light_switch_h2_eu_4105",
     "aqara_light_switch_h2_us_4099",
     "aqara_light_switch_h2_us_4100",
     "aqara_light_switch_h2_us_4101",
     "aqara_motion_p2",
     "aqara_multi_state_p100",
     "aqara_presence_fp300",
+    "aqara_presence_fp400",
     "aqara_sensor_w100",
     "aqara_shutter_switch_h2",
+    "aqara_thermostat_hub_w200",
     "aqara_thermostat_w500",
     "aqara_thermostat_w500_presets",
     "aqara_u200",
@@ -53,38 +56,57 @@ FIXTURES = [
     "haojai_switch",
     "heiman_co_sensor",
     "heiman_motion_sensor_m1",
+    "heiman_motion_sensor_m1_m",
     "heiman_smoke_detector",
     "ikea_air_quality_monitor",
     "ikea_bilresa_dual_button",
+    "ikea_liljebagge_radiator_thermostat",
     "ikea_scroll_wheel",
     "inovelli_vtm30",
     "inovelli_vtm31",
+    "inovelli_vtm35",
+    "inovelli_vtm36",
     "lifx_switch_115",
     "lifx_switch_89",
+    "lixee_zlinky_tic",
     "longan_link_thermostat",
+    "mock_action_switch",
     "mock_air_purifier",
     "mock_battery_solar_bridge",
     "mock_battery_storage",
     "mock_camera",
     "mock_chime",
     "mock_closure_covering_lift",
+    "mock_closure_garage_door",
+    "mock_closure_gate",
     "mock_closure_roof_window",
+    "mock_closure_roof_window_matterbridge",
+    "mock_closure_shutter",
+    "mock_closure_tilt_only",
+    "mock_closure_venetian_blinds",
     "mock_cooktop",
     "mock_dimmable_light",
     "mock_dimmable_plugin_unit",
     "mock_door_lock",
+    "mock_door_lock_with_schedules",
     "mock_door_lock_with_unbolt",
     "mock_doorbell",
+    "mock_doorbell_multi_press",
+    "mock_electrical_energy_tariff",
+    "mock_electrical_grid_conditions",
+    "mock_electrical_utility_meter",
     "mock_extractor_hood",
     "mock_fan",
     "mock_flow_sensor",
     "mock_generic_switch",
     "mock_generic_switch_multi",
     "mock_humidity_sensor",
+    "mock_latching_switch",
     "mock_laundry_dryer",
     "mock_leak_sensor",
     "mock_light_sensor",
     "mock_lock",
+    "mock_meter_identification",
     "mock_microwave_oven",
     "mock_mounted_dimmable_load_control_fixture",
     "mock_occupancy_sensor",
@@ -94,6 +116,7 @@ FIXTURES = [
     "mock_onoff_light_alt_name",
     "mock_onoff_light_no_name",
     "mock_oven",
+    "mock_periodic_energy_meter",
     "mock_pressure_sensor",
     "mock_pump",
     "mock_room_airconditioner",
@@ -104,6 +127,7 @@ FIXTURES = [
     "mock_switch_unit",
     "mock_temperature_sensor",
     "mock_thermostat",
+    "mock_tv",
     "mock_vacuum_cleaner",
     "mock_valve",
     "mock_window_covering_full",
@@ -117,6 +141,8 @@ FIXTURES = [
     "resideo_x2s_thermostat",
     "roborock_saros_10",
     "secuyou_smart_lock",
+    "shelly_pro_3em",
+    "silabs_closure",
     "silabs_dishwasher",
     "silabs_evse_charging",
     "silabs_fan",
@@ -135,9 +161,185 @@ FIXTURES = [
     "uascent_smart_switch",
     "wago_home_blind_control",
     "wago_home_relay_16a",
+    "wago_home_relay_6a",
     "yandex_smart_socket",
     "zemismart_mt25b",
+    "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
+
+
+# An On/Off Light endpoint 3 as a part of the top outlet (endpoint 1).
+EVE_ENERGY_LIGHT_PART_ATTRIBUTES = {
+    "0/29/3": [1, 2, 3],
+    "1/29/3": [3],
+    "3/29/0": [{"0": 256, "1": 1}],
+    "3/29/1": [6, 29],
+    "3/29/2": [],
+    "3/29/3": [],
+    "3/6/0": False,
+    "3/6/65532": 0,
+    "3/6/65531": [0, 65528, 65529, 65531, 65532, 65533],
+}
+
+
+# Common Number tags 1 to 6 on the outlets (endpoints 1 to 6), so they split.
+TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
+    **{
+        f"{endpoint_id}/29/4": [{"0": None, "1": 7, "2": endpoint_id}]
+        for endpoint_id in range(1, 7)
+    },
+    **{f"{endpoint_id}/29/65532": 1 for endpoint_id in range(1, 7)},
+}
+
+
+# Three phase sensors composed under the bridged device of "mock_composed_bridge"
+# (endpoint 2): its two plain TemperatureSensor composed parts (endpoints 4 and
+# 5) become ElectricalSensor endpoints tagged ACPhase1/ACPhase2, and a new
+# endpoint 6 is added to the composition, tagged ACPhase3.
+MOCK_COMPOSED_BRIDGE_PHASE_SENSORS = {
+    "2/29/3": [3, 4, 5, 6],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "4/29/4": [{"0": None, "1": 10, "2": 2}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "5/29/4": [{"0": None, "1": 10, "2": 3}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [1026, 29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/4": [{"0": None, "1": 10, "2": 4}],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+    "6/1026/0": 3000,
+}
+
+# Same three composed ElectricalSensor endpoints, without the tags that name them.
+MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS = {
+    "2/29/3": MOCK_COMPOSED_BRIDGE_PHASE_SENSORS["2/29/3"],
+    "4/29/0": [{"0": 1296, "1": 1}],
+    "5/29/0": [{"0": 1296, "1": 1}],
+    "6/29/0": [{"0": 1296, "1": 1}],
+    "6/29/1": [29],
+    "6/29/2": [],
+    "6/29/3": [],
+    "6/29/65528": [],
+    "6/29/65529": [],
+    "6/29/65531": [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533],
+    "6/29/65532": 0,
+    "6/29/65533": 3,
+}
+
+# Three On/Off Plug-in Unit outlets composed under the bridged device of
+# "mock_composed_bridge" (endpoint 2): its existing composed part (endpoint 3)
+# and its two plain TemperatureSensor composed parts (endpoints 4 and 5) all
+# become outlets, named by Common Number tags, like a bridged multi-outlet
+# power strip.
+MOCK_COMPOSED_BRIDGE_OUTLETS = {
+    "3/29/4": [{"0": None, "1": 7, "2": 1}],
+    "4/29/0": [{"0": 266, "1": 1}],
+    "4/29/4": [{"0": None, "1": 7, "2": 2}],
+    "5/29/0": [{"0": 266, "1": 1}],
+    "5/29/4": [{"0": None, "1": 7, "2": 3}],
+}
+
+
+def _new_composed_part(
+    endpoint_id: int, device_type: int, server_list: list[int]
+) -> dict[str, Any]:
+    """Return the Descriptor attributes of a new part without parts of its own."""
+    return {
+        f"{endpoint_id}/29/0": [{"0": device_type, "1": 1}],
+        f"{endpoint_id}/29/1": server_list,
+        f"{endpoint_id}/29/2": [],
+        f"{endpoint_id}/29/3": [],
+        f"{endpoint_id}/29/65528": [],
+        f"{endpoint_id}/29/65529": [],
+        f"{endpoint_id}/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+        f"{endpoint_id}/29/65532": 0,
+        f"{endpoint_id}/29/65533": 3,
+    }
+
+
+# A Temperature Sensor endpoint 6 nested below outlet 3 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS.
+MOCK_COMPOSED_BRIDGE_NESTED_OUTLET_PART = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6],
+    "3/29/3": [6],
+    **_new_composed_part(6, 770, [29]),
+}
+
+# An Electrical Sensor endpoint 6 to 8 per outlet 3 to 5 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS, composed under the bridged device, whose Power
+# Topology (Set Topology) names its outlet.
+MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6, 7, 8],
+    **{
+        attribute_path: value
+        for endpoint_id, outlet_id in ((6, 3), (7, 4), (8, 5))
+        for attribute_path, value in {
+            **_new_composed_part(endpoint_id, 1296, [29, 156]),
+            f"{endpoint_id}/156/0": [outlet_id],
+            f"{endpoint_id}/156/65532": 4,
+            f"{endpoint_id}/156/65533": 1,
+            f"{endpoint_id}/156/65531": [0, 65528, 65529, 65531, 65532, 65533],
+            f"{endpoint_id}/156/65529": [],
+            f"{endpoint_id}/156/65528": [],
+        }.items()
+    },
+}
+
+# The Electrical Sensors of MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS, tagged with
+# the same Common Number as their outlet.
+MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+    "6/29/4": [{"0": None, "1": 7, "2": 1}],
+    "7/29/4": [{"0": None, "1": 7, "2": 2}],
+    "8/29/4": [{"0": None, "1": 7, "2": 3}],
+}
+
+# The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
+EVSE_V2X_ATTRIBUTES = {
+    "1/153/0": 4,
+    "1/153/1": 2,
+    "1/153/4": None,
+    "1/153/8": 0,
+    "1/153/67": 1500000,
+    "1/153/65532": 25,
+    "1/153/65529": [1, 2, 3, 5, 6, 7, 4],
+    "1/153/65531": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        35,
+        36,
+        37,
+        38,
+        39,
+        64,
+        65,
+        66,
+        67,
+        65528,
+        65529,
+        65531,
+        65532,
+        65533,
+    ],
+}
 
 
 @cache

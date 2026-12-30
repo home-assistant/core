@@ -1,7 +1,5 @@
 """Tests for the Flic Button integration."""
 
-from __future__ import annotations
-
 from pyflic_ble import DeviceType
 from pyflic_ble.const import FLIC_SERVICE_UUID, TWIST_SERVICE_UUID
 from pytest_homeassistant.common import MockConfigEntry

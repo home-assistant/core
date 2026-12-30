@@ -14,7 +14,7 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
-from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
@@ -326,8 +326,8 @@ class MatchTargetsConstraints:
     device_classes: Collection[str] | None = None
     """Device class names."""
 
-    features: int | None = None
-    """Required supported features."""
+    features: int | tuple[int, ...] | None = None
+    """Required feature mask, or alternative masks of which one must match."""
 
     states: Collection[str] | None = None
     """Required states for entities."""
@@ -504,21 +504,40 @@ def _filter_by_name(
 
 
 def _filter_by_features(
-    features: int,
+    features: int | tuple[int, ...],
     candidates: Iterable[MatchTargetsCandidate],
 ) -> Iterable[MatchTargetsCandidate]:
-    """Filter candidates by supported features."""
+    """Filter candidates by supported features.
+
+    A tuple lists alternative feature masks. A candidate matches if it supports
+    every feature in at least one mask.
+    """
+    if isinstance(features, int):
+        for candidate in candidates:
+            if candidate.entity is not None and (
+                candidate.entity.supported_features & features == features
+            ):
+                yield candidate
+                continue
+
+            state_features = candidate.state.attributes.get(
+                EntityStateAttribute.SUPPORTED_FEATURES, 0
+            )
+            if state_features & features == features:
+                yield candidate
+        return
+
     for candidate in candidates:
-        if (candidate.entity is not None) and (
-            (candidate.entity.supported_features & features) == features
+        if (entity := candidate.entity) is not None and any(
+            entity.supported_features & mask == mask for mask in features
         ):
             yield candidate
             continue
 
-        supported_features = candidate.state.attributes.get(
+        state_features = candidate.state.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
-        if (supported_features & features) == features:
+        if any(state_features & mask == mask for mask in features):
             yield candidate
 
 
@@ -589,8 +608,8 @@ def async_match_targets(  # noqa: C901
     filtered_by_domain = False
 
     if not states:
-        # Get all states and filter by domain
-        states = hass.states.async_all(constraints.domains)
+        # Get all states and filter by domain (an empty set is no filter, as below)
+        states = hass.states.async_all(constraints.domains or None)
         filtered_by_domain = True
         if not states:
             return MatchTargetsResult(False, MatchFailedReason.DOMAIN)
@@ -992,12 +1011,16 @@ class DynamicServiceIntentHandler(IntentHandler):
         description: str | None = None,
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
+        require_target: bool = False,
+        single_default_target: bool = False,
     ) -> None:
         """Create Service Intent Handler."""
         self.intent_type = intent_type
         self.required_domains = required_domains
         self.required_features = required_features
         self.required_states = required_states
+        self.require_target = require_target
+        self.single_default_target = single_default_target
         self.description = description
         self.platforms = platforms
         self.device_classes = device_classes
@@ -1110,11 +1133,27 @@ class DynamicServiceIntentHandler(IntentHandler):
         domains: set[str] | None = self.required_domains
         device_classes: set[str] | None = None
 
-        if "domain" in slots:
-            domains = set(slots["domain"]["value"])
+        # An empty list (some LLMs send "domain": []) keeps required_domains
+        if (domain_slot := slots.get("domain")) and domain_slot["value"]:
+            domains = set(domain_slot["value"])
 
         if "device_class" in slots:
             device_classes = set(slots["device_class"]["value"])
+
+        # required_domains, required_features and required_states make the
+        # constraints non-empty, so the check below does not see a call that
+        # names no target. The name "all" counts: it asks for all devices.
+        names_target = bool(
+            name_slot.get("value")
+            or area_id
+            or floor_id
+            or (domain_slot and domain_slot["value"])
+            or device_classes
+        )
+        if self.require_target and not names_target:
+            raise IntentHandleError(
+                "Cannot target all devices: give a name, area or floor"
+            )
 
         match_constraints = MatchTargetsConstraints(
             name=entity_name,
@@ -1125,6 +1164,8 @@ class DynamicServiceIntentHandler(IntentHandler):
             assistant=intent_obj.assistant,
             features=self.required_features,
             states=self.required_states,
+            # A call that names no target must match exactly one device.
+            single_target=self.single_default_target and not names_target,
         )
         if not match_constraints.has_constraints:
             # Fail if attempting to target all devices in the house
@@ -1244,7 +1285,7 @@ class DynamicServiceIntentHandler(IntentHandler):
         """Call service on entity."""
         hass = intent_obj.hass
 
-        service_data: dict[str, Any] = {ATTR_ENTITY_ID: state.entity_id}
+        service_data: dict[str, Any] = {TargetKey.ENTITY_ID: state.entity_id}
         if self.required_slots:
             for key, slot_info in self.required_slots.items():
                 service_data[slot_info.service_data_name or key] = intent_obj.slots[
@@ -1301,6 +1342,8 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
         description: str | None = None,
         platforms: set[str] | None = None,
         device_classes: set[type[StrEnum]] | None = None,
+        require_target: bool = False,
+        single_default_target: bool = False,
     ) -> None:
         """Create service handler."""
         super().__init__(
@@ -1313,6 +1356,8 @@ class ServiceIntentHandler(DynamicServiceIntentHandler):
             description=description,
             platforms=platforms,
             device_classes=device_classes,
+            require_target=require_target,
+            single_default_target=single_default_target,
         )
         self.domain = domain
         self.service = service

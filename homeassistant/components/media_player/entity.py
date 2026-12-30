@@ -2,7 +2,6 @@
 
 import asyncio
 import collections
-from contextlib import suppress
 import datetime as dt
 import functools as ft
 from functools import lru_cache
@@ -814,15 +813,19 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if url not in cache_images:
             cache_images[url] = {CACHE_LOCK: asyncio.Lock()}
 
-        async with cache_images[url][CACHE_LOCK]:
-            if CACHE_CONTENT in cache_images[url]:
-                return cache_images[url][CACHE_CONTENT]
+        # The entry may be evicted or replaced while the download is in progress.
+        entry = cache_images[url]
+        async with entry[CACHE_LOCK]:
+            if CACHE_CONTENT in entry:
+                return entry[CACHE_CONTENT]
 
         (content, content_type) = await self._async_fetch_image(url)
 
-        async with cache_images[url][CACHE_LOCK]:
+        async with entry[CACHE_LOCK]:
+            if cache_images.get(url) is not entry:
+                return content, content_type
             if content is not None:
-                cache_images[url][CACHE_CONTENT] = content, content_type
+                entry[CACHE_CONTENT] = content, content_type
             while len(cache_images) > cache_maxsize:
                 cache_images.popitem(last=False)
 
@@ -853,7 +856,10 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         return str(URL(url_path).with_query(url_query))
 
 
-_FETCH_TIMEOUT = aiohttp.ClientTimeout(total=10)
+# Slow artwork CDNs (SoundCloud in particular) need the longer total, while an
+# unreachable host should still fail fast. sock_connect, unlike connect, does
+# not count time spent waiting for a free pooled connection.
+_FETCH_TIMEOUT = aiohttp.ClientTimeout(total=30, sock_connect=10)
 
 
 def _image_response_appears_complete(
@@ -873,28 +879,47 @@ def _image_response_appears_complete(
         return True
 
 
+def _url_host(url: str) -> str:
+    """Return the host of url for logging, leaving out credentials and path."""
+    try:
+        return URL(url).host or "<no host>"
+    except ValueError:
+        return "<invalid URL>"
+
+
 async def async_fetch_image(
-    logger: logging.Logger, hass: HomeAssistant, url: str
+    logger: logging.Logger,
+    hass: HomeAssistant,
+    url: str,
+    *,
+    session: aiohttp.ClientSession | None = None,
+    allow_redirects: bool = True,
 ) -> tuple[bytes | None, str | None]:
-    """Retrieve an image."""
-    content, content_type = (None, None)
-    websession = async_get_clientsession(hass)
-    with suppress(TimeoutError):
-        response = await websession.get(url, timeout=_FETCH_TIMEOUT)
-        if response.status == HTTPStatus.OK:
-            body = await response.read()
-            if _image_response_appears_complete(response, body):
-                content = body
-                if content_type := response.headers.get(CONTENT_TYPE):
-                    content_type = content_type.split(";")[0]
+    """Retrieve an image without caching it."""
+    if session is None:
+        session = async_get_clientsession(hass)
+    try:
+        async with session.get(
+            url, timeout=_FETCH_TIMEOUT, allow_redirects=allow_redirects
+        ) as response:
+            if response.status != HTTPStatus.OK:
+                reason = f"HTTP {response.status}"
+            else:
+                body = await response.read()
+                if _image_response_appears_complete(response, body):
+                    content_type = response.headers.get(CONTENT_TYPE)
+                    return body, content_type.split(";")[0] if content_type else None
+                reason = (
+                    f"truncated response, {len(body)} of "
+                    f"{response.headers.get(CONTENT_LENGTH)} bytes"
+                )
+            detail = reason
+    except (TimeoutError, aiohttp.ClientError) as err:
+        # The exception text can contain the full URL, so it is only logged at
+        # debug level, next to the URL itself.
+        reason = type(err).__name__
+        detail = str(err) or reason
 
-    if content is None:
-        url_parts = URL(url)
-        if url_parts.user is not None:
-            url_parts = url_parts.with_user("xxxx")
-        if url_parts.password is not None:
-            url_parts = url_parts.with_password("xxxxxxxx")
-        url = str(url_parts)
-        logger.warning("Error retrieving proxied image from %s", url)
-
-    return content, content_type
+    logger.warning("Error retrieving proxied image from %s: %s", _url_host(url), reason)
+    logger.debug("Error retrieving proxied image from %s: %s", url, detail)
+    return None, None

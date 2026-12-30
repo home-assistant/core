@@ -13,6 +13,16 @@
         "default": "mdi:thermometer-lines"
       }
     },
+    "select": {
+      "smart_home_mode": {
+        "default": "mdi:home-switch",
+        "state": {
+          "away": "mdi:home-export-outline",
+          "home": "mdi:home",
+          "vacation": "mdi:palm-tree"
+        }
+      }
+    },
     "sensor": {
       "airflow": {
         "default": "mdi:weather-windy"
@@ -49,6 +59,9 @@
     }
   },
   "services": {
+    "get_datapoints": {
+      "service": "mdi:download-outline"
+    },
     "set_datapoint": {
       "service": "mdi:cog-play-outline"
     }

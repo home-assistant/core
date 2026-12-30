@@ -12,7 +12,7 @@ from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
     DEFAULT_CONSIDER_HOME,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_BASE,
     CONF_HOST,
@@ -31,6 +31,7 @@ from homeassistant.helpers.schema_config_entry_flow import (
 )
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
+from . import AsusWrtConfigEntry
 from .bridge import AsusWrtBridge
 from .const import (
     CONF_DNSMASQ,
@@ -145,6 +146,7 @@ class AsusWrtFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for AsusWRT."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the AsusWrt config flow."""
@@ -265,6 +267,7 @@ class AsusWrtFlowHandler(ConfigFlow, domain=DOMAIN):
 
         if unique_id:
             await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured()
         # we allow to configure a single instance without unique id
         elif self._async_current_entries():
             return self.async_abort(reason="invalid_unique_id")
@@ -370,7 +373,7 @@ class AsusWrtFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: AsusWrtConfigEntry,
     ) -> SchemaOptionsFlowHandler:
         """Get options flow for this handler."""
         return SchemaOptionsFlowHandler(config_entry, OPTIONS_FLOW)

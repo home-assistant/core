@@ -1,5 +1,6 @@
 """Handle websocket api for Matter."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
@@ -8,15 +9,16 @@ from matter_server.client.exceptions import ServerVersionTooOld
 from matter_server.client.models.node import MatterNode
 from matter_server.common.errors import MatterError
 from matter_server.common.helpers.util import dataclass_to_dict
-from matter_server.common.models import EventType, NetworkTopology
+from matter_server.common.models import APICommand, EventType, NetworkTopology
 import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ERR_NOT_SUPPORTED, ActiveConnection
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
 from .adapter import MatterAdapter
+from .const import LOGGER
 from .helpers import (
     MissingNode,
     get_matter,
@@ -34,6 +36,12 @@ ERROR_NODE_NOT_FOUND = "node_not_found"
 # minimum server schema version that provides network topology
 TOPOLOGY_SCHEMA_VERSION = 13
 
+# vendor ID used in onboarding payloads that do not specify a vendor
+VENDOR_ID_UNSPECIFIED = 0
+
+# seconds to wait for the device entry of a newly commissioned node
+COMMISSIONED_DEVICE_TIMEOUT = 5
+
 
 @callback
 def async_register_api(hass: HomeAssistant) -> None:
@@ -47,6 +55,7 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_open_commissioning_window)
     websocket_api.async_register_command(hass, websocket_remove_matter_fabric)
     websocket_api.async_register_command(hass, websocket_interview_node)
+    websocket_api.async_register_command(hass, websocket_vendor_name)
     websocket_api.async_register_command(hass, websocket_network_topology)
     websocket_api.async_register_command(hass, websocket_subscribe_network_topology)
 
@@ -134,6 +143,50 @@ def async_handle_failed_command[**_P](
     return async_handle_failed_command_func
 
 
+async def _async_get_commissioned_device_id(
+    hass: HomeAssistant, matter: MatterAdapter, node_id: int
+) -> str | None:
+    """Return the device id of a commissioned node.
+
+    The device entry is created when the node added event is handled, which is
+    not guaranteed to happen before the commissioning command returns.
+    """
+    if (server_info := matter.matter_client.server_info) is None:
+        return None
+    identifier = get_node_device_identifier(server_info, node_id)
+    config_entry_id = matter.config_entry.entry_id
+    dev_reg = dr.async_get(hass)
+    registry_updated = asyncio.Event()
+
+    @callback
+    def _async_registry_updated(
+        event: Event[dr.EventDeviceRegistryUpdatedData],
+    ) -> None:
+        registry_updated.set()
+
+    unsub = hass.bus.async_listen(
+        dr.EVENT_DEVICE_REGISTRY_UPDATED, _async_registry_updated
+    )
+    try:
+        async with asyncio.timeout(COMMISSIONED_DEVICE_TIMEOUT):
+            while True:
+                if device := dev_reg.async_get_device_by_identifier(
+                    identifier, config_entry_id
+                ):
+                    return device.id
+                registry_updated.clear()
+                await registry_updated.wait()
+    except TimeoutError:
+        LOGGER.warning(
+            "No device found for commissioned Matter node %s within %s seconds",
+            node_id,
+            COMMISSIONED_DEVICE_TIMEOUT,
+        )
+        return None
+    finally:
+        unsub()
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -152,10 +205,18 @@ async def websocket_commission(
     matter: MatterAdapter,
 ) -> None:
     """Add a device to the network and commission the device."""
-    await matter.matter_client.commission_with_code(
+    node_data = await matter.matter_client.commission_with_code(
         msg["code"], network_only=msg.get("network_only", True)
     )
-    connection.send_result(msg[ID])
+    connection.send_result(
+        msg[ID],
+        {
+            "node_id": node_data.node_id,
+            DEVICE_ID: await _async_get_commissioned_device_id(
+                hass, matter, node_data.node_id
+            ),
+        },
+    )
 
 
 @websocket_api.require_admin
@@ -176,10 +237,18 @@ async def websocket_commission_on_network(
     matter: MatterAdapter,
 ) -> None:
     """Commission a device already on the network."""
-    await matter.matter_client.commission_on_network(
+    node_data = await matter.matter_client.commission_on_network(
         msg["pin"], ip_addr=msg.get("ip_addr")
     )
-    connection.send_result(msg[ID])
+    connection.send_result(
+        msg[ID],
+        {
+            "node_id": node_data.node_id,
+            DEVICE_ID: await _async_get_commissioned_device_id(
+                hass, matter, node_data.node_id
+            ),
+        },
+    )
 
 
 @websocket_api.require_admin
@@ -268,7 +337,7 @@ async def websocket_ping_node(
     matter: MatterAdapter,
     node: MatterNode,
 ) -> None:
-    """Ping node on the currently known IP-adress(es)."""
+    """Ping node on the currently known IP address(es)."""
     result = await matter.matter_client.ping_node(node_id=node.node_id)
     connection.send_result(msg[ID], result)
 
@@ -379,6 +448,35 @@ def _serialize_topology(
             )
         node["ha_device_id"] = device.id if device else None
     return result
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/vendor_name",
+        probatio.Required("vendor_id"): int,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_vendor_name(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Return the name of a Matter vendor, or None if it is unknown."""
+    vendor_id = msg["vendor_id"]
+    if vendor_id == VENDOR_ID_UNSPECIFIED:
+        # The Matter server has a placeholder name for this ID
+        connection.send_result(msg[ID], {"vendor_name": None})
+        return
+    vendor_names = await matter.matter_client.send_command(
+        APICommand.GET_VENDOR_NAMES,
+        filter_vendors=[vendor_id],
+    )
+    connection.send_result(msg[ID], {"vendor_name": vendor_names.get(str(vendor_id))})
 
 
 @websocket_api.require_admin

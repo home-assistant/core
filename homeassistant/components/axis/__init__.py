@@ -2,12 +2,13 @@
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 
-from .const import CONF_COMPANION, PLATFORMS
+from .const import CONF_COMPANION, DOMAIN, PLATFORMS
 from .errors import AuthenticationRequired, CannotConnect
 from .hub import AxisHub, get_axis_api, is_companion_device
 
@@ -47,12 +48,26 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: AxisConfigEntry) 
     )
 
 
-async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: AxisConfigEntry
+) -> None:
     """Unload Axis device config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: AxisConfigEntry, device_entry: AnyDeviceEntry
+) -> bool:
+    """Allow removing devices that are not the device of the config entry."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        # Another camera may have taken over the address, so the device in use is unknown
+        return False
+    return (DOMAIN, config_entry.runtime_data.unique_id) not in device_entry.identifiers
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: AxisConfigEntry
+) -> None:
     """Migrate old entry."""
     _LOGGER.debug("Migrating from version %s", config_entry.version)
 

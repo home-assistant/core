@@ -9,21 +9,14 @@ from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.exceptions import InvalidCommand, VehicleOffline
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.tesla_fleet.coordinator import VEHICLE_INTERVAL
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -37,6 +30,7 @@ from . import assert_entities, setup_platform
 from .const import (
     COMMAND_ERRORS,
     COMMAND_IGNORED_REASON,
+    COMMAND_OK,
     VEHICLE_ASLEEP,
     VEHICLE_DATA_ALT,
     VEHICLE_ONLINE,
@@ -71,56 +65,59 @@ async def test_climate_services(
     # Turn On and Set Temp
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_TEMPERATURE: 20,
-            ATTR_HVAC_MODE: HVACMode.HEAT_COOL,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.TEMPERATURE: 20,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
     assert state.state == HVACMode.HEAT_COOL
 
     # Set Temp
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_TEMPERATURE: 21,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.TEMPERATURE: 21,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
 
     # Set Preset
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: [entity_id], ATTR_PRESET_MODE: "keep"},
+        ClimateService.SET_PRESET_MODE,
+        {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "keep"},
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "keep"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "keep"
 
     # Set Preset
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: [entity_id], ATTR_PRESET_MODE: "off"},
+        ClimateService.SET_PRESET_MODE,
+        {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.PRESET_MODE: "off"},
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "off"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "off"
 
     # Turn Off
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: [entity_id], ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -143,49 +140,49 @@ async def test_climate_overheat_protection_services(
     # Turn On and Set Low
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_TEMPERATURE: 30,
-            ATTR_HVAC_MODE: HVACMode.FAN_ONLY,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.TEMPERATURE: 30,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 30
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 30
     assert state.state == HVACMode.FAN_ONLY
 
     # Set Temp Medium
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_TEMPERATURE: 35,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.TEMPERATURE: 35,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 35
 
     # Set Temp High
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: [entity_id],
-            ATTR_TEMPERATURE: 40,
+            TargetKey.ENTITY_ID: [entity_id],
+            ClimateServiceArgument.TEMPERATURE: 40,
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == 40
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 40
 
     # Turn Off
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [entity_id]},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -194,8 +191,8 @@ async def test_climate_overheat_protection_services(
     # Turn On
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id]},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id]},
         blocking=True,
     )
     state = hass.states.get(entity_id)
@@ -209,8 +206,8 @@ async def test_climate_overheat_protection_services(
         # Invalid Temp
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_TEMPERATURE: 34},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 34},
             blocking=True,
         )
 
@@ -266,8 +263,8 @@ async def test_invalid_error(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_on.assert_called_once()
@@ -291,8 +288,8 @@ async def test_errors(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_on.assert_called_once()
@@ -312,8 +309,8 @@ async def test_ignored_error(
     ) as mock_on:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
         mock_on.assert_called_once()
@@ -352,8 +349,8 @@ async def test_asleep_or_offline(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_wake_up.assert_called_once()
@@ -370,8 +367,8 @@ async def test_asleep_or_offline(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [entity_id]},
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
     mock_wake_up.assert_called_once()
@@ -384,10 +381,75 @@ async def test_asleep_or_offline(
 
     # Run a command and wake up the vehicle immediately
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: [entity_id]}, blocking=True
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id]},
+        blocking=True,
     )
     await hass.async_block_till_done()
     mock_wake_up.assert_called_once()
+
+
+async def test_asleep_since_last_poll(
+    hass: HomeAssistant,
+    mock_wake_up: AsyncMock,
+    normal_config_entry: MockConfigEntry,
+) -> None:
+    """Tests a command wakes a vehicle that fell asleep after the last poll."""
+
+    await setup_platform(hass, normal_config_entry, [Platform.CLIMATE])
+    entity_id = "climate.test_climate"
+
+    # The last poll found the vehicle online, but it has fallen asleep since
+    with patch(
+        "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_start",
+        side_effect=[VehicleOffline, COMMAND_OK],
+    ) as mock_on:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    assert mock_on.call_count == 2
+    assert (state := hass.states.get(entity_id))
+    assert state.state == HVACMode.HEAT_COOL
+
+    # The command is sent only once more after waking the vehicle
+    mock_wake_up.reset_mock()
+    with (
+        patch(
+            "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_stop",
+            side_effect=VehicleOffline,
+        ) as mock_off,
+        pytest.raises(
+            HomeAssistantError, match="Command failed: The vehicle is not 'online'."
+        ),
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    assert mock_off.call_count == 2
+
+    # The vehicle is still marked asleep, so the next command wakes it first
+    mock_wake_up.reset_mock()
+    with patch(
+        "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_stop",
+        return_value=COMMAND_OK,
+    ) as mock_off:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    mock_off.assert_called_once()
 
 
 async def test_climate_noscope(
@@ -406,8 +468,11 @@ async def test_climate_noscope(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+            },
             blocking=True,
         )
 
@@ -418,8 +483,8 @@ async def test_climate_noscope(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: [entity_id], ATTR_TEMPERATURE: 20},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: [entity_id], ClimateServiceArgument.TEMPERATURE: 20},
             blocking=True,
         )
 
@@ -453,11 +518,11 @@ async def test_climate_notemp(
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: [entity_id],
-                ATTR_TARGET_TEMP_HIGH: high,
-                ATTR_TARGET_TEMP_LOW: low,
+                TargetKey.ENTITY_ID: [entity_id],
+                ClimateServiceArgument.TARGET_TEMP_HIGH: high,
+                ClimateServiceArgument.TARGET_TEMP_LOW: low,
             },
             blocking=True,
         )

@@ -5,6 +5,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
+from .border_router import (
+    ThreadBorderRouter,
+    async_change_channel,
+    async_register_border_router,
+)
 from .const import DOMAIN
 from .dataset_store import (
     DatasetAddResult,
@@ -19,9 +24,12 @@ __all__ = [
     "DOMAIN",
     "DatasetAddResult",
     "DatasetEntry",
+    "ThreadBorderRouter",
     "async_add_dataset",
+    "async_change_channel",
     "async_get_dataset",
     "async_get_preferred_dataset",
+    "async_register_border_router",
 ]
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)

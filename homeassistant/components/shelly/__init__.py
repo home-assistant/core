@@ -77,6 +77,7 @@ from .repairs import (
 )
 from .services import async_setup_services
 from .utils import (
+    async_migrate_rpc_ircode_unique_ids,
     async_migrate_rpc_sensor_description_unique_ids,
     async_migrate_rpc_virtual_components_unique_ids,
     get_coap_context,
@@ -90,6 +91,7 @@ from .utils import (
     remove_empty_sub_devices,
     remove_stale_blu_trv_devices,
 )
+from .views import StorageProxyView
 
 PLATFORMS: Final = [
     Platform.BINARY_SENSOR,
@@ -98,6 +100,7 @@ PLATFORMS: Final = [
     Platform.CLIMATE,
     Platform.COVER,
     Platform.EVENT,
+    Platform.FAN,
     Platform.INFRARED,
     Platform.LIGHT,
     Platform.MEDIA_PLAYER,
@@ -145,6 +148,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass.data[DOMAIN] = {CONF_COAP_PORT: conf[CONF_COAP_PORT]}
 
     async_setup_services(hass)
+    hass.http.register_view(StorageProxyView(hass))
 
     return True
 
@@ -385,6 +389,11 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
             hass,
             entry.entry_id,
             partial(async_migrate_rpc_virtual_components_unique_ids, device.config),
+        )
+        await er.async_migrate_entries(
+            hass,
+            entry.entry_id,
+            partial(async_migrate_rpc_ircode_unique_ids, device.status),
         )
 
         runtime_data.rpc = ShellyRpcCoordinator(hass, entry, device)

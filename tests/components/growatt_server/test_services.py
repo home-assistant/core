@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import growattServer
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+import requests
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.growatt_server.const import DOMAIN
@@ -217,13 +218,37 @@ async def test_update_time_segment_with_seconds(
     mock_growatt_v1_api.min_write_time_segment.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            growattServer.GrowattV1ApiError(
+                "Error during writing time segment 1",
+                error_code=1,
+                error_msg="API Error",
+            ),
+            "api_error_with_code",
+            {"error": "API Error", "code": "1"},
+            id="api_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout("Read timed out"),
+            "write_connection_error",
+            None,
+            id="timeout",
+        ),
+    ],
+)
 async def test_update_time_segment_api_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_growatt_v1_api: MagicMock,
     device_registry: dr.DeviceRegistry,
+    side_effect: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test handling API error when updating time segment."""
+    """Test handling a failed write when updating time segment."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -234,14 +259,7 @@ async def test_update_time_segment_api_error(
     )
     assert device_entry is not None
 
-    # Mock API error - the library raises an exception instead of returning error dict
-    mock_growatt_v1_api.min_write_time_segment.side_effect = (
-        growattServer.GrowattV1ApiError(
-            "Error during writing time segment 1",
-            error_code=1,
-            error_msg="API Error",
-        )
-    )
+    mock_growatt_v1_api.min_write_time_segment.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
@@ -258,8 +276,8 @@ async def test_update_time_segment_api_error(
             blocking=True,
         )
     assert excinfo.value.translation_domain == DOMAIN
-    assert excinfo.value.translation_key == "api_error"
-    assert "error" in excinfo.value.translation_placeholders
+    assert excinfo.value.translation_key == translation_key
+    assert excinfo.value.translation_placeholders == translation_placeholders
 
 
 async def test_no_min_devices_skips_service_registration(
@@ -515,8 +533,11 @@ async def test_read_time_segments_api_error(
             "homeassistant.components.growatt_server.coordinator.GrowattCoordinator.read_time_segments",
             side_effect=HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="api_error",
-                translation_placeholders={"error": "API connection failed"},
+                translation_key="api_error_with_code",
+                translation_placeholders={
+                    "error": "API connection failed",
+                    "code": "1",
+                },
             ),
         ),
         pytest.raises(HomeAssistantError),
@@ -893,13 +914,35 @@ async def test_write_ac_discharge_times(
     mock_growatt_v1_api.sph_write_ac_discharge_times.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            growattServer.GrowattV1ApiError(
+                "Write failed", error_code=1, error_msg="Error"
+            ),
+            "api_error_with_code",
+            {"error": "Error", "code": "1"},
+            id="api_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout("Read timed out"),
+            "write_connection_error",
+            None,
+            id="timeout",
+        ),
+    ],
+)
 async def test_write_ac_charge_times_api_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_growatt_v1_api: MagicMock,
     device_registry: dr.DeviceRegistry,
+    side_effect: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test handling API error when writing AC charge times."""
+    """Test handling a failed write when writing AC charge times."""
     await _setup_sph_integration(hass, mock_config_entry, mock_growatt_v1_api)
 
     device_entry = device_registry.async_get_device_by_identifier(
@@ -907,11 +950,9 @@ async def test_write_ac_charge_times_api_error(
     )
     assert device_entry is not None
 
-    mock_growatt_v1_api.sph_write_ac_charge_times.side_effect = (
-        growattServer.GrowattV1ApiError("Write failed", error_code=1, error_msg="Error")
-    )
+    mock_growatt_v1_api.sph_write_ac_charge_times.side_effect = side_effect
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             DOMAIN,
             "write_ac_charge_times",
@@ -923,15 +964,39 @@ async def test_write_ac_charge_times_api_error(
             },
             blocking=True,
         )
+    assert excinfo.value.translation_key == translation_key
+    assert excinfo.value.translation_placeholders == translation_placeholders
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            growattServer.GrowattV1ApiError(
+                "Write failed", error_code=1, error_msg="Error"
+            ),
+            "api_error_with_code",
+            {"error": "Error", "code": "1"},
+            id="api_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout("Read timed out"),
+            "write_connection_error",
+            None,
+            id="timeout",
+        ),
+    ],
+)
 async def test_write_ac_discharge_times_api_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_growatt_v1_api: MagicMock,
     device_registry: dr.DeviceRegistry,
+    side_effect: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test handling API error when writing AC discharge times."""
+    """Test handling a failed write when writing AC discharge times."""
     await _setup_sph_integration(hass, mock_config_entry, mock_growatt_v1_api)
 
     device_entry = device_registry.async_get_device_by_identifier(
@@ -939,11 +1004,9 @@ async def test_write_ac_discharge_times_api_error(
     )
     assert device_entry is not None
 
-    mock_growatt_v1_api.sph_write_ac_discharge_times.side_effect = (
-        growattServer.GrowattV1ApiError("Write failed", error_code=1, error_msg="Error")
-    )
+    mock_growatt_v1_api.sph_write_ac_discharge_times.side_effect = side_effect
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             DOMAIN,
             "write_ac_discharge_times",
@@ -954,6 +1017,8 @@ async def test_write_ac_discharge_times_api_error(
             },
             blocking=True,
         )
+    assert excinfo.value.translation_key == translation_key
+    assert excinfo.value.translation_placeholders == translation_placeholders
 
 
 async def test_write_ac_charge_times_invalid_charge_power(

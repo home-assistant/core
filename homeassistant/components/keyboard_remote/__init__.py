@@ -1,7 +1,7 @@
 """Receive signals from a keyboard and use it as a remote control."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from contextlib import suppress
 import logging
 import os
@@ -10,11 +10,8 @@ from typing import TYPE_CHECKING, Any
 from asyncinotify import Event as InotifyEvent, Inotify, Mask, Watch
 import probatio
 
-if TYPE_CHECKING:
-    from evdev import InputDevice
-
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import CONF_TYPE, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_TYPE, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -23,7 +20,11 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.start import async_at_start
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
@@ -36,10 +37,13 @@ from .const import (
     CONF_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT,
+    CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
+    CONF_KEYS,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    DEFAULT_EXCLUSIVE,
     DEFAULT_KEY_TYPES,
     DEVINPUT,
     DEVINPUT_BY_ID,
@@ -55,7 +59,12 @@ from .const import (
     MATCH_DEVICE_UNIQ,
 )
 
+if TYPE_CHECKING:
+    from evdev import InputDevice
+
 _LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = [Platform.EVENT]
 
 
 def _list_by_id_links() -> list[str]:
@@ -66,7 +75,7 @@ def _list_by_id_links() -> list[str]:
 
 
 def list_input_devices() -> list[str]:
-    """List the event nodes in /dev/input (runs in executor).
+    """List the readable event nodes in /dev/input (runs in executor).
 
     evdev checks each node after listing the directory, which raises if a node
     is removed in between. List again then, as the node is simply gone.
@@ -75,8 +84,42 @@ def list_input_devices() -> list[str]:
 
     for _ in range(3):
         with suppress(FileNotFoundError):
-            return list_devices(DEVINPUT)
+            return list_devices(DEVINPUT, writable=False)
     return []
+
+
+# evdev also names where a range of codes starts, like KEY_MIN_INTERESTING on
+# the code of KEY_MUTE, which is not what the key is called
+_KEY_RANGE_NAMES = frozenset(
+    {
+        "BTN_DIGI",
+        "BTN_GAMEPAD",
+        "BTN_JOYSTICK",
+        "BTN_MISC",
+        "BTN_MOUSE",
+        "BTN_TRIGGER_HAPPY",
+        "BTN_WHEEL",
+        "KEY_MIN_INTERESTING",
+    }
+)
+
+
+def get_key_names(codes: Iterable[int]) -> dict[int, str | None]:
+    """Return the evdev name of each key code, if it has one (runs in executor).
+
+    A code with several names, such as a gamepad's BTN_A, goes by its first.
+    """
+    from evdev import ecodes  # noqa: PLC0415
+
+    names: dict[int, str | None] = {}
+    for code in codes:
+        name = ecodes.keys.get(code)
+        if name is not None and not isinstance(name, str):
+            name = next(
+                (alias for alias in name if alias not in _KEY_RANGE_NAMES), name[0]
+            )
+        names[code] = name
+    return names
 
 
 DATA_MANAGER: HassKey[KeyboardRemoteManager] = HassKey(DOMAIN)
@@ -192,6 +235,12 @@ async def async_setup_entry(
 
     entry.runtime_data = DeviceHandler(hass, entry)
     manager.register_handler(entry.runtime_data)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _async_start(_: HomeAssistant) -> None:
         await manager.async_start()
@@ -199,17 +248,43 @@ async def async_setup_entry(
     entry.async_on_unload(async_at_start(hass, _async_start))
 
 
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: KeyboardRemoteConfigEntry
+) -> None:
+    """Migrate an old config entry."""
+    if entry.minor_version < 2:
+        # Entries created before the exclusive option existed always grabbed
+        # the device, which the default keeps. An entry that already carries
+        # the option was set up with it and must not be flipped to grabbing.
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE, **entry.options},
+            minor_version=2,
+        )
+    if entry.minor_version < 3:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_KEYS: [], **entry.options},
+            minor_version=3,
+        )
+
+
 async def async_unload_entry(
     hass: HomeAssistant, entry: KeyboardRemoteConfigEntry
 ) -> None:
     """Unload a keyboard remote config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     manager = hass.data[DATA_MANAGER]
     await manager.unregister_handler(entry.runtime_data)
 
-    if not hass.config_entries.async_loaded_entries(DOMAIN):
+    # An entry that is setting up or unloading its platforms is not loaded,
+    # but has a handler registered that needs the manager.
+    if not manager.has_handlers:
         # Detach it before awaiting, so an entry that sets up meanwhile creates
-        # a new manager instead of registering with this stopping one.
-        hass.data.pop(DATA_MANAGER, None)
+        # a new manager instead of registering with this stopping one. Another
+        # unload may have detached it already, with a new one in its place.
+        if hass.data.get(DATA_MANAGER) is manager:
+            del hass.data[DATA_MANAGER]
         await manager.async_stop()
 
 
@@ -237,6 +312,11 @@ class KeyboardRemoteManager:
         self._accepting_devices = False
         self._assign_task: asyncio.Task[None] | None = None
         self._assign_again = False
+
+    @property
+    def has_handlers(self) -> bool:
+        """Whether a config entry is registered, loaded or not."""
+        return bool(self._handlers)
 
     def open_watcher(self) -> None:
         """Create the inotify watches, closing everything again on failure.
@@ -795,10 +875,13 @@ class DeviceHandler:
         self._on_monitor_failure: (
             Callable[[DeviceHandler], Coroutine[Any, Any, None]] | None
         ) = None
+        self._key_listeners: list[Callable[[int, int], None]] = []
+        self._connection_listeners: list[CALLBACK_TYPE] = []
         # The options flow reloads the entry, so these cannot change while
         # this handler exists.
         options = entry.options
         self._key_values = {KEY_VALUE[key_type] for key_type in options[CONF_KEY_TYPES]}
+        self._exclusive: bool = options[CONF_EXCLUSIVE]
         self._emulate_key_hold: bool = options[CONF_EMULATE_KEY_HOLD]
         self._emulate_key_hold_delay: float = options[CONF_EMULATE_KEY_HOLD_DELAY]
         self._emulate_key_hold_repeat: float = options[CONF_EMULATE_KEY_HOLD_REPEAT]
@@ -813,6 +896,35 @@ class DeviceHandler:
     def is_monitoring(self) -> bool:
         """Whether this handler already has a device to read from."""
         return self._monitor_task is not None
+
+    @callback
+    def async_add_key_listener(
+        self, listener: Callable[[int, int], None]
+    ) -> CALLBACK_TYPE:
+        """Call the listener with the code and value of every key event."""
+        self._key_listeners.append(listener)
+
+        @callback
+        def remove_listener() -> None:
+            self._key_listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def async_add_connection_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call the listener when the device connects or disconnects."""
+        self._connection_listeners.append(listener)
+
+        @callback
+        def remove_listener() -> None:
+            self._connection_listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def _async_connection_changed(self) -> None:
+        for listener in self._connection_listeners:
+            listener()
 
     @property
     def _device_path(self) -> str | None:
@@ -880,6 +992,8 @@ class DeviceHandler:
     def async_device_start_monitoring(self, dev: InputDevice) -> None:
         """Start event monitoring task and fire connected event."""
         _LOGGER.debug("Starting monitoring of %s", dev.name)
+        if TYPE_CHECKING:
+            assert isinstance(dev.path, str)
         self.dev = dev
         # Events carry the path the entry was set up from, so automations
         # written against a YAML setup keep matching: the YAML descriptor, or
@@ -912,6 +1026,7 @@ class DeviceHandler:
                 CONF_DEVICE_NAME: dev.name,
             },
         )
+        self._async_connection_changed()
         _LOGGER.debug("Connected %s", dev.name)
 
     async def async_device_stop_monitoring(
@@ -921,7 +1036,8 @@ class DeviceHandler:
 
         Pass from_monitor_task=True when the monitor task itself is tearing
         down after a read failure. It cannot wait for its own completion, and
-        ungrabbing a device that just errored would only raise again.
+        ungrabbing a device that just errored would only raise again. A device
+        monitored non-exclusively was never grabbed, so it is not ungrabbed.
         """
         if (task := self._monitor_task) is None:
             return
@@ -937,7 +1053,7 @@ class DeviceHandler:
         self._monitor_task = None
 
         try:
-            if not from_monitor_task:
+            if not from_monitor_task and self._exclusive:
                 with suppress(OSError):
                     await self.hass.async_add_executor_job(dev.ungrab)
         finally:
@@ -960,6 +1076,7 @@ class DeviceHandler:
                     CONF_DEVICE_NAME: dev.name,
                 },
             )
+            self._async_connection_changed()
             _LOGGER.debug("Disconnected %s", dev.name)
             # An assignment may have started this handler on another node
             # while the old one ungrabbed
@@ -1002,16 +1119,19 @@ class DeviceHandler:
         from evdev import ecodes  # noqa: PLC0415
 
         try:
-            _LOGGER.debug("Start device monitoring")
-            try:
-                await self.hass.async_add_executor_job(dev.grab)
-            except OSError as err:
-                _LOGGER.warning(
-                    "Unable to grab %s, it may be in use by another program: %s",
-                    dev.name,
-                    err,
+            if self._exclusive:
+                _LOGGER.debug(
+                    "Start exclusive monitoring of %s (%s)", dev.name, dev.path
                 )
-                raise
+                try:
+                    await self.hass.async_add_executor_job(dev.grab)
+                except OSError as err:
+                    _LOGGER.warning("Unable to grab %s: %s", dev.name, err)
+                    raise
+            else:
+                _LOGGER.debug(
+                    "Start non-exclusive monitoring of %s (%s)", dev.name, dev.path
+                )
             async for event in dev.async_read_loop():
                 if event.type == ecodes.EV_KEY:
                     if event.value in self._key_values:
@@ -1031,6 +1151,9 @@ class DeviceHandler:
                                 CONF_DEVICE_NAME: dev.name,
                             },
                         )
+
+                    for listener in self._key_listeners:
+                        listener(event.code, event.value)
 
                     if event.value == KEY_VALUE["key_down"] and self._emulate_key_hold:
                         # A key_up lost while the loop stalled would otherwise

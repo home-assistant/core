@@ -36,7 +36,7 @@ SWITCH_SETTINGS_DATA = [
     PlenticoreSwitchEntityDescription(
         module_id="devices:local",
         key="Battery:Strategy",
-        name="Battery Strategy",
+        translation_key="battery_strategy",
         is_on="1",
         on_value="1",
         on_label="Automatic",
@@ -46,7 +46,7 @@ SWITCH_SETTINGS_DATA = [
     PlenticoreSwitchEntityDescription(
         module_id="devices:local",
         key="Battery:ManualCharge",
-        name="Battery Manual Charge",
+        translation_key="battery_manual_charge",
         is_on="1",
         on_value="1",
         on_label="On",
@@ -97,7 +97,6 @@ async def async_setup_entry(
                 settings_data_update_coordinator,
                 description,
                 entry.entry_id,
-                entry.title,
                 plenticore.device_info,
             )
         )
@@ -142,7 +141,6 @@ async def async_setup_entry(
                     settings_data_update_coordinator,
                     dc_string,
                     entry.entry_id,
-                    entry.title,
                     plenticore.device_info,
                 )
             )
@@ -163,6 +161,7 @@ class PlenticoreDataSwitch(
     """Representation of a Plenticore Switch."""
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: PlenticoreSwitchEntityDescription
 
     def __init__(
@@ -170,18 +169,14 @@ class PlenticoreDataSwitch(
         coordinator: SettingDataUpdateCoordinator,
         description: PlenticoreSwitchEntityDescription,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Switch Entity for Plenticore process data."""
         super().__init__(coordinator)
         self.entity_description = description
-        self.platform_name = platform_name
         self.module_id = description.module_id
         self.data_id = description.key
-        self._name = description.name
         self._is_on = description.is_on
-        self._attr_name = f"{platform_name} {description.name}"
         self.on_value = description.on_value
         self.on_label = description.on_label
         self.off_value = description.off_value
@@ -220,7 +215,6 @@ class PlenticoreDataSwitch(
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.on_value}
         ):
-            self.coordinator.name = f"{self.platform_name} {self._name} {self.on_label}"
             await self.coordinator.async_request_refresh()
 
     @override
@@ -229,21 +223,12 @@ class PlenticoreDataSwitch(
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.off_value}
         ):
-            self.coordinator.name = (
-                f"{self.platform_name} {self._name} {self.off_label}"
-            )
             await self.coordinator.async_request_refresh()
 
     @property
     @override
     def is_on(self) -> bool:
         """Return true if device is on."""
-        if self.coordinator.data[self.module_id][self.data_id] == self._is_on:
-            self.coordinator.name = f"{self.platform_name} {self._name} {self.on_label}"
-        else:
-            self.coordinator.name = (
-                f"{self.platform_name} {self._name} {self.off_label}"
-            )
         return bool(self.coordinator.data[self.module_id][self.data_id] == self._is_on)
 
 
@@ -262,6 +247,7 @@ class PlenticoreShadowMgmtSwitch(
     """
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: SwitchEntityDescription
 
     MODULE_ID: Final = "devices:local"
@@ -280,7 +266,6 @@ class PlenticoreShadowMgmtSwitch(
         coordinator: SettingDataUpdateCoordinator,
         dc_string: int,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Switch Entity for Plenticore shadow management."""
@@ -290,12 +275,11 @@ class PlenticoreShadowMgmtSwitch(
 
         self.entity_description = SwitchEntityDescription(
             key=f"ShadowMgmt{dc_string}",
-            name=f"Shadow Management DC string {dc_string + 1}",
+            translation_key="shadow_management_dc_string",
             entity_registry_enabled_default=False,
         )
 
-        self.platform_name = platform_name
-        self._attr_name = f"{platform_name} {self.entity_description.name}"
+        self._attr_translation_placeholders = {"dc_string": str(dc_string + 1)}
         self._attr_unique_id = (
             f"{entry_id}_{self.MODULE_ID}_{self.SHADOW_DATA_ID}_{dc_string}"
         )
