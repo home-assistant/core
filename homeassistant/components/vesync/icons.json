@@ -24,6 +24,9 @@
       "pause_cooking_basket": {
         "default": "mdi:pause"
       },
+      "quit_sync": {
+        "default": "mdi:sync-off"
+      },
       "reset_filter": {
         "default": "mdi:air-filter"
       },
