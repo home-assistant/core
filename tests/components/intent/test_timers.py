@@ -941,6 +941,56 @@ async def test_disambiguation(
     assert timer_info.start_minutes == 3
 
 
+@pytest.mark.usefixtures("init_components")
+async def test_timer_without_floor(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    floor_registry: fr.FloorRegistry,
+) -> None:
+    """Missing floors must not break a tie after a timer's area is deleted."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+
+    def speaker(area: ar.AreaEntry) -> str:
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("test", area.id)}
+        )
+        device_registry.async_update_device(device.id, area_id=area.id)
+        async_register_timer_handler(hass, device.id, MagicMock())
+        return device.id
+
+    downstairs = floor_registry.async_create("Downstairs")
+    upstairs = floor_registry.async_create("Upstairs")
+    kitchen = area_registry.async_create("Kitchen", floor_id=downstairs.floor_id)
+    bedroom = area_registry.async_create("Bedroom", floor_id=upstairs.floor_id)
+    caller = speaker(area_registry.async_create("Garage"))
+    kitchen_id = speaker(kitchen)
+    bedroom_id = speaker(bedroom)
+    manager = hass.data[TIMER_DATA]
+    first = manager.start_timer(kitchen_id, None, 5, None, "en", name="tea")
+    second = manager.start_timer(bedroom_id, None, 5, None, "en", name="tea")
+    area_registry.async_delete(bedroom.id)
+
+    with pytest.raises(MultipleTimersMatchedError):
+        await intent.async_handle(
+            hass,
+            "test",
+            intent.INTENT_CANCEL_TIMER,
+            {"name": {"value": "tea"}},
+            device_id=caller,
+        )
+    assert set(manager.timers) == {first, second}
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_TIMER_STATUS, {}, device_id=caller
+    )
+    assert [timer[ATTR_DEVICE_ID] for timer in result.speech_slots["timers"]] == [
+        kitchen_id,
+        bedroom_id,
+    ]
+
+
 async def test_pause_unpause_timer(hass: HomeAssistant, init_components) -> None:
     """Test pausing and unpausing a running timer."""
     device_id = "test_device"
@@ -1271,6 +1321,7 @@ async def test_timer_status_with_names(hass: HomeAssistant, init_components) -> 
     [
         pytest.param("living room", "living room", id="name"),
         pytest.param("living room", "lounge", id="alias"),
+        pytest.param("living room", "sitting room", id="trimmed-alias"),
         pytest.param("living room\u00a0", "living room\u00a0", id="nonbreaking-space"),
         pytest.param("living room", "\tliving room\t", id="trimmed-name"),
     ],
@@ -1294,7 +1345,9 @@ async def test_area_filter(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create(area_name, aliases={"Lounge"})
+    area_living_room = area_registry.async_create(
+        area_name, aliases={"Lounge", "\tSitting room\u00a0", "Sitting room\t"}
+    )
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1949,8 +2002,16 @@ async def test_cancel_timers_in_recreated_area(
 
 
 @pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    "shared_alias",
+    [
+        pytest.param("downstairs", id="shared-alias"),
+        pytest.param("downstairs\u00a0", id="trimmed-shared-alias"),
+    ],
+)
 async def test_cancel_all_timers_area(
     hass: HomeAssistant,
+    shared_alias: str,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -1967,7 +2028,7 @@ async def test_cancel_all_timers_area(
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
     area_living_room = area_registry.async_create(
-        "living room", aliases={"downstairs", "kitchen"}
+        "living room", aliases={shared_alias, "kitchen"}
     )
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,

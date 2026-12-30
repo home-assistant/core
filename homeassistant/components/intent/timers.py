@@ -35,6 +35,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     intent,
 )
+from homeassistant.helpers.normalized_name_base_registry import normalize_name
 from homeassistant.util import dt as dt_util, ulid as ulid_util
 
 from .const import TIMER_DATA
@@ -795,13 +796,12 @@ async def _async_find_timer(
                 # Only 1 match remaining
                 return matching_area_timers[0]
 
-            # Try floor
-            matching_floor_timers = [
-                t for t in matching_timers if (t.floor_id == area.floor_id)
-            ]
-            if len(matching_floor_timers) == 1:
-                # Only 1 match remaining
-                return matching_floor_timers[0]
+            if area.floor_id is not None:
+                matching_floor_timers = [
+                    t for t in matching_timers if t.floor_id == area.floor_id
+                ]
+                if len(matching_floor_timers) == 1:
+                    return matching_floor_timers[0]
 
     if matching_timers:
         raise MultipleTimersMatchedError
@@ -838,7 +838,7 @@ async def _async_find_timers(
         if timer.area_id == area.id:
             return -2
 
-        if timer.floor_id == area.floor_id:
+        if area.floor_id is not None and timer.floor_id == area.floor_id:
             return -1
 
         return 0
@@ -850,15 +850,29 @@ async def _async_find_timers(
 
 @callback
 def _async_resolve_timer_area(hass: HomeAssistant, value: str) -> ar.AreaEntry | None:
-    """Resolve an area name or unique alias, preserving configured whitespace."""
+    """Resolve a registered area name or an alias unique across all areas."""
     registry = ar.async_get(hass)
-    for name in (value, value.strip()):
+    if area := registry.async_get_area_by_name(value):
+        return area
+
+    name = value.strip()
+    if not name:
+        return None
+
+    # Do not reinterpret a configured alias as a different, trimmed name.
+    if name != value and not registry.async_get_areas_by_alias(value):
         if area := registry.async_get_area_by_name(name):
             return area
-        if matches := registry.async_get_areas_by_alias(name):
-            # Never retry a shared alias as a different, trimmed name.
-            return matches[0] if len(matches) == 1 else None
-    return None
+
+    # Assist strips aliases before matching, but the registry indexes the raw values.
+    key = normalize_name(name)
+    matched_area: ar.AreaEntry | None = None
+    for area in registry.async_list_areas():
+        if any(normalize_name(alias.strip()) == key for alias in area.aliases):
+            if matched_area is not None:
+                return None
+            matched_area = area
+    return matched_area
 
 
 def _filter_timers_by_slots(
