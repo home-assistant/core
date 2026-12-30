@@ -1288,6 +1288,13 @@ async def test_start_conversation(
         & assist_satellite.AssistSatelliteEntityFeature.START_CONVERSATION
     )
 
+    await assist_pipeline.async_update_pipeline(
+        hass,
+        assist_pipeline.async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
     mock_tts_result_stream = MockResultStream(hass, "wav", _empty_wav())
     announcement = assist_satellite.AssistSatelliteAnnouncement(
         message="test announcement",
@@ -1345,6 +1352,7 @@ async def test_start_conversation(
         )
 
     with (
+        patch.object(satellite, "_resolve_announcement_media_id") as resolve,
         patch(
             "homeassistant.components.voip.assist_satellite.VoipAssistSatellite._send_tts",
             new=_send_tts,
@@ -1374,6 +1382,8 @@ async def test_start_conversation(
         async with asyncio.timeout(3):
             # Wait for Conversation end
             await conversation_task
+
+        resolve.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("socket_enabled")

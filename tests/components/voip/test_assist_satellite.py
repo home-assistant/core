@@ -1,12 +1,24 @@
 """Test the Assist Satellite platform."""
 
-from unittest.mock import patch
+import asyncio
+import io
+from typing import Any
+from unittest.mock import Mock, call, patch
+import wave
 
 import pytest
 
+from homeassistant.components.assist_pipeline import (
+    async_get_pipeline,
+    async_update_pipeline,
+)
+from homeassistant.components.voip.assist_satellite import Tones, VoipAssistSatellite
 from homeassistant.components.voip.devices import VoIPDevice
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent as intent_helper
+
+from tests.components.tts.common import MockResultStream
 
 
 @pytest.mark.parametrize(
@@ -60,3 +72,164 @@ async def test_timer_events(
     assert len(mock_resolve.mock_calls) == 1
     assert len(mock_announce.mock_calls) == 1
     assert mock_resolve.mock_calls[0][1][0] == message
+
+
+@pytest.mark.parametrize(
+    ("greeting", "tts_engine", "expected"),
+    [
+        ("Hello there!", "tts.test", True),
+        (None, "tts.test", False),
+        ("Hello there!", None, False),
+    ],
+)
+async def test_incoming_call_greeting(
+    hass: HomeAssistant,
+    satellite: VoipAssistSatellite,
+    greeting: str | None,
+    tts_engine: str | None,
+    expected: bool,
+) -> None:
+    """Play an optional greeting only on the first turn of an incoming call."""
+    pipeline = async_get_pipeline(hass)
+    await async_update_pipeline(
+        hass, pipeline, greeting=greeting, tts_engine=tts_engine, tts_language="en"
+    )
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        await asyncio.sleep(0)
+        assert not satellite._tts_done.is_set()
+        satellite._tts_done.set()
+
+    audio = b"\x01\x00" * 160
+    with io.BytesIO() as wav_io:
+        with wave.open(wav_io, "wb") as wav_file:
+            wav_file.setframerate(16000)
+            wav_file.setsampwidth(2)
+            wav_file.setnchannels(1)
+            wav_file.writeframes(audio)
+        stream = MockResultStream(hass, "wav", wav_io.getvalue())
+    with (
+        patch.object(
+            satellite,
+            "_resolve_announcement_media_id",
+            return_value=Mock(tts_token=stream.token),
+        ) as resolve,
+        patch.object(satellite, "_async_send_audio") as send,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        for _ in range(2):
+            satellite.on_chunk(b"\x00\x00")
+            task = satellite._run_pipeline_task
+            assert task is not None
+            async with asyncio.timeout(1):
+                await task
+
+        assert accept.await_count == 2
+        assert resolve.await_count == int(expected)
+        assert send.await_count == int(expected)
+        assert resolve.await_args_list == [call(greeting, None)] * int(expected)
+        assert send.await_args_list == [call(audio)] * int(expected)
+
+        satellite.disconnect()
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        task = satellite._run_pipeline_task
+        assert task is not None
+        async with asyncio.timeout(1):
+            await task
+
+        assert resolve.await_count == 2 * int(expected)
+        assert send.await_count == 2 * int(expected)
+
+
+async def test_incoming_greeting_failure(
+    hass: HomeAssistant, satellite: VoipAssistSatellite
+) -> None:
+    """Continue listening if the greeting cannot be synthesized."""
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        await asyncio.sleep(0)
+        assert not satellite._tts_done.is_set()
+        satellite._tts_done.set()
+
+    with (
+        patch.object(
+            satellite, "_resolve_announcement_media_id", side_effect=HomeAssistantError
+        ) as resolve,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        task = satellite._run_pipeline_task
+        assert task is not None
+        async with asyncio.timeout(1):
+            await task
+        resolve.assert_awaited_once()
+        accept.assert_awaited_once()
+
+
+async def test_hangup_during_greeting(
+    hass: HomeAssistant, satellite: VoipAssistSatellite
+) -> None:
+    """Cancelling a greeting cannot prevent a subsequent call."""
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        greeting="Hello there!",
+        tts_engine="tts.test",
+        tts_language="en",
+    )
+    started = asyncio.Event()
+
+    async def resolve_first(*args: Any) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    async def run_pipeline(**kwargs: Any) -> None:
+        await asyncio.sleep(0)
+        satellite._tts_done.set()
+
+    with (
+        patch.object(
+            satellite, "_resolve_announcement_media_id", side_effect=resolve_first
+        ) as resolve,
+        patch.object(
+            satellite, "async_accept_pipeline_from_satellite", side_effect=run_pipeline
+        ) as accept,
+    ):
+        satellite._tones = Tones(0)
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        async with asyncio.timeout(1):
+            await started.wait()
+        first_task = satellite._run_pipeline_task
+        assert first_task is not None
+
+        satellite.disconnect()
+        with pytest.raises(asyncio.CancelledError):
+            await first_task
+        accept.assert_not_awaited()
+
+        resolve.side_effect = HomeAssistantError
+        satellite.connection_made(Mock())
+        satellite.on_chunk(b"\x00\x00")
+        next_task = satellite._run_pipeline_task
+        assert next_task is not None
+        async with asyncio.timeout(1):
+            await next_task
+        assert resolve.await_count == 2
+        accept.assert_awaited_once()

@@ -60,6 +60,9 @@ PIPELINE_FIELDS: VolDictType = {
     probatio.Required("wake_word_entity"): probatio.Any(str, None),
     probatio.Required("wake_word_id"): probatio.Any(str, None),
     probatio.Optional("prefer_local_intents"): bool,
+    probatio.Optional("greeting"): probatio.Any(
+        None, probatio.All(str, probatio.Strip, probatio.Length(max=255))
+    ),
 }
 
 
@@ -282,6 +285,7 @@ class _PipelineUpdates(TypedDict, total=False):
     wake_word_entity: str | None
     wake_word_id: str | None
     prefer_local_intents: bool
+    greeting: str | None
 
 
 async def async_update_pipeline(
@@ -346,6 +350,8 @@ class PipelineStorageCollection(
     async def _update_data(self, item: Pipeline, update_data: dict) -> Pipeline:
         """Return a new updated item."""
         update_data = validate_language(update_data)
+        # Older clients may omit the greeting when updating another field.
+        update_data.setdefault("greeting", item.greeting)
         return Pipeline(id=item.id, **update_data)
 
     @override
