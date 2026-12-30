@@ -1,9 +1,10 @@
 """The Flume integration."""
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+import asyncio
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 from functools import partial
-from typing import override
+from typing import Any, override
 
 from pyflumeng import (
     AsyncFlumeClient,
@@ -36,6 +37,14 @@ class FlumeRuntimeData:
     notifications_coordinator: FlumeNotificationDataUpdateCoordinator
     devices: list[Device]
     client: AsyncFlumeClient
+    polls: set[asyncio.Task[Any]] = field(default_factory=set)
+    stopping: bool = False
+
+    async def async_shutdown(self) -> None:
+        """Finish rotating tokens before Home Assistant closes its HTTP session."""
+        self.stopping = True
+        if self.polls:
+            await asyncio.wait(self.polls)
 
 
 type FlumeConfigEntry = ConfigEntry[FlumeRuntimeData]
@@ -47,12 +56,18 @@ class FlumeCoordinator[_T](DataUpdateCoordinator[_T]):
     config_entry: FlumeConfigEntry
     _retry_at: float = 0
 
-    async def _async_poll[_R](self, poll: Callable[[], Awaitable[_R]]) -> _R:
+    async def _async_poll[_R](self, poll: Callable[[], Coroutine[Any, Any, _R]]) -> _R:
         """Run a poll and translate API errors."""
+        runtime = self.config_entry.runtime_data
+        if runtime.stopping:
+            raise UpdateFailed("Home Assistant is stopping")
         if (delay := self._retry_at - self.hass.loop.time()) > 0:
             raise UpdateFailed("Flume rate limit exceeded", retry_after=delay)
+        # Track debounced polls too so reload waits for rotated credentials.
+        task = self.config_entry.async_create_task(self.hass, poll(), "Flume poll")
+        runtime.polls.add(task)
         try:
-            return await poll()
+            return await task
         except FlumeAuthError as err:
             raise ConfigEntryAuthFailed from err
         except FlumeRateLimitError as err:
@@ -63,6 +78,8 @@ class FlumeCoordinator[_T](DataUpdateCoordinator[_T]):
             ) from err
         except FLUME_ERRORS as err:
             raise UpdateFailed(f"Error communicating with Flume API: {err}") from err
+        finally:
+            runtime.polls.remove(task)
 
 
 class FlumeDeviceDataUpdateCoordinator(FlumeCoordinator[UsageSummary]):

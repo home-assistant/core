@@ -4,19 +4,20 @@ from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
-from pyflumeng import FlumeAuthError
+from pyflumeng import AsyncFlumeClient, FlumeAuthError
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_PASSWORD,
+    CONF_TOKEN,
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, LOGGER
-from .util import FLUME_ERRORS, InvalidUsername, async_create_client
+from .util import FLUME_ERRORS, create_auth
 
 # If flume ever implements a login page for oauth
 # we can use the oauth2 support built into Home Assistant.
@@ -37,10 +38,11 @@ async def _async_validate_input(
     hass: HomeAssistant, data: dict[str, Any]
 ) -> dict[str, str]:
     """Validate the supplied credentials without using a cached login."""
-    try:
-        _, devices = await async_create_client(hass, data, validate=True)
-    except InvalidUsername:
+    if any(char in data[CONF_USERNAME] for char in ("/", "\\", "\0")):
         return {CONF_USERNAME: "invalid_username"}
+    try:
+        auth = create_auth(hass, data)
+        devices = await AsyncFlumeClient(auth).list_devices()
     except FlumeAuthError:
         return {CONF_PASSWORD: "invalid_auth"}
     except FLUME_ERRORS:
@@ -48,13 +50,17 @@ async def _async_validate_input(
     except Exception:  # noqa: BLE001
         LOGGER.exception("Unexpected error validating Flume credentials")
         return {"base": "unknown"}
-    return {} if devices else {"base": "cannot_connect"}
+    if not devices:
+        return {"base": "cannot_connect"}
+    data[CONF_TOKEN] = auth.token
+    return {}
 
 
 class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for flume."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Init flume config flow."""
