@@ -610,6 +610,33 @@ async def test_hmip_water_detector(
     assert ha_state.state == STATE_OFF
 
 
+async def test_hmip_base_water_sensor(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a water sensor that reports only the water level."""
+    entity_id = "binary_sensor.wassermelder_moisture"
+    with patch(
+        "homeassistant.components.homematicip_cloud.hap.PLATFORMS",
+        [Platform.BINARY_SENSOR],
+    ):
+        mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+            test_devices=["Wassermelder"], test_groups=[]
+        )
+
+    await snapshot_platform(
+        hass, entity_registry, snapshot, mock_hap.config_entry.entry_id
+    )
+
+    hmip_device = mock_hap.hmip_device_by_entity_id[entity_id]
+    await async_manipulate_test_data(
+        hass, hmip_device, "waterlevelDetected", True, channel_real_index=1
+    )
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
 async def test_hmip_storm_sensor(
     hass: HomeAssistant, default_mock_hap_factory: HomeFactory
 ) -> None:
@@ -1292,6 +1319,7 @@ async def test_hmip_binary_sensor_unique_ids(
         "binary_sensor.wandthermostat3_battery": "3014F7110000000000000025_0_battery",
         "binary_sensor.wandthermostat4_battery": "3014F7110000000000000023_0_battery",
         "binary_sensor.wandthermostat_battery": "3014F7110000000000000022_0_battery",
+        "binary_sensor.wassermelder_moisture": "3014F7110000000000000CWD_1_water",
         "binary_sensor.wassersensor_battery": "3014F7110000000000000050_0_battery",
         "binary_sensor.wassersensor_moisture": "3014F7110000000000000050_1_water",
         "binary_sensor.wasserstopp_battery": "3014F7110000000000000WSS_0_battery",

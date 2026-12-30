@@ -40,13 +40,13 @@ async def test_covers(
     for entity_id, openfunc, closefunc in (
         (
             "cover.test_vent_windows",
-            "homeassistant.components.tessie.cover.vent_windows",
-            "homeassistant.components.tessie.cover.close_windows",
+            "tesla_fleet_api.tessie.Vehicle.vent_windows",
+            "tesla_fleet_api.tessie.Vehicle.close_windows",
         ),
         (
             "cover.test_charge_port_door",
-            "homeassistant.components.tessie.cover.open_unlock_charge_port",
-            "homeassistant.components.tessie.cover.close_charge_port",
+            "tesla_fleet_api.tessie.Vehicle.open_charge_port",
+            "tesla_fleet_api.tessie.Vehicle.close_charge_port",
         ),
         (
             "cover.test_frunk",
@@ -60,8 +60,8 @@ async def test_covers(
         ),
         (
             "cover.test_sunroof",
-            "homeassistant.components.tessie.cover.vent_sunroof",
-            "homeassistant.components.tessie.cover.close_sunroof",
+            "tesla_fleet_api.tessie.Vehicle.vent_sunroof",
+            "tesla_fleet_api.tessie.Vehicle.close_sunroof",
         ),
     ):
         # Test open windows
@@ -73,7 +73,7 @@ async def test_covers(
                     {TargetKey.ENTITY_ID: [entity_id]},
                     blocking=True,
                 )
-                mock_open.assert_called_once()
+                mock_open.assert_awaited_once_with()
             assert hass.states.get(entity_id).state == CoverState.OPEN
 
         # Test close windows
@@ -85,7 +85,7 @@ async def test_covers(
                     {TargetKey.ENTITY_ID: [entity_id]},
                     blocking=True,
                 )
-                mock_close.assert_called_once()
+                mock_close.assert_awaited_once_with()
             assert hass.states.get(entity_id).state == CoverState.CLOSED
 
 
@@ -165,7 +165,7 @@ async def test_errors(hass: HomeAssistant) -> None:
     # Test setting cover open with unknown error
     with (
         patch(
-            "homeassistant.components.tessie.cover.open_unlock_charge_port",
+            "tesla_fleet_api.tessie.Vehicle.open_charge_port",
             side_effect=ERROR_UNKNOWN,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
@@ -176,16 +176,35 @@ async def test_errors(hass: HomeAssistant) -> None:
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with()
     assert error.value.__cause__ == ERROR_UNKNOWN
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "cannot_connect"
 
-    # Test setting cover open with unknown error
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "nested"])
+async def test_charge_port_rejected(
+    hass: HomeAssistant,
+    mock_get_state_of_all_vehicles: AsyncMock,
+    *,
+    wrapped: bool,
+) -> None:
+    """A rejected command leaves the charge port state unchanged."""
+    vehicles = deepcopy(TEST_STATE_OF_ALL_VEHICLES)
+    vehicles["results"][0]["last_state"]["charge_state"]["charge_port_door_open"] = (
+        False
+    )
+    mock_get_state_of_all_vehicles.return_value = vehicles
+
+    await setup_platform(hass, [Platform.COVER])
+    entity_id = "cover.test_charge_port_door"
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
+    response = {"response": TEST_RESPONSE_ERROR} if wrapped else TEST_RESPONSE_ERROR
+
     with (
         patch(
-            "homeassistant.components.tessie.cover.open_unlock_charge_port",
-            return_value=TEST_RESPONSE_ERROR,
+            "tesla_fleet_api.tessie.Vehicle.open_charge_port",
+            return_value=response,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
     ):
@@ -195,5 +214,6 @@ async def test_errors(hass: HomeAssistant) -> None:
             {TargetKey.ENTITY_ID: [entity_id]},
             blocking=True,
         )
-    mock_set.assert_called_once()
+    mock_set.assert_awaited_once_with()
     assert str(error.value) == f"Command failed, {TEST_RESPONSE_ERROR['reason']}"
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
