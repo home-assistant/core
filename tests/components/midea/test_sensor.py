@@ -326,6 +326,33 @@ async def test_all_entities(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
+async def test_e1_working_mode(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    set_device_attribute: SetDeviceAttribute,
+) -> None:
+    """Distinguish the initial mode from a reported neutral program."""
+    device = DummyDevice(DeviceType.E1, attributes={E1Attributes.mode: 0})
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_id = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_mode"].entity_id
+    assert hass.states.is_state(entity_id, "unknown")
+
+    await set_device_attribute(device, E1Attributes.mode, "none")
+    assert hass.states.is_state(entity_id, "none")
+
+    await set_device_attribute(device, E1Attributes.mode, "glass_wash")
+    assert hass.states.is_state(entity_id, "glass_wash")
+
+    await set_device_attribute(device, E1Attributes.mode, "cloud_wash")
+    assert hass.states.is_state(entity_id, "cloud_wash")
+
+    await set_device_attribute(device, E1Attributes.mode, None)
+    assert hass.states.is_state(entity_id, "unknown")
+
+
 async def test_sensor_state_update(
     hass: HomeAssistant,
     set_device_attribute: SetDeviceAttribute,
