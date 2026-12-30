@@ -10,9 +10,13 @@ from homeassistant.components.backup import BackupAgentError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 
-from .client import BackupAgentClient, SFTPConnectionError
+from .client import BackupAgentClient, SFTPAuthenticationError, SFTPConnectionError
 from .const import (
     CONF_BACKUP_LOCATION,
     CONF_PRIVATE_KEY_FILE,
@@ -55,6 +59,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SFTPConfigEntry) -> None
     try:
         async with BackupAgentClient(entry, hass):
             pass
+    except SFTPAuthenticationError as e:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key=e.translation_key,
+            translation_placeholders=e.translation_placeholders,
+        ) from e
     except SFTPConnectionError as e:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,

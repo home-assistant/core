@@ -31,6 +31,10 @@ if TYPE_CHECKING:
     from . import SFTPConfigEntry, SFTPConfigEntryData
 
 
+class SFTPAuthenticationError(BackupAgentError):
+    """Error raised when the SSH server does not accept the login."""
+
+
 class SFTPConnectionError(BackupAgentError):
     """Error raised when the SSH connection could not be established."""
 
@@ -336,7 +340,7 @@ class BackupAgentClient:
                 ),
             )
         except PermissionDenied as e:
-            raise BackupAgentError(
+            raise SFTPAuthenticationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
                 translation_placeholders={

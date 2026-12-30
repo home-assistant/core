@@ -1,6 +1,7 @@
 """Backup platform for the SFTP Storage integration."""
 
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import Any, override
 
 from asyncssh.misc import Error as SSHError
@@ -17,7 +18,7 @@ from homeassistant.components.backup import (
 from homeassistant.core import HomeAssistant, callback
 
 from . import SFTPConfigEntry
-from .client import BackupAgentClient
+from .client import BackupAgentClient, SFTPAuthenticationError
 from .const import DATA_BACKUP_AGENT_LISTENERS, DOMAIN, LOGGER
 
 
@@ -62,6 +63,16 @@ class SFTPBackupAgent(BackupAgent):
         self.name: str = entry.title
         self.unique_id: str = entry.entry_id
 
+    @asynccontextmanager
+    async def _open_client(self) -> AsyncGenerator[BackupAgentClient]:
+        """Connect to the server, and ask for a new login if it's not accepted."""
+        try:
+            async with BackupAgentClient(self._entry, self._hass) as client:
+                yield client
+        except SFTPAuthenticationError:
+            self._entry.async_start_reauth(self._hass)
+            raise
+
     @override
     async def async_download_backup(
         self,
@@ -76,7 +87,7 @@ class SFTPBackupAgent(BackupAgent):
         )
         try:
             # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
-            async with BackupAgentClient(self._entry, self._hass) as client:
+            async with self._open_client() as client:
                 return await client.iter_file(backup_id)
         except FileNotFoundError as e:
             raise BackupNotFound(
@@ -122,7 +133,7 @@ class SFTPBackupAgent(BackupAgent):
 
         try:
             # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
-            async with BackupAgentClient(self._entry, self._hass) as client:
+            async with self._open_client() as client:
                 LOGGER.debug("Uploading backup: %s", backup.backup_id)
                 await client.async_upload_backup(read_source(), backup, on_progress)
         except (OSError, SSHError) as err:
@@ -149,7 +160,7 @@ class SFTPBackupAgent(BackupAgent):
                 "Establishing SFTP connection to remote host in order to delete backup"
             )
             # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
-            async with BackupAgentClient(self._entry, self._hass) as client:
+            async with self._open_client() as client:
                 await client.async_delete_backup(backup_id)
         except FileNotFoundError as err:
             raise BackupNotFound(
@@ -171,7 +182,7 @@ class SFTPBackupAgent(BackupAgent):
         """List backups stored on SFTP Storage."""
 
         # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
-        async with BackupAgentClient(self._entry, self._hass) as client:
+        async with self._open_client() as client:
             try:
                 return await client.async_list_backups()
             except SFTPError as err:

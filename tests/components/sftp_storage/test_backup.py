@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientPayloadError
-from asyncssh.misc import ConnectionLost
+from asyncssh.misc import ConnectionLost, PermissionDenied
 from asyncssh.sftp import SFTPError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -28,6 +28,7 @@ from homeassistant.components.sftp_storage.const import (
     DATA_BACKUP_AGENT_LISTENERS,
     DOMAIN,
 )
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 
 from .asyncssh_mock import SFTPOpenMock, SSHClientConnectionMock, async_context_manager
@@ -159,6 +160,52 @@ async def test_agents_list_backups_fail(
     assert response["result"]["agent_errors"] == {
         f"{DOMAIN}.{TEST_AGENT_ID}": "Failed to list backups"
     }
+
+
+@pytest.mark.parametrize(
+    ("connect_error", "expected_error", "reauth_flows"),
+    [
+        (
+            PermissionDenied("Permission denied"),
+            "Authentication failed for username@127.0.0.1."
+            " Check the password or private key",
+            1,
+        ),
+        (
+            ConnectionLost("Connection lost"),
+            "Cannot connect to the SSH server 127.0.0.1",
+            0,
+        ),
+    ],
+    ids=["login_rejected", "connection_lost"],
+)
+async def test_agents_rejected_login_starts_reauth(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    connect_error: Exception,
+    expected_error: str,
+    reauth_flows: int,
+) -> None:
+    """Test that only a rejected login asks for a new one, and only once."""
+    client = await hass_ws_client(hass)
+    with patch(
+        "homeassistant.components.sftp_storage.client.connect",
+        side_effect=connect_error,
+    ):
+        for _ in range(2):
+            await client.send_json_auto_id({"type": "backup/info"})
+            response = await client.receive_json()
+            assert response["result"]["agent_errors"] == {
+                f"{DOMAIN}.{TEST_AGENT_ID}": expected_error
+            }
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == reauth_flows
+    for flow in flows:
+        assert flow["step_id"] == "reauth_confirm"
+        assert flow["context"]["source"] == SOURCE_REAUTH
+        assert flow["context"]["entry_id"] == TEST_AGENT_ID
 
 
 async def test_agents_list_backups_closes_connection_on_open_error(

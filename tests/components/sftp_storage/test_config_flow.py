@@ -339,3 +339,98 @@ async def test_reconfigure_error_keeps_current_key(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {**old_data, CONF_USERNAME: "new_user"}
+
+
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_reauth_new_password(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that a new password replaces the password and private key."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, title="My NAS")
+    old_data = dict(config_entry.data)
+    old_key_file = Path(old_data.pop(CONF_PRIVATE_KEY_FILE))
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new_password"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.title == "My NAS"
+    assert config_entry.data == {**old_data, CONF_PASSWORD: "new_password"}
+    assert not old_key_file.exists()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_reauth_new_private_key(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_process_uploaded_file: str,
+) -> None:
+    """Test that a new private key replaces the password and old key file."""
+    config_entry.add_to_hass(hass)
+    old_key_file = Path(config_entry.data[CONF_PRIVATE_KEY_FILE])
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PRIVATE_KEY_FILE: USER_INPUT[CONF_PRIVATE_KEY_FILE]},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert CONF_PASSWORD not in config_entry.data
+    assert config_entry.data[CONF_PRIVATE_KEY_FILE] == mock_process_uploaded_file
+    assert not old_key_file.exists()
+
+
+@pytest.mark.parametrize(
+    ("user_input", "connect_error", "error_base"),
+    [
+        ({}, None, "key_or_password_needed"),
+        (
+            {CONF_PASSWORD: "wrong_password"},
+            PermissionDenied("Denied"),
+            "permission_denied",
+        ),
+        ({CONF_PASSWORD: "new_password"}, OSError("No route to host"), "os_error"),
+    ],
+    ids=["nothing_entered", "wrong_password", "server_offline"],
+)
+async def test_reauth_errors(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+    user_input: dict[str, str],
+    connect_error: Exception | None,
+    error_base: str,
+) -> None:
+    """Test that a failed login keeps the entry, and that trying again works."""
+    config_entry.add_to_hass(hass)
+    old_data = dict(config_entry.data)
+    mock_ssh_connection._sftp._mock_chdir.side_effect = connect_error
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": error_base}
+    assert config_entry.data == old_data
+    assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+
+    mock_ssh_connection._sftp._mock_chdir.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new_password"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data[CONF_PASSWORD] == "new_password"

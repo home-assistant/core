@@ -54,12 +54,7 @@ rules:
   parallel-updates:
     status: exempt
     comment: No actions and no entities.
-  reauthentication-flow:
-    status: exempt
-    comment: |
-      This backup storage integration uses static SFTP credentials that do not expire
-      or require token refresh. Authentication failures indicate configuration issues
-      that should be resolved by reconfiguring the integration.
+  reauthentication-flow: done
   test-coverage: done
   # Gold
   devices:
