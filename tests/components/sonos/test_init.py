@@ -1280,7 +1280,9 @@ async def test_discovery_fallback_failure(
     await hass.async_block_till_done(wait_background_tasks=True)
     async_fire_time_changed(hass, dt_util.utcnow() + DISCOVERY_INTERVAL)
     await hass.async_block_till_done(wait_background_tasks=True)
-    subscription.unsubscribe.assert_awaited()
+    assert (
+        f"Unsubscription from {soco.ip_address} failed: Disconnected" in caplog.messages
+    )
     soco.zone_group_state.poll.assert_called_with(soco)
     assert "setup cannot continue: Offline" in caplog.text
     assert not hass.states.async_entity_ids("media_player")

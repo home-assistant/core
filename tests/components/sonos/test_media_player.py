@@ -1319,21 +1319,29 @@ async def _setup_hass(hass: HomeAssistant):
     await hass.async_block_till_done()
 
 
-@pytest.mark.parametrize("with_group", [True, False])
+@pytest.mark.parametrize(
+    ("snapshot_group", "restore_group"),
+    [
+        pytest.param(True, True, id="group"),
+        pytest.param(False, False, id="single"),
+        pytest.param(True, False, id="restore-single-from-group"),
+    ],
+)
 async def test_service_snapshot_restore(
     hass: HomeAssistant,
-    with_group: bool,
+    snapshot_group: bool,
+    restore_group: bool,
     sonos_setup_two_speakers: list[MockSoCo],
 ) -> None:
-    """Include the other room only when a group snapshot was requested."""
+    """Check which speakers are included in each snapshot and restore."""
     coordinator, member = sonos_setup_two_speakers
     group_speakers(coordinator, member)
     await hass.async_block_till_done(wait_background_tasks=True)
     data = {
         TargetKey.ENTITY_ID: "media_player.living_room",
-        SonosServiceArgument.WITH_GROUP: with_group,
+        SonosServiceArgument.WITH_GROUP: snapshot_group,
     }
-    expected = {coordinator, member} if with_group else {coordinator}
+    expected = {coordinator, member} if snapshot_group else {coordinator}
     with patch(
         "homeassistant.components.sonos.speaker.Snapshot.snapshot", autospec=True
     ) as snapshot:
@@ -1342,6 +1350,8 @@ async def test_service_snapshot_restore(
         )
     assert snapshot.call_count == len(expected)
     assert {c.args[0].device for c in snapshot.call_args_list} == expected
+    data[SonosServiceArgument.WITH_GROUP] = restore_group
+    expected = {coordinator, member} if restore_group else {coordinator}
     with patch(
         "homeassistant.components.sonos.speaker.Snapshot.restore", autospec=True
     ) as restore:
