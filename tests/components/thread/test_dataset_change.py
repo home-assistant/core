@@ -13,6 +13,8 @@ from homeassistant.components.thread import (
     async_change_channel,
     async_create_network,
     async_get_dataset_changes,
+    async_merge_network,
+    async_rotate_network_key,
     async_set_network,
 )
 from homeassistant.components.thread.const import DOMAIN
@@ -63,6 +65,16 @@ async def _async_yield() -> None:
         pytest.param(
             lambda hass, router, _: async_change_channel(hass, router, 20, 300000),
             id="change_channel",
+        ),
+        pytest.param(
+            lambda hass, router, dataset_id: async_merge_network(
+                hass, router, dataset_id, 28800000
+            ),
+            id="merge_network",
+        ),
+        pytest.param(
+            lambda hass, router, _: async_rotate_network_key(hass, router, 28800000),
+            id="rotate_network_key",
         ),
     ],
 )

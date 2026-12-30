@@ -1090,6 +1090,34 @@ async def test_merge_network(
     assert pending[MeshcopTLVType.EXTPANID] == dataset[MeshcopTLVType.EXTPANID]
 
 
+async def test_rotate_network_key(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a network is given a new network key."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    border_router = _mock_border_router()
+    async_register_border_router(hass, "test", border_router)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "thread/rotate_network_key",
+            "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {"delay": 28800}
+
+    pending = tlv_parser.parse_tlv(
+        border_router.async_set_pending_dataset_tlvs.await_args.args[0].hex()
+    )
+    dataset = tlv_parser.parse_tlv(DATASET_1)
+    assert pending[MeshcopTLVType.EXTPANID] == dataset[MeshcopTLVType.EXTPANID]
+    assert pending[MeshcopTLVType.NETWORKKEY] != dataset[MeshcopTLVType.NETWORKKEY]
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -1102,6 +1130,7 @@ async def test_merge_network(
             {"type": "thread/merge_network", "dataset_id": "unknown"},
             id="merge_network",
         ),
+        pytest.param({"type": "thread/rotate_network_key"}, id="rotate_network_key"),
     ],
 )
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ from .border_router import (
     async_get_border_router,
     async_get_border_routers,
     async_merge_network,
+    async_rotate_network_key,
     async_set_network,
 )
 from .const import DEFAULT_CHANNEL, MAX_CHANNEL, MIN_CHANNEL
@@ -42,6 +43,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_border_routers)
     websocket_api.async_register_command(hass, ws_list_datasets)
     websocket_api.async_register_command(hass, ws_merge_network)
+    websocket_api.async_register_command(hass, ws_rotate_network_key)
     websocket_api.async_register_command(hass, ws_set_channel)
     websocket_api.async_register_command(hass, ws_set_network)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
@@ -391,4 +393,21 @@ async def ws_merge_network(
     await async_merge_network(
         hass, border_router, msg["dataset_id"], DELAY_TIMER_EXTENDED
     )
+    connection.send_result(msg["id"], {"delay": DELAY_TIMER_EXTENDED / 1000})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/rotate_network_key",
+        probatio.Required("border_agent_id"): BORDER_AGENT_ID_SCHEMA,
+    }
+)
+@websocket_api.async_response
+async def ws_rotate_network_key(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Give the Thread network of a border router a new network key."""
+    _, border_router = await async_get_border_router(hass, msg["border_agent_id"])
+    await async_rotate_network_key(hass, border_router, DELAY_TIMER_EXTENDED)
     connection.send_result(msg["id"], {"delay": DELAY_TIMER_EXTENDED / 1000})

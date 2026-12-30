@@ -20,6 +20,7 @@ from homeassistant.components.thread import (
     async_get_dataset,
     async_merge_network,
     async_register_border_router,
+    async_rotate_network_key,
 )
 from homeassistant.components.thread.border_router import (
     FOLLOW_DELAY,
@@ -239,6 +240,10 @@ async def test_merge_network_refused(
             ),
             id="merge_network",
         ),
+        pytest.param(
+            lambda hass, router, _: async_rotate_network_key(hass, router, 28800000),
+            id="rotate_network_key",
+        ),
     ],
 )
 async def test_network_which_is_changing(
@@ -270,6 +275,30 @@ async def test_network_which_is_changing(
     other_router.async_get_pending_dataset_tlvs.return_value = None
     await change(hass, border_router, dataset_id)
     border_router.async_set_pending_dataset_tlvs.assert_awaited_once()
+
+
+async def test_rotate_network_key(hass: HomeAssistant) -> None:
+    """Test a network is given its own dataset with a new network key."""
+    border_router = _border_router(DATASET_1)
+
+    await async_rotate_network_key(hass, border_router, 28800000)
+
+    pending = _pending_dataset(border_router)
+    active = {tag: str(item) for tag, item in tlv_parser.parse_tlv(DATASET_1).items()}
+    network_key = pending[MeshcopTLVType.NETWORKKEY]
+    assert len(bytes.fromhex(network_key)) == 16
+    assert network_key != active[MeshcopTLVType.NETWORKKEY]
+    assert pending == active | {
+        MeshcopTLVType.ACTIVETIMESTAMP: "0000000000020000",
+        MeshcopTLVType.DELAYTIMER: "01b77400",
+        MeshcopTLVType.NETWORKKEY: network_key,
+        MeshcopTLVType.PENDINGTIMESTAMP: "0000000000020000",
+    }
+
+    # Every rotation makes a new one
+    border_router.async_set_pending_dataset_tlvs.reset_mock()
+    await async_rotate_network_key(hass, border_router, 28800000)
+    assert _pending_dataset(border_router)[MeshcopTLVType.NETWORKKEY] != network_key
 
 
 @pytest.mark.parametrize(

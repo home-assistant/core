@@ -13,6 +13,7 @@ from .border_router import (
     async_follow_pending_dataset,
     async_merge_network,
     async_register_border_router,
+    async_rotate_network_key,
     async_set_network,
     new_network_dataset_tlvs,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "async_get_preferred_dataset",
     "async_merge_network",
     "async_register_border_router",
+    "async_rotate_network_key",
     "async_set_network",
     "new_network_dataset_tlvs",
 ]

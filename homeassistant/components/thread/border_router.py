@@ -314,6 +314,23 @@ async def async_merge_network(
     await _async_change_network(hass, border_router, active, dataset, delay)
 
 
+@dataset_change
+async def async_rotate_network_key(
+    hass: HomeAssistant, border_router: ThreadBorderRouter, delay: int
+) -> None:
+    """Give the Thread network of a border router a new network key.
+
+    The network switches once the delay, in milliseconds, has run out.
+    """
+    active = await _async_get_active_dataset(border_router)
+    dataset = active | {
+        MeshcopTLVType.NETWORKKEY: tlv_parser.MeshcopTLVItem(
+            MeshcopTLVType.NETWORKKEY, secrets.token_bytes(16)
+        )
+    }
+    await _async_change_network(hass, border_router, active, dataset, delay)
+
+
 async def _async_get_active_dataset(border_router: ThreadBorderRouter) -> Dataset:
     """Return the parsed active dataset of a border router with a network."""
     if not (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()):
