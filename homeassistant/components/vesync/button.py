@@ -224,9 +224,12 @@ class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
         """Send the cook if the basket is free."""
         settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
         # The last poll can be up to a minute old; check the basket as it is now
-        cook_status = await self._async_reported_status()
-        # The other entities of the fryer show the state that was just read
-        self.coordinator.async_update_device_listeners(self.device)
+        try:
+            cook_status = await self._async_reported_status()
+        finally:
+            # The other entities of the fryer show the state that was just read,
+            # or the last one again if the update failed
+            self.coordinator.async_update_device_listeners(self.device)
         if settings.temp_unit != self.device.temp_unit:
             # The fryer changed its unit, so the shown settings started over
             raise ServiceValidationError(

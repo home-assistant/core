@@ -457,8 +457,17 @@ async def test_fryer_send_cook_update_fails(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
+    status_entity = "sensor.cs158_af_air_fryer_standby_cooking_status"
+    assert (state := hass.states.get(status_entity))
+    assert state.state == "standby"
+
+    async def update() -> None:
+        # The entities write their state before the update fails
+        config_entry.runtime_data.async_update_listeners()
+        raise VeSyncAPIResponseError("API")
+
     with (
-        patch(f"{FRYER_CLASS}.update", side_effect=VeSyncAPIResponseError("API")),
+        patch(f"{FRYER_CLASS}.update", side_effect=update),
         patch(f"{FRYER_CLASS}.set_mode_from_recipe") as send_mock,
         pytest.raises(HomeAssistantError, match="Invalid response from the VeSync API"),
     ):
@@ -470,6 +479,8 @@ async def test_fryer_send_cook_update_fails(
         )
 
     send_mock.assert_not_called()
+    assert (state := hass.states.get(status_entity))
+    assert state.state == "standby"
 
 
 @pytest.mark.parametrize(
