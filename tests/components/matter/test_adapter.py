@@ -2500,6 +2500,53 @@ async def test_split_node_merged_with_bridged_device(
     assert bridged_device.via_device_id == bridge_device.id
 
 
+async def test_split_node_with_child_devices_from_bridged_device(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    merged_config_entry: MockConfigEntry,
+) -> None:
+    """Test the child devices of a node follow it when a bridged device is kept."""
+    matter_client.get_nodes.return_value = [
+        create_node_from_fixture("mock_bridge_rooms"),
+        create_node_with_id("eve_energy_20ecn4101", 30),
+    ]
+    entry_id = merged_config_entry.entry_id
+    bridged_identifier = (DOMAIN, f"deviceid_{FABRIC_ID}-0000000000000046-2")
+    merged_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={bridged_identifier, node_identifier(30)},
+    )
+    child_ids = {
+        device_registry.async_get_or_create_child(
+            config_entry_id=entry_id,
+            identifiers={(DOMAIN, f"{node_identifier(30)[1]}-{endpoint_id}")},
+            name="Socket",
+            parent_device_id=merged_device.id,
+        ).id
+        for endpoint_id in (1, 2)
+    }
+
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    bridged_device = device_registry.async_get(merged_device.id)
+    assert bridged_device is not None
+    assert bridged_device.identifiers == {bridged_identifier}
+    assert not dr.async_entries_for_parent_device(device_registry, bridged_device.id)
+    node_device = device_registry.async_get_device_by_identifier(
+        node_identifier(30), entry_id
+    )
+    assert node_device is not None
+    assert node_device.id != bridged_device.id
+    assert {
+        child.id
+        for child in dr.async_entries_for_parent_device(device_registry, node_device.id)
+    } == child_ids
+    assert hass.states.get("switch.eve_energy_20ecn4101_top") is not None
+    assert hass.states.get("switch.eve_energy_20ecn4101_bottom") is not None
+
+
 async def test_split_merged_bridged_devices(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
