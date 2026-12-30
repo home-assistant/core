@@ -379,7 +379,7 @@ async def test_server_not_connected(
 
 
 @pytest.mark.usefixtures("matter_nodes")
-@pytest.mark.parametrize("tool", [GET_NODE_TOOL, PING_NODE_TOOL])
+@pytest.mark.parametrize("tool", [GET_NODE_TOOL, PING_NODE_TOOL, INTERVIEW_NODE_TOOL])
 async def test_node_server_not_connected(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
