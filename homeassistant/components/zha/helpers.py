@@ -1516,6 +1516,8 @@ class HAZHAData:
     update_coordinator: ZHAFirmwareUpdateCoordinator | None = dataclasses.field(
         default=None
     )
+    # Whether the last setup failed because of the wrong firmware
+    wrong_firmware_installed: bool = dataclasses.field(default=False)
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
