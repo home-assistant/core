@@ -56,9 +56,9 @@ class Pipeline:
     wake_word_entity: str | None
     wake_word_id: str | None
     prefer_local_intents: bool = False
-    greeting: str | None = None
 
     id: str = field(default_factory=ulid_util.ulid_now)
+    greeting: str | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Pipeline:

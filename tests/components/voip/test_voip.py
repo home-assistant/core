@@ -1309,6 +1309,7 @@ async def test_start_conversation(
     mock_protocol.outgoing_call = Mock()
 
     tts_sent = asyncio.Event()
+    pipeline_started = asyncio.Event()
 
     async def _send_tts(*args, **kwargs):
         tts_sent.set()
@@ -1321,6 +1322,7 @@ async def test_start_conversation(
         tts_audio_output: str | dict[str, Any] | None,
         **kwargs,
     ):
+        pipeline_started.set()
         event_callback = kwargs["event_callback"]
 
         # Fake tts result
@@ -1364,12 +1366,12 @@ async def test_start_conversation(
             new=async_pipeline_from_audio_stream,
         ),
     ):
-        satellite.connection_made(Mock())
         conversation_task = hass.async_create_background_task(
             satellite.async_start_conversation(announcement), "voip_start_conversation"
         )
         await asyncio.sleep(0)
         mock_protocol.outgoing_call.assert_called_once()
+        satellite.connection_made(Mock())
 
         # Trigger announcement and wait for it to finish
         satellite.on_chunk(bytes(_ONE_SECOND))
@@ -1385,6 +1387,7 @@ async def test_start_conversation(
             # Wait for Conversation end
             await conversation_task
 
+        assert pipeline_started.is_set()
         play_greeting.assert_not_awaited()
 
 

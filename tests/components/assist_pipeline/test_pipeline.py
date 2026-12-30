@@ -709,6 +709,29 @@ async def test_update_pipeline(
     }
 
 
+def test_pipeline_legacy_positional_id() -> None:
+    """Preserve the pipeline ID when using the legacy positional constructor."""
+    pipeline_id = "01GX8ZWBAQYWNB1XV3EXEZ75DY"
+    pipeline = Pipeline(
+        "conversation.home_assistant",
+        "en",
+        "en",
+        "Home Assistant",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        False,
+        pipeline_id,
+    )
+    assert pipeline.id == pipeline_id
+    assert pipeline.greeting is None
+    assert Pipeline.from_json(pipeline.to_json()) == pipeline
+
+
 def test_fallback_intent_filter() -> None:
     """Test that we filter the right things."""
     assert (
