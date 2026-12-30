@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from copy import deepcopy
+import logging
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -175,6 +176,7 @@ async def test_websocket_command_connection_error_recovers(
     init_integration: MockConfigEntry,
     mock_wled: MagicMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a failed command resumes polling and recovers while WS is connected."""
     connection_connected = asyncio.Future()
@@ -192,8 +194,9 @@ async def test_websocket_command_connection_error_recovers(
     mock_wled.connected = True
     await hass.async_block_till_done()
 
-    mock_wled.master.side_effect = WLEDConnectionError
-    mock_wled.segment.side_effect = WLEDConnectionError
+    caplog.set_level(logging.INFO)
+    mock_wled.master.side_effect = WLEDConnectionError("Connection lost")
+    mock_wled.segment.side_effect = WLEDConnectionError("Connection lost")
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             LIGHT_DOMAIN,
@@ -204,6 +207,7 @@ async def test_websocket_command_connection_error_recovers(
 
     assert (state := hass.states.get("light.wled_websocket"))
     assert state.state == STATE_UNAVAILABLE
+    assert "Error requesting wled data: Connection lost" in caplog.text
 
     # Polling resumed and marks the device available again on the next poll
     num_updates = mock_wled.update.call_count
@@ -214,6 +218,7 @@ async def test_websocket_command_connection_error_recovers(
     assert mock_wled.update.call_count == num_updates + 1
     assert (state := hass.states.get("light.wled_websocket"))
     assert state.state == STATE_ON
+    assert "Fetching wled data recovered" in caplog.text
 
     # The WebSocket is still connected, so polling is suspended again
     for _scans in range(4):

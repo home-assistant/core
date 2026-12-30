@@ -175,7 +175,7 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
         self.async_set_updated_data(device)
 
     @callback
-    def async_handle_command_error(self) -> None:
+    def async_handle_command_error(self, error: WLEDError) -> None:
         """Mark the device unavailable after a command fails and resume polling.
 
         While the WebSocket is connected the coordinator does not poll, so
@@ -183,8 +183,7 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
         state change. Resuming polling detects when the device answers again,
         and polling is suspended again once an update succeeds.
         """
-        self.last_update_success = False
-        self.async_update_listeners()
+        self.async_set_update_error(error)
         if self.update_interval is None:
             self.update_interval = SCAN_INTERVAL
             self._schedule_refresh()
@@ -272,6 +271,7 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
         except WLEDError as error:
             if self.update_interval is None:
                 self.update_interval = SCAN_INTERVAL
+                self.async_set_update_error(error)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="invalid_response_wled_error",
