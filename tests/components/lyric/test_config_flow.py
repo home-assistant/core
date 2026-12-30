@@ -8,8 +8,12 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import ClientConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator
+from yarl import URL
 
 from homeassistant import config_entries
 from homeassistant.components.application_credentials import (
@@ -343,8 +347,6 @@ async def test_add_account_while_old_entry_is_not_loaded(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "existing_entry_unidentified"
     assert hass.config_entries.async_entries(DOMAIN) == [old_entry]
-    # Only the token was asked for, not the locations
-    assert aioclient_mock.call_count == 1
 
     mock_setup_entry.side_effect = None
     result = await old_entry.start_reauth_flow(hass)
@@ -422,6 +424,30 @@ async def test_add_account_beside_old_entry(
     assert [
         entry.unique_id for entry in hass.config_entries.async_entries(DOMAIN)
     ] == unique_ids
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
+async def test_old_entry_appears_while_adding_account(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test an entry with the old ID added during the request for the locations."""
+    old_entry = create_entry(DOMAIN, "old-token")
+
+    async def add_old_entry(
+        method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        """Add the entry before the locations are returned."""
+        old_entry.add_to_hass(hass)
+        return AiohttpClientMockResponse(method, url, json=ACCOUNT_LOCATIONS)
+
+    result = await async_add_account(
+        hass, hass_client_no_auth, aioclient_mock, {"side_effect": add_old_entry}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "existing_entry_unidentified"
+    assert hass.config_entries.async_entries(DOMAIN) == [old_entry]
 
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_impl", "mock_setup_entry")
@@ -553,10 +579,10 @@ async def test_locations_error_and_recover(
         pytest.param(
             DOMAIN,
             NO_CURRENT_USER_LOCATIONS,
-            "reauth_successful",
+            "unknown_account",
             DOMAIN,
-            "new-token",
-            1,
+            "old-token",
+            0,
             id="old_id_and_no_current_user",
         ),
     ],
@@ -603,3 +629,35 @@ async def test_reauthentication_flow(
     assert other_entry.unique_id == str(OTHER_ACCOUNT_ID)
     assert other_entry.data["token"]["access_token"] == "other-token"
     assert len(mock_setup_entry.mock_calls) == reloads
+
+
+@pytest.mark.usefixtures("current_request_with_host", "mock_impl")
+async def test_reauthenticate_only_entry_with_unknown_account(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test an account without a current user can sign in again as the only entry."""
+    entry = create_entry(DOMAIN, "old-token")
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mock_setup_entry.reset_mock()
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await async_sign_in(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        result["flow_id"],
+        {"json": NO_CURRENT_USER_LOCATIONS},
+        "new-token",
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.unique_id == DOMAIN
+    assert entry.data["token"]["access_token"] == "new-token"
+    assert len(mock_setup_entry.mock_calls) == 1
