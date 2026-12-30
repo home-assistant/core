@@ -2074,10 +2074,7 @@ async def test_child_devices_kept_for_nodes_sharing_serial_number(
     endpoint_id: int,
     child_count: int,
 ) -> None:
-    """Test a node update keeps the child devices of a node with the same serial.
-
-    Both nodes share one parent device, e.g. a meter exposed by two bridges.
-    """
+    """Test nodes with the same serial number keep their own child devices."""
     node = create_node_from_fixture(node_fixture, attributes)
     other_node = create_node_from_fixture(node_fixture, attributes)
     other_node.node_data.node_id = 9999
@@ -2093,21 +2090,23 @@ async def test_child_devices_kept_for_nodes_sharing_serial_number(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    parent_device = device_registry.async_get_device_by_identifier(
-        identifier_for(matter_client, node, endpoint_id), config_entry.entry_id
-    )
-    assert parent_device is not None
-    assert (
-        identifier_for(matter_client, other_node, endpoint_id)
-        in parent_device.identifiers
-    )
-    child_ids = {
-        child.id
-        for child in dr.async_entries_for_parent_device(
-            device_registry, parent_device.id
+    parent_ids: set[str] = set()
+    child_ids: dict[str, set[str]] = {}
+    for parent_node in (node, other_node):
+        parent_device = device_registry.async_get_device_by_identifier(
+            identifier_for(matter_client, parent_node, endpoint_id),
+            config_entry.entry_id,
         )
-    }
-    assert len(child_ids) == 2 * child_count
+        assert parent_device is not None
+        parent_ids.add(parent_device.id)
+        child_ids[parent_device.id] = {
+            child.id
+            for child in dr.async_entries_for_parent_device(
+                device_registry, parent_device.id
+            )
+        }
+        assert len(child_ids[parent_device.id]) == child_count
+    assert len(parent_ids) == 2
     entity_devices = {
         entry.entity_id: entry.device_id
         for entry in er.async_entries_for_config_entry(
@@ -2120,10 +2119,13 @@ async def test_child_devices_kept_for_nodes_sharing_serial_number(
         await hass.async_block_till_done()
 
         assert {
-            child.id
-            for child in dr.async_entries_for_parent_device(
-                device_registry, parent_device.id
-            )
+            parent_id: {
+                child.id
+                for child in dr.async_entries_for_parent_device(
+                    device_registry, parent_id
+                )
+            }
+            for parent_id in parent_ids
         } == child_ids
         assert {
             entry.entity_id: entry.device_id
@@ -2218,61 +2220,25 @@ async def test_bridged_device_gone_from_unavailable_node(
     assert device_registry.async_get_device_by_identifier(identifier, entry_id) is None
 
 
-async def test_shared_bridged_device_gone_from_one_bridge_while_unloaded(
+@pytest.mark.parametrize(
+    ("node_fixture", "endpoint_id", "child_count"),
+    [
+        pytest.param("mock_composed_bridge", 2, 0, id="no_child_devices"),
+        pytest.param("shelly_pro_3em", 463, 4, id="child_devices"),
+    ],
+)
+async def test_bridged_device_gone_from_one_of_two_bridges_while_unloaded(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     matter_client: MagicMock,
+    node_fixture: str,
+    endpoint_id: int,
+    child_count: int,
 ) -> None:
-    """Test a device exposed by two bridges stays when one stops exposing it."""
-    node = create_node_from_fixture("mock_composed_bridge")
-    other_node = create_node_from_fixture("mock_composed_bridge", {"0/40/15": "other"})
-    other_node.node_data.node_id = 9999
-    matter_client.get_nodes.return_value = [node, other_node]
-    config_entry = MockConfigEntry(
-        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
-    )
-    config_entry.add_to_hass(hass)
-    entry_id = config_entry.entry_id
-    assert await hass.config_entries.async_setup(entry_id)
-    await hass.async_block_till_done()
-
-    identifier = identifier_for(matter_client, node, 2)
-    other_identifier = identifier_for(matter_client, other_node, 2)
-    device = device_registry.async_get_device_by_identifier(identifier, entry_id)
-    assert device is not None
-    assert other_identifier in device.identifiers
-    node_prefix = f"{get_device_id(matter_client.server_info, node.endpoints[2])}-"
-    entity_ids = {
-        entry.entity_id
-        for entry in er.async_entries_for_device(entity_registry, device.id)
-        if entry.unique_id.startswith(node_prefix)
-    }
-    assert entity_ids
-
-    assert await hass.config_entries.async_unload(entry_id)
-    other_node._remove_endpoint(2)
-    assert await hass.config_entries.async_setup(entry_id)
-    await hass.async_block_till_done()
-
-    updated_device = device_registry.async_get(device.id)
-    assert updated_device is not None
-    assert updated_device.identifiers == device.identifiers - {other_identifier}
-    assert {
-        entry.entity_id
-        for entry in er.async_entries_for_device(entity_registry, device.id)
-    } == entity_ids
-
-
-async def test_shared_child_devices_gone_from_one_bridge_while_unloaded(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    matter_client: MagicMock,
-) -> None:
-    """Test only the child devices of the bridge that stops exposing a meter go."""
-    node = create_node_from_fixture("shelly_pro_3em")
-    other_node = create_node_from_fixture("shelly_pro_3em", {"0/40/15": "other"})
+    """Test only the device of the bridge that stops exposing it is removed."""
+    node = create_node_from_fixture(node_fixture)
+    other_node = create_node_from_fixture(node_fixture, {"0/40/15": "other"})
     other_node.node_data.node_id = 9999
     matter_client.get_nodes.return_value = [node, other_node]
     config_entry = MockConfigEntry(
@@ -2284,40 +2250,51 @@ async def test_shared_child_devices_gone_from_one_bridge_while_unloaded(
     await hass.async_block_till_done()
 
     device = device_registry.async_get_device_by_identifier(
-        identifier_for(matter_client, node, 463), entry_id
+        identifier_for(matter_client, node, endpoint_id), entry_id
+    )
+    other_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, other_node, endpoint_id), entry_id
     )
     assert device is not None
-    other_prefix = (
-        f"{get_device_id(matter_client.server_info, other_node.endpoints[463])}-"
+    assert other_device is not None
+    assert device.id != other_device.id
+    child_ids, other_child_ids = (
+        {
+            child.id
+            for child in dr.async_entries_for_parent_device(device_registry, parent_id)
+        }
+        for parent_id in (device.id, other_device.id)
     )
-    other_child_ids = {
-        child.id
-        for child in dr.async_entries_for_parent_device(device_registry, device.id)
-        if any(
-            value.startswith(f"{ID_TYPE_DEVICE_ID}_{other_prefix}")
-            for _, value in child.identifiers
-        )
+    assert len(child_ids) == len(other_child_ids) == child_count
+    prefix, other_prefix = (
+        f"{get_device_id(matter_client.server_info, bridge.endpoints[endpoint_id])}-"
+        for bridge in (node, other_node)
+    )
+    unique_ids = {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
     }
-    child_ids = {
-        child.id
-        for child in dr.async_entries_for_parent_device(device_registry, device.id)
-    } - other_child_ids
-    assert len(child_ids) == len(other_child_ids) == 4
+    assert any(unique_id.startswith(prefix) for unique_id in unique_ids)
+    assert any(unique_id.startswith(other_prefix) for unique_id in unique_ids)
 
     assert await hass.config_entries.async_unload(entry_id)
-    other_node._remove_endpoint(463)
+    other_node._remove_endpoint(endpoint_id)
     assert await hass.config_entries.async_setup(entry_id)
     await hass.async_block_till_done()
 
+    assert device_registry.async_get(device.id) is not None
+    assert device_registry.async_get(other_device.id) is None
     assert {
         child.id
         for child in dr.async_entries_for_parent_device(device_registry, device.id)
     } == child_ids
-    assert not [
-        entry
+    assert all(device_registry.async_get(child) is None for child in other_child_ids)
+    assert {
+        entry.unique_id
         for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
-        if entry.unique_id.startswith(other_prefix)
-    ]
+    } == {
+        unique_id for unique_id in unique_ids if not unique_id.startswith(other_prefix)
+    }
 
 
 async def test_bridged_device_endpoint_changed_while_unloaded(
@@ -2326,10 +2303,7 @@ async def test_bridged_device_endpoint_changed_while_unloaded(
     label_registry: lr.LabelRegistry,
     matter_client: MagicMock,
 ) -> None:
-    """Test a bridged device that got a new endpoint ID keeps its device entry.
-
-    It is recognized by its serial number, so its customizations are kept.
-    """
+    """Test a bridged device that got a new endpoint ID gets a new device entry."""
     node = create_node_from_fixture("atios_knx_bridge", {"29/57/15": "bridged"})
     matter_client.get_nodes.return_value = [node]
     config_entry = MockConfigEntry(
@@ -2367,9 +2341,9 @@ async def test_bridged_device_endpoint_changed_while_unloaded(
         identifier_for(matter_client, new_node, 129), entry_id
     )
     assert updated_device is not None
-    assert updated_device.id == device.id
-    assert updated_device.labels == {label.label_id}
-    assert identifier not in updated_device.identifiers
+    assert updated_device.id != device.id
+    assert not updated_device.labels
+    assert device_registry.async_get(device.id) is None
     assert hass.states.get(entity_id)
     assert hass.states.get(f"{entity_id}_2") is None
 
@@ -2909,10 +2883,11 @@ async def test_split_merged_node_that_no_longer_exists(
     hass: HomeAssistant,
     matter_client: MagicMock,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     merged_config_entry: MockConfigEntry,
     gone_identifier: tuple[str, str],
 ) -> None:
-    """Test the only existing node keeps the device, without the gone node's sockets."""
+    """Test the only existing node keeps the device, without the gone node's entities."""
     node = create_node_with_id("eve_energy_20ecn4101", 30)
     matter_client.get_nodes.return_value = [node]
     entry_id = merged_config_entry.entry_id
@@ -2926,6 +2901,16 @@ async def test_split_merged_node_that_no_longer_exists(
         name="Top",
         parent_device_id=merged_device.id,
     )
+    gone_entity, kept_entity = (
+        entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{identifier[1].removeprefix('deviceid_')}-0-Test-1-1",
+            config_entry=merged_config_entry,
+            device_id=merged_device.id,
+        )
+        for identifier in (gone_identifier, node_identifier(30))
+    )
 
     assert await hass.config_entries.async_setup(entry_id)
     await hass.async_block_till_done()
@@ -2938,6 +2923,8 @@ async def test_split_merged_node_that_no_longer_exists(
         is None
     )
     assert device_registry.async_get(gone_child.id) is None
+    assert entity_registry.async_get(gone_entity.entity_id) is None
+    assert entity_registry.async_get(kept_entity.entity_id) is not None
     assert {
         identifier
         for child in dr.async_entries_for_parent_device(device_registry, device.id)

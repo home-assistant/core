@@ -367,6 +367,7 @@ class MatterAdapter:
         if not merged_devices:
             return
 
+        entity_registry = er.async_get(self.hass)
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         suggested_areas: dict[str, str | None] = {}
         unknown_node_prefixes: list[str] = []
@@ -403,6 +404,15 @@ class MatterAdapter:
             if not existing_device_ids:
                 continue
             owner_id, *split_device_ids = existing_device_ids
+            gone_unique_id_prefixes = tuple(
+                f"{device_id}-"
+                for device_id in device_ids.difference(existing_device_ids)
+            )
+            for entity_entry in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ):
+                if entity_entry.unique_id.startswith(gone_unique_id_prefixes):
+                    entity_registry.async_remove(entity_entry.entity_id)
             for child_device in dr.async_entries_for_parent_device(
                 device_registry, device.id
             ):
@@ -469,52 +479,20 @@ class MatterAdapter:
             return
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
-        entity_registry = er.async_get(self.hass)
         node_prefix = (
             f"{ID_TYPE_DEVICE_ID}_{get_operational_instance_id(server_info, node)}-"
         )
         for device in dr.async_entries_for_config_entry(
             device_registry, self.config_entry.entry_id
         ):
-            gone_identifiers = {
-                (domain, value)
-                for domain, value in device.identifiers
-                if domain == DOMAIN
+            if any(
+                domain == DOMAIN
                 and value.startswith(node_prefix)
                 and (endpoint_id := value.removeprefix(node_prefix)).isdigit()
                 and int(endpoint_id) not in node.endpoints
-            }
-            if not gone_identifiers:
-                continue
-            remaining_identifiers = device.identifiers - gone_identifiers
-            if not any(
-                value.startswith(f"{ID_TYPE_DEVICE_ID}_")
-                for _, value in remaining_identifiers
+                for domain, value in device.identifiers
             ):
                 device_registry.async_remove_device(device.id)
-                continue
-            # Endpoints that report the same serial number share a device, e.g. a
-            # device exposed by two bridges. The device stays, so the entities and
-            # child devices of the gone endpoints are not removed with it.
-            unique_id_prefixes = tuple(
-                f"{value.removeprefix(f'{ID_TYPE_DEVICE_ID}_')}-"
-                for _, value in gone_identifiers
-            )
-            for entity_entry in er.async_entries_for_device(
-                entity_registry, device.id, include_disabled_entities=True
-            ):
-                if entity_entry.unique_id.startswith(unique_id_prefixes):
-                    entity_registry.async_remove(entity_entry.entity_id)
-            for child_device in dr.async_entries_for_parent_device(
-                device_registry, device.id
-            ):
-                if (get_device_id_from_identifiers(child_device) or "").startswith(
-                    unique_id_prefixes
-                ):
-                    device_registry.async_remove_device(child_device.id)
-            device_registry.async_update_device(
-                device.id, new_identifiers=remaining_identifiers
-            )
 
     def _prune_node_child_devices(
         self, node: MatterNode, node_was_set_up: bool
@@ -566,22 +544,11 @@ class MatterAdapter:
         current_unique_id_prefixes = _get_unique_id_prefixes(
             server_info, node, node.endpoints
         )
-        # Nodes that report the same serial number, e.g. two bridges exposing the
-        # same meter, share a parent device.
-        other_node_prefixes = tuple(
-            f"{get_operational_instance_id(server_info, other)}-"
-            for other in self.matter_client.get_nodes()
-            if other.node_id != node.node_id
-        )
         moved_entities = False
         for parent_device, parent_unique_id_prefix in parent_devices.values():
             for child_device in dr.async_entries_for_parent_device(
                 device_registry, parent_device.id
             ):
-                if (get_device_id_from_identifiers(child_device) or "").startswith(
-                    other_node_prefixes
-                ):
-                    continue
                 moved_entities |= self._prune_child_device(
                     node,
                     parent_device,
