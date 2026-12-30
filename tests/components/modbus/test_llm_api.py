@@ -1,7 +1,7 @@
 """Tests for the Modbus LLM API."""
 
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 import pytest
@@ -83,10 +83,9 @@ async def test_no_api_when_setup_fails(
     hass: HomeAssistant, hass_admin_user: MockUser
 ) -> None:
     """Test the API is not registered when the YAML hubs cannot be set up."""
-    with patch(
-        "homeassistant.components.modbus.async_modbus_setup", return_value=False
-    ):
-        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: [YAML_HUB]})
+    # A hub without entities fails the setup
+    hub = {key: value for key, value in YAML_HUB.items() if key != "sensors"}
+    assert not await async_setup_component(hass, DOMAIN, {DOMAIN: [hub]})
 
     with pytest.raises(HomeAssistantError, match="API modbus not found"):
         await _async_get_api(hass, hass_admin_user)
