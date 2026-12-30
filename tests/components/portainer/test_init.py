@@ -1,5 +1,6 @@
 """Test the Portainer initial specific behavior."""
 
+import dataclasses
 import logging
 from types import MappingProxyType
 from typing import Any, cast
@@ -840,20 +841,12 @@ def _http_error(status: int) -> PortainerConnectionError:
     return error
 
 
-@pytest.mark.parametrize(
-    "exception",
-    [
-        pytest.param(_http_error(500), id="server_error"),
-        pytest.param(PortainerNotFoundError("404"), id="not_found"),
-    ],
-)
 async def test_container_inspect_error_keeps_other_containers(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
-    exception: PortainerError,
 ) -> None:
     """Test a container that can't be inspected doesn't affect the others."""
     caplog.set_level(logging.INFO)
@@ -861,7 +854,7 @@ async def test_container_inspect_error_keeps_other_containers(
 
     def _inspect(endpoint_id: int, container_id: str) -> DockerInspect:
         if container_id == TEST_CONTAINER_ID:
-            raise exception
+            raise _http_error(500)
         return inspect
 
     mock_portainer_client.inspect_container.side_effect = _inspect
@@ -935,6 +928,7 @@ async def test_container_removed_before_inspect(
     mock_portainer_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a known container removed after it was listed doesn't affect others."""
     await setup_integration(hass, mock_config_entry)
@@ -962,6 +956,58 @@ async def test_container_removed_before_inspect(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get("sensor.focused_einstein_state"))
     assert state.state == "running"
+
+    # A replacement with the same name uses the entities that were already added
+    # Both fixture endpoints share stack IDs, which logs duplicates at setup
+    caplog.clear()
+    mock_portainer_client.get_containers.return_value = [
+        dataclasses.replace(container, id="replacement")
+        if container.id == TEST_CONTAINER_ID
+        else container
+        for container in mock_portainer_client.get_containers.return_value
+    ]
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.practical_morse_state"))
+    assert state.state == "running"
+    assert "does not generate unique IDs" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_count"),
+    [
+        pytest.param(_http_error(500), "2", id="server_error"),
+        pytest.param(PortainerNotFoundError("404"), "1", id="removed"),
+    ],
+)
+async def test_stack_count_with_inspect_error(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    exception: PortainerError,
+    expected_count: str,
+) -> None:
+    """Test a removed container isn't counted in its stack, a broken one is."""
+    container_id = next(
+        container.id
+        for container in mock_portainer_client.get_containers.return_value
+        if container.names == ["/serene_banach"]
+    )
+    inspect = mock_portainer_client.inspect_container.return_value
+
+    def _inspect(endpoint_id: int, inspected_id: str) -> DockerInspect:
+        if inspected_id == container_id:
+            raise exception
+        return inspect
+
+    mock_portainer_client.inspect_container.side_effect = _inspect
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("sensor.webstack_containers"))
+    assert state.state == expected_count
 
 
 @pytest.mark.parametrize(

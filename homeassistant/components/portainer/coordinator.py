@@ -309,8 +309,15 @@ class PortainerCoordinator(
             and endpoint.type in DOCKER_ENDPOINT_TYPES
         ]
 
+        # Forget failures of endpoints that no longer exist
+        endpoint_ids = {endpoint.id for endpoint in endpoints}
+        self._uninspectable_containers = {
+            key for key in self._uninspectable_containers if key[0] in endpoint_ids
+        }
+
         mapped_endpoints: dict[int, PortainerCoordinatorData] = {}
         unavailable_endpoints: set[int] = set()
+        skipped_containers: set[tuple[int, str]] = set()
         for endpoint in endpoints:
             if endpoint.status == EndpointStatus.DOWN:
                 _LOGGER.debug(
@@ -427,13 +434,22 @@ class PortainerCoordinator(
                         if container.labels
                         else None
                     )
-                    if stack_name and (stack_data := stack_map.get(stack_name)):
+                    container_inspect = container_inspects.get(container_name)
+                    if (
+                        stack_name
+                        and (stack_data := stack_map.get(stack_name))
+                        # Not if it was removed since the containers were listed
+                        and (
+                            container_inspect is not None
+                            or (endpoint.id, container.id)
+                            in self._uninspectable_containers
+                        )
+                    ):
                         stack_data.container_count += 1
 
                     # Added as a new container once it can be inspected
-                    if (
-                        container_inspect := container_inspects.get(container_name)
-                    ) is None:
+                    if container_inspect is None:
+                        skipped_containers.add((endpoint.id, container_name))
                         continue
 
                     image_status = await self._get_image_status(endpoint.id, container)
@@ -533,7 +549,9 @@ class PortainerCoordinator(
             for endpoint_id, data in self._last_endpoint_data.items()
             if endpoint_id in unavailable_endpoints
         } | mapped_endpoints
-        self._async_add_remove_endpoints(mapped_endpoints, unavailable_endpoints)
+        self._async_add_remove_endpoints(
+            mapped_endpoints, unavailable_endpoints, skipped_containers
+        )
         self._async_sync_event_listeners(mapped_endpoints)
 
         return mapped_endpoints
@@ -595,11 +613,12 @@ class PortainerCoordinator(
         self,
         mapped_endpoints: dict[int, PortainerCoordinatorData],
         unavailable_endpoints: set[int],
+        skipped_containers: set[tuple[int, str]],
     ) -> None:
         """Add new endpoints, remove non-existing endpoints.
 
-        Unavailable endpoints keep their known entities, so they aren't added
-        again once the endpoint answers.
+        Unavailable endpoints and skipped containers keep their known entities,
+        so they aren't added again once they answer.
         """
         current_endpoints = {endpoint.id for endpoint in mapped_endpoints.values()}
         self.known_endpoints &= current_endpoints | unavailable_endpoints
@@ -647,7 +666,9 @@ class PortainerCoordinator(
         self.known_containers = {
             container
             for container in self.known_containers
-            if container in current_containers or container[0] in unavailable_endpoints
+            if container in current_containers
+            or container in skipped_containers
+            or container[0] in unavailable_endpoints
         }
         new_containers = current_containers - self.known_containers
         if new_containers:
@@ -717,17 +738,17 @@ class PortainerCoordinator(
         """
         key = (endpoint_id, container.id)
         name = sanitize_container_name(container.names[0])
-        fallback: DockerInspect | None = None
         try:
             inspect = await self.portainer.inspect_container(endpoint_id, container.id)
-        except (PortainerConnectionError, PortainerNotFoundError) as err:
-            if isinstance(err, PortainerConnectionError):
-                cause = err.__cause__
-                # Also raised if Portainer is unreachable or denies access
-                if not isinstance(cause, ClientResponseError) or cause.status < 500:
-                    raise
-                if previous and previous.container.id == container.id:
-                    fallback = previous.container_inspect
+        except PortainerNotFoundError:
+            _LOGGER.debug("Container %s not found on endpoint %d", name, endpoint_id)
+            self._uninspectable_containers.discard(key)
+            return None
+        except PortainerConnectionError as err:
+            cause = err.__cause__
+            # Also raised if Portainer is unreachable or denies access
+            if not isinstance(cause, ClientResponseError) or cause.status < 500:
+                raise
             if key not in self._uninspectable_containers:
                 self._uninspectable_containers.add(key)
                 _LOGGER.info(
@@ -736,7 +757,9 @@ class PortainerCoordinator(
                     endpoint_id,
                     err,
                 )
-            return fallback
+            if previous and previous.container.id == container.id:
+                return previous.container_inspect
+            return None
         if key in self._uninspectable_containers:
             self._uninspectable_containers.discard(key)
             _LOGGER.info(
