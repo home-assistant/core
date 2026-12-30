@@ -1575,8 +1575,14 @@
     "thermostat_setpoint_hold_not_supported": {
       "message": "The thermostat does not support setpoint holds."
     },
+    "thread_border_router_unavailable": {
+      "message": "The border router is not available."
+    },
     "thread_dataset_not_newer": {
       "message": "Home Assistant already has a different Thread dataset with the same or a newer active timestamp for the network of this border router, so nothing was imported."
+    },
+    "thread_dataset_pending": {
+      "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },
     "thread_dataset_read_failed": {
       "message": "Could not read the Thread dataset of the border router."
@@ -1584,8 +1590,14 @@
     "thread_dataset_unusable": {
       "message": "The border router returned no usable Thread dataset."
     },
+    "thread_dataset_write_failed": {
+      "message": "Could not write the Thread dataset to the border router."
+    },
     "thread_network_missing": {
       "message": "The border router has no Thread network."
+    },
+    "thread_pending_dataset_unsupported": {
+      "message": "The border router can't change the Thread network it is part of."
     }
   },
   "issues": {

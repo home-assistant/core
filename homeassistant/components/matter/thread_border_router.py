@@ -3,16 +3,19 @@
 A router with the Thread Border Router Management cluster hands its active
 dataset to a fabric member with the Manage privilege. An administrator imports
 it through matter/import_thread_dataset; the stored dataset of a network
-imported that way is kept in step with its border routers.
+imported that way is kept in step with its border routers. The thread
+integration manages the networks of the border routers registered with it.
 """
 
 from base64 import b64decode
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Types import NullValue
 from matter_server.client.exceptions import MatterClientException
 from matter_server.common.errors import MatterError, NodeNotExists
 from matter_server.common.helpers.util import create_attribute_path
@@ -20,9 +23,13 @@ from matter_server.common.models import EventType
 
 from homeassistant.components.thread import (
     DOMAIN as THREAD_DOMAIN,
+    BorderRouterFeature,
     DatasetAddResult,
+    ThreadBorderRouter,
     async_add_dataset,
+    async_follow_pending_dataset,
     async_get_dataset_source,
+    async_register_border_router,
     async_update_dataset,
     dataset_extended_pan_id,
 )
@@ -43,6 +50,9 @@ THREAD_DATASET_RETRY_DELAY = 30  # seconds
 THREAD_DATASET_READ_ATTEMPTS = 3
 # Once the quick attempts are used up
 THREAD_DATASET_SLOW_RETRY_DELAY = 900  # seconds
+# Covers writing a dataset and completing
+FAIL_SAFE_EXPIRY = 120  # seconds
+TIMED_REQUEST_TIMEOUT_MS = 10000
 
 
 def get_dataset_attribute_paths(endpoint: MatterEndpoint) -> list[str]:
@@ -119,13 +129,18 @@ def _dataset_from_response(response: Any) -> bytes:
 
 
 async def async_read_dataset(
-    matter_client: MatterClient, endpoint: MatterEndpoint
+    matter_client: MatterClient, endpoint: MatterEndpoint, *, pending: bool = False
 ) -> bytes:
-    """Read the active dataset from a border router; empty when it has none."""
+    """Read the active or pending dataset from a border router; empty when it has none."""
+    commands = clusters.ThreadBorderRouterManagement.Commands
     response: Any = await matter_client.send_device_command(
         node_id=endpoint.node.node_id,
         endpoint_id=endpoint.endpoint_id,
-        command=clusters.ThreadBorderRouterManagement.Commands.GetActiveDatasetRequest(),
+        command=(
+            commands.GetPendingDatasetRequest()
+            if pending
+            else commands.GetActiveDatasetRequest()
+        ),
     )
     return _dataset_from_response(response)
 
@@ -197,6 +212,160 @@ def _border_agent(endpoint: MatterEndpoint, dataset: bytes) -> dict[str, str]:
     return {}
 
 
+class MatterBorderRouter(ThreadBorderRouter):
+    """A border router with the Thread Border Router Management cluster."""
+
+    def __init__(
+        self,
+        matter_client: MatterClient,
+        node_id: int,
+        endpoint_id: int,
+        network_set: Callable[[bytes], None],
+    ) -> None:
+        """Initialize the border router.
+
+        network_set is called with the dataset of a network it was given.
+        """
+        self._client = matter_client
+        self._node_id = node_id
+        self._endpoint_id = endpoint_id
+        self._network_set = network_set
+
+    @property
+    def _endpoint(self) -> MatterEndpoint:
+        """Return the endpoint of the border router."""
+        with suppress(NodeNotExists):
+            node = self._client.get_node(self._node_id)
+            if node.available and (endpoint := node.endpoints.get(self._endpoint_id)):
+                return endpoint
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="thread_border_router_unavailable",
+        )
+
+    def _supports_pan_change(self) -> bool:
+        """Return if the border router takes a pending dataset."""
+        feature_map = self._endpoint.get_attribute_value(
+            None, clusters.ThreadBorderRouterManagement.Attributes.FeatureMap
+        )
+        return bool(
+            (feature_map or 0)
+            & clusters.ThreadBorderRouterManagement.Bitmaps.Feature.kPANChange
+        )
+
+    async def _async_read_dataset(self, *, pending: bool = False) -> bytes | None:
+        """Read a dataset, None if the border router has none."""
+        try:
+            dataset = await async_read_dataset(
+                self._client, self._endpoint, pending=pending
+            )
+        except (MatterError, MatterClientException, ValueError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_dataset_read_failed"
+            ) from err
+        return dataset or None
+
+    async def _async_send(self, endpoint_id: int, command: Any) -> None:
+        """Send a command which changes the border router."""
+        timeout = TIMED_REQUEST_TIMEOUT_MS if command.must_use_timed_invoke else None
+        try:
+            response = await self._client.send_device_command(
+                node_id=self._endpoint.node.node_id,
+                endpoint_id=endpoint_id,
+                command=command,
+                timed_request_timeout_ms=timeout,
+            )
+        except (MatterError, MatterClientException) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_dataset_write_failed"
+            ) from err
+        # The fail-safe commands report an error in their response
+        if isinstance(response, dict) and response.get("errorCode"):
+            LOGGER.debug("%s failed: %s", type(command).__name__, response)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_dataset_write_failed"
+            )
+
+    @override
+    async def async_get_supported_features(self) -> BorderRouterFeature:
+        features = BorderRouterFeature(0)
+        if get_active_dataset_timestamp(self._endpoint) in (None, NullValue):
+            features |= BorderRouterFeature.SET_ACTIVE_DATASET
+        if self._supports_pan_change():
+            features |= BorderRouterFeature.SET_PENDING_DATASET
+        return features
+
+    @override
+    async def async_get_border_agent_id(self) -> bytes:
+        border_agent_id: bytes | None = self._endpoint.get_attribute_value(
+            None, clusters.ThreadBorderRouterManagement.Attributes.BorderAgentID
+        )
+        if not border_agent_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thread_border_router_unavailable",
+            )
+        return border_agent_id
+
+    @override
+    async def async_get_extended_address(self) -> bytes | None:
+        extended_address = _uint64_hex(get_extended_address(self._endpoint))
+        return bytes.fromhex(extended_address) if extended_address else None
+
+    @override
+    async def async_get_active_dataset_tlvs(self) -> bytes | None:
+        return await self._async_read_dataset()
+
+    @override
+    async def async_get_pending_dataset_tlvs(self) -> bytes | None:
+        return await self._async_read_dataset(pending=True)
+
+    @override
+    async def async_set_pending_dataset_tlvs(self, dataset: bytes) -> None:
+        if not self._supports_pan_change():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thread_pending_dataset_unsupported",
+            )
+        if await self.async_get_pending_dataset_tlvs():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_dataset_pending"
+            )
+        await self._async_send(
+            self._endpoint_id,
+            clusters.ThreadBorderRouterManagement.Commands.SetPendingDatasetRequest(
+                pendingDataset=dataset
+            ),
+        )
+
+    @override
+    async def async_validate_active_dataset_tlvs(self, dataset: bytes) -> None:
+        """Leave it to the border router, which tells only when it is written."""
+
+    @override
+    async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
+        commissioning = clusters.GeneralCommissioning.Commands
+        await self._async_send(
+            0, commissioning.ArmFailSafe(expiryLengthSeconds=FAIL_SAFE_EXPIRY)
+        )
+        try:
+            await self._async_send(
+                self._endpoint_id,
+                clusters.ThreadBorderRouterManagement.Commands.SetActiveDatasetRequest(
+                    activeDataset=dataset
+                ),
+            )
+            await self._async_send(0, commissioning.CommissioningComplete())
+        except HomeAssistantError:
+            # Reverts the border router now, not when the fail-safe expires
+            with suppress(HomeAssistantError):
+                await self._async_send(
+                    0, commissioning.ArmFailSafe(expiryLengthSeconds=0)
+                )
+            raise
+        self._network_set(dataset)
+
+
 @dataclass
 class _Router:
     """Bookkeeping for one border router endpoint."""
@@ -204,8 +373,8 @@ class _Router:
     unsubscribe: Callable[[], None]
     # (active dataset timestamp, extended address, extended PAN ID) last read from
     state: tuple[Any, Any, str | None] | None = None
-    # Extended PAN ID of the network its own import stored, gone by while it
-    # reports none
+    # Extended PAN ID of the network its own import stored, or it was given, gone
+    # by while it reports none
     imported_network: str | None = None
     reading: bool = False
     read_again: bool = False
@@ -457,6 +626,16 @@ class ThreadDatasetImporter:
 
             router.cancel_retry = async_call_later(self.hass, retry_delay, _retry)
 
+    async def _async_follow_pending(self, border_router: MatterBorderRouter) -> None:
+        """Follow a change which is under way: a restart ends the wait for it."""
+        try:
+            dataset = await border_router.async_get_pending_dataset_tlvs()
+        except HomeAssistantError as err:
+            LOGGER.debug("Failed to read a pending Thread dataset: %s", err)
+        else:
+            if dataset:
+                async_follow_pending_dataset(self.hass, dataset)
+
     async def _async_followed(self, router: _Router, endpoint: MatterEndpoint) -> bool:
         """Return whether the router's network is one imported here."""
         network = get_extended_pan_id(endpoint) or router.imported_network
@@ -465,7 +644,7 @@ class ThreadDatasetImporter:
         return await async_get_dataset_source(self.hass, network) == DOMAIN
 
     def _subscribe(self, node_id: int, endpoint: MatterEndpoint) -> Callable[[], None]:
-        """Schedule a read when the router's dataset timestamp, address or network changes."""
+        """Register the router, and read it again when its dataset or identity changes."""
         key = (node_id, endpoint.endpoint_id)
 
         def updated_callback(event: EventType, data: Any) -> None:
@@ -484,6 +663,26 @@ class ThreadDatasetImporter:
             )
             for path in get_dataset_attribute_paths(endpoint)
         ]
+
+        @callback
+        def network_set(dataset: bytes) -> None:
+            # Gone by while the router reports no network, as after an import
+            if router := self._routers.get(key):
+                router.imported_network = dataset_extended_pan_id(dataset)
+
+        border_router = MatterBorderRouter(self.matter_client, *key, network_set)
+        unsubscribes.append(
+            async_register_border_router(self.hass, DOMAIN, border_router)
+        )
+        if endpoint.get_attribute_value(
+            None,
+            clusters.ThreadBorderRouterManagement.Attributes.PendingDatasetTimestamp,
+        ) not in (None, NullValue):
+            self.entry.async_create_background_task(
+                self.hass,
+                self._async_follow_pending(border_router),
+                name=f"matter_thread_pending_dataset_{key[0]}_{key[1]}",
+            )
 
         def unsubscribe() -> None:
             for unsubscribe_path in unsubscribes:
