@@ -1,6 +1,6 @@
 """Tests for the number platform."""
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -264,10 +264,21 @@ async def test_set_fryer_temp_rounds_to_step(
     assert hass.states.get(DUAL_FRYER_TEMP).state == "180"
 
 
+@pytest.mark.parametrize(
+    ("celsius", "fahrenheit"),
+    [
+        # 356 °F, rounded to the CS158's 10 degree step
+        ("180", 360),
+        # 325.4 °F is closer to 330 than to 320
+        ("163", 330),
+    ],
+)
 async def test_set_fryer_temp_in_fahrenheit(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    celsius: str,
+    fahrenheit: int,
 ) -> None:
     """Test a fryer set to Fahrenheit gets the temperature in its own unit."""
     mock_devices_response(aioclient_mock, FRYER)
@@ -275,17 +286,16 @@ async def test_set_fryer_temp_in_fahrenheit(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # 180 °C is 356 °F, rounded to the CS158's 10 degree step
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: FRYER_TEMP, NumberServiceArgument.VALUE: "180"},
+        {TargetKey.ENTITY_ID: FRYER_TEMP, NumberServiceArgument.VALUE: celsius},
         blocking=True,
     )
 
     coordinator = config_entry.runtime_data
     fryer = coordinator.manager.devices.air_fryers[0]
-    assert coordinator.fryer_cook_settings(fryer, 1).temperature == 360
+    assert coordinator.fryer_cook_settings(fryer, 1).temperature == fahrenheit
 
 
 @pytest.mark.parametrize(
@@ -313,3 +323,30 @@ async def test_fryer_temp_step(
 
     state = hass.states.get(entity_id)
     assert state.attributes[NumberEntityCapabilityAttribute.STEP] == step
+
+
+async def test_set_fryer_temp_updates_only_the_fryer(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a changed setting doesn't update the entities of other devices."""
+    mock_devices_response(aioclient_mock, FRYER)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    other_device = Mock()
+    config_entry.async_on_unload(
+        config_entry.runtime_data.async_add_listener(other_device, "other-device")
+    )
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: FRYER_TEMP, NumberServiceArgument.VALUE: "180"},
+        blocking=True,
+    )
+
+    assert float(hass.states.get(FRYER_TEMP).state) == pytest.approx(182, abs=0.5)
+    other_device.assert_not_called()

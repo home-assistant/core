@@ -216,7 +216,12 @@ class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
     async def async_press(self) -> None:
         """Send the cooking mode, temperature and time to the basket."""
         settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
-        # The last poll can be up to a minute old; check the basket as it is now
+        state = self.device.get_chamber_state(self._chamber)
+        # The last poll can be up to a minute old; check the basket as it is now.
+        # pyvesync keeps the last status if the fryer doesn't report a valid one,
+        # so clear it to only accept a status from this update.
+        if state is not None:
+            state.cook_status = None
         try:
             await self.device.update()
         except VeSyncError as err:
@@ -224,13 +229,12 @@ class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
                 translation_domain=DOMAIN, translation_key="api_response_error"
             ) from err
         # The other entities of the fryer show the state that was just read
-        self.coordinator.async_update_listeners()
+        self.coordinator.async_update_device_listeners(self.device)
         if settings.temp_unit != self.device.temp_unit:
             # The fryer changed its unit, so the shown settings started over
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_unit_changed"
             )
-        state = self.device.get_chamber_state(self._chamber)
         if state is None or state.cook_status is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="fryer_status_unknown"
