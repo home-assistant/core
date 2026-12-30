@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping
 import copy
 import logging
 import secrets
+import sys
 import threading
 import time
 from types import MappingProxyType
@@ -258,8 +259,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if (new_debug_enabled := _LOGGER.isEnabledFor(logging.DEBUG)) == debug_enabled:
             return
         debug_enabled = new_debug_enabled
-        # enable PyAV logging iff Stream logger is set to debug
-        set_pyav_logging(new_debug_enabled)
+        # Before PyAV is loaded, the worker sets the level when it imports av
+        if "av" in sys.modules:
+            set_pyav_logging(new_debug_enabled)
 
     # Only pass through PyAV log messages if stream logging is above DEBUG
     cancel_logging_listener = hass.bus.async_listen(
@@ -269,8 +271,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # at logging.WARNING. Set those Logger levels to logging.ERROR
     for logging_namespace in ("libav.mp4", "libav.swscaler"):
         logging.getLogger(logging_namespace).setLevel(logging.ERROR)
-
-    # PyAV is imported lazily by the stream worker, which sets the libav log level
 
     # Keep import here so that we can import stream integration without installing reqs
     from .recorder import async_setup_recorder  # noqa: PLC0415

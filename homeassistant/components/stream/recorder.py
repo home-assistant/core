@@ -63,8 +63,6 @@ class RecorderOutput(StreamOutput):
 
     async def async_record(self) -> None:
         """Handle saving stream."""
-        import av  # noqa: PLC0415
-
         os.makedirs(os.path.dirname(self.video_path), exist_ok=True)
 
         pts_adjuster: dict[str, int | None] = {"video": None, "audio": None}
@@ -87,6 +85,8 @@ class RecorderOutput(StreamOutput):
             nonlocal output, output_v, output_a
             nonlocal last_stream_id, running_duration, last_sequence
             # fmt: on
+            import av  # noqa: PLC0415
+
             # Because the stream_worker is in a different
             # thread from the record service, the lookback
             # segments may still overlap with recorder ones

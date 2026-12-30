@@ -1,6 +1,7 @@
 """Image processing for cameras."""
 
 import logging
+import threading
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
@@ -85,12 +86,15 @@ class TurboJPEGSingleton:
     """
 
     __instance: TurboJPEG | Literal[False] | None = None
+    __lock = threading.Lock()
 
     @staticmethod
     def instance() -> TurboJPEG | Literal[False] | None:
         """Singleton for TurboJPEG."""
         if TurboJPEGSingleton.__instance is None:
-            TurboJPEGSingleton()
+            with TurboJPEGSingleton.__lock:
+                if TurboJPEGSingleton.__instance is None:
+                    TurboJPEGSingleton()
         return TurboJPEGSingleton.__instance
 
     @staticmethod
@@ -110,8 +114,3 @@ class TurboJPEGSingleton:
                 " Camera snapshot performance will be sub-optimal"
             )
             TurboJPEGSingleton.__instance = False
-
-
-# TurboJPEG loads libraries that do blocking I/O (and imports numpy), so it isn't
-# created at import. Async callers await async_ensure_turbojpeg before scaling;
-# the stream keyframe converter already runs in the executor.

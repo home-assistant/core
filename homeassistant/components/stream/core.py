@@ -7,8 +7,7 @@ from dataclasses import dataclass, field
 import datetime as dt
 from enum import IntEnum
 import logging
-import types
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from aiohttp import web
 
@@ -27,6 +26,7 @@ from .const import (
 if TYPE_CHECKING:
     from av import Packet, VideoCodecContext
     import numpy as np
+    from turbojpeg import TurboJPEG
 
     from homeassistant.components.camera import DynamicStreamSettings
 
@@ -409,28 +409,6 @@ class StreamView(HomeAssistantView):
         raise NotImplementedError
 
 
-def _numpy() -> types.ModuleType:
-    """Import numpy only when an image is transformed."""
-    import numpy as np  # noqa: PLC0415
-
-    return np
-
-
-TRANSFORM_IMAGE_FUNCTION = (
-    lambda image: image,  # Unused
-    lambda image: image,  # No transform
-    lambda image: _numpy().fliplr(image).copy(),  # Mirror
-    lambda image: _numpy().rot90(image, 2).copy(),  # Rotate 180
-    lambda image: _numpy().flipud(image).copy(),  # Flip
-    lambda image: _numpy().flipud(_numpy().rot90(image)).copy(),  # Rotate left and flip
-    lambda image: _numpy().rot90(image).copy(),  # Rotate left
-    lambda image: (
-        _numpy().flipud(_numpy().rot90(image, -1)).copy()
-    ),  # Rotate right and flip
-    lambda image: _numpy().rot90(image, -1).copy(),  # Rotate right
-)
-
-
 class KeyFrameConverter:
     """Generate and get an image from the last keyframe.
 
@@ -457,7 +435,8 @@ class KeyFrameConverter:
         self._event: asyncio.Event = asyncio.Event()
         self._hass = hass
         self._image: bytes | None = None
-        self._turbojpeg: Any = None  # created on first use, in the executor
+        # TurboJPEG is created on first use, in the executor
+        self._turbojpeg: TurboJPEG | Literal[False] | None = None
         self._lock = asyncio.Lock()
         self._codec_context: VideoCodecContext | None = None
         self._stream_settings = stream_settings
@@ -494,7 +473,21 @@ class KeyFrameConverter:
     @staticmethod
     def transform_image(image: np.ndarray, orientation: int) -> np.ndarray:
         """Transform image to a given orientation."""
-        return TRANSFORM_IMAGE_FUNCTION[orientation](image)  # type: ignore[no-any-return]
+        # Keep import here so numpy is only loaded once an image is generated
+        import numpy as np  # noqa: PLC0415
+
+        transform_image_function = (
+            lambda img: img,  # Unused
+            lambda img: img,  # No transform
+            lambda img: np.fliplr(img).copy(),  # Mirror
+            lambda img: np.rot90(img, 2).copy(),  # Rotate 180
+            lambda img: np.flipud(img).copy(),  # Flip
+            lambda img: np.flipud(np.rot90(img)).copy(),  # Rotate left and flip
+            lambda img: np.rot90(img).copy(),  # Rotate left
+            lambda img: np.flipud(np.rot90(img, -1)).copy(),  # Rotate right and flip
+            lambda img: np.rot90(img, -1).copy(),  # Rotate right
+        )
+        return transform_image_function[orientation](image)
 
     def _generate_image(self, width: int | None, height: int | None) -> None:
         """Generate the keyframe image.

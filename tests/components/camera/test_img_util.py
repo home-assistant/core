@@ -1,7 +1,10 @@
 """Test img_util module."""
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
-from unittest.mock import patch
+import threading
+import time
+from unittest.mock import Mock, patch
 
 import pytest
 from turbojpeg import TurboJPEG
@@ -26,6 +29,33 @@ def test_turbojpeg_singleton() -> None:
     """Verify the instance always gives back the same."""
     _clear_turbojpeg_singleton()
     assert TurboJPEGSingleton.instance() == TurboJPEGSingleton.instance()
+
+
+def test_turbojpeg_created_once_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test concurrent first calls create TurboJPEG only once."""
+    monkeypatch.setattr(TurboJPEGSingleton, "_TurboJPEGSingleton__instance", None)
+    barrier = threading.Barrier(4)
+    created: list[Mock] = []
+
+    def _create_turbojpeg() -> Mock:
+        time.sleep(0.05)
+        created.append(Mock())
+        return created[-1]
+
+    def _get_instance(_: int) -> object:
+        barrier.wait()
+        return TurboJPEGSingleton.instance()
+
+    with (
+        patch("turbojpeg.TurboJPEG", side_effect=_create_turbojpeg),
+        ThreadPoolExecutor(4) as executor,
+    ):
+        instances = list(executor.map(_get_instance, range(4)))
+
+    assert len(created) == 1
+    assert instances == [created[0]] * 4
 
 
 def test_scale_jpeg_camera_image() -> None:

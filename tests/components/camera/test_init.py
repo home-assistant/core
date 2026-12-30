@@ -6,6 +6,7 @@ from enum import StrEnum
 import errno
 from http import HTTPStatus
 import io
+import sys
 import threading
 from types import ModuleType
 from typing import Any
@@ -160,6 +161,26 @@ async def test_turbojpeg_not_created_at_setup(
 
     mock_turbojpeg_class.assert_not_called()
     assert not TurboJPEGSingleton.created()
+
+
+@pytest.mark.timeout(20)
+async def test_camera_and_stream_imports_do_not_load_numpy_or_pyav() -> None:
+    """Test importing camera and stream does not import numpy, PyAV or TurboJPEG.
+
+    They are imported on first use, in the executor, so they must not
+    come back as a side effect of importing these integrations.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import homeassistant.components.camera, homeassistant.components.stream, "
+        "homeassistant.components.stream.recorder; import sys; "
+        "print(sorted(m for m in ('av', 'numpy', 'turbojpeg') if m in sys.modules))",
+        stdout=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await process.communicate()
+    assert process.returncode == 0
+    assert stdout.decode().strip() == "[]"
 
 
 @pytest.mark.usefixtures("image_mock_url")
