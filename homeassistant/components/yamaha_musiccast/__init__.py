@@ -76,6 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MusicCastConfigEntry) ->
         manufacturer=BRAND,
         model=coordinator.data.model_name,
         sw_version=str(coordinator.data.system_version),
+        configuration_url=coordinator.musiccast.web_page_url,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

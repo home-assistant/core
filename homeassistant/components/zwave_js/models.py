@@ -1,7 +1,7 @@
 """Provide models for the Z-Wave integration."""
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, override
@@ -17,7 +17,7 @@ from zwave_js_server.model.value import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.const import Platform
 from homeassistant.helpers.entity import EntityDescription
 
 if TYPE_CHECKING:
@@ -115,22 +115,6 @@ class PlatformZwaveDiscoveryInfo:
 
 
 @dataclass
-class ZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity."""
-
-    # helper data to use in platform setup
-    platform_data: Any = None
-    # data template to use in platform logic
-    platform_data_template: BaseDiscoverySchemaDataTemplate | None = None
-    # hint for the platform about this discovered entity
-    platform_hint: str | None = ""
-    # bool to specify whether entity should be enabled by default
-    entity_registry_enabled_default: bool = True
-    # the entity category for the discovered entity
-    entity_category: EntityCategory | None = None
-
-
-@dataclass
 class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     """Z-Wave Value discovery schema.
 
@@ -218,6 +202,9 @@ class NewZWaveDiscoverySchema:
     # [optional] additional values that MAY NOT be present
     # on the node for this scheme to pass
     absent_values: list[ZWaveValueDiscoverySchema] | None = None
+    # [optional] the primary value must pass this filter, for conditions
+    # that the value schema can't express
+    primary_value_filter: Callable[[ZwaveValue], bool] | None = None
     # [optional] bool to specify if this primary value may be discovered
     # by multiple platforms
     allow_multi: bool = False

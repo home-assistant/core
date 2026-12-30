@@ -154,7 +154,9 @@ class AlexaConfigStore:
         """Initialize a configuration store."""
         self._data: dict[str, Any] | None = None
         self._hass = hass
-        self._store: Store = Store(hass, self._STORAGE_VERSION, self._STORAGE_KEY)
+        self._store: Store = Store(
+            hass, self._STORAGE_VERSION, self._STORAGE_KEY, owner=DOMAIN
+        )
 
     @property
     def authorized(self) -> bool:

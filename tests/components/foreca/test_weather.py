@@ -58,6 +58,23 @@ async def test_weather(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+async def test_weather_data_is_not_rounded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test the current weather and the forecasts are requested with decimals."""
+    with patch("homeassistant.components.foreca.PLATFORMS", [Platform.WEATHER]):
+        await init_integration(hass, mock_config_entry)
+
+    for method in (
+        mock_foreca_client.current,
+        mock_foreca_client.forecast_hourly,
+        mock_foreca_client.forecast_daily,
+    ):
+        assert method.await_args.kwargs["rounding"] == 0
+
+
 @pytest.mark.usefixtures("mock_foreca_client")
 @pytest.mark.parametrize("forecast_type", ["daily", "hourly"])
 async def test_forecast(

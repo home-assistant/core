@@ -48,4 +48,4 @@ async def async_remove_entry(
     hass: HomeAssistant, entry: TankerkoenigConfigEntry
 ) -> None:
     """Remove the cached station data of a removed config entry."""
-    await station_cache(hass, entry.entry_id).async_remove()
+    await station_cache(hass, entry).async_remove()

@@ -2202,6 +2202,10 @@
             'validDPTs': list([
               dict({
                 'main': 20,
+                'sub': 11,
+              }),
+              dict({
+                'main': 20,
                 'sub': 102,
               }),
               dict({

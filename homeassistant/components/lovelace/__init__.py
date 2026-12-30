@@ -339,7 +339,10 @@ async def _async_migrate_default_config(
 
     # 2. Skip if old storage data does not exist
     old_store = Store[dict[str, Any]](
-        hass, dashboard.CONFIG_STORAGE_VERSION, dashboard.CONFIG_STORAGE_KEY_DEFAULT
+        hass,
+        dashboard.CONFIG_STORAGE_VERSION,
+        dashboard.CONFIG_STORAGE_KEY_DEFAULT,
+        owner=DOMAIN,
     )
     old_data = await old_store.async_load()
     if old_data is None or old_data.get("config") is None:
@@ -373,6 +376,7 @@ async def _async_migrate_default_config(
         hass,
         dashboard.CONFIG_STORAGE_VERSION,
         dashboard.CONFIG_STORAGE_KEY.format(DOMAIN),
+        owner=DOMAIN,
     )
     if await new_store.async_load() is None:
         await new_store.async_save(old_data)

@@ -6,6 +6,7 @@ from typing import Final, override
 
 from whirlpool.oven import Cavity as OvenCavity, CookMode, Oven
 from whirlpool.refrigerator import Refrigerator
+from whirlpool.types import CommandResult
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import UnitOfTemperature
@@ -41,7 +42,7 @@ class WhirlpoolSelectDescription(SelectEntityDescription):
     """Class describing Whirlpool select entities."""
 
     value_fn: Callable[[Refrigerator], str | None]
-    set_fn: Callable[[Refrigerator, str], Awaitable[bool]]
+    set_fn: Callable[[Refrigerator, str], Awaitable[CommandResult]]
 
 
 REFRIGERATOR_DESCRIPTIONS: Final[tuple[WhirlpoolSelectDescription, ...]] = (
