@@ -721,6 +721,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         # that follows straight back to this form.
         self._forced_2fa = False
 
+        if self._resume_step_id == "reauth_confirm":
+            return await self._validate_and_create_entry(None, self._resume_step_id)
         return await self.async_step_user(self._credentials_input())
 
     async def _show_verification_code_form(

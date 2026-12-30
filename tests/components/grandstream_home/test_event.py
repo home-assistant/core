@@ -11,6 +11,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.grandstream_home.const import (
@@ -306,6 +307,36 @@ async def test_event_entities_removed_on_unload(
             "di_1_alarm_active",
             "di_1_doorbell_active",
         ),
+        (
+            "GDS",
+            "GDS3726Q",
+            "di_1_quick_key_1_active",
+            "di_1_doorbell_active",
+        ),
+        (
+            "GDS",
+            "GDS3725",
+            "di_1_doorbell_active",
+            "di_1_quick_key_1_active",
+        ),
+        (
+            "GSC",
+            "GSC3560",
+            "di_1_alarm_active",
+            "di_1_doorbell_active",
+        ),
+        (
+            "GDS",
+            "GDS3722",
+            "di_2_alarm_active",
+            "sip",
+        ),
+        (
+            "GDS",
+            "GDS3725",
+            "sip",
+            "di_1_quick_key_1_active",
+        ),
     ],
 )
 async def test_event_types_follow_the_device_capabilities(
@@ -347,6 +378,167 @@ async def test_event_types_follow_the_device_capabilities(
 
     assert expected in all_event_types
     assert unexpected not in all_event_types
+
+
+async def _async_setup_model_entry(
+    hass: HomeAssistant, device_type: str, product_model: str
+) -> MockConfigEntry:
+    """Set up a config entry for a specific product model."""
+    entry = MockConfigEntry(
+        domain="grandstream_home",
+        title=product_model,
+        unique_id="aa:bb:cc:dd:ee:ff",
+        minor_version=2,
+        data={
+            "host": "192.168.1.100",
+            "username": "gdsha",
+            "password": "password",
+            "type": device_type,
+            "model": product_model,
+            "port": 443,
+            "verify_ssl": False,
+            "webhook_id": "test-webhook-id",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")
+@pytest.mark.parametrize("di_mode", [6, 7, 8, 9])
+@pytest.mark.parametrize(
+    ("di_state", "state_name", "active"),
+    [(1, "active", True), (0, "inactive", False)],
+)
+async def test_digital_input_quick_key_call_event(
+    hass: HomeAssistant,
+    di_mode: int,
+    di_state: int,
+    state_name: str,
+    active: bool,
+) -> None:
+    """Test digital input quick key call modes update the event entity."""
+    entry = await _async_setup_model_entry(hass, "GDS", "GDS3726Q")
+    entity_id = "event.gds3726q_digital_input"
+
+    _fire_biz(
+        hass,
+        entry.entry_id,
+        "4",
+        diInputId="2",
+        diMode=di_mode,
+        diEventState=di_state,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    key_id = di_mode - 5
+    assert state.attributes["event_type"] == f"di_2_quick_key_{key_id}_{state_name}"
+    assert state.attributes["mode"] == f"quick_key_{key_id}"
+    assert state.attributes["port"] == "2"
+    assert state.attributes["active"] is active
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")
+@pytest.mark.parametrize(
+    ("payload", "entity_id", "expected_event_type"),
+    [
+        pytest.param(
+            {
+                "type": "access",
+                "mac": "00:0B:82:12:34:56",
+                "eventDetails": [{"data": {"accessType": 0}, "eventMessage": "RFID"}],
+            },
+            DOOR_ACCESS_ENTITY,
+            "rfid",
+            id="access",
+        ),
+        pytest.param(
+            {
+                "type": "alert",
+                "mac": "00:0B:82:12:34:56",
+                "eventDetails": [{"data": {"alertType": 2}, "eventMessage": "Tamper"}],
+            },
+            ALARM_ENTITY,
+            "tamper",
+            id="alarm",
+        ),
+        pytest.param(
+            {
+                "type": "biz",
+                "bizType": "3",
+                "mac": "00:0B:82:12:34:56",
+                "detailMap": {"quickKeyId": "2"},
+            },
+            KEY_PRESS_ENTITY,
+            "quick_key_2",
+            id="key-press",
+        ),
+        pytest.param(
+            {
+                "type": "biz",
+                "bizType": "4",
+                "mac": "00:0B:82:12:34:56",
+                "detailMap": {"diInputId": "1", "diMode": 2, "diEventState": 1},
+            },
+            DIGITAL_INPUT_ENTITY,
+            "di_1_open_signal_active",
+            id="digital-input",
+        ),
+        pytest.param(
+            {
+                "type": "biz",
+                "bizType": "4",
+                "mac": "00:0B:82:12:34:56",
+                "detailMap": {"diInputId": "1", "diMode": 6, "diEventState": 1},
+            },
+            DIGITAL_INPUT_ENTITY,
+            "di_1_quick_key_1_active",
+            id="digital-input-quick-key",
+        ),
+    ],
+)
+async def test_notification_through_registered_webhook(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+    payload: dict[str, Any],
+    entity_id: str,
+    expected_event_type: str,
+) -> None:
+    """Test a raw webhook payload updates the entity via the registered webhook."""
+    client = await hass_client_no_auth()
+
+    response = await client.post(
+        f"/api/webhook/{init_integration.data['webhook_id']}", json=payload
+    )
+    await hass.async_block_till_done()
+
+    assert response.status == 200
+    assert (await response.json())["success"] is True
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["event_type"] == expected_event_type
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")
+async def test_doorbell_digital_input_ignored_without_doorbell_key(
+    hass: HomeAssistant,
+) -> None:
+    """Test doorbell DI notifications are ignored on a model without doorbell."""
+    entry = await _async_setup_model_entry(hass, "GDS", "GDS3726Q")
+    entity_id = "event.gds3726q_digital_input"
+
+    _fire_biz(hass, entry.entry_id, "4", diInputId="1", diMode=5, diEventState=1)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes.get("event_type") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")

@@ -51,7 +51,12 @@ from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: Final = [Platform.BUTTON, Platform.CLIMATE, Platform.WATER_HEATER]
+PLATFORMS: Final = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CLIMATE,
+    Platform.WATER_HEATER,
+]
 
 _YAML_BREAKS_IN_HA_VERSION: Final = "2027.7.0"
 
