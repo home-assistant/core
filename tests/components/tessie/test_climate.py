@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.exceptions import InvalidRequest
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -222,11 +223,11 @@ async def test_errors(hass: HomeAssistant) -> None:
     await setup_platform(hass, [Platform.CLIMATE])
     entity_id = "climate.test_climate"
 
-    # Test setting climate on with unknown error
+    invalid_request = InvalidRequest()
     with (
         patch(
             "tesla_fleet_api.tessie.Vehicle.stop_climate",
-            side_effect=ERROR_UNKNOWN,
+            side_effect=invalid_request,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
     ):
@@ -237,9 +238,9 @@ async def test_errors(hass: HomeAssistant) -> None:
             blocking=True,
         )
     mock_set.assert_awaited_once_with()
-    assert error.value.__cause__ == ERROR_UNKNOWN
+    assert error.value.__cause__ == invalid_request
     assert error.value.translation_domain == "tessie"
-    assert error.value.translation_key == "cannot_connect"
+    assert error.value.translation_key == "command_failed"
 
     # Test setting climate on with connection error
     with (
