@@ -35,6 +35,7 @@ class GroupAddressEntity(TypedDict):
 
     platform: str
     unique_id: str
+    entity_id: str | None  # None without an entity registry entry
     ui: bool
     disabled: bool  # disabled in the entity registry
 

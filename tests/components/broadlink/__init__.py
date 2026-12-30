@@ -253,6 +253,30 @@ class BroadlinkMP1BG1Device(BroadlinkDevice):
         return mock_api
 
 
+class BroadlinkHysenDevice(BroadlinkDevice):
+    """Mock device for Hysen with special mocking of api return values."""
+
+    def get_mock_api(self):
+        """Return a mock device (API) with support for get_full_status calls."""
+        mock_api = super().get_mock_api()
+        mock_api.get_full_status.return_value = {
+            "active": 1,
+            "auto_mode": 0,
+            "dayofweek": 1,
+            "external_temp": 30,
+            "hour": 2,
+            "min": 3,
+            "power": 1,
+            "room_temp": 22,
+            "sec": 4,
+            "sensor": 0,
+            "svh": 35,
+            "svl": 5,
+            "thermostat_temp": 23,
+        }
+        return mock_api
+
+
 class BroadlinkSP4BDevice(BroadlinkDevice):
     """Mock device for SP4b with special mocking of api return values."""
 
@@ -268,6 +292,8 @@ def get_device(name):
     dev_type = BROADLINK_DEVICES[name][5]
     if dev_type == 0x4EB5:
         return BroadlinkMP1BG1Device(name, *BROADLINK_DEVICES[name])
+    if dev_type == 0x4EAD:
+        return BroadlinkHysenDevice(name, *BROADLINK_DEVICES[name])
     if dev_type == 0x5115:
         return BroadlinkSP4BDevice(name, *BROADLINK_DEVICES[name])
     return BroadlinkDevice(name, *BROADLINK_DEVICES[name])

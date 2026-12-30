@@ -1,13 +1,11 @@
-"""The tests for the button platform of evohome.
+"""The tests for the button platform of evohome."""
 
-All evohome systems have a controller and at least one zone.
-"""
-
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from unittest.mock import patch
 
-from evohomeasync2 import exceptions as evo_exc
+from evohomeasync2 import ControlSystem, exceptions as evo_exc
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
@@ -17,72 +15,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import setup_evohome
-from .const import TEST_INSTALLS
+pytestmark = pytest.mark.usefixtures("button_only", "evohome")
 
 
 @pytest.fixture
-def reset_button_id(
-    entity_registry: er.EntityRegistry,
-    entity_id: Callable[[Platform, str], str],
-) -> Callable[[str], str]:
-    """Return a helper to lookup the entity_id of an entity's reset button."""
-
-    def get_reset_button_id(parent_id: str) -> str:
-        """Return the entity_id of the reset button of the parent entity."""
-
-        parent = entity_registry.async_get(parent_id)
-        assert parent is not None, f"Entity not found: {parent_id}"
-
-        return entity_id(Platform.BUTTON, f"{parent.unique_id}_reset")
-
-    return get_reset_button_id
+def button_only() -> Generator[None]:
+    """Set up only the button platform."""
+    with patch("homeassistant.components.evohome.PLATFORMS", [Platform.BUTTON]):
+        yield
 
 
 @pytest.fixture
-def system_button_id(ctl_id: str, reset_button_id: Callable[[str], str]) -> str:
-    """Return the entity_id of the system reset button."""
-
-    return reset_button_id(ctl_id)
-
-
-@pytest.fixture
-def dhw_button_id(dhw_id: str, reset_button_id: Callable[[str], str]) -> str:
-    """Return the entity_id of the DHW reset button."""
-
-    return reset_button_id(dhw_id)
-
-
-@pytest.fixture
-def zone_button_id(zone_id: str, reset_button_id: Callable[[str], str]) -> str:
-    """Return the entity_id of the first zone's reset button."""
-
-    return reset_button_id(zone_id)
-
-
-@pytest.mark.parametrize("install", [*TEST_INSTALLS, "botched"])
-@pytest.mark.usefixtures("evohome")
-async def test_setup_platform(
-    hass: HomeAssistant,
-    snapshot: SnapshotAssertion,
-) -> None:
-    """Test that button entities are created after setup of evohome."""
-
-    button_states = hass.states.async_all(BUTTON_DOMAIN)
-    assert button_states
-
-    for x in button_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
-
-
-@pytest.mark.parametrize("install", ["default"])
-async def test_registered_entity_id_is_kept(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    config: dict[str, str],
-    install: str,
-) -> None:
-    """Test a button registered before it had a device keeps its entity_id."""
+def registered_button(entity_registry: er.EntityRegistry) -> None:
+    """Register the system reset button, as it was before it had a device."""
 
     entity_registry.async_get_or_create(
         BUTTON_DOMAIN,
@@ -91,8 +36,54 @@ async def test_registered_entity_id_is_kept(
         suggested_object_id="reset_my_home",
     )
 
-    async for _ in setup_evohome(hass, config, install=install):
-        pass
+
+@pytest.fixture
+def system_button_id(
+    tcs: ControlSystem, entity_id: Callable[[Platform, str], str]
+) -> str:
+    """Return the entity_id of the system reset button."""
+
+    return entity_id(Platform.BUTTON, f"{tcs.id}_reset")
+
+
+@pytest.fixture
+def dhw_button_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
+    """Return the entity_id of the DHW reset button."""
+
+    assert tcs.hotwater is not None, "Fixture has no DHW zone"
+
+    return entity_id(Platform.BUTTON, f"{tcs.hotwater.id}_reset")
+
+
+@pytest.fixture
+def zone_button_id(
+    tcs: ControlSystem, entity_id: Callable[[Platform, str], str]
+) -> str:
+    """Return the entity_id of the first zone's reset button."""
+
+    return entity_id(Platform.BUTTON, f"{tcs.zones[0].id}_reset")
+
+
+# in h032585, the zone has the same id as its controller
+@pytest.mark.parametrize("install", ["h032585", "sys_006"])
+async def test_setup_platform(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the buttons created after setup of evohome."""
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("registered_button")  # is set up before evohome
+async def test_registered_entity_id_is_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a button registered before it had a device keeps its entity_id."""
 
     entry = entity_registry.async_get("button.reset_my_home")
     assert entry is not None
@@ -102,7 +93,6 @@ async def test_registered_entity_id_is_kept(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("evohome")
 async def test_system_reset_button_press(
     hass: HomeAssistant,
     system_button_id: str,
@@ -121,7 +111,6 @@ async def test_system_reset_button_press(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("evohome")
 async def test_zone_reset_button_press(
     hass: HomeAssistant,
     zone_button_id: str,
@@ -140,7 +129,6 @@ async def test_zone_reset_button_press(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("evohome")
 async def test_dhw_reset_button_press(
     hass: HomeAssistant,
     dhw_button_id: str,
@@ -159,7 +147,6 @@ async def test_dhw_reset_button_press(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.usefixtures("evohome")
 async def test_button_press_api_call_failed(
     hass: HomeAssistant,
     system_button_id: str,
@@ -192,7 +179,6 @@ async def test_button_press_api_call_failed(
         pytest.param("zone_button_id", "clear_zone_override", id="zone"),
     ],
 )
-@pytest.mark.usefixtures("evohome")
 async def test_reset_button_translation_key(
     entity_registry: er.EntityRegistry,
     request: pytest.FixtureRequest,

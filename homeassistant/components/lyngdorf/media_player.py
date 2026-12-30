@@ -249,21 +249,21 @@ class LyngdorfZoneBDevice(LyngdorfDevice):
     @property
     def source(self) -> str | None:
         """Return the current input source."""
-        return self._zone_b.source_selector.value
+        return self._zone_b.source.value
 
     @override
     @property
     def source_list(self) -> list[str] | None:
         """Return the list of available sources."""
-        return self._zone_b.source_selector.options
+        return self._zone_b.source.options
 
     @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
         try:
-            await self._zone_b.source_selector.select(source)
+            await self._zone_b.source.select(source)
         except LyngdorfInvalidValueError as err:
-            raise _invalid_option(source, self._zone_b.source_selector.options) from err
+            raise _invalid_option(source, self._zone_b.source.options) from err
 
 
 class LyngdorfMainDevice(LyngdorfDevice):
@@ -319,7 +319,7 @@ class LyngdorfMainDevice(LyngdorfDevice):
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Return the features the device currently offers."""
         features = FEATURES_MAIN
-        if self._receiver.sound_mode_selector is not None:
+        if self._receiver.sound_mode is not None:
             features |= MediaPlayerEntityFeature.SELECT_SOUND_MODE
         player = self._receiver.player
         if player is None or (now_playing := player.now_playing) is None:
@@ -468,13 +468,13 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @property
     def source_list(self) -> list[str] | None:
         """Return a list of available input sources."""
-        return self._receiver.source_selector.options
+        return self._receiver.source.options
 
     @override
     @property
     def sound_mode_list(self) -> list[str] | None:
         """Return a list of available sound modes."""
-        if (selector := self._receiver.sound_mode_selector) is None:
+        if (selector := self._receiver.sound_mode) is None:
             return None
         return selector.options
 
@@ -497,13 +497,13 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @property
     def source(self) -> str | None:
         """Return the current input source."""
-        return self._receiver.source_selector.value
+        return self._receiver.source.value
 
     @override
     @property
     def sound_mode(self) -> str | None:
         """Return the current sound mode."""
-        if (selector := self._receiver.sound_mode_selector) is None:
+        if (selector := self._receiver.sound_mode) is None:
             return None
         return selector.value
 
@@ -541,7 +541,7 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @override
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select sound mode."""
-        selector = self._receiver.sound_mode_selector
+        selector = self._receiver.sound_mode
         if TYPE_CHECKING:
             assert selector is not None
         try:
@@ -553,8 +553,6 @@ class LyngdorfMainDevice(LyngdorfDevice):
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
         try:
-            await self._receiver.source_selector.select(source)
+            await self._receiver.source.select(source)
         except LyngdorfInvalidValueError as err:
-            raise _invalid_option(
-                source, self._receiver.source_selector.options
-            ) from err
+            raise _invalid_option(source, self._receiver.source.options) from err

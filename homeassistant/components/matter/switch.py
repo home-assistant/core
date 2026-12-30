@@ -56,6 +56,8 @@ BOOLEAN_STATE_CONFIGURATION_FEATURE_AUDIBLE = (
     clusters.BooleanStateConfiguration.Bitmaps.Feature.kAudible
 )
 
+CAMERA_FEATURE_PRIVACY = clusters.CameraAvStreamManagement.Bitmaps.Feature.kPrivacy
+
 
 @dataclass
 class _AlarmEnabledState:
@@ -505,10 +507,7 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
         entity_description=MatterNumericSwitchEntityDescription(
-            # Key kept as EveTrvChildLock for backwards compatibility: it is
-            # part of the existing unique_id of entities created before the
-            # vendor ID filter was removed.
-            key="EveTrvChildLock",
+            key="ThermostatKeypadLockout",
             entity_category=EntityCategory.CONFIG,
             translation_key="child_lock",
             device_to_ha=lambda value: None if value is None else value != 0,
@@ -644,6 +643,32 @@ DISCOVERY_SCHEMAS = [
         # Mode is mandatory on every covering, but the bit reverses the lift
         # direction, so a tilt-only covering has nothing to configure
         featuremap_contains=clusters.WindowCovering.Bitmaps.Feature.kLift,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="CameraAvStreamManagementSoftLivestreamPrivacyMode",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="livestream_privacy",
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(
+            clusters.CameraAvStreamManagement.Attributes.SoftLivestreamPrivacyModeEnabled,
+        ),
+        featuremap_contains=CAMERA_FEATURE_PRIVACY,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="CameraAvStreamManagementSoftRecordingPrivacyMode",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="recording_privacy",
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(
+            clusters.CameraAvStreamManagement.Attributes.SoftRecordingPrivacyModeEnabled,
+        ),
+        featuremap_contains=CAMERA_FEATURE_PRIVACY,
     ),
     MatterDiscoverySchema(
         platform=Platform.SWITCH,
