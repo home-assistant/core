@@ -57,7 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None
 
     try:
         devices = await hive.session.startSession(hive_config)
-    except HTTPException as error:
+    except (ClientError, HTTPException, TimeoutError) as error:
         raise ConfigEntryNotReady(
             f"Could not connect to the internet: {error}"
         ) from error
