@@ -127,10 +127,11 @@ class GetNetworkTool(Tool):
         "Read the state of the Zigbee network of the Zigbee Home Automation "
         "integration: the radio type, the channel, the PAN IDs, the "
         "coordinator, and how many devices the network has by type and by "
-        "availability. The counts leave out the coordinator. A 'Router' is a device on mains power that passes "
-        "messages on, and an 'EndDevice' is mostly a battery device that "
-        "talks through one router. Use this for a first look at a Zigbee "
-        "problem, then zha__list_devices for the devices."
+        "availability. The counts leave out the coordinator. A 'Router' is "
+        "a device on mains power that passes messages on, and an "
+        "'EndDevice' is mostly a battery device that talks through one "
+        "router. Use this for a first look at a Zigbee problem, then "
+        "zha__list_devices for the devices."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
