@@ -6,7 +6,7 @@ from typing import cast, override
 
 import probatio
 
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.llm import (
@@ -118,7 +118,8 @@ class ListenTool(Tool):
             """Stop when the time is over."""
             done.set()
 
-        if not hass.data[DATA_MQTT].client.connected:
+        # Without the integration, the subscribe call raises its own error
+        if (mqtt_data := hass.data.get(DATA_MQTT)) and not mqtt_data.client.connected:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="mqtt_not_connected_cannot_listen",
@@ -146,9 +147,9 @@ class ListenTool(Tool):
 
 
 @callback
-def async_register_llm_api(hass: HomeAssistant) -> CALLBACK_TYPE:
-    """Register the MQTT LLM API and return a callback to unregister it."""
-    return async_register_api(
+def async_register_llm_api(hass: HomeAssistant) -> None:
+    """Register the MQTT LLM API."""
+    async_register_api(
         hass,
         StaticAPI(
             hass=hass,

@@ -93,21 +93,21 @@ async def test_not_in_home_assistant_api(
     assert all(tool.integration != DOMAIN for tool in llm_api.tools)
 
 
-async def test_api_follows_config_entry(
-    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+async def test_api_stays_when_config_entry_unloads(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
 ) -> None:
-    """Test the API is only registered while the config entry is loaded."""
-
-    def is_registered() -> bool:
-        return any(api.id == DOMAIN for api in llm.async_get_apis(hass))
-
-    assert not is_registered()
+    """Test a reload does not break requests that also use another API."""
     await mqtt_mock_entry()
-    assert is_registered()
-
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
-    assert not is_registered()
+
+    llm_api = await _async_get_api(hass, hass_admin_user)
+    with pytest.raises(HomeAssistantError):
+        await llm_api.async_call_tool(
+            llm.ToolInput(tool_name=LISTEN_TOOL, tool_args={"topic": "home/#"})
+        )
 
 
 @pytest.mark.parametrize(
@@ -269,6 +269,19 @@ async def test_listen_stops_at_maximum(
     assert [message["payload"] for message in result.data["messages"]] == [
         str(number) for number in range(50)
     ]
+
+
+async def test_listen_mqtt_not_set_up(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test listening without a working MQTT integration."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    llm_api = await _async_get_api(hass, hass_admin_user)
+
+    with pytest.raises(HomeAssistantError, match="make sure MQTT is set up"):
+        await llm_api.async_call_tool(
+            llm.ToolInput(tool_name=LISTEN_TOOL, tool_args={"topic": "home/#"})
+        )
 
 
 @pytest.mark.parametrize(
