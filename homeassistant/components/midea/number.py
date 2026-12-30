@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from midealocal.const import DeviceType
 from midealocal.device import MideaDevice
@@ -163,8 +163,9 @@ class MideaNumber(MideaEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
-        step = self.step
-        value = round(value / step) * step
+        if TYPE_CHECKING:
+            assert self.native_step is not None
+        value = round(value / self.native_step) * self.native_step
         with midea_api_call():
             self._device.set_attribute(
                 attr=self.entity_description.key, value=round(value)

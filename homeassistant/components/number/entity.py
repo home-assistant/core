@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
 import logging
-from math import ceil, floor
+from math import ceil, floor, isclose, log10
 from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
@@ -42,22 +42,22 @@ class NumberEntityDescription(EntityDescription, frozen_or_thawed=True):
     unit_of_measurement: None = None  # Type override, use native_unit_of_measurement
 
 
-def ceil_decimal(value: float, precision: float = 0) -> float:
-    """Return the ceiling of f with d decimals.
+def _drop_noise(value: float) -> float:
+    """Drop floating point noise, like in 2.2 * 100 = 220.00000000000003."""
+    rounded = float(f"{value:.12g}")
+    return rounded if isclose(rounded, value, rel_tol=1e-13) else value
 
-    This is a simple implementation which ignores floating point inexactness.
-    """
+
+def ceil_decimal(value: float, precision: float = 0) -> float:
+    """Return the ceiling of f with d decimals."""
     factor = 10**precision
-    return ceil(value * factor) / factor
+    return ceil(_drop_noise(value * factor)) / factor
 
 
 def floor_decimal(value: float, precision: float = 0) -> float:
-    """Return the floor of f with d decimals.
-
-    This is a simple implementation which ignores floating point inexactness.
-    """
+    """Return the floor of f with d decimals."""
     factor = 10**precision
-    return floor(value * factor) / factor
+    return floor(_drop_noise(value * factor)) / factor
 
 
 CACHED_PROPERTIES_WITH_ATTR_ = {
@@ -119,7 +119,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             NumberEntityCapabilityAttribute.MIN: min_value,
             NumberEntityCapabilityAttribute.MAX: max_value,
             NumberEntityCapabilityAttribute.STEP: self._calculate_step(
-                min_value, max_value
+                min_value, max_value, device_class
             ),
             NumberEntityCapabilityAttribute.MODE: self.mode,
         }
@@ -198,12 +198,19 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @final
     def step(self) -> float:
         """Return the increment/decrement step."""
-        return self._calculate_step(self.min_value, self.max_value)
+        return self._calculate_step(self.min_value, self.max_value, self.device_class)
 
-    def _calculate_step(self, min_value: float, max_value: float) -> float:
+    def _calculate_step(
+        self,
+        min_value: float,
+        max_value: float,
+        device_class: NumberDeviceClass | None,
+    ) -> float:
         """Return the increment/decrement step."""
         if (native_step := self.native_step) is not None:
-            return native_step
+            if (ratio := self._get_state_ratio(device_class)) is None:
+                return native_step
+            return _drop_noise(native_step * ratio)
         step = DEFAULT_STEP
         value_range = abs(max_value - min_value)
         if value_range != 0:
@@ -378,6 +385,10 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
             value_s = str(value)
             prec = len(value_s) - value_s.index(".") - 1 if "." in value_s else 0
+            native_step = self.native_step or 0
+            if native_step > 0 and (ratio := self._get_state_ratio(device_class)):
+                # Round to a quarter of a step or less, so no step is rounded away
+                prec = max(prec, ceil(log10(4 / (native_step * ratio))))
 
             # Suppress ValueError (Could not convert value to float)
             with suppress(ValueError):
@@ -390,6 +401,30 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 return method(value_new, prec)
 
         return value
+
+    def _get_state_ratio(self, device_class: NumberDeviceClass | None) -> float | None:
+        """Return the factor to convert from the native to the configured unit.
+
+        Returns None if both units are the same or the conversion is not a plain
+        multiplication, like between °C and °F.
+        """
+        # device_class is checked first since most of the time we can avoid
+        # the unit conversion
+        if device_class not in UNIT_CONVERTERS:
+            return None
+
+        native_unit_of_measurement = self.__native_unit_of_measurement_compat
+        unit_of_measurement = self.unit_of_measurement
+        converter = UNIT_CONVERTERS[device_class]
+        if (
+            native_unit_of_measurement == unit_of_measurement
+            or not converter.is_proportional(
+                native_unit_of_measurement, unit_of_measurement
+            )
+        ):
+            return None
+
+        return converter.get_unit_ratio(unit_of_measurement, native_unit_of_measurement)
 
     def convert_to_native_value(self, value: float) -> float:
         """Convert a value to the number's native unit."""
@@ -405,10 +440,12 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 assert native_unit_of_measurement
                 assert unit_of_measurement
 
-            return UNIT_CONVERTERS[device_class].converter_factory(
-                unit_of_measurement,
-                native_unit_of_measurement,
-            )(value)
+            return _drop_noise(
+                UNIT_CONVERTERS[device_class].converter_factory(
+                    unit_of_measurement,
+                    native_unit_of_measurement,
+                )(value)
+            )
 
         return value
 
