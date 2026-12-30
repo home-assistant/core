@@ -135,8 +135,9 @@ async def test_remove_config_entry_device(
     integration: MockConfigEntry,
     gateway: BaseSyncGateway,
     hass_ws_client: WebSocketGenerator,
+    receive_message: Callable[[str], None],
 ) -> None:
-    """Test that a device can be removed ok."""
+    """Test that a device can be removed ok, and discovered again."""
     entity_id = "sensor.gps_sensor_1_1"
     node_id = 1
     config_entry = integration
@@ -165,6 +166,17 @@ async def test_remove_config_entry_device(
     )
     assert not entity_registry.async_get(entity_id)
     assert not hass.states.get(entity_id)
+
+    receive_message("1;255;0;0;17;2.3.2\n")
+    receive_message("1;255;3;0;11;GPS Sensor\n")
+    receive_message("1;1;0;0;38;\n")
+    receive_message("1;1;1;0;49;40.741894,-73.989311,12\n")
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "40.741894,-73.989311,12"
 
 
 async def test_remove_config_entry_device_rejects_child_device(
