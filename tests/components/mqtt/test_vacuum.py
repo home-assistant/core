@@ -672,6 +672,41 @@ async def test_clean_segments_config_validation(
     assert error_message in caplog.text
 
 
+@pytest.mark.usefixtures("hass")
+@pytest.mark.parametrize(
+    "hass_config",
+    [
+        help_custom_config(
+            vacuum.DOMAIN, DEFAULT_CONFIG, ({"state_topic": "$share/group/state"},)
+        )
+    ],
+)
+async def test_state_topic_shared_subscription(
+    mqtt_mock_entry: MqttMockHAClientGenerator, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a shared subscription is not accepted as state topic."""
+    await mqtt_mock_entry()
+    assert "Shared subscriptions ($share/) are not supported" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "hass_config",
+    [
+        help_custom_config(
+            vacuum.DOMAIN, DEFAULT_CONFIG, ({"state_topic": "vacuum/+/state"},)
+        )
+    ],
+)
+async def test_state_topic_wildcard(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the state topic accepts a wildcard."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(hass, "vacuum/kitchen/state", '{"state": "cleaning"}')
+    await hass.async_block_till_done()
+    assert hass.states.get("vacuum.mqtttest").state == VacuumActivity.CLEANING
+
+
 async def test_removing_clean_segments_command_topic_resets_feature(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

@@ -34,7 +34,7 @@ from .const import (
 from .entity import MqttEntity, async_setup_entity_entry_helper
 from .models import MqttCommandTemplate, ReceiveMessage
 from .schemas import MQTT_ENTITY_COMMON_SCHEMA
-from .util import valid_publish_topic
+from .util import valid_publish_topic, valid_subscribe_topic
 
 PARALLEL_UPDATES = 0
 
@@ -177,7 +177,7 @@ _BASE_SCHEMA = MQTT_BASE_SCHEMA.extend(
         probatio.Optional(CONF_PAYLOAD_STOP, default=DEFAULT_PAYLOAD_STOP): cv.string,
         probatio.Optional(CONF_SEND_COMMAND_TOPIC): valid_publish_topic,
         probatio.Optional(CONF_SET_FAN_SPEED_TOPIC): valid_publish_topic,
-        probatio.Optional(CONF_STATE_TOPIC): valid_publish_topic,
+        probatio.Optional(CONF_STATE_TOPIC): valid_subscribe_topic,
         probatio.Optional(
             CONF_SUPPORTED_FEATURES, default=DEFAULT_SERVICE_STRINGS
         ): probatio.All(probatio.EnsureList(), [probatio.In(STRING_TO_SERVICE.keys())]),

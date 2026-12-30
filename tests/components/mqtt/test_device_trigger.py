@@ -913,11 +913,28 @@ async def test_duplicate_trigger_update_does_not_register_device(
     )
 
 
+@pytest.mark.parametrize(
+    ("invalid_config", "schema_error"),
+    [
+        pytest.param(
+            {"qos": 3},
+            "Error 'value must be one of [0, 1, 2] at 'qos'' when processing",
+            id="qos",
+        ),
+        pytest.param(
+            {"topic": "$share/group/button1"},
+            "Error 'Shared subscriptions ($share/) are not supported. at 'topic''",
+            id="shared_subscription",
+        ),
+    ],
+)
 async def test_invalid_trigger_update_keeps_current_payload(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     caplog: pytest.LogCaptureFixture,
+    invalid_config: dict[str, Any],
+    schema_error: str,
 ) -> None:
     """Test an invalid trigger update does not replace the current payload.
 
@@ -940,8 +957,7 @@ async def test_invalid_trigger_update_keeps_current_payload(
         ("mqtt", "0AFFD2"), hass.config_entries.async_entries("mqtt")[0].entry_id
     )
     assert device_entry is not None
-    update = json.dumps({**config, "qos": 3})
-    schema_error = "Error 'value must be one of [0, 1, 2] at 'qos'' when processing"
+    update = json.dumps({**config, **invalid_config})
 
     async_fire_mqtt_message(hass, "homeassistant/device_automation/bla1/config", update)
     await hass.async_block_till_done()
