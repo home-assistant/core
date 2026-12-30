@@ -11,12 +11,7 @@ from typing import TYPE_CHECKING, Any, override
 import probatio
 import slugify as unicode_slug
 
-from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_CLOSE,
-    EVENT_SERVICE_REMOVED,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, EVENT_SERVICE_REMOVED
 from homeassistant.core import (
     Context,
     Event,
@@ -949,11 +944,10 @@ def _get_cached_action_parameters(
         def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
             if (
-                event.data[ATTR_DOMAIN] in parameters_cache
-                and event.data[ATTR_SERVICE]
-                in parameters_cache[event.data[ATTR_DOMAIN]]
+                event.data["domain"] in parameters_cache
+                and event.data["service"] in parameters_cache[event.data["domain"]]
             ):
-                parameters_cache[event.data[ATTR_DOMAIN]].pop(event.data[ATTR_SERVICE])
+                parameters_cache[event.data["domain"]].pop(event.data["service"])
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 
