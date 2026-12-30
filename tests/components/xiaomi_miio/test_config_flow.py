@@ -1356,6 +1356,7 @@ async def test_qr_login(hass: HomeAssistant, qr_login: Mock) -> None:
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
     assert result["title"] == TEST_NAME
     assert result["data"] == {
         const.CONF_FLOW_TYPE: CONF_DEVICE,
@@ -1392,6 +1393,7 @@ async def test_qr_login_select_device(hass: HomeAssistant, qr_login: Mock) -> No
         result["flow_id"], {"select_device": options[1]}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
     assert result["data"][CONF_HOST] == TEST_HOST2
 
 
@@ -1414,6 +1416,7 @@ async def test_qr_login_not_approved_yet(hass: HomeAssistant, qr_login: Mock) ->
     approved.set()
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
 
 @pytest.mark.parametrize(
@@ -1447,6 +1450,7 @@ async def test_qr_login_errors(
     qr_login.get_devices.side_effect = None
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
 
 async def test_qr_login_unexpected_error(hass: HomeAssistant, qr_login: Mock) -> None:
@@ -1474,6 +1478,7 @@ async def test_qr_code_unavailable(hass: HomeAssistant, qr_login: Mock) -> None:
     assert result["errors"] == {}
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
 
 
 async def test_qr_login_reauth(hass: HomeAssistant, qr_login: Mock) -> None:
