@@ -153,7 +153,9 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     receiver.power = _switch(False)
     receiver.mute = _switch(False)
     receiver.source_selector = _selector(None, [])
+    receiver.source = _selector(None, [])
     receiver.sound_mode_selector = _selector(None, [])
+    receiver.sound_mode = _selector(None, [])
     receiver.room_perfect_position_selector = _selector(
         "Focus 1", ["Global", "Focus 1"]
     )
@@ -211,6 +213,7 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     zone_b.power = _switch(False)
     zone_b.mute = _switch(False)
     zone_b.source_selector = _selector(None, [])
+    zone_b.source = _selector(None, [])
     zone_b.audio_input_reading = _reading("aux", ["optical", "aux"])
     zone_b.streaming_source_reading = _reading("DLNA", ["AirPlay", "DLNA"])
     receiver.zone_b = zone_b
@@ -223,6 +226,7 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
 def receiver_without_optional_features(mock_receiver: MagicMock) -> MagicMock:
     """Every optional selector and reading absent."""
     mock_receiver.sound_mode_selector = None
+    mock_receiver.sound_mode = None
     mock_receiver.room_perfect_position_selector = None
     mock_receiver.voicing_selector = None
     mock_receiver.audio_information_reading = None
