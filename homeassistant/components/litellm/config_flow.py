@@ -197,7 +197,7 @@ async def _get_models(
         # A backend that is not a LiteLLM proxy may answer `/model/info` with
         # something else, such as its own web page. Without modes to filter by,
         # every model stays selectable.
-        _LOGGER.debug("Could not read the model modes from the proxy: %s", info)
+        _LOGGER.debug("Unexpected /model/info response format; listing all models")
         return models
     # Custom backends often have no mode, so they stay selectable
     allowed = {None, *modes}
