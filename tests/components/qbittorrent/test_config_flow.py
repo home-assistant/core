@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from requests import PreparedRequest
 from requests.exceptions import RequestException
 import requests_mock
 
@@ -210,18 +211,20 @@ async def test_flow_user_already_configured(
 
 
 @pytest.mark.parametrize(
-    ("entry_data", "step_id", "new_credentials"),
+    ("entry_data", "step_id", "new_credentials", "sent_credentials"),
     [
         pytest.param(
             USER_INPUT,
             "reauth_password",
             {CONF_USERNAME: "new_user", CONF_PASSWORD: "new_pass"},
+            "username=new_user&password=new_pass",
             id="password",
         ),
         pytest.param(
             API_KEY_INPUT,
             "reauth_api_key",
             {CONF_API_KEY: "qbt_new_key"},
+            "Bearer qbt_new_key",
             id="api_key",
         ),
     ],
@@ -239,6 +242,7 @@ async def test_reauth(
     entry_data: dict[str, Any],
     step_id: str,
     new_credentials: dict[str, str],
+    sent_credentials: str,
     response: dict[str, Any],
     error: str,
 ) -> None:
@@ -249,6 +253,7 @@ async def test_reauth(
     result = await entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step_id
+    assert result["description_placeholders"]["host"] == "localhost:8080"
     assert result["errors"] == {}
 
     with requests_mock.Mocker() as mock:
@@ -263,10 +268,14 @@ async def test_reauth(
     assert result["errors"] == {"base": error}
     assert entry.data == entry_data
 
+    def has_new_credentials(request: PreparedRequest) -> bool:
+        return sent_credentials in (request.body, request.headers.get("Authorization"))
+
+    # The old credentials match no mocked response, so they can't pass the check
     with requests_mock.Mocker() as mock:
         mock.head(entry_data[CONF_URL])
-        mock.get(VERSION_URL, text="v5.3.1")
-        mock.post(LOGIN_URL, text="Ok.")
+        mock.get(VERSION_URL, text="v5.3.1", additional_matcher=has_new_credentials)
+        mock.post(LOGIN_URL, text="Ok.", additional_matcher=has_new_credentials)
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], new_credentials
         )

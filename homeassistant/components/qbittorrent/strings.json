@@ -33,7 +33,7 @@
         "data_description": {
           "api_key": "[%key:component::qbittorrent::config::step::api_key_auth::data_description::api_key%]"
         },
-        "description": "qBittorrent no longer accepts the stored API key. Enter a new one.",
+        "description": "The qBittorrent server at {host} no longer accepts the stored API key. Enter a new one.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
       "reauth_password": {
@@ -41,7 +41,7 @@
           "password": "[%key:common::config_flow::data::password%]",
           "username": "[%key:common::config_flow::data::username%]"
         },
-        "description": "qBittorrent no longer accepts the stored username and password. Enter the current ones.",
+        "description": "The qBittorrent server at {host} no longer accepts the stored username and password. Enter the current ones.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
       "user": {

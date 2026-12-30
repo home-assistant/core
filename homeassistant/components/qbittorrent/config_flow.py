@@ -22,7 +22,7 @@ from homeassistant.const import (
 )
 
 from .const import DEFAULT_NAME, DEFAULT_URL, DOMAIN
-from .helpers import setup_client
+from .helpers import get_host_and_port, setup_client
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -144,7 +144,12 @@ class QbittorrentConfigFlow(ConfigFlow, domain=DOMAIN):
 
         suggested_values = user_input or {CONF_USERNAME: entry.data.get(CONF_USERNAME)}
         schema = self.add_suggested_values_to_schema(data_schema, suggested_values)
-        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=schema,
+            description_placeholders={"host": get_host_and_port(entry.data[CONF_URL])},
+            errors=errors,
+        )
 
     async def _async_check_credentials(self, data: dict[str, Any]) -> dict[str, str]:
         """Return the errors to show for the credentials."""

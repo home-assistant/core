@@ -102,6 +102,8 @@ class QBittorrentDataCoordinator(DataUpdateCoordinator[SyncMainDataDictionary]):
                 lambda: self.client.torrents_info(torrent_filter)
             )
         except (LoginFailed, Forbidden403Error, Unauthorized401Error) as exc:
+            if is_login_rejected(self.config_entry.data, exc):
+                self.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="login_error"
             ) from exc

@@ -245,16 +245,43 @@ async def test_update_login_error(
     assert all(flow["context"]["source"] == SOURCE_REAUTH for flow in flows)
 
 
-@pytest.mark.parametrize("error", [Forbidden403Error, Unauthorized401Error])
+@pytest.mark.parametrize(
+    ("credentials", "error", "reauth_steps"),
+    [
+        pytest.param(
+            {CONF_USERNAME: "admin", CONF_PASSWORD: "adminadmin"},
+            Unauthorized401Error,
+            ["reauth_password"],
+            id="password_rejected",
+        ),
+        pytest.param(
+            {CONF_USERNAME: "admin", CONF_PASSWORD: "adminadmin"},
+            Forbidden403Error,
+            [],
+            id="password_banned",
+        ),
+        pytest.param(
+            {CONF_API_KEY: "qbt_test_key"},
+            Forbidden403Error,
+            ["reauth_api_key"],
+            id="api_key_rejected",
+        ),
+    ],
+)
 async def test_get_torrents_login_error(
     hass: HomeAssistant,
     mock_qbittorrent: AsyncMock,
-    mock_config_entry: MockConfigEntry,
+    credentials: dict[str, str],
     error: type[Exception],
+    reauth_steps: list[str],
 ) -> None:
     """Test a login error is reported when getting the torrents."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: "http://localhost:8080", CONF_VERIFY_SSL: False, **credentials},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
 
     mock_qbittorrent.torrents_info.side_effect = error
     with pytest.raises(HomeAssistantError) as exc_info:
@@ -266,3 +293,7 @@ async def test_get_torrents_login_error(
             return_response=True,
         )
     assert exc_info.value.translation_key == "login_error"
+
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["step_id"] for flow in flows] == reauth_steps
