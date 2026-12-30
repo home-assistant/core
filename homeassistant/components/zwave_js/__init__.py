@@ -1101,7 +1101,11 @@ class NodeEvents:
 
     @callback
     def async_remove_node_listeners(self, node_id: int) -> None:
-        """Remove the listeners that NodeEvents added to a node."""
+        """Remove the listeners that NodeEvents added to a node.
+
+        Also forget the values that the listeners would rediscover.
+        """
+        self._values_to_rediscover.pop(node_id, None)
         for unsub in self._node_listener_unsubs.pop(node_id, ()):
             unsub()
 
@@ -1123,7 +1127,6 @@ class NodeEvents:
 
         # Remove any old value ids if this is a reinterview.
         self.controller_events.discovered_value_ids.pop(device.id, None)
-        self._values_to_rediscover.pop(node.node_id, None)
 
         # Store the discovery info so it can be reused when re-discovering entities
         value_updates_disc_info: dict[str, ZwaveDiscoveryInfo] = {}
