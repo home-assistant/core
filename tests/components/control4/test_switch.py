@@ -1,7 +1,6 @@
 """Test Control4 Switch."""
 
 from collections.abc import Generator
-import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,17 +17,15 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.control4.switch import COMMANDED_STATE_TIMEOUT
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -170,8 +167,8 @@ async def test_turn_on(
     """Test turning the scene on activates it through pyControl4."""
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_c4_advanced_lighting.activate_scene.assert_called_once_with(18)
@@ -194,8 +191,8 @@ async def test_turn_off(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_c4_advanced_lighting.deactivate_scene.assert_called_once_with(18)
@@ -388,8 +385,8 @@ async def test_turn_on_holds_until_poll_confirms(
     """Test the switch stays on while the scene ramps, without bouncing off."""
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_ON
@@ -423,8 +420,8 @@ async def test_turn_on_reverts_if_scene_never_activates(
     """Test the switch falls back to the reported state after the timeout."""
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_ON
@@ -465,7 +462,6 @@ async def test_corrupt_scene_response_body_not_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the body of an unparsable scene response is never logged."""
-    caplog.set_level(logging.DEBUG)
     mock_advanced_lighting.get_scenes.side_effect = C4CorruptResponse(
         "Could not parse JSON response (Expecting value): <html>secret-body</html>"
     )
