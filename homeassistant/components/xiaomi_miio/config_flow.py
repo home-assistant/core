@@ -28,6 +28,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MAC, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -140,6 +141,8 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         self.cloud_devices: dict[str, dict[str, Any]] = {}
         self._qr_session: ClientSession | None = None
         self._qr_code: QrCode | None = None
+        self._qr_finished = False
+        self._qr_lock = asyncio.Lock()
         self._removed = False
         self._qr_task: asyncio.Task[Account] | None = None
 
@@ -167,8 +170,12 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Dialog that informs the user that reauth is required."""
         if user_input is not None:
-            # The subdevices of gateways need the account credentials themselves
-            if self._get_reauth_entry().data[CONF_FLOW_TYPE] == CONF_GATEWAY:
+            # The subdevices of gateways need the account credentials themselves.
+            # Without a MAC address the device can't be told apart in the account.
+            if (
+                self.mac is None
+                or self._get_reauth_entry().data[CONF_FLOW_TYPE] == CONF_GATEWAY
+            ):
                 return await self.async_step_cloud()
             return await self.async_step_login_method()
         return self.async_show_form(step_id="reauth_confirm")
@@ -284,6 +291,17 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Log in with a QR code approved in the Xiaomi Home app."""
+        # A QR code works only once, so submissions are handled one by one
+        async with self._qr_lock:
+            if self._removed or self._qr_finished:
+                # Another submission already ended the flow or moved it on
+                raise UnknownFlow
+            return await self._async_handle_qr(user_input)
+
+    async def _async_handle_qr(
+        self, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Handle one submission of the QR code form."""
         errors: dict[str, str] = {}
         if user_input is not None and self._qr_task and self._qr_session:
             task = self._qr_task
@@ -316,25 +334,30 @@ class XiaomiMiioFlowHandler(ConfigFlow, domain=DOMAIN):
                         if not devices:
                             errors["base"] = "qr_device_not_found"
                 finally:
+                    # Also when cancelled, so that the next submission gets a new code
                     session.detach()
+                    self._stop_qr_login()
                 if self._removed:
                     return self.async_abort(reason="unknown")
-                self._stop_qr_login()
                 if not errors:
-                    return await self._async_set_up_qr_device(devices)
+                    result = await self._async_set_up_qr_device(devices)
+                    self._qr_finished = True
+                    return result
 
         if self._qr_code is None:
             session = async_create_clientsession(self.hass, auto_cleanup=False)
             login = QrLogin(session)
             try:
                 code = await login.get_code()
+                if self._removed:
+                    return self.async_abort(reason="unknown")
+                self._qr_session = session
             except XiaomiCloudError:
-                session.detach()
                 return await self.async_step_qr_unavailable()
-            if self._removed:
-                session.detach()
-                return self.async_abort(reason="unknown")
-            self._qr_session = session
+            finally:
+                # Also when cancelled, unless the flow took over the session
+                if self._qr_session is not session:
+                    session.detach()
             self._qr_code = code
             self._qr_task = self.hass.async_create_background_task(
                 login.wait(), "xiaomi_miio QR code login"

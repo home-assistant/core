@@ -28,7 +28,7 @@ from homeassistant.components.xiaomi_miio import const
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MAC, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -1553,17 +1553,26 @@ async def test_qr_login_reauth_other_account(
     assert entry.data[CONF_TOKEN] == TEST_TOKEN
 
 
-async def test_qr_login_reauth_gateway(hass: HomeAssistant) -> None:
-    """Test gateways are asked for the credentials."""
+@pytest.mark.parametrize(
+    ("flow_type", "model", "mac"),
+    [
+        (const.CONF_GATEWAY, TEST_MODEL, TEST_MAC),
+        (CONF_DEVICE, const.MODELS_VACUUM[0], None),
+    ],
+)
+async def test_qr_login_reauth_not_offered(
+    hass: HomeAssistant, flow_type: str, model: str, mac: str | None
+) -> None:
+    """Test gateways and devices without a MAC address use the credentials."""
     entry = MockConfigEntry(
         domain=const.DOMAIN,
-        unique_id=TEST_MAC,
+        unique_id=mac,
         data={
-            const.CONF_FLOW_TYPE: const.CONF_GATEWAY,
+            const.CONF_FLOW_TYPE: flow_type,
             CONF_HOST: TEST_HOST,
             CONF_TOKEN: TEST_TOKEN,
-            CONF_MODEL: TEST_MODEL,
-            CONF_MAC: TEST_MAC,
+            CONF_MODEL: model,
+            CONF_MAC: mac,
         },
     )
     entry.add_to_hass(hass)
@@ -1654,6 +1663,83 @@ async def test_qr_code_requested_after_flow_ended(
         result = await start
 
     assert result["type"] is FlowResultType.ABORT
+    qr_login.wait.assert_not_called()
+
+
+async def test_qr_login_concurrent_submissions(
+    hass: HomeAssistant, qr_login: Mock
+) -> None:
+    """Test only one submission uses the QR code."""
+    qr_login.get_devices.return_value = [
+        TEST_QR_DEVICE,
+        replace(TEST_QR_DEVICE, did="2", name=TEST_NAME2, mac=TEST_MAC_DEVICE2),
+    ]
+    result = await async_start_qr(hass)
+    flow_id = result["flow_id"]
+    result, error = await asyncio.gather(
+        hass.config_entries.flow.async_configure(flow_id, {}),
+        hass.config_entries.flow.async_configure(flow_id, {}),
+        return_exceptions=True,
+    )
+
+    assert result["step_id"] == "select"
+    assert isinstance(error, UnknownFlow)
+    qr_login.get_devices.assert_awaited_once()
+    qr_login.get_code.assert_awaited_once()
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": f"{TEST_NAME} - {const.MODELS_VACUUM[0]}"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def test_qr_login_lookup_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test a new QR code is offered after the client disconnected."""
+    requested = asyncio.Event()
+
+    async def get_devices(*args: Any) -> None:
+        requested.set()
+        await asyncio.Event().wait()
+
+    qr_login.get_devices.side_effect = get_devices
+    result = await async_start_qr(hass)
+    submission = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], {})
+    )
+    async with asyncio.timeout(1):
+        await requested.wait()
+        submission.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await submission
+
+    qr_login.get_devices.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "qr"
+    assert qr_login.get_code.await_count == 2
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def test_qr_code_request_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the session is released when the client disconnected."""
+    requested = asyncio.Event()
+
+    async def get_code() -> None:
+        requested.set()
+        await asyncio.Event().wait()
+
+    qr_login.get_code.side_effect = get_code
+    start = hass.async_create_task(async_start_qr(hass))
+    async with asyncio.timeout(1):
+        await requested.wait()
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    # The fixture checks that the session was released
     qr_login.wait.assert_not_called()
 
 
