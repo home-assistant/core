@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 
 import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.auth.models import User
@@ -24,6 +28,8 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 
+from . import mocked_response
+from .conftest import MarketplaceResponses
 from .const import (
     REPOSITORY_INTEGRATION,
     REPOSITORY_INTEGRATION_ID,
@@ -42,6 +48,7 @@ ADD_CUSTOM_REPOSITORY_TOOL = "marketplace__add_custom_repository"
 REMOVE_CUSTOM_REPOSITORY_TOOL = "marketplace__remove_custom_repository"
 
 REPOSITORY_CUSTOM = "hacs-test-org/integration-basic-custom"
+REPOSITORY_OLD_NAME = "hacs-test-org/old-name"
 
 REPOSITORY_TEMPLATE = "hacs-test-org/template-basic"
 REPOSITORY_THEME = "hacs-test-org/theme-basic"
@@ -59,6 +66,14 @@ async def setup_llm(hass: HomeAssistant) -> None:
     """Set up the LLM integration."""
     assert await async_setup_component(hass, "llm", {})
     await hass.async_block_till_done()
+
+
+@pytest.fixture
+def github_repository() -> dict[str, Any]:
+    """Return what GitHub answers for the custom repository."""
+    return load_json_object_fixture(
+        f"proxy/api.github.com/repos/{REPOSITORY_CUSTOM}.json", DOMAIN
+    )
 
 
 async def _async_get_api(
@@ -716,19 +731,106 @@ async def test_add_custom_repository_invalid(
         )
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({}, id="detected_category"),
+        pytest.param({"category": "integration"}, id="given_category"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
 async def test_add_custom_repository_archived(
-    hass: HomeAssistant, hass_admin_user: MockUser, marketplace: MarketplaceManager
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    response_mocker: MarketplaceResponses,
+    github_repository: dict[str, Any],
+    args: dict[str, Any],
 ) -> None:
-    """Test an archived repository is not added."""
-    with patch.object(marketplace, "async_register_repository", return_value=None):
-        result = await _async_call_tool(
+    """Test an archived repository is refused."""
+    url = f"https://api.github.com/repos/{REPOSITORY_CUSTOM}"
+    response_mocker.add(
+        url,
+        mocked_response(url, json_content=github_repository | {"archived": True}),
+        keep=True,
+    )
+
+    with pytest.raises(HomeAssistantError, match=f"{REPOSITORY_CUSTOM} is archived"):
+        await _async_call_tool(
             hass,
             hass_admin_user.id,
             ADD_CUSTOM_REPOSITORY_TOOL,
-            {"repository": REPOSITORY_CUSTOM, "category": "integration"},
+            {"repository": REPOSITORY_CUSTOM} | args,
         )
 
-    assert result == {"repository": None}
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({}, id="detected_category"),
+        pytest.param({"category": "integration"}, id="given_category"),
+    ],
+)
+async def test_add_custom_repository_renamed(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    github_repository: dict[str, Any],
+    args: dict[str, Any],
+) -> None:
+    """Test a repository that GitHub knows by another name is added with that name."""
+    url = f"https://api.github.com/repos/{REPOSITORY_OLD_NAME}"
+    response_mocker.add(
+        url, mocked_response(url, json_content=github_repository), keep=True
+    )
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        ADD_CUSTOM_REPOSITORY_TOOL,
+        {"repository": REPOSITORY_OLD_NAME} | args,
+    )
+
+    assert result["repository"]["full_name"] == REPOSITORY_CUSTOM
+    assert marketplace.repositories.get_by_full_name(REPOSITORY_CUSTOM) is not None
+    assert marketplace.repositories.get_by_full_name(REPOSITORY_OLD_NAME) is None
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({}, id="detected_category"),
+        pytest.param({"category": "integration"}, id="given_category"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_add_custom_repository_renamed_to_a_known_one(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    response_mocker: MarketplaceResponses,
+    github_repository: dict[str, Any],
+    args: dict[str, Any],
+) -> None:
+    """Test a new name that the Marketplace already has."""
+    url = f"https://api.github.com/repos/{REPOSITORY_OLD_NAME}"
+    response_mocker.add(
+        url,
+        mocked_response(
+            url, json_content=github_repository | {"full_name": REPOSITORY_INTEGRATION}
+        ),
+        keep=True,
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match=f"{REPOSITORY_INTEGRATION} is already in the Marketplace",
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ADD_CUSTOM_REPOSITORY_TOOL,
+            {"repository": REPOSITORY_OLD_NAME} | args,
+        )
 
 
 @pytest.mark.usefixtures("init_integration")
