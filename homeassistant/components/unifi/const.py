@@ -30,6 +30,12 @@ PLATFORMS = [
 ]
 
 CONF_SITE_ID = "site"
+CONF_NETWORK_SITE_ID = "network_site_id"
+
+CONF_CONNECTION_MODE = "connection_mode"
+CONNECTION_MODE_LOCAL_USER = "local_user"
+CONNECTION_MODE_API_KEY = "api_key"
+"""Network Integration API with an API key, for consoles without local users."""
 
 UNIFI_WIRELESS_CLIENTS = "unifi_wireless_clients"
 

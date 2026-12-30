@@ -11,8 +11,11 @@ import aiounifi
 from aiounifi import EndpointNotFound
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.devices import Devices
+from aiounifi.network.v1.interfaces.api_handlers import APIHandler as NetworkAPIHandler
+from aiounifi.network.v1.interfaces.devices import Devices as NetworkDevices
 
 from homeassistant.core import CALLBACK_TYPE, async_noop, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -45,7 +48,10 @@ SESSION_CHECK_ERRORS = (
 )
 
 
-class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
+type UnifiApiHandler = APIHandler | NetworkAPIHandler
+
+
+class UnifiDataUpdateCoordinator[HandlerT: UnifiApiHandler](
     DataUpdateCoordinator[tuple[ItemEvent, str] | None]
 ):
     """Coordinator managing websocket or polling updates for a UniFi API handler."""
@@ -59,7 +65,9 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         poll_interval: timedelta = POLL_INTERVAL,
     ) -> None:
         """Initialize coordinator."""
-        supports_websocket = bool(handler.process_messages or handler.remove_messages)
+        supports_websocket = isinstance(handler, APIHandler) and bool(
+            handler.process_messages or handler.remove_messages
+        )
         super().__init__(
             hub.hass,
             LOGGER,
@@ -70,6 +78,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             else poll_interval,
         )
         self._handler = handler
+        self._uses_api_key = hub.config.uses_api_key
         self._supports_websocket = supports_websocket
         self._connection = hub.connection
         self._poll_interval = poll_interval
@@ -164,7 +173,17 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                     type(self._handler).__name__,
                 )
             raise UpdateFailed(str(err)) from err
+        except aiounifi.Unauthorized as err:
+            if self._uses_api_key:
+                raise ConfigEntryAuthFailed from err
+            if not self._supports_websocket or (
+                not initial_refresh and self._update_generation == update_generation
+            ):
+                raise UpdateFailed(str(err)) from err
+            self.logger.warning("Error fetching %s data: %s", self.name, err)
         except SESSION_CHECK_ERRORS as err:
+            if self._uses_api_key:
+                raise UpdateFailed(str(err) or type(err).__name__) from err
             keep_pushed_data = self._supports_websocket and (
                 self._update_generation != update_generation
                 or (
@@ -215,7 +234,9 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         if self._connection.available:
             if self.update_interval is not None:
                 self.update_interval = (
-                    WEBSOCKET_FALLBACK_INTERVAL
+                    self._poll_interval
+                    if self._uses_api_key
+                    else WEBSOCKET_FALLBACK_INTERVAL
                     if self._has_entity_listeners() and self._supports_websocket
                     else self._poll_interval
                     if self._has_entity_listeners() and self._handler.items()
@@ -317,5 +338,33 @@ class UnifiDeviceDataUpdateCoordinator(UnifiDataUpdateCoordinator[Devices]):
                             device_entry.id, sw_version=version
                         )
                     self._device_versions[obj_id] = version
+
+        super()._async_handle_update(event, obj_id)
+
+
+class UnifiNetworkDeviceDataUpdateCoordinator(
+    UnifiDataUpdateCoordinator[NetworkDevices]
+):
+    """Synchronize Integration API device firmware metadata."""
+
+    def __init__(self, hub: UnifiHub) -> None:
+        """Initialize the network device coordinator."""
+        super().__init__(hub, hub.api.network.devices)
+
+    @callback
+    @override
+    def _async_handle_update(self, event: ItemEvent, obj_id: str) -> None:
+        """Update registry firmware metadata independently of enabled entities."""
+        if (
+            event is not ItemEvent.DELETED
+            and (version := self.handler[obj_id].firmware_version) is not None
+        ):
+            device_registry = dr.async_get(self.hass)
+            device_entry = device_registry.async_get_device_by_connection(
+                (dr.CONNECTION_NETWORK_MAC, obj_id),
+                self._connection.config_entry.entry_id,
+            )
+            if device_entry is not None and device_entry.sw_version != version:
+                device_registry.async_update_device(device_entry.id, sw_version=version)
 
         super()._async_handle_update(event, obj_id)

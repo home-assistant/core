@@ -17,6 +17,7 @@ from typing import Any, override
 
 import aiounifi
 from aiounifi.interfaces.sites import Sites
+from aiounifi.network.v1.models.site import Site as NetworkSite
 import probatio
 
 from homeassistant.config_entries import (
@@ -27,6 +28,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import (
+    CONF_API_KEY,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -35,7 +37,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.typing import DiscoveryInfoType
 
@@ -45,16 +47,20 @@ from .const import (
     CONF_ALLOW_UPTIME_SENSORS,
     CONF_BLOCK_CLIENT,
     CONF_CLIENT_SOURCE,
+    CONF_CONNECTION_MODE,
     CONF_DETECTION_TIME,
     CONF_DPI_RESTRICTIONS,
     CONF_IGNORE_LOCAL_MAC,
     CONF_IGNORE_WIRED_BUG,
     CONF_MORE_OPTIONS,
+    CONF_NETWORK_SITE_ID,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
     CONF_TRACK_CLIENTS,
     CONF_TRACK_DEVICES,
     CONF_TRACK_WIRED_CLIENTS,
+    CONNECTION_MODE_API_KEY,
+    CONNECTION_MODE_LOCAL_USER,
     DEFAULT_DPI_RESTRICTIONS,
     DOMAIN,
     LOGGER,
@@ -68,6 +74,11 @@ DEFAULT_SITE_ID = "default"
 DEFAULT_VERIFY_SSL = False
 SITE_REQUEST_TIMEOUT = 10
 
+API_KEY_DOCUMENTATION_URL = "https://www.home-assistant.io/integrations/unifi/#api-key"
+API_KEY_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
 
 class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a UniFi Network config flow."""
@@ -75,6 +86,8 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     sites: Sites
+    network_sites: dict[str, NetworkSite]
+    """Sites of the Network Integration API by UUID, when set up with a key."""
 
     @staticmethod
     @callback
@@ -85,6 +98,13 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         """Get the options flow for this handler."""
         return UnifiOptionsFlowHandler(config_entry)
 
+    @classmethod
+    @callback
+    @override
+    def async_supports_options_flow(cls, config_entry: UnifiConfigEntry) -> bool:
+        """Return whether the entry supports options."""
+        return config_entry.data.get(CONF_CONNECTION_MODE) != CONNECTION_MODE_API_KEY
+
     def __init__(self) -> None:
         """Initialize the UniFi Network flow."""
         self.config: dict[str, Any] = {}
@@ -94,7 +114,15 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle a flow initialized by the user."""
+        """Choose how to connect: with a local user or with an API key."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["local_user", "api_key"]
+        )
+
+    async def async_step_local_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up with the username and password of a local user."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -121,9 +149,82 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             )
 
         return self.async_show_form(
-            step_id="user",
+            step_id="local_user",
             data_schema=data_schema,
             errors=errors,
+        )
+
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up with an API key of the Network Integration API.
+
+        The only option on consoles that cannot hold local users, such as
+        members of a UniFi fabric. Fewer entities are available this way.
+        """
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            self.config = _config_from_api_key_input(user_input)
+            data_schema = _build_api_key_schema(
+                self.config[CONF_HOST],
+                self.config[CONF_PORT],
+                self.config[CONF_VERIFY_SSL],
+            )
+
+            with _catch_unifi_api_flow_errors(errors, CONF_API_KEY):
+                self.network_sites = await self._async_update_network_sites(self.config)
+                return await self.async_step_network_site()
+        else:
+            host = self.config.get(CONF_HOST)
+            if not host:
+                host = await _async_discover_unifi(self.hass)
+            if not host:
+                host = DEFAULT_HOST
+            data_schema = _build_api_key_schema(
+                host=host,
+                verify_ssl=self.config.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+            )
+
+        return self.async_show_form(
+            step_id="api_key",
+            data_schema=data_schema,
+            errors=errors,
+            description_placeholders={
+                "api_key_documentation_url": API_KEY_DOCUMENTATION_URL
+            },
+        )
+
+    async def async_step_network_site(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the site to control, among those the API key can see."""
+        if user_input is not None:
+            site = self.network_sites[user_input[CONF_SITE_ID]]
+            self.config[CONF_SITE_ID] = site.internal_reference
+            self.config[CONF_NETWORK_SITE_ID] = site.site_id
+
+            await self.async_set_unique_id(
+                _api_key_unique_id(
+                    self.config[CONF_HOST], self.config[CONF_PORT], site.site_id
+                )
+            )
+            self._abort_if_unique_id_configured()
+            self._abort_if_site_configured()
+
+            return self.async_create_entry(title=site.name, data=self.config)
+
+        if len(self.network_sites) == 1:
+            return await self.async_step_network_site(
+                {CONF_SITE_ID: next(iter(self.network_sites))}
+            )
+
+        site_names = {site.site_id: site.name for site in self.network_sites.values()}
+        return self.async_show_form(
+            step_id="network_site",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_SITE_ID): probatio.In(site_names)}
+            ),
         )
 
     async def async_step_site(
@@ -136,6 +237,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
 
             await self.async_set_unique_id(unique_id)
             self._abort_if_unique_id_configured()
+            self._abort_if_site_configured()
 
             site_nice_name = self.sites[unique_id].description
             return self.async_create_entry(title=site_nice_name, data=self.config)
@@ -151,6 +253,17 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    @callback
+    def _abort_if_site_configured(self) -> None:
+        """Prevent duplicate entities across modes, which use different site IDs."""
+        self._async_abort_entries_match(
+            {
+                CONF_HOST: self.config[CONF_HOST],
+                CONF_PORT: self.config[CONF_PORT],
+                CONF_SITE_ID: self.config[CONF_SITE_ID],
+            }
+        )
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
@@ -161,13 +274,45 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             "name": reauth_entry.title,
         }
 
+        if reauth_entry.data.get(CONF_CONNECTION_MODE) == CONNECTION_MODE_API_KEY:
+            return await self.async_step_reauth_api_key()
         return await self.async_step_reconfigure()
+
+    async def async_step_reauth_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new API key."""
+        reauth_entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            config_data = {**reauth_entry.data, CONF_API_KEY: user_input[CONF_API_KEY]}
+            with _catch_unifi_api_flow_errors(errors, CONF_API_KEY):
+                sites = await self._async_update_network_sites(config_data)
+                if reauth_entry.data[CONF_NETWORK_SITE_ID] not in sites:
+                    raise AbortFlow("unknown_site_id")
+                return self._async_update_and_reload(
+                    reauth_entry, data_updates={CONF_API_KEY: user_input[CONF_API_KEY]}
+                )
+
+        return self.async_show_form(
+            step_id="reauth_api_key",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_API_KEY): API_KEY_SELECTOR}
+            ),
+            errors=errors,
+            description_placeholders={
+                "api_key_documentation_url": API_KEY_DOCUMENTATION_URL
+            },
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a reconfiguration flow."""
         config_entry = self._get_reauth_or_reconfigure_entry()
+        if config_entry.data.get(CONF_CONNECTION_MODE) == CONNECTION_MODE_API_KEY:
+            return await self.async_step_reconfigure_api_key(user_input)
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -193,16 +338,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
                         )
                     if unique_id in sites:
                         config_data[CONF_SITE_ID] = sites[unique_id].name
-                        if config_entry.update_listeners:
-                            # The update listener reloads an entry when its data changes.
-                            if config_data.items() <= config_entry.data.items():
-                                self.hass.config_entries.async_schedule_reload(
-                                    config_entry.entry_id
-                                )
-                            return self.async_update_and_abort(
-                                config_entry, data_updates=config_data
-                            )
-                        return self.async_update_reload_and_abort(
+                        return self._async_update_and_reload(
                             config_entry, data_updates=config_data
                         )
                 raise AbortFlow("unknown_site_id")
@@ -218,6 +354,62 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=data_schema,
             errors=errors,
+        )
+
+    async def async_step_reconfigure_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the API key or SSL verification of an API-key entry.
+
+        The console and site stay fixed so a matching site UUID on another
+        console cannot replace the entry's devices.
+        """
+        config_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            config_data = {
+                **config_entry.data,
+                CONF_API_KEY: user_input[CONF_API_KEY],
+                CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+            }
+            data_schema = _build_api_key_reconfigure_schema(
+                config_data[CONF_VERIFY_SSL]
+            )
+
+            with _catch_unifi_api_flow_errors(errors, CONF_API_KEY):
+                sites = await self._async_update_network_sites(config_data)
+                if (site := sites.get(config_entry.data[CONF_NETWORK_SITE_ID])) is None:
+                    raise AbortFlow("unknown_site_id")
+                config_data[CONF_SITE_ID] = site.internal_reference
+                return self._async_update_and_reload(
+                    config_entry, data_updates=config_data
+                )
+        else:
+            data_schema = _build_api_key_reconfigure_schema(
+                config_entry.data[CONF_VERIFY_SSL],
+            )
+
+        return self.async_show_form(
+            step_id="reconfigure_api_key",
+            data_schema=data_schema,
+            errors=errors,
+            description_placeholders={
+                "api_key_documentation_url": API_KEY_DOCUMENTATION_URL
+            },
+        )
+
+    @callback
+    def _async_update_and_reload(
+        self, config_entry: UnifiConfigEntry, *, data_updates: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Use the update listener to reload an entry when one is registered."""
+        if config_entry.update_listeners:
+            if data_updates.items() <= config_entry.data.items():
+                self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return self.async_update_and_abort(config_entry, data_updates=data_updates)
+        return self.async_update_reload_and_abort(
+            config_entry, data_updates=data_updates
         )
 
     @override
@@ -256,10 +448,13 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         loaded_entries: list[UnifiConfigEntry] = (
             self.hass.config_entries.async_loaded_entries(DOMAIN)
         )
-        if any(
-            mac_address in entry.runtime_data.api.devices for entry in loaded_entries
-        ):
-            return self.async_abort(reason="already_configured")
+        for entry in loaded_entries:
+            if entry.runtime_data.config.uses_api_key:
+                if mac_address not in entry.runtime_data.api.network.devices:
+                    continue
+                return self.async_abort(reason="already_configured")
+            if mac_address in entry.runtime_data.api.devices:
+                return self.async_abort(reason="already_configured")
 
         self.context["title_placeholders"] = {
             "name": (
@@ -293,6 +488,16 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
                 ): bool,
             }
         )
+
+    async def _async_update_network_sites(
+        self, data: Mapping[str, Any]
+    ) -> dict[str, NetworkSite]:
+        """Get the sites an API key can see, by UUID."""
+        api = await get_unifi_api(self.hass, MappingProxyType(data))
+        await api.network.sites.update()
+        if not api.network.sites.values():
+            raise CannotConnect
+        return dict(api.network.sites.items())
 
     async def _async_update_sites(self, data: Mapping[str, Any]) -> Sites:
         """Get updated sites through UniFi API."""
@@ -491,6 +696,7 @@ def _config_from_input(user_input: dict[str, Any]) -> dict[str, Any]:
     """Build config entry data from user input."""
     return {
         CONF_HOST: user_input[CONF_HOST],
+        CONF_CONNECTION_MODE: CONNECTION_MODE_LOCAL_USER,
         CONF_USERNAME: user_input[CONF_USERNAME],
         CONF_PASSWORD: user_input[CONF_PASSWORD],
         CONF_PORT: user_input.get(CONF_PORT),
@@ -499,14 +705,66 @@ def _config_from_input(user_input: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _config_from_api_key_input(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Build config entry data from the API key form."""
+    return {
+        CONF_HOST: user_input[CONF_HOST],
+        CONF_CONNECTION_MODE: CONNECTION_MODE_API_KEY,
+        CONF_API_KEY: user_input[CONF_API_KEY],
+        CONF_PORT: user_input.get(CONF_PORT, DEFAULT_PORT),
+        CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+        CONF_SITE_ID: DEFAULT_SITE_ID,
+    }
+
+
+def _build_api_key_schema(
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    verify_ssl: bool = DEFAULT_VERIFY_SSL,
+) -> probatio.Schema:
+    """Schema of the API key form."""
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_HOST, default=host): str,
+            probatio.Required(CONF_API_KEY): API_KEY_SELECTOR,
+            probatio.Optional(CONF_PORT, default=port): int,
+            probatio.Optional(CONF_VERIFY_SSL, default=verify_ssl): bool,
+        }
+    )
+
+
+def _build_api_key_reconfigure_schema(
+    verify_ssl: bool = DEFAULT_VERIFY_SSL,
+) -> probatio.Schema:
+    """Schema for changing API-key credentials without changing consoles."""
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_API_KEY): API_KEY_SELECTOR,
+            probatio.Optional(CONF_VERIFY_SSL, default=verify_ssl): bool,
+        }
+    )
+
+
+def _api_key_unique_id(host: str, port: int, site_id: str) -> str:
+    """Scope an Integration API site UUID to its console."""
+    return f"{host}:{port}:{site_id}"
+
+
 @contextmanager
-def _catch_unifi_api_flow_errors(errors: dict[str, str]) -> Iterator[None]:
-    """Map UniFi API exceptions to config flow form errors."""
+def _catch_unifi_api_flow_errors(
+    errors: dict[str, str], auth_error_field: str = "base"
+) -> Iterator[None]:
+    """Map UniFi API exceptions to config flow form errors.
+
+    `get_unifi_api` maps what its first request raises; the site request
+    that follows it raises aiounifi's own exceptions, mapped here the same
+    way.
+    """
     try:
         yield
     except MfaRequired:
         errors["base"] = "mfa_required"
-    except AuthenticationRequired:
-        errors["base"] = "faulty_credentials"
-    except CannotConnect:
+    except AuthenticationRequired, aiounifi.Unauthorized, aiounifi.LoginRequired:
+        errors[auth_error_field] = "faulty_credentials"
+    except CannotConnect, TimeoutError, aiounifi.AiounifiException:
         errors["base"] = "service_unavailable"

@@ -24,6 +24,7 @@ from homeassistant.components.sensor import (
     DOMAIN as SENSOR_DOMAIN,
     SCAN_INTERVAL,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
 )
 from homeassistant.components.unifi.const import (
     CONF_ALLOW_BANDWIDTH_SENSORS,
@@ -40,6 +41,7 @@ from homeassistant.components.unifi.const import (
 )
 from homeassistant.components.unifi.coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
+    POLL_INTERVAL,
     WEBSOCKET_FALLBACK_INTERVAL,
 )
 from homeassistant.components.unifi.sensor import TELEMETRY_UPDATE_INTERVAL
@@ -57,9 +59,12 @@ from homeassistant.helpers.entity_registry import RegistryEntryDisabler
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
+    NETWORK_API_URL,
+    NETWORK_SITE_ID,
     ConfigEntryFactoryType,
     WebsocketMessageMock,
     WebsocketStateManager,
+    mock_network_api_lists,
 )
 
 WIRED_CLIENT = {
@@ -3225,6 +3230,145 @@ async def test_device_uplink(
     device["uplink"]["uplink_mac"] = "00:00:00:00:00:03"
     mock_websocket_message(message=MessageKey.DEVICE, data=device)
     assert hass.states.get("sensor.device_uplink_mac").state == "00:00:00:00:00:03"
+
+
+NETWORK_DEVICE = {
+    "id": "90edff53-2df1-3c0a-be00-516fb6e88bdc",
+    "macAddress": "00:00:00:00:01:01",
+    "ipAddress": "10.8.0.188",
+    "name": "switch",
+    "model": "USW Enterprise 8 PoE",
+    "state": "ONLINE",
+    "supported": True,
+    "firmwareVersion": "7.5.15",
+    "firmwareUpdatable": False,
+    "features": ["switching"],
+    "interfaces": ["ports"],
+}
+
+
+@pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
+@pytest.mark.parametrize(
+    ("device_state", "expected"),
+    [
+        pytest.param("ONLINE", "connected", id="online"),
+        pytest.param("OFFLINE", "disconnected", id="offline"),
+        pytest.param("PENDING_ADOPTION", "pending", id="pending_adoption"),
+        pytest.param("UPDATING", "upgrading", id="updating"),
+        pytest.param("GETTING_READY", "provisioning", id="getting_ready"),
+        pytest.param("ADOPTING", "adopting", id="adopting"),
+        pytest.param("DELETING", "deleting", id="deleting"),
+        pytest.param("CONNECTION_INTERRUPTED", "heartbeat_missed", id="interrupted"),
+        pytest.param("ISOLATED", "isolated", id="isolated"),
+        pytest.param(
+            "U5G_INCORRECT_TOPOLOGY", "u5g_incorrect_topology", id="u5g_topology"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("network_api_config_entry_setup")
+async def test_network_api_device_state_sensor(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    device_state: str,
+    expected: str,
+) -> None:
+    """Test the state sensor maps Integration API states onto the classic ones."""
+    assert hass.states.get("sensor.switch_state").state == "connected"
+
+    aioclient_mock.clear_requests()
+    mock_network_api_lists(
+        aioclient_mock, devices=[{**NETWORK_DEVICE, "state": device_state}]
+    )
+    freezer.tick(POLL_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.switch_state")
+    assert state.state == expected
+    assert expected in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+
+
+@pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(RegistryEntryDisabler.USER, id="disabled"),
+    ],
+)
+async def test_network_api_device_firmware_metadata(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    network_api_config_entry_setup: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disabled_by: RegistryEntryDisabler | None,
+) -> None:
+    """Firmware changes update the registry even without an enabled sensor."""
+    device_entry = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, NETWORK_DEVICE["macAddress"]),
+        network_api_config_entry_setup.entry_id,
+    )
+    assert device_entry.sw_version == "7.5.15"
+    entity_registry.async_update_entity("sensor.switch_state", disabled_by=disabled_by)
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    mock_network_api_lists(
+        aioclient_mock, devices=[{**NETWORK_DEVICE, "firmwareVersion": "7.5.16"}]
+    )
+    with patch.object(
+        device_registry,
+        "async_update_device",
+        wraps=device_registry.async_update_device,
+    ) as mock_update:
+        freezer.tick(POLL_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert device_registry.async_get(device_entry.id).sw_version == "7.5.16"
+
+        freezer.tick(POLL_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_update.assert_called_once_with(device_entry.id, sw_version="7.5.16")
+
+
+@pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
+@pytest.mark.parametrize(
+    "status",
+    [pytest.param(503, id="unavailable"), pytest.param(429, id="rate_limited")],
+)
+@pytest.mark.usefixtures("network_api_config_entry_setup")
+async def test_network_api_device_poll_recovers(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    status: int,
+) -> None:
+    """A failed API-key poll recovers without attempting a classic API login."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/{NETWORK_SITE_ID}/devices", status=status
+    )
+    freezer.tick(POLL_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.switch_state").state == STATE_UNAVAILABLE
+    assert aioclient_mock.call_count == 1
+
+    aioclient_mock.clear_requests()
+    mock_network_api_lists(aioclient_mock, devices=[NETWORK_DEVICE])
+    freezer.tick(POLL_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.switch_state").state == "connected"
+    assert aioclient_mock.call_count == 1
 
 
 @pytest.mark.parametrize("firewall_policy_payload", [[FIREWALL_POLICY]])

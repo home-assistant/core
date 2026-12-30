@@ -86,6 +86,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up time platform for UniFi Network integration."""
+    if config_entry.runtime_data.config.uses_api_key:
+        return
     config_entry.runtime_data.entity_loader.register_platform(
         async_add_entities, UnifiTimeEntity, ENTITY_DESCRIPTIONS, requires_admin=True
     )

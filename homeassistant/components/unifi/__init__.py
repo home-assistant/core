@@ -60,7 +60,8 @@ async def async_setup_entry(
     hub.async_update_device_registry()
     hub.entity_loader.load_entities()
 
-    hub.websocket.start()
+    if not hub.config.uses_api_key:
+        hub.websocket.start()
 
     config_entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.shutdown)
@@ -95,6 +96,11 @@ async def async_remove_config_entry_device(
             and policy_id not in policies
         )
     hub = config_entry.runtime_data
+    if hub.config.uses_api_key:
+        return not any(
+            identifier in hub.api.network.devices
+            for _, identifier in device_entry.connections
+        )
     if any(
         identifier in hub.api.devices and async_device_supported_fn(hub, identifier)
         for _, identifier in device_entry.connections
