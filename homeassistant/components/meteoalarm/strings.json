@@ -21,6 +21,13 @@
         },
         "description": "Get weather warnings for the areas that contain a location."
       },
+      "outside_country": {
+        "description": "This location seems to be outside the country you picked. Only that country's MeteoAlarm feed is read, so you may get no warnings for it.",
+        "menu_options": {
+          "add_anyway": "Add it anyway",
+          "location": "Change the country or location"
+        }
+      },
       "region": {
         "data": {
           "country": "[%key:common::config_flow::data::country%]",
@@ -41,6 +48,11 @@
           "region": "A region name or code"
         }
       }
+    }
+  },
+  "exceptions": {
+    "warnings_unknown": {
+      "message": "MeteoAlarm can't be reached, so it's not known whether there are any warnings."
     }
   },
   "issues": {
@@ -72,6 +84,18 @@
         }
       },
       "title": "MeteoAlarm region {province} may be only part of an area name"
+    }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Gets every current weather warning for a location or region, most severe first.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The location or region to get the warnings for.",
+          "name": "Location or region"
+        }
+      },
+      "name": "Get warnings"
     }
   }
 }

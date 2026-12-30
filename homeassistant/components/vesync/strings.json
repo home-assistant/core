@@ -49,6 +49,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "ambient_light": {
+        "name": "Ambient light"
+      },
       "drying": {
         "name": "Drying"
       },
@@ -68,6 +71,9 @@
       },
       "pause_cooking_basket": {
         "name": "Basket {basket} pause cooking"
+      },
+      "quit_sync": {
+        "name": "End basket sync"
       },
       "reset_filter": {
         "name": "Reset filter"

@@ -18,6 +18,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries, data_entry_flow
+from homeassistant.auth.models import Credentials
 from homeassistant.components import config as config_component
 from homeassistant.components.config.llm import (
     ConfigureFlowTool,
@@ -36,6 +37,7 @@ from homeassistant.components.config.llm import (
     GetFloorSettingsTool,
     GetFlowsInProgressTool,
     GetLabelSettingsTool,
+    ListUsersTool,
     ReloadConfigEntryTool,
     RemoveEntityTool,
     SearchIntegrationsTool,
@@ -177,6 +179,7 @@ async def test_async_get_tools(
         "config__configure_flow",
         "config__get_core_config",
         "config__update_core_config",
+        "config__list_users",
         "config__get_entity_settings",
         "config__update_entity_settings",
         "config__remove_entity",
@@ -300,7 +303,7 @@ async def test_call_through_api(
     )
     assert configure_tool.integration == config_component.DOMAIN
     assert configure_tool.annotations == llm.ToolAnnotations(
-        read_only=False, destructive=False, idempotent=False, open_world=True
+        read_only=False, destructive=True, idempotent=False, open_world=True
     )
 
     result = await api.async_call_tool(
@@ -2145,6 +2148,62 @@ async def test_get_core_config(
             "external_url": None,
             "external_url_in_use": None,
         }
+    }
+
+
+async def test_list_users(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test listing the users without the system users."""
+    credentials = Credentials(
+        id="credentials-1",
+        auth_provider_type="homeassistant",
+        auth_provider_id=None,
+        data={"username": "anna"},
+        is_new=False,
+    )
+    hass_admin_user.credentials.append(credentials)
+    owner = MockUser(id="owner-id", name="anna", is_owner=True).add_to_hass(hass)
+    MockUser(id="system-id", name="Supervisor", system_generated=True).add_to_hass(hass)
+    hass_read_only_user.name = "Ben"
+    hass_read_only_user.is_active = False
+    hass_read_only_user.local_only = True
+
+    tool = ListUsersTool()
+    res = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+
+    assert res.error is False
+    assert res.data == {
+        "users": [
+            {
+                "id": owner.id,
+                "name": "anna",
+                "is_owner": True,
+                "is_admin": True,
+                "is_active": True,
+                "local_only": False,
+            },
+            {
+                "id": hass_read_only_user.id,
+                "name": "Ben",
+                "is_owner": False,
+                "is_admin": False,
+                "is_active": False,
+                "local_only": True,
+            },
+            {
+                "id": hass_admin_user.id,
+                "name": "Mock User",
+                "is_owner": False,
+                "is_admin": True,
+                "is_active": True,
+                "local_only": False,
+                "username": "anna",
+            },
+        ]
     }
 
 

@@ -22,7 +22,13 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
+from .const import (
+    AUTHORITIES,
+    CONF_LOCATIONS,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+    INTEGRATION_TITLE,
+)
 from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
 
 PARALLEL_UPDATES = 0
@@ -55,14 +61,29 @@ async def async_setup_platform(
     if result["type"] is FlowResultType.ABORT:
         if (reason := result["reason"]) == "single_instance_allowed":
             # Additional YAML blocks abort as single-instance; merge their locations.
+            # The entry may not be migrated to v2 yet (YAML and config entry setup
+            # run concurrently), so read/write the field for its version.
             entry = hass.config_entries.async_entries(DOMAIN)[0]
-            existing = entry.data[CONF_LOCATIONS]
+            migrated = entry.version >= CONFIG_ENTRY_VERSION
+            if migrated:
+                existing = entry.options[CONF_LOCATIONS]
+            else:
+                existing = entry.data[CONF_LOCATIONS]
             additional = [loc for loc in config[CONF_LOCATIONS] if loc not in existing]
             if additional:
-                hass.config_entries.async_update_entry(
-                    entry,
-                    data={**entry.data, CONF_LOCATIONS: existing + additional},
-                )
+                if migrated:
+                    hass.config_entries.async_update_entry(
+                        entry,
+                        options={
+                            **entry.options,
+                            CONF_LOCATIONS: existing + additional,
+                        },
+                    )
+                else:
+                    hass.config_entries.async_update_entry(
+                        entry,
+                        data={**entry.data, CONF_LOCATIONS: existing + additional},
+                    )
                 await hass.config_entries.async_reload(entry.entry_id)
         else:
             ir.async_create_issue(
@@ -105,7 +126,7 @@ async def async_setup_entry(
     """Set up London Air sensors from a config entry."""
     coordinator = entry.runtime_data
     async_add_entities(
-        AirSensor(coordinator, name) for name in entry.data[CONF_LOCATIONS]
+        AirSensor(coordinator, name) for name in entry.options[CONF_LOCATIONS]
     )
 
 

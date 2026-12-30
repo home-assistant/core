@@ -7,9 +7,7 @@ rules:
     status: done
     comment: When we refactor to use a coordinator, be sure to place it in coordinator.py.
   config-flow-test-coverage: done
-  config-flow:
-    status: todo
-    comment: See if we can catch more specific exceptions in get_device_info.
+  config-flow: done
   dependency-transparency:
     status: done
     comment: huawei-lte-api is from https://gitlab.salamek.cz/Mirrors/huawei-lte-api, see https://github.com/Salamek/huawei-lte-api/issues/253
