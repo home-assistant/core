@@ -312,6 +312,27 @@ async def test_commit_future_covers_startup_batch(
         assert len(list(session.query(States))) == 1
 
 
+async def test_shutdown_during_startup_batch(
+    hass: HomeAssistant, async_setup_recorder_instance: RecorderInstanceGenerator
+) -> None:
+    """Test the recorder stops when the stop task is in the startup batch.
+
+    That happens when Home Assistant stops right after it has started, before
+    the recorder has drained its queue into the startup batch.
+    """
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+
+    instance.queue_task(recorder.tasks.StopTask())
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_add_executor_job(instance.join, 5)
+
+    assert not instance.is_alive()
+
+
 async def test_queued_states_until_ready(
     hass: HomeAssistant, async_setup_recorder_instance: RecorderInstanceGenerator
 ) -> None:
