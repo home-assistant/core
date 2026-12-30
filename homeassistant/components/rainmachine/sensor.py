@@ -315,10 +315,7 @@ async def async_setup_entry(
                     sensor_class(entry, data, description, uid, zone["name"])
                 )
 
-        if (
-            entry.options[CONF_USE_APP_RUN_TIMES]
-            and data.zone_duration(uid) is not None
-        ):
+        if entry.options[CONF_USE_APP_RUN_TIMES]:
             sensors.append(
                 ZoneRunTimeSensor(
                     entry,

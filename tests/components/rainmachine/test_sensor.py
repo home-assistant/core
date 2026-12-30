@@ -124,6 +124,11 @@ async def test_app_zone_run_time_sensor(
         config_entry,
         options={**config_entry.options, CONF_USE_APP_RUN_TIMES: True},
     )
+    provision_data = controller.provisioning.settings.return_value
+    controller.provisioning.settings.return_value = {
+        **provision_data,
+        "system": {**provision_data["system"], "zoneDuration": [300]},
+    }
     with (
         patch("homeassistant.components.rainmachine.Client", return_value=client),
         patch("homeassistant.components.rainmachine.PLATFORMS", [Platform.SENSOR]),
@@ -132,18 +137,19 @@ async def test_app_zone_run_time_sensor(
         await hass.async_block_till_done()
 
     entity_id = "sensor.12345_landscaping_run_time_from_app"
+    flower_box = "sensor.12345_flower_box_run_time_from_app"
     assert hass.states.get(entity_id).state == "300"
+    assert hass.states.get(flower_box).state == STATE_UNKNOWN
 
-    provision_data = controller.provisioning.settings.return_value.copy()
-    provision_data["system"] = {
-        **provision_data["system"],
-        "zoneDuration": [120, *provision_data["system"]["zoneDuration"][1:]],
+    controller.provisioning.settings.return_value = {
+        **provision_data,
+        "system": {**provision_data["system"], "zoneDuration": [120, 180]},
     }
-    controller.provisioning.settings.return_value = provision_data
     freezer.tick(timedelta(seconds=61))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "120"
+    assert hass.states.get(flower_box).state == "180"
 
     controller.provisioning.settings.return_value = {
         **provision_data,
@@ -153,9 +159,7 @@ async def test_app_zone_run_time_sensor(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "0"
-    assert (
-        hass.states.get("sensor.12345_flower_box_run_time_from_app").state == "unknown"
-    )
+    assert hass.states.get(flower_box).state == STATE_UNKNOWN
 
 
 async def test_device_info_hw_version_is_string(
