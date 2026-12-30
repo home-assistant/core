@@ -4,10 +4,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 import json
 import logging
+import os
 from pathlib import Path
 import shutil
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
+from typing import IO, TYPE_CHECKING
 
 from awesomeversion import AwesomeVersion
 import securetar
@@ -78,6 +81,37 @@ def _clear_configuration_directory(config_dir: Path, keep: Iterable[str]) -> Non
             shutil.rmtree(entrypath)
 
 
+def _extract_member(
+    tar: tarfile.TarFile, members: dict[str, tarfile.TarInfo], name: str
+) -> IO[bytes]:
+    """Return a stream reading a member of the outer backup tar."""
+    if (member := members.get(name)) is None or not member.isfile():
+        raise ValueError(f"Backup does not contain {name}")
+    fileobj = tar.extractfile(member)
+    if TYPE_CHECKING:
+        assert fileobj is not None
+    return fileobj
+
+
+def _reject_unexpected_entries(
+    path: Path, *, files: Iterable[str] = (), folders: Iterable[str] = ()
+) -> None:
+    """Raise if an entry read from an extracted backup has the wrong type.
+
+    Entries may be missing, but must not be a symlink or a special file.
+    """
+    for names, kind, is_kind in (
+        (files, "file", Path.is_file),
+        (folders, "folder", Path.is_dir),
+    ):
+        for name in names:
+            entry = path / name
+            if entry.exists(follow_symlinks=False) and not is_kind(
+                entry, follow_symlinks=False
+            ):
+                raise ValueError(f"Backup entry {name} must be a regular {kind}")
+
+
 def _extract_backup(
     config_dir: Path,
     restore_content: RestoreBackupFileContent,
@@ -90,12 +124,11 @@ def _extract_backup(
             mode="r",
         ) as ostf,
     ):
-        ostf.tar.extractall(
-            path=Path(tempdir, "extracted"),
-            filter="tar",
-        )
-        backup_meta_file = Path(tempdir, "extracted", "backup.json")
-        backup_meta = json.loads(backup_meta_file.read_text(encoding="utf8"))
+        # Member names may or may not have a leading "./"
+        members = {
+            os.path.normpath(member.name): member for member in ostf.tar.getmembers()
+        }
+        backup_meta = json.load(_extract_member(ostf.tar, members, "backup.json"))
 
         if (
             backup_meta_version := AwesomeVersion(
@@ -108,17 +141,24 @@ def _extract_backup(
             )
 
         with securetar.SecureTarFile(
-            Path(
-                tempdir,
-                "extracted",
+            fileobj=_extract_member(
+                ostf.tar,
+                members,
                 f"homeassistant.tar{'.gz' if backup_meta['compressed'] else ''}",
             ),
             gzip=backup_meta["compressed"],
             password=restore_content.password,
         ) as istf:
+            # The filter rejects path traversal, absolute names and hard links
+            # to outside of the folder, aborting restore of potentially crafted
+            # backups.
             istf.extractall(
                 path=Path(tempdir, "homeassistant"),
-                filter="tar",
+                filter=securetar.backup_tar_filter,
+            )
+            # A symlink in place of the data folder would be followed
+            _reject_unexpected_entries(
+                Path(tempdir, "homeassistant"), folders=("data",)
             )
             if restore_content.restore_homeassistant:
                 keep = list(KEEP_BACKUPS)
@@ -133,6 +173,10 @@ def _extract_backup(
                     ignore_dangling_symlinks=True,
                 )
             elif restore_content.restore_database:
+                # Symlinks would be followed and special files can block reads
+                _reject_unexpected_entries(
+                    Path(tempdir, "homeassistant", "data"), files=KEEP_DATABASE
+                )
                 for entry in KEEP_DATABASE:
                     entrypath = config_dir / entry
 

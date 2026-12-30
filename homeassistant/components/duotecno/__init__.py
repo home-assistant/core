@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -20,10 +21,10 @@ PLATFORMS: list[Platform] = [
 type DuotecnoConfigEntry = ConfigEntry[PyDuotecno]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:
     """Set up duotecno from a config entry."""
 
-    controller = PyDuotecno()
+    controller = PyDuotecno(session=async_get_clientsession(hass))
     try:
         await controller.connect(
             entry.data[CONF_HOST], entry.data[CONF_PORT], entry.data[CONF_PASSWORD]
@@ -32,10 +33,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = controller
+    entry.async_on_unload(controller.disconnect)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

@@ -2,8 +2,9 @@
 
 import logging
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import (
@@ -14,6 +15,7 @@ from .const import (
     CONF_TRY_HOTSPOT,
     DEFAULT_CONSIDER_HOME,
     DEFAULT_INTERFACE,
+    DOMAIN,
 )
 from .router import KeeneticConfigEntry, KeeneticRouter
 
@@ -21,7 +23,7 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER]
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: KeeneticConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: KeeneticConfigEntry) -> None:
     """Set up the component."""
     async_add_defaults(hass, entry)
 
@@ -32,20 +34,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: KeeneticConfigEntry) -> 
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: KeeneticConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(
-        config_entry, PLATFORMS
-    )
+    try:
+        await hass.config_entries.async_unload_platforms_or_raise(
+            config_entry, PLATFORMS
+        )
+    finally:
+        router = config_entry.runtime_data
+        await router.async_teardown()
 
+        _async_remove_untracked_devices(hass, config_entry, router)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: KeeneticConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Allow removing a client device while the client is not connected."""
+    # Only the router has an identifier, and there are no child devices
+    if not isinstance(device_entry, dr.DeviceEntry) or any(
+        identifier[0] == DOMAIN for identifier in device_entry.identifiers
+    ):
+        return False
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return True
     router = config_entry.runtime_data
-    await router.async_teardown()
+    # After a failed poll it is unknown which clients are connected
+    if not router.available:
+        return False
+    device_macs = {
+        mac
+        for connection_type, mac in device_entry.connections
+        if connection_type == dr.CONNECTION_NETWORK_MAC
+    }
+    if any(dr.format_mac(mac) in device_macs for mac in router.last_devices):
+        return False
+    # Forget the client, so it is added again when it reconnects
+    router.tracked_macs -= {
+        mac for mac in router.tracked_macs if dr.format_mac(mac) in device_macs
+    }
+    return True
 
+
+@callback
+def _async_remove_untracked_devices(
+    hass: HomeAssistant, config_entry: KeeneticConfigEntry, router: KeeneticRouter
+) -> None:
+    """Remove device_tracker entities on interfaces that are no longer tracked."""
     new_tracked_interfaces: set[str] = set(config_entry.options[CONF_INTERFACES])
 
     if router.tracked_interfaces - new_tracked_interfaces:
@@ -80,8 +120,6 @@ async def async_unload_entry(
                         dev_reg.async_remove_device(device.id)
 
         _LOGGER.debug("Finished cleaning device_tracker entities")
-
-    return unload_ok
 
 
 def async_add_defaults(hass: HomeAssistant, entry: KeeneticConfigEntry) -> None:

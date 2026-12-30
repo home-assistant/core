@@ -2,17 +2,15 @@
 
 from collections.abc import Generator
 from datetime import datetime
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.whois.const import DOMAIN
 from homeassistant.const import CONF_DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -32,7 +30,7 @@ def mock_config_entry() -> MockConfigEntry:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.whois.async_setup_entry", return_value=True
+        "homeassistant.components.whois.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -70,50 +68,8 @@ def mock_whois() -> Generator[MagicMock]:
 
 
 @pytest.fixture
-def mock_whois_missing_some_attrs() -> Generator[Any]:
-    """Return a mocked query that only sets admin."""
-
-    class LimitedWhoisMock:
-        """A limited mock of whois_query."""
-
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            """Mock only attributes the library always sets being available."""
-            self.creation_date = datetime(2019, 1, 1, 0, 0, 0)
-            self.dnssec = True
-            self.expiration_date = datetime(2023, 1, 1, 0, 0, 0)
-            self.updated_date = datetime(
-                2022, 1, 1, 0, 0, 0, tzinfo=dt_util.get_time_zone("Europe/Amsterdam")
-            )
-            self.name = "home-assistant.io"
-            self.name_servers = ["ns1.example.com", "ns2.example.com"]
-            self.registrar = "My Registrar"
-            self.status = "ok"
-            self.statuses = ["OK"]
-
-    with patch(
-        "homeassistant.components.whois.coordinator.whoisdomain_query", LimitedWhoisMock
-    ) as whois_mock:
-        yield whois_mock
-
-
-@pytest.fixture
 async def init_integration(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_whois: MagicMock
-) -> MockConfigEntry:
-    """Set up thewhois integration for testing."""
-    mock_config_entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    return mock_config_entry
-
-
-@pytest.fixture
-async def init_integration_missing_some_attrs(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_whois_missing_some_attrs: MagicMock,
 ) -> MockConfigEntry:
     """Set up thewhois integration for testing."""
     mock_config_entry.add_to_hass(hass)

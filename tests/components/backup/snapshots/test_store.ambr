@@ -30,6 +30,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -44,7 +45,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -80,6 +84,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -93,7 +98,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -128,6 +136,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -142,7 +151,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -178,6 +190,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -191,7 +204,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -236,6 +252,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -250,7 +267,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -296,6 +316,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -309,7 +330,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -348,6 +372,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -362,7 +387,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -402,6 +430,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -415,7 +444,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -454,6 +486,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -468,7 +501,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -508,6 +544,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -521,7 +558,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -563,6 +603,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -577,7 +618,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -620,6 +664,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -633,7 +678,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -681,6 +729,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -695,7 +744,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -744,6 +796,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -757,7 +810,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -805,6 +861,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -819,7 +876,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---
@@ -868,6 +928,7 @@
         }),
         'last_attempted_automatic_backup': None,
         'last_completed_automatic_backup': None,
+        'last_completed_automatic_backup_size': None,
         'retention': dict({
           'copies': None,
           'days': None,
@@ -881,7 +942,10 @@
       }),
     }),
     'key': 'backup',
-    'minor_version': 8,
+    'minor_version': 9,
+    'owner': dict({
+      'domain': 'backup',
+    }),
     'version': 1,
   })
 # ---

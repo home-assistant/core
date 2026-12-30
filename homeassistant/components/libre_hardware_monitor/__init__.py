@@ -4,7 +4,9 @@ import logging
 
 from homeassistant.const import Platform, UnitOfDataRate
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
 
 from .const import (
     DOMAIN,
@@ -23,7 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: LibreHardwareMonitorConfigEntry
-) -> bool:
+) -> None:
     """Migrate to current config flow version."""
     _LOGGER.debug(
         "Migrating from version %s.%s", config_entry.version, config_entry.minor_version
@@ -120,25 +122,32 @@ async def async_migrate_entry(
 
         _LOGGER.debug("Migration to version 2.2 successful")
 
-    return True
-
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: LibreHardwareMonitorConfigEntry
-) -> bool:
+) -> None:
     """Set up LibreHardwareMonitor from a config entry."""
 
     lhm_coordinator = LibreHardwareMonitorCoordinator(hass, config_entry)
-    await lhm_coordinator.async_config_entry_first_refresh()
+    try:
+        await lhm_coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        if (
+            not isinstance(err.__cause__, UpdateFailedUnreachable)
+            or config_entry.pref_disable_polling
+        ):
+            raise
+        _LOGGER.info(
+            "Computer %s currently not reachable, setting up without it",
+            config_entry.title,
+        )
 
     config_entry.runtime_data = lhm_coordinator
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: LibreHardwareMonitorConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)

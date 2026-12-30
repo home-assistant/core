@@ -1,22 +1,39 @@
 """Test initialization of lamarzocco."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, PropertyMock
+import logging
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pylamarzocco.const import FirmwareType
-from pylamarzocco.exceptions import AuthFail, RequestNotSuccessful
-from pylamarzocco.models import WebSocketDetails
+from pylamarzocco import LaMarzoccoMachine
+from pylamarzocco.const import FirmwareType, ModelName, WidgetType
+from pylamarzocco.exceptions import (
+    AuthFail,
+    PolicyAcceptanceRequired,
+    RequestNotSuccessful,
+)
+from pylamarzocco.models import ThingDashboardConfig, WebSocketDetails
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lamarzocco.const import CONF_INSTALLATION_KEY, DOMAIN
+from homeassistant.components.lamarzocco.const import (
+    CONF_INSTALLATION_KEY,
+    CONF_USE_BLUETOOTH,
+    DOMAIN,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     CONF_ADDRESS,
     CONF_MAC,
     CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -25,9 +42,14 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 
-from . import MOCK_INSTALLATION_KEY, USER_INPUT, async_init_integration
+from . import (
+    MOCK_INSTALLATION_KEY,
+    USER_INPUT,
+    async_init_integration,
+    configure_machine_mock,
+)
 
-from tests.common import MockConfigEntry, async_fire_time_changed
+OTHER_SERIAL = "GS054321"
 
 
 async def test_load_unload_config_entry(
@@ -43,6 +65,125 @@ async def test_load_unload_config_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+@pytest.mark.parametrize(
+    ("widget_code", "missing"),
+    [
+        pytest.param(
+            "CMCoffeeBoiler",
+            {"coffee_temp", "coffee_boiler", "coffee_boiler_ready_time"},
+            id="coffee_boiler",
+        ),
+        pytest.param(
+            "CMSteamBoilerTemperature",
+            {
+                "steam_temp",
+                "steam_boiler",
+                "steam_boiler_enable",
+                "steam_boiler_ready_time",
+            },
+            id="steam_boiler",
+        ),
+    ],
+)
+async def test_unreadable_boiler_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    widget_code: str,
+    missing: set[str],
+) -> None:
+    """Test a boiler the library can't read only affects its own entities."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == widget_code:
+            widget["output"]["status"] = "NewStatus"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {widget_code}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    assert mock_config_entry_bluetooth.state is ConfigEntryState.LOADED
+    keys = {
+        entry.unique_id.removeprefix(f"{mock_lamarzocco.serial_number}_")
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry_bluetooth.entry_id
+        )
+    }
+    assert not keys & missing
+    assert {"main", "smart_standby_time", "water_tank"} <= keys
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize("device_fixture", [ModelName.LINEA_MICRA])
+async def test_unreadable_prebrew_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test prebrew settings the library can't read only affect their own entities."""
+    config = await async_load_json_object_fixture(hass, "config_micra.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMPreBrewing":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_PRE_BREWING}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"number.{serial_number}_prebrew_on_time",
+        f"number.{serial_number}_prebrew_off_time",
+        f"number.{serial_number}_preinfusion_time",
+        f"select.{serial_number}_prebrew_infusion_mode",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    assert (
+        state := hass.states.get(f"number.{serial_number}_coffee_target_temperature")
+    )
+    assert state.state != STATE_UNAVAILABLE
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_unreadable_machine_status_widget(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test entities available over Bluetooth handle an unknown machine status."""
+    config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
+    for widget in config["widgets"]:
+        if widget["code"] == "CMMachineStatus":
+            widget["output"]["mode"] = "NewMode"
+    dashboard = ThingDashboardConfig.from_dict(config)
+    all_widgets = mock_lamarzocco.dashboard.config
+    assert set(all_widgets) - set(dashboard.config) == {WidgetType.CM_MACHINE_STATUS}
+    mock_lamarzocco.dashboard.config = dashboard.config
+
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+
+    serial_number = mock_lamarzocco.serial_number
+    for entity_id in (
+        f"switch.{serial_number}",
+        f"water_heater.{serial_number}_coffee_boiler",
+    ):
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNKNOWN
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 async def test_config_entry_not_ready(
@@ -65,6 +206,7 @@ async def test_config_entry_not_ready(
     ("side_effect", "expected_state"),
     [
         (AuthFail(""), ConfigEntryState.SETUP_ERROR),
+        (PolicyAcceptanceRequired(""), ConfigEntryState.SETUP_ERROR),
         (RequestNotSuccessful(""), ConfigEntryState.SETUP_RETRY),
     ],
 )
@@ -84,14 +226,22 @@ async def test_get_settings_errors(
     assert mock_config_entry.state is expected_state
 
 
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(AuthFail(""), id="auth_fail"),
+        pytest.param(PolicyAcceptanceRequired(""), id="policy_acceptance_required"),
+    ],
+)
 async def test_invalid_auth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_lamarzocco: MagicMock,
+    side_effect: Exception,
 ) -> None:
     """Test auth error during setup."""
     mock_lamarzocco.websocket.connected = False
-    mock_lamarzocco.get_dashboard.side_effect = AuthFail("")
+    mock_lamarzocco.get_dashboard.side_effect = side_effect
     await async_init_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
@@ -126,6 +276,10 @@ async def test_v1_migration_fails(
     await hass.async_block_till_done()
 
     assert entry_v1.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry_v1.reason == (
+        "Migration from version 1 is no longer supported, remove and re-add the"
+        " integration"
+    )
 
 
 async def test_v4_migration(
@@ -157,14 +311,34 @@ async def test_v4_migration(
     }
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "state", "reason"),
+    [
+        pytest.param(
+            AuthFail("Error"),
+            ConfigEntryState.MIGRATION_ERROR,
+            "Authentication failed",
+            id="auth_failed",
+        ),
+        pytest.param(
+            RequestNotSuccessful("Error"),
+            ConfigEntryState.SETUP_RETRY,
+            "Error while communicating with the API",
+            id="request_not_successful",
+        ),
+    ],
+)
 async def test_migration_errors(
     hass: HomeAssistant,
     mock_cloud_client: MagicMock,
     mock_lamarzocco: MagicMock,
+    side_effect: Exception,
+    state: ConfigEntryState,
+    reason: str,
 ) -> None:
     """Test errors during migration."""
 
-    mock_cloud_client.async_register_client.side_effect = RequestNotSuccessful("Error")
+    mock_cloud_client.async_register_client.side_effect = side_effect
 
     entry_v3 = MockConfigEntry(
         domain=DOMAIN,
@@ -179,7 +353,9 @@ async def test_migration_errors(
     entry_v3.add_to_hass(hass)
 
     assert not await hass.config_entries.async_setup(entry_v3.entry_id)
-    assert entry_v3.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry_v3.state is state
+    assert entry_v3.reason == reason
+    assert entry_v3.version == 3
 
 
 async def test_config_flow_entry_migration_downgrade(
@@ -233,8 +409,132 @@ async def test_gateway_version_issue(
 
     await async_init_integration(hass, mock_config_entry)
 
-    issue = issue_registry.async_get_issue(DOMAIN, "unsupported_gateway_firmware")
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"unsupported_gateway_firmware_{mock_config_entry.entry_id}"
+    )
     assert (issue is not None) == issue_exists
+
+
+@pytest.mark.parametrize(
+    ("entry_token", "cloud_token", "use_bluetooth", "issue_exists"),
+    [
+        pytest.param(None, None, True, True, id="missing_token"),
+        pytest.param("token", None, True, False, id="stored_token"),
+        pytest.param(None, "token", True, False, id="token_from_cloud"),
+        pytest.param(None, None, False, False, id="bluetooth_disabled"),
+    ],
+)
+async def test_missing_bluetooth_token_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_client: MagicMock,
+    entry_token: str | None,
+    cloud_token: str | None,
+    use_bluetooth: bool,
+    issue_exists: bool,
+) -> None:
+    """Test the issue for a missing Bluetooth token."""
+    mock_cloud_client.get_thing_settings.return_value.ble_auth_token = cloud_token
+    entry = MockConfigEntry(
+        title=mock_config_entry.title,
+        domain=DOMAIN,
+        version=4,
+        data=mock_config_entry.data | {CONF_TOKEN: entry_token},
+        options={CONF_USE_BLUETOOTH: use_bluetooth},
+        unique_id=mock_config_entry.unique_id,
+    )
+
+    await async_init_integration(hass, entry)
+
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"missing_bluetooth_token_{entry.entry_id}"
+        )
+        is not None
+    ) == issue_exists
+
+
+async def test_gateway_version_issue_per_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_client: MagicMock,
+    mock_lamarzocco: MagicMock,
+) -> None:
+    """Test each entry gets its own gateway issue, removed with the entry."""
+    mock_cloud_client.get_thing_settings.return_value.firmwares[
+        FirmwareType.GATEWAY
+    ].build_version = "v3.5-rc6"
+    other_machine = create_autospec(LaMarzoccoMachine, instance=True)
+    configure_machine_mock(
+        other_machine, mock_lamarzocco.dashboard.model_name, OTHER_SERIAL
+    )
+    machines = {
+        mock_lamarzocco.serial_number: mock_lamarzocco,
+        OTHER_SERIAL: other_machine,
+    }
+    other_entry = MockConfigEntry(
+        title="My other LaMarzocco",
+        domain=DOMAIN,
+        version=4,
+        data=mock_config_entry.data,
+        unique_id=OTHER_SERIAL,
+    )
+    other_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.lamarzocco.LaMarzoccoMachine",
+        side_effect=lambda serial_number, **_: machines[serial_number],
+    ):
+        await async_init_integration(hass, mock_config_entry)
+
+    entries = (mock_config_entry, other_entry)
+    for entry in entries:
+        issue = issue_registry.async_get_issue(
+            DOMAIN, f"unsupported_gateway_firmware_{entry.entry_id}"
+        )
+        assert issue is not None
+        assert issue.config_entry_id == entry.entry_id
+        assert issue.translation_key == "unsupported_gateway_firmware"
+        assert issue.translation_placeholders == {
+            "gateway_version": "3.5rc6",
+            "name": entry.title,
+        }
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        DOMAIN,
+        f"unsupported_gateway_firmware_{mock_config_entry.entry_id}",
+    ) not in issue_registry.issues
+    assert (
+        DOMAIN,
+        f"unsupported_gateway_firmware_{other_entry.entry_id}",
+    ) in issue_registry.issues
+
+
+async def test_gateway_version_issue_deleted_after_update(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_client: MagicMock,
+) -> None:
+    """Test the gateway issue is deleted once the gateway firmware is updated."""
+    gateway_firmware = mock_cloud_client.get_thing_settings.return_value.firmwares[
+        FirmwareType.GATEWAY
+    ]
+    gateway_firmware.build_version = "v3.5-rc6"
+    await async_init_integration(hass, mock_config_entry)
+    issue_id = f"unsupported_gateway_firmware_{mock_config_entry.entry_id}"
+    assert (DOMAIN, issue_id) in issue_registry.issues
+
+    gateway_firmware.build_version = "v5.0.9"
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (DOMAIN, issue_id) not in issue_registry.issues
 
 
 async def test_device(

@@ -4,12 +4,13 @@ from http import HTTPStatus
 from typing import Any
 from unittest.mock import patch
 
+from pytest_homeassistant.common import CLIENT_ID, CLIENT_REDIRECT_URI
+from pytest_homeassistant.typing import ClientSessionGenerator
+
+from homeassistant.components.auth import create_auth_code
 from homeassistant.core import HomeAssistant
 
 from . import async_setup_auth
-
-from tests.common import CLIENT_ID, CLIENT_REDIRECT_URI
-from tests.typing import ClientSessionGenerator
 
 
 async def async_get_code(
@@ -152,6 +153,48 @@ async def test_link_user_invalid_auth(
     assert len(info["user"].credentials) == 0
 
 
+async def test_link_user_removed_login(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a code whose login was removed after it was checked links nothing."""
+    info = await async_get_code(hass, aiohttp_client)
+
+    hass.auth._store.async_revoke_new_credentials(
+        "insecure_example", "2nd auth", {"username": "2nd-user"}
+    )
+    resp = await info["client"].post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers={"authorization": f"Bearer {info['access_token']}"},
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {"message": "Invalid code"}
+    assert len(info["user"].credentials) == 0
+
+
+async def test_link_user_login_has_credentials(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a code whose login got credentials after it was checked links nothing."""
+    info = await async_get_code(hass, aiohttp_client)
+    provider = hass.auth.get_auth_provider("insecure_example", "2nd auth")
+    other = await hass.auth.async_create_user(name="Other")
+    await hass.auth.async_link_user(
+        other, provider.async_create_credentials({"username": "2nd-user"})
+    )
+
+    resp = await info["client"].post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers={"authorization": f"Bearer {info['access_token']}"},
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {"message": "Invalid code"}
+    assert len(info["user"].credentials) == 0
+
+
 async def test_link_user_already_linked_same_user(
     hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
 ) -> None:
@@ -223,3 +266,31 @@ async def test_link_user_rejects_pkce_code(
     assert resp.status == HTTPStatus.BAD_REQUEST
     assert (await resp.json())["message"] == "Invalid code"
     assert len(info["user"].credentials) == 0
+
+
+async def test_link_user_rejects_removed_credentials(
+    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+) -> None:
+    """Test a code issued before its credentials were removed cannot link them."""
+    info = await async_get_code(hass, aiohttp_client)
+    client = info["client"]
+    headers = {"authorization": f"Bearer {info['access_token']}"}
+    resp = await client.post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers=headers,
+    )
+    assert resp.status == HTTPStatus.OK
+    credentials = info["user"].credentials[0]
+    code = create_auth_code(hass, CLIENT_ID, credentials)
+
+    await hass.auth.async_remove_credentials(credentials)
+    resp = await client.post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": code},
+        headers=headers,
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert (await resp.json())["message"] == "Invalid code"
+    assert info["user"].credentials == []

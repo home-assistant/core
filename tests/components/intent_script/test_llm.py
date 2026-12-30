@@ -6,10 +6,8 @@ import pytest
 
 from homeassistant.components import llm as llm_component
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
-from homeassistant.components.intent_script import (
-    ScriptIntentHandler,
-    llm as intent_script_llm,
-)
+from homeassistant.components.intent_script import llm as intent_script_llm
+from homeassistant.components.intent_script.helpers import ScriptIntentHandler
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
 from homeassistant.setup import async_setup_component
@@ -35,6 +33,10 @@ async def setup_integrations(hass: HomeAssistant) -> None:
                     "description": "Do a light thing",
                     "platforms": ["light"],
                     "speech": {"text": "Done"},
+                },
+                "Horoscope": {
+                    "description": "Tell the horoscope of a zodiac sign",
+                    "speech": {"text": "Good news for {{ ZodiacSign }}"},
                 },
             }
         },
@@ -73,6 +75,20 @@ async def test_intent_scripts_exposed(hass: HomeAssistant) -> None:
     # The intents come from user configuration, so only the integration is known.
     assert tools["intent_script__Tell_a_joke"].integration == "intent_script"
     assert tools["intent_script__LightAction"].integration == "intent_script"
+
+
+async def test_intent_script_tool_passes_custom_slots(hass: HomeAssistant) -> None:
+    """Test an intent script tool passes a slot that its slot schema does not list."""
+    result = await llm_component.async_get_tools(hass, _llm_context(), "assist")
+    tool = next(
+        tool for tool in result.tools if tool.name == "intent_script__Horoscope"
+    )
+
+    tool_result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"ZodiacSign": "virgo"}), _llm_context()
+    )
+
+    assert tool_result.data["speech"]["plain"]["speech"] == "Good news for virgo"
 
 
 async def test_intent_script_platform_filtered(hass: HomeAssistant) -> None:

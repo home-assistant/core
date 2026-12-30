@@ -6,10 +6,11 @@ import logging
 from roonapi import RoonApi, RoonDiscovery
 
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.dt import utcnow
 
-from .const import CONF_ROON_ID, ROON_APPINFO
+from .const import CONF_ROON_ID, DOMAIN, ROON_APPINFO
 
 _LOGGER = logging.getLogger(__name__)
 INITIAL_SYNC_INTERVAL = 5
@@ -43,9 +44,19 @@ class RoonServer:
                 return (host, port)
 
             discover = RoonDiscovery(core_id)
-            server = discover.first()
-            discover.stop()
+            try:
+                server = discover.first()
+            except OSError as err:
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN, translation_key="server_not_found"
+                ) from err
+            finally:
+                discover.stop()
             _LOGGER.debug("dynamic roon core core_id=%s server=%s", core_id, server)
+            if server[0] is None:
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN, translation_key="server_not_found"
+                )
             return (server[0], server[1])
 
         def get_roon_api():
@@ -91,6 +102,12 @@ class RoonServer:
         """Register a roon player."""
         self._roon_name_by_id[entity_id] = roon_name
         self._id_by_roon_name[roon_name] = entity_id
+
+    def remove_player_id(self, entity_id):
+        """Unregister a roon player."""
+        roon_name = self._roon_name_by_id.pop(entity_id, None)
+        if self._id_by_roon_name.get(roon_name) == entity_id:
+            del self._id_by_roon_name[roon_name]
 
     def roon_name(self, entity_id):
         """Get the name of the roon player from entity_id."""

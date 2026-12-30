@@ -6,24 +6,22 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant import const
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.ecobee.climate import PRESET_AWAY_INDEFINITELY, Thermostat
 from homeassistant.components.ecobee.const import DOMAIN
 from homeassistant.components.ecobee.services import (
-    ATTR_PRESET_MODE,
-    ATTR_SENSOR_LIST,
+    EcobeeServiceArgument,
     _async_get_thermostats,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF
+from homeassistant.const import STATE_OFF, CommonServiceArgument, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from .common import setup_platform
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 ENTITY_ID = "climate.ecobee"
 
@@ -116,7 +114,7 @@ def thermostat_fixture(data, hass: HomeAssistant):
 
 async def test_name(thermostat) -> None:
     """Test name property."""
-    assert thermostat.device_info["name"] == "Ecobee"
+    assert thermostat.device_info.name == "Ecobee"
 
 
 async def test_aux_heat_not_supported_by_default(hass: HomeAssistant) -> None:
@@ -124,7 +122,7 @@ async def test_aux_heat_not_supported_by_default(hass: HomeAssistant) -> None:
     await setup_platform(hass, const.Platform.CLIMATE)
     state = hass.states.get(ENTITY_ID)
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         == ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.TARGET_HUMIDITY
@@ -381,16 +379,7 @@ async def test_set_fan_mode_on(thermostat, data) -> None:
     data.reset_mock()
     thermostat.set_fan_mode("on")
     data.ecobee.set_fan_mode.assert_has_calls(
-        [
-            mock.call(
-                1,
-                "on",
-                "nextTransition",
-                holdHours=None,
-                coolHoldTemp=20.0,
-                heatHoldTemp=40.0,
-            )
-        ]
+        [mock.call(1, "on", "nextTransition", holdHours=None)]
     )
     assert thermostat.update_without_throttle is True
 
@@ -400,16 +389,7 @@ async def test_set_fan_mode_auto(thermostat, data) -> None:
     data.reset_mock()
     thermostat.set_fan_mode("auto")
     data.ecobee.set_fan_mode.assert_has_calls(
-        [
-            mock.call(
-                1,
-                "auto",
-                "nextTransition",
-                holdHours=None,
-                coolHoldTemp=20.0,
-                heatHoldTemp=40.0,
-            )
-        ]
+        [mock.call(1, "auto", "nextTransition", holdHours=None)]
     )
     assert thermostat.update_without_throttle is True
 
@@ -606,9 +586,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -621,8 +601,8 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -637,9 +617,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [ecobee_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [ecobee_id],
             },
             blocking=True,
         )
@@ -651,9 +631,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "InvalidClimate",
-                ATTR_SENSOR_LIST: [remote_sensor_1_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "InvalidClimate",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
             },
             blocking=True,
         )
@@ -666,9 +646,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: ["abcd"],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: ["abcd"],
             },
             blocking=True,
         )
@@ -681,9 +661,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [remote_sensor_2_id],
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_2_id],
             },
             blocking=True,
         )
@@ -693,9 +673,9 @@ async def test_set_sensors_used_in_climate(
             DOMAIN,
             "set_sensors_used_in_climate",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_PRESET_MODE: "Climate1",
-                ATTR_SENSOR_LIST: [
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.PRESET_MODE: "Climate1",
+                EcobeeServiceArgument.DEVICE_IDS: [
                     remote_sensor_1_id,
                     device_from_other_integration.id,
                 ],
@@ -704,6 +684,41 @@ async def test_set_sensors_used_in_climate(
         )
     assert execinfo.value.translation_domain == "ecobee"
     assert execinfo.value.translation_key == "sensor_lookup_failed"
+
+
+async def test_set_sensors_used_in_climate_no_current_preset(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    thermostat_data: dict,
+) -> None:
+    """Test error when preset_mode is omitted and current preset cannot be resolved."""
+    thermostat_data["thermostatList"][0]["events"] = []
+    thermostat_data["thermostatList"][0]["program"]["currentClimateRef"] = "unknown"
+
+    await setup_platform(hass, [const.Platform.CLIMATE, const.Platform.SENSOR])
+    remote_sensor_1_id = next(
+        device.id
+        for device in device_registry.devices
+        if device.name == "Remote Sensor 1"
+    )
+
+    with (
+        mock.patch("pyecobee.Ecobee.update_climate_sensors") as mock_sensors,
+        pytest.raises(ServiceValidationError) as execinfo,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_sensors_used_in_climate",
+            {
+                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                EcobeeServiceArgument.DEVICE_IDS: [remote_sensor_1_id],
+            },
+            blocking=True,
+        )
+
+    assert execinfo.value.translation_domain == DOMAIN
+    assert execinfo.value.translation_key == "invalid_preset"
+    mock_sensors.assert_not_called()
 
 
 async def test_thermostats_removed_from_services_on_unload(

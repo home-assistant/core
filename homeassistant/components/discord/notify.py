@@ -3,21 +3,36 @@
 from io import BytesIO
 import logging
 import os.path
+import re
 from typing import Any, cast, override
 
 import aiohttp
 import nextcord
 from nextcord.abc import Messageable
+from yarl import URL
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     BaseNotificationService,
+    NotifyEntity,
+    NotifyEntityDescription,
+    NotifyServiceArgument,
 )
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_API_TOKEN
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.url_download import (
+    DownloadError,
+    DownloadOptions,
+    add_file_extension,
+    async_download_url,
+)
+
+from . import DiscordConfigEntry
+from .const import CONF_ENTRY, CONF_TARGET_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +51,10 @@ ATTR_URLS = "urls"
 ATTR_VERIFY_SSL = "verify_ssl"
 
 MAX_ALLOWED_DOWNLOAD_SIZE_BYTES = 8000000
+# Used when neither Content-Disposition nor the URL path gives a file name
+DEFAULT_FILENAME = "attachment"
+# The end of the deprecation period for redirect targets that aren't allowlisted
+URL_ALLOWLIST_BREAKS_IN_HA_VERSION = "2027.7.0"
 
 
 async def async_get_service(
@@ -46,7 +65,44 @@ async def async_get_service(
     """Get the Discord notification service."""
     if discovery_info is None:
         return None
-    return DiscordNotificationService(hass, discovery_info[CONF_API_TOKEN])
+    service = DiscordNotificationService(hass, discovery_info[CONF_API_TOKEN])
+    discovery_info[CONF_ENTRY].async_on_unload(service.async_unregister_services)
+    return service
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: DiscordConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Discord notification entities from target subentries."""
+    bot_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, config_entry.entry_id), config_entry_id=config_entry.entry_id
+    )
+    for subentry_id, subentry in config_entry.subentries.items():
+        async_add_entities(
+            [DiscordNotifyEntity(config_entry, subentry, bot_device_id)],
+            config_subentry_id=subentry_id,
+        )
+
+
+def _attachment_filename(
+    url: str, filename: str | None, content_type: str | None
+) -> str:
+    """Return the file name for an attachment.
+
+    Prefer the name in the requested URL, since an embed can refer to it. Discord
+    needs an extension to show an image, so use the name from the download if the
+    requested name has no extension. The helper adds the extension of the media
+    type to that name. Add it to the fallback names too.
+    """
+    requested = ""
+    if URL(url).name:
+        # As written in the URL, neither encoded nor decoded, without the query
+        requested = os.path.basename(re.split(r"[?#]", url, maxsplit=1)[0])
+    if os.path.splitext(requested)[1]:
+        return requested
+    return filename or add_file_extension(requested or DEFAULT_FILENAME, content_type)
 
 
 class DiscordNotificationService(BaseNotificationService):
@@ -67,65 +123,98 @@ class DiscordNotificationService(BaseNotificationService):
             return False
         return True
 
-    async def async_get_file_from_url(
-        self, url: str, verify_ssl: bool, max_file_size: int
-    ) -> bytearray | None:
-        """Retrieve file bytes from URL."""
-        if not self.hass.config.is_allowed_external_url(url):
-            _LOGGER.error("URL not allowed: %s", url)
-            return None
+    def _get_existing_images(self, images: list[str]) -> list[tuple[str, str]]:
+        """Return the path and filename of each image that exists on disk."""
+        return [
+            (image, os.path.basename(image))
+            for image in images
+            if self.file_exists(image)
+        ]
 
-        session = async_get_clientsession(self.hass)
+    def _open_files(self, images: list[tuple[str | bytes, str]]) -> list[nextcord.File]:
+        """Open a file for each image, from its path or its downloaded content."""
+        return [
+            nextcord.File(image if isinstance(image, str) else BytesIO(image), filename)
+            for image, filename in images
+        ]
 
-        async with session.get(
-            url,
-            ssl=verify_ssl,
-            timeout=aiohttp.ClientTimeout(total=30),
-            raise_for_status=True,
-        ) as resp:
-            content_length = resp.headers.get("Content-Length")
-
-            if content_length is not None and int(content_length) > max_file_size:
-                _LOGGER.error(
-                    (
-                        "Attachment too large (Content-Length reports %s). Max size: %s"
-                        " bytes"
-                    ),
-                    int(content_length),
-                    max_file_size,
+    async def _async_download_urls(
+        self, urls: list[str], verify_ssl: bool | None
+    ) -> list[tuple[bytes, str]]:
+        """Download the files of the URLs and skip the ones that fail."""
+        files: list[tuple[bytes, str]] = []
+        # A dict keeps the order and drops duplicates
+        not_allowed_origins: dict[str, None] = {}
+        for url in urls:
+            try:
+                # The helper matches the allowlist without the credentials in the URL
+                is_allowed = any(
+                    self.hass.config.is_allowed_external_url(allowlist_url)
+                    for allowlist_url in (url, str(URL(url).with_user(None)))
                 )
-                return None
+            except ValueError:
+                # The helper rejects a malformed URL with a translated error
+                is_allowed = False
+            options = DownloadOptions(
+                max_size=MAX_ALLOWED_DOWNLOAD_SIZE_BYTES,
+                # Only an explicit False turns off the verification
+                verify_ssl=verify_ssl is not False,
+                max_redirects=10,
+                # An allowlisted URL gets a deprecation period for redirect targets
+                # that aren't allowlisted. The helper rejects any other URL.
+                allowlist_warn_only=is_allowed,
+            )
+            try:
+                result = await async_download_url(self.hass, url, options)
+            except DownloadError as err:
+                _LOGGER.error("Skipping attachment: %s", err)
+                continue
+            not_allowed_origins.update(dict.fromkeys(result.not_allowed_origins))
+            filename = _attachment_filename(url, result.filename, result.content_type)
+            files.append((result.content, filename))
+        if not_allowed_origins:
+            self._async_warn_url_not_allowed(list(not_allowed_origins))
+        return files
 
-            file_size = 0
-            byte_chunks = bytearray()
-
-            async for byte_chunk, _ in resp.content.iter_chunks():
-                file_size += len(byte_chunk)
-                if file_size > max_file_size:
-                    _LOGGER.error(
-                        "Attachment too large (Stream reports %s). Max size: %s bytes",
-                        file_size,
-                        max_file_size,
-                    )
-                    return None
-
-                byte_chunks.extend(byte_chunk)
-
-            return byte_chunks
+    @callback
+    def _async_warn_url_not_allowed(self, origins: list[str]) -> None:
+        """Warn that downloads from origins stop working after the deprecation."""
+        origins_text = ", ".join(origins)
+        _LOGGER.warning(
+            "Downloaded attachments from %s, which is not in"
+            " allowlist_external_urls. This stops working in Home Assistant %s."
+            " Add it to allowlist_external_urls",
+            origins_text,
+            URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+        )
+        # One issue, as redirect targets can change with every download
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            "url_not_allowed",
+            breaks_in_ha_version=URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="url_not_allowed",
+            translation_placeholders={
+                "origins": origins_text,
+                "breaks_in_ha_version": URL_ALLOWLIST_BREAKS_IN_HA_VERSION,
+            },
+        )
 
     @override
     async def async_send_message(self, message: str, **kwargs: Any) -> None:
         """Login to Discord, send message to channel(s) and log out."""
         nextcord.VoiceClient.warn_nacl = False
         discord_bot = nextcord.Client()
-        images = []
+        images: list[tuple[str | bytes, str]] = []
         embedding = None
 
-        if ATTR_TARGET not in kwargs:
+        if NotifyServiceArgument.TARGET not in kwargs:
             _LOGGER.error("No target specified")
             return
 
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
         embeds: list[nextcord.Embed] = []
         if ATTR_EMBED in data:
@@ -153,36 +242,24 @@ class DiscordNotificationService(BaseNotificationService):
                 embeds.append(embed)
 
         if ATTR_IMAGES in data:
-            for image in data.get(ATTR_IMAGES, []):
-                image_exists = await self.hass.async_add_executor_job(
-                    self.file_exists, image
+            images.extend(
+                await self.hass.async_add_executor_job(
+                    self._get_existing_images, data.get(ATTR_IMAGES, [])
                 )
-
-                filename = os.path.basename(image)
-
-                if image_exists:
-                    images.append((image, filename))
+            )
 
         if ATTR_URLS in data:
-            for url in data.get(ATTR_URLS, []):
-                file = await self.async_get_file_from_url(
-                    url,
-                    data.get(ATTR_VERIFY_SSL, True),
-                    MAX_ALLOWED_DOWNLOAD_SIZE_BYTES,
+            images.extend(
+                await self._async_download_urls(
+                    data.get(ATTR_URLS, []), data.get(ATTR_VERIFY_SSL, True)
                 )
-
-                if file is not None:
-                    filename = os.path.basename(url)
-
-                    images.append((BytesIO(file), filename))
+            )
 
         await discord_bot.login(self.token)
 
         try:
-            for channelid in kwargs[ATTR_TARGET]:
+            for channelid in kwargs[NotifyServiceArgument.TARGET]:
                 channelid = int(channelid)
-                # Must create new instances of File for each channel.
-                files = [nextcord.File(image, filename) for image, filename in images]
                 try:
                     channel = cast(
                         Messageable, await discord_bot.fetch_channel(channelid)
@@ -193,8 +270,77 @@ class DiscordNotificationService(BaseNotificationService):
                     except nextcord.NotFound:
                         _LOGGER.warning("Channel not found for ID: %s", channelid)
                         continue
-                await channel.send(message, files=files, embeds=embeds)
-        # pylint: disable-next=home-assistant-action-swallowed-exception
+                # Sending consumes the files, so each channel needs its own.
+                files = (
+                    await self.hass.async_add_executor_job(self._open_files, images)
+                    if images
+                    else []
+                )
+                try:
+                    await channel.send(message, files=files, embeds=embeds)
+                finally:
+                    for opened_file in files:
+                        opened_file.close()
         except (nextcord.HTTPException, nextcord.NotFound) as error:
-            _LOGGER.warning("Communication error: %s", error)
-        await discord_bot.close()
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+            ) from error
+        finally:
+            await discord_bot.close()
+
+
+class DiscordNotifyEntity(NotifyEntity):
+    """Representation of a Discord notification entity for a single target."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    entity_description = NotifyEntityDescription(key="send_message")
+
+    def __init__(
+        self,
+        config_entry: DiscordConfigEntry,
+        subentry: ConfigSubentry,
+        bot_device_id: str,
+    ) -> None:
+        """Initialize the notification entity."""
+        self._token = config_entry.data[CONF_API_TOKEN]
+        self._target_id = subentry.data[CONF_TARGET_ID]
+        self._attr_unique_id = f"{config_entry.entry_id}_{self._target_id}"
+        self._attr_device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, f"{config_entry.entry_id}_{self._target_id}")},
+            entry_type=dr.DeviceEntryType.SERVICE,
+            manufacturer="Discord",
+            name=subentry.title,
+            via_device_id=bot_device_id,
+        )
+
+    @override
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
+        """Send a message to the configured Discord target."""
+        nextcord.VoiceClient.warn_nacl = False
+        target = int(self._target_id)
+        discord_bot = nextcord.Client()
+        try:
+            try:
+                await discord_bot.login(self._token)
+                try:
+                    channel = cast(Messageable, await discord_bot.fetch_channel(target))
+                except nextcord.NotFound:
+                    channel = await discord_bot.fetch_user(target)
+                await channel.send(message)
+            except nextcord.NotFound as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="target_not_found",
+                    translation_placeholders={"target": self._target_id},
+                ) from err
+            except (aiohttp.ClientConnectorError, nextcord.DiscordException) as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="communication_error",
+                ) from err
+        finally:
+            await discord_bot.close()

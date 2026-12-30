@@ -12,15 +12,17 @@ from hatasmota.utils import (
     get_topic_tele_will,
 )
 import pytest
+from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time_changed
+from pytest_homeassistant.typing import MqttMockHAClient, MqttMockPahoClient
 
 from homeassistant import core as ha
 from homeassistant.components.tasmota.const import DEFAULT_PREFIX
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -41,9 +43,6 @@ from .test_common import (
     help_test_entity_id_update_subscriptions,
 )
 
-from tests.common import async_fire_mqtt_message, async_fire_time_changed
-from tests.typing import MqttMockHAClient, MqttMockPahoClient
-
 
 async def test_controlling_state_via_mqtt(
     hass: HomeAssistant, mqtt_mock: MqttMockHAClient, setup_tasmota
@@ -62,13 +61,13 @@ async def test_controlling_state_via_mqtt(
 
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(
@@ -130,13 +129,13 @@ async def test_controlling_state_via_mqtt_switchname(
 
     state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_custom_name")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(
@@ -191,13 +190,13 @@ async def test_pushon_controlling_state_via_mqtt(
 
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()
     state = hass.states.get("binary_sensor.tasmota_binary_sensor_1")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Test normal state update
     async_fire_mqtt_message(

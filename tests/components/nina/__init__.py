@@ -3,14 +3,13 @@
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
-from pynina import Warning
+from pynina import RegionUpdate, Warning
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.nina.const import CONF_REGIONS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 
 async def setup_platform(
@@ -20,8 +19,8 @@ async def setup_platform(
     nina_warnings: list[Warning],
 ) -> None:
     """Set up the NINA platforms."""
-    mock_nina_class.warnings = {
-        region: deepcopy(nina_warnings)
+    mock_nina_class.update.return_value = {
+        region: RegionUpdate(warnings=deepcopy(nina_warnings))
         for region in config_entry.data.get(CONF_REGIONS, {})
     }
 
@@ -39,8 +38,8 @@ async def setup_single_platform(
     nina_warnings: list[Warning],
 ) -> None:
     """Set up a single NINA platform."""
-    mock_nina_class.warnings = {
-        region: deepcopy(nina_warnings)
+    mock_nina_class.update.return_value = {
+        region: RegionUpdate(warnings=deepcopy(nina_warnings))
         for region in config_entry.data.get(CONF_REGIONS, {})
     }
 

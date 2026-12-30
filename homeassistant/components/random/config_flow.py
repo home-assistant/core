@@ -20,20 +20,19 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
+    SchemaFlowError,
     SchemaFlowFormStep,
     SchemaFlowMenuStep,
 )
 from homeassistant.helpers.selector import (
     DeviceClassSelector,
     DeviceClassSelectorConfig,
-    SelectSelector,
-    SelectSelectorConfig,
-    SelectSelectorMode,
     TextSelector,
+    UnitOfMeasurementSelector,
+    UnitOfMeasurementSelectorConfig,
 )
 
-from .const import DOMAIN
-from .sensor import DEFAULT_MAX, DEFAULT_MIN
+from .const import DEFAULT_MAX, DEFAULT_MIN, DOMAIN
 
 
 class _FlowType(StrEnum):
@@ -61,18 +60,9 @@ def _generate_schema(domain: str, flow_type: _FlowType) -> probatio.Schema:
                 probatio.Optional(CONF_DEVICE_CLASS): DeviceClassSelector(
                     DeviceClassSelectorConfig(domain=Platform.NUMBER)
                 ),
-                probatio.Optional(CONF_UNIT_OF_MEASUREMENT): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[
-                            str(unit)
-                            for units in DEVICE_CLASS_UNITS.values()
-                            for unit in units
-                            if unit is not None
-                        ],
-                        sort=True,
-                        mode=SelectSelectorMode.DROPDOWN,
-                        translation_key="sensor_unit_of_measurement",
-                        custom_value=True,
+                probatio.Optional(CONF_UNIT_OF_MEASUREMENT): UnitOfMeasurementSelector(
+                    UnitOfMeasurementSelectorConfig(
+                        context={"filter_device_class": CONF_DEVICE_CLASS}
                     ),
                 ),
             }
@@ -129,7 +119,10 @@ def validate_user_input(
     ) -> dict[str, Any]:
         """Add entity type to user input."""
         if entity_type == Platform.SENSOR:
-            _validate_unit(user_input)
+            try:
+                _validate_unit(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("unit_of_measurement_invalid") from err
         return {"entity_type": entity_type} | user_input
 
     return _validate_user_input

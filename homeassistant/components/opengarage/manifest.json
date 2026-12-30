@@ -1,8 +1,10 @@
 {
   "domain": "opengarage",
   "name": "OpenGarage",
-  "codeowners": ["@danielhiversen"],
+  "categories": ["blinds_curtains"],
+  "codeowners": ["@Danielhiversen"],
   "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/opengarage",
   "integration_type": "device",
   "iot_class": "local_polling",

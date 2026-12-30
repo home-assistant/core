@@ -13,7 +13,7 @@ from jaraco.abode.exceptions import (
 from jaraco.abode.helpers.timeline import Groups as GROUPS
 from requests.exceptions import ConnectTimeout, HTTPError
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DATE,
     ATTR_DEVICE_ID,
@@ -25,7 +25,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_POLLING, DOMAIN, LOGGER
@@ -74,7 +74,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: AbodeConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: AbodeConfigEntry) -> None:
     """Set up Abode integration from a config entry."""
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
@@ -107,8 +107,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: AbodeConfigEntry) -> boo
     await setup_hass_events(hass, entry)
     await hass.async_add_executor_job(setup_abode_events, hass, entry)
 
-    return True
-
 
 def _shutdown_client(abode: Abode) -> None:
     """Shutdown client."""
@@ -116,16 +114,33 @@ def _shutdown_client(abode: Abode) -> None:
     abode.logout()
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: AbodeConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: AbodeConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    finally:
+        await hass.async_add_executor_job(_shutdown_client, entry.runtime_data.abode)
 
-    await hass.async_add_executor_job(_shutdown_client, entry.runtime_data.abode)
+        if logout_listener := entry.runtime_data.logout_listener:
+            logout_listener()
 
-    if logout_listener := entry.runtime_data.logout_listener:
-        logout_listener()
 
-    return unload_ok
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: AbodeConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
+) -> bool:
+    """Remove a device that is no longer in the Abode account."""
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    devices = await hass.async_add_executor_job(
+        config_entry.runtime_data.abode.get_devices
+    )
+    known_ids = {device.id for device in devices}
+    return not any(
+        identifier[0] == DOMAIN and identifier[1] in known_ids
+        for identifier in device_entry.identifiers
+    )
 
 
 async def setup_hass_events(hass: HomeAssistant, entry: AbodeConfigEntry) -> None:

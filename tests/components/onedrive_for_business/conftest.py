@@ -5,8 +5,8 @@ from json import dumps
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from onedrive_personal_sdk.const import DriveState, DriveType
-from onedrive_personal_sdk.models.items import (
+from aioonedrive.const import DriveState, DriveType
+from aioonedrive.models.items import (
     Drive,
     DriveQuota,
     File,
@@ -17,6 +17,7 @@ from onedrive_personal_sdk.models.items import (
     User,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.application_credentials import (
     ClientCredential,
@@ -33,8 +34,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from .const import BACKUP_METADATA, CLIENT_ID, CLIENT_SECRET, IDENTITY_SET, TENANT_ID
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(name="scopes")
@@ -78,7 +77,8 @@ def mock_config_entry(expires_at: int, scopes: list[str]) -> MockConfigEntry:
             CONF_FOLDER_ID: "my_folder_id",
             CONF_TENANT_ID: TENANT_ID,
         },
-        unique_id="mock_drive_id",
+        unique_id="MOCK_DRIVE_ID",
+        minor_version=2,
     )
 
 
@@ -160,7 +160,7 @@ def mock_backup_file() -> File:
 def mock_metadata_file() -> File:
     """Return a mocked metadata file."""
     return File(
-        id="id",
+        id="metadata_id",
         name="23e64aec.metadata.json",
         size=34519040,
         parent_reference=ItemParentReference(
@@ -189,14 +189,20 @@ def mock_onedrive_client(
     client.get_drive_item.return_value = mock_folder
     client.upload_file.return_value = mock_metadata_file
 
-    class MockStreamReader:
-        async def iter_chunked(self, chunk_size: int) -> AsyncIterator[bytes]:
-            yield b"backup data"
+    class MockDownload(AsyncIterator[bytes]):
+        def __init__(self) -> None:
+            self._chunks = iter([b"backup ", b"data"])
+
+        async def __anext__(self) -> bytes:
+            try:
+                return next(self._chunks)
+            except StopIteration:
+                raise StopAsyncIteration from None
 
         async def read(self) -> bytes:
             return dumps(BACKUP_METADATA).encode()
 
-    client.download_drive_item.return_value = MockStreamReader()
+    client.download_drive_item.return_value = MockDownload()
     client.get_drive.return_value = mock_drive
     return client
 
@@ -216,6 +222,6 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.onedrive_for_business.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry

@@ -1,11 +1,16 @@
 """Test the imap config flow."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
+import socket
 import ssl
-from unittest.mock import AsyncMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioimaplib import AioImapException
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.imap.const import (
@@ -18,8 +23,6 @@ from homeassistant.components.imap.errors import InvalidAuth, InvalidFolder
 from homeassistant.const import CONF_NAME, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-
-from tests.common import MockConfigEntry
 
 MOCK_CONFIG = {
     "username": "email@email.com",
@@ -43,6 +46,17 @@ MOCK_OPTIONS = {
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
 
+@contextmanager
+def _patch_imap_success() -> Generator[None]:
+    """Patch a successful connection to the IMAP server."""
+    with patch(
+        "homeassistant.components.imap.config_flow.connect_to_server"
+    ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
+        mock_client.return_value.search.return_value = ("OK", [b""])
+        yield
+
+
 async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     """Test we get the form."""
     result = await hass.config_entries.flow.async_init(
@@ -54,6 +68,7 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -117,13 +132,24 @@ async def test_form_invalid_auth(hass: HomeAssistant) -> None:
         CONF_PASSWORD: "invalid_auth",
     }
 
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
 
 @pytest.mark.parametrize(
     ("exc", "error"),
     [
         (TimeoutError, "cannot_connect"),
         (AioImapException(""), "cannot_connect"),
+        (ConnectionRefusedError, "cannot_connect"),
+        (socket.gaierror, "cannot_connect"),
         (ssl.SSLError, "ssl_error"),
+        (ssl.SSLCertVerificationError, "ssl_error"),
     ],
 )
 async def test_form_cannot_connect(
@@ -151,6 +177,14 @@ async def test_form_cannot_connect(
         for key in result2["data_schema"].schema
     } == MOCK_CONFIG
 
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
 
 async def test_form_invalid_charset(hass: HomeAssistant) -> None:
     """Test we handle invalid charset."""
@@ -161,6 +195,7 @@ async def test_form_invalid_charset(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "NO",
             [b"The specified charset is not supported"],
@@ -171,6 +206,14 @@ async def test_form_invalid_charset(hass: HomeAssistant) -> None:
 
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {CONF_CHARSET: "invalid_charset"}
+
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_form_invalid_folder(hass: HomeAssistant) -> None:
@@ -190,6 +233,14 @@ async def test_form_invalid_folder(hass: HomeAssistant) -> None:
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {CONF_FOLDER: "invalid_folder"}
 
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
 
 async def test_form_invalid_search(hass: HomeAssistant) -> None:
     """Test we handle invalid search."""
@@ -200,6 +251,7 @@ async def test_form_invalid_search(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("BAD", [b"Invalid search"])
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_CONFIG
@@ -207,6 +259,51 @@ async def test_form_invalid_search(hass: HomeAssistant) -> None:
 
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {CONF_SEARCH: "invalid_search"}
+
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "key", [CONF_USERNAME, CONF_PASSWORD, CONF_FOLDER, CONF_SEARCH, CONF_CHARSET]
+)
+@pytest.mark.parametrize(
+    "value",
+    ["INBOX\x00", "INBOX\r", "INBOX\nA001 LOGOUT"],
+    ids=["NUL", "CR", "LF"],
+)
+async def test_form_invalid_characters(
+    hass: HomeAssistant, key: str, value: str
+) -> None:
+    """Test we reject input that aioimaplib refuses to send to the server."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.imap.config_flow.connect_to_server"
+    ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**MOCK_CONFIG, key: value}
+        )
+
+    mock_client.assert_not_called()
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {key: "invalid_characters"}
+
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_reauth_success(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
@@ -228,6 +325,7 @@ async def test_reauth_success(hass: HomeAssistant, mock_setup_entry: AsyncMock) 
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -274,6 +372,18 @@ async def test_reauth_failed(hass: HomeAssistant) -> None:
             CONF_PASSWORD: "invalid_auth",
         }
 
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_PASSWORD: "test-password",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reauth_successful"
+
 
 async def test_reauth_failed_conn_error(hass: HomeAssistant) -> None:
     """Test we can reauth."""
@@ -301,6 +411,18 @@ async def test_reauth_failed_conn_error(hass: HomeAssistant) -> None:
         assert result2["type"] is FlowResultType.FORM
         assert result2["errors"] == {"base": "cannot_connect"}
 
+    with _patch_imap_success():
+        result3 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_PASSWORD: "test-password",
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reauth_successful"
+
 
 async def test_options_form(hass: HomeAssistant) -> None:
     """Test the options form."""
@@ -322,6 +444,7 @@ async def test_options_form(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("BAD", [b"Invalid search"])
         result2 = await hass.config_entries.options.async_configure(
             result["flow_id"], new_config
@@ -335,6 +458,7 @@ async def test_options_form(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("OK", [b""])
         result3 = await hass.config_entries.options.async_configure(
             result2["flow_id"],
@@ -362,6 +486,7 @@ async def test_options_form_reset_template(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -390,6 +515,7 @@ async def test_options_form_reset_template(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("OK", [b""])
         result2 = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -414,6 +540,7 @@ async def test_options_form_reset_template(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("OK", [b""])
         result2 = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -453,6 +580,7 @@ async def test_key_options_in_options_form(hass: HomeAssistant) -> None:
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = ("OK", [b""])
         result2 = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -461,6 +589,16 @@ async def test_key_options_in_options_form(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "already_configured"}
+
+    new_config["folder"] = "INBOX.Other"
+
+    with _patch_imap_success():
+        result3 = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            new_config,
+        )
+        await hass.async_block_till_done()
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize(
@@ -516,6 +654,7 @@ async def test_options_flow_when_connection_fails(
         with patch(
             "homeassistant.components.imap.config_flow.connect_to_server"
         ) as mock_client:
+            mock_client.return_value.protocol = MagicMock()
             mock_client.return_value.search.return_value = ("OK", [b""])
             # Option update should fail if FlowResultType.FORM is expected
             result2 = await hass.config_entries.options.async_configure(
@@ -532,6 +671,37 @@ async def test_options_flow_when_connection_fails(
     except probatio.Invalid:
         # Check if form was expected with these options
         assert assert_result is FlowResultType.FORM
+
+
+@pytest.mark.parametrize("key", [CONF_FOLDER, CONF_SEARCH])
+async def test_options_form_invalid_characters(hass: HomeAssistant, key: str) -> None:
+    """Test the options flow rejects input that aioimaplib refuses to send."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    with patch(
+        "homeassistant.components.imap.config_flow.connect_to_server"
+    ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
+        result2 = await hass.config_entries.options.async_configure(
+            result["flow_id"], {**MOCK_OPTIONS, key: "INBOX\r\nA001 LOGOUT"}
+        )
+
+    mock_client.assert_not_called()
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {key: "invalid_characters"}
+    assert entry.data == MOCK_CONFIG
+
+    with _patch_imap_success():
+        result3 = await hass.config_entries.options.async_configure(
+            result["flow_id"], MOCK_OPTIONS
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize("cipher_list", ["python_default", "modern", "intermediate"])
@@ -553,6 +723,7 @@ async def test_config_flow_with_cipherlist_and_ssl_verify(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -585,6 +756,7 @@ async def test_config_flow_with_event_message_data(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -629,6 +801,7 @@ async def test_cipher_settings_in_config_flow(
     with patch(
         "homeassistant.components.imap.config_flow.connect_to_server"
     ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
         mock_client.return_value.search.return_value = (
             "OK",
             [b""],
@@ -642,3 +815,30 @@ async def test_cipher_settings_in_config_flow(
     assert result3["title"] == "email@email.com"
     assert result3["data"] == config
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        {"return_value": ("OK", [b""])},
+        {"return_value": ("BAD", [b"Invalid search"])},
+        {"side_effect": AioImapException("lost")},
+    ],
+    ids=["success", "invalid_search", "search_fails"],
+)
+async def test_connection_is_closed_after_validation(
+    hass: HomeAssistant, search: dict[str, Any]
+) -> None:
+    """Test the connection is closed after checking the user input."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.imap.config_flow.connect_to_server"
+    ) as mock_client:
+        mock_client.return_value.protocol = MagicMock()
+        mock_client.return_value.search.configure_mock(**search)
+        await hass.config_entries.flow.async_configure(result["flow_id"], MOCK_CONFIG)
+
+    mock_client.return_value.protocol.transport.close.assert_called_once()

@@ -1,13 +1,14 @@
 {
   "domain": "irm_kmi",
   "name": "IRM KMI Weather Belgium",
-  "codeowners": ["@jdejaegh"],
+  "categories": ["weather_alerts.forecasts"],
+  "codeowners": ["@jdejaegh", "@YP30"],
   "config_flow": true,
-  "dependencies": ["zone"],
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/irm_kmi",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "loggers": ["irm_kmi_api"],
-  "quality_scale": "bronze",
-  "requirements": ["irm-kmi-api==1.1.1"]
+  "quality_scale": "silver",
+  "requirements": ["irm-kmi-api==1.2.0"]
 }

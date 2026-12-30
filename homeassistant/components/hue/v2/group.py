@@ -10,16 +10,12 @@ from aiohue.v2.models.feature import DynamicStatus
 from aiohue.v2.models.resource import ResourceTypes
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_FLASH,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     FLASH_SHORT,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -35,6 +31,7 @@ from .helpers import (
     normalize_hue_colortemp,
     normalize_hue_transition,
 )
+from .light import FALLBACK_MAX_MIREDS, FALLBACK_MIN_MIREDS
 
 
 async def async_setup_entry(
@@ -141,9 +138,13 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
     @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the optional state attributes."""
-        scenes = {
-            x.metadata.name for x in self.api.scenes if x.group.rid == self.hue_group.id
-        }
+        scenes = list(
+            dict.fromkeys(
+                x.metadata.name
+                for x in self.api.scenes
+                if x.group.rid == self.hue_group.id
+            )
+        )
         light_resource_ids = tuple(
             x.id for x in self.controller.get_lights(self.resource.id)
         )
@@ -162,17 +163,27 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the grouped_light on."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
-        xy_color = kwargs.get(ATTR_XY_COLOR)
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
+        xy_color = kwargs.get(LightServiceArgument.XY_COLOR)
         color_temp = normalize_hue_colortemp(
-            kwargs.get(ATTR_COLOR_TEMP_KELVIN),
+            kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN),
             color_util.color_temperature_kelvin_to_mired(self.max_color_temp_kelvin),
             color_util.color_temperature_kelvin_to_mired(self.min_color_temp_kelvin),
         )
-        brightness = normalize_hue_brightness(kwargs.get(ATTR_BRIGHTNESS))
-        flash = kwargs.get(ATTR_FLASH)
+        brightness = normalize_hue_brightness(
+            kwargs.get(LightServiceArgument.BRIGHTNESS)
+        )
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
-        if self._restore_brightness and brightness is None:
+        if flash is not None:
+            await self.async_set_flash(flash)
+            return
+
+        restore_brightness = self._restore_brightness
+        self._restore_brightness = None
+        if restore_brightness and brightness is None:
             # The Hue bridge sets the brightness to 1% when turning on a bulb
             # when a transition was used to turn off the bulb.
             # This issue has been reported on the Hue forum several times:
@@ -181,12 +192,7 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
             # https://developers.meethue.com/forum/t/using-transitiontime-with-on-false-resets-bri-to-1/4585
             # https://developers.meethue.com/forum/t/bri-value-changing-in-switching-lights-on-off/6323
             # https://developers.meethue.com/forum/t/fade-in-fade-out/6673
-            brightness = self._restore_brightness
-            self._restore_brightness = None
-
-        if flash is not None:
-            await self.async_set_flash(flash)
-            return
+            brightness = restore_brightness
 
         await self.bridge.async_request_call(
             self.controller.set_state,
@@ -201,10 +207,12 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        transition = normalize_hue_transition(kwargs.get(ATTR_TRANSITION))
+        transition = normalize_hue_transition(
+            kwargs.get(LightServiceArgument.TRANSITION)
+        )
         if transition is not None:
             self._restore_brightness = self._brightness_pct
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash is not None:
             await self.async_set_flash(flash)
@@ -264,22 +272,19 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
                     if color_temp.mirek
                     else None
                 )
+                # lights may report a zeroed schema, fall back to the Hue defaults
                 self._attr_min_color_temp_kelvin = (
                     color_util.color_temperature_mired_to_kelvin(
-                        color_temp.mirek_schema.mirek_maximum
+                        color_temp.mirek_schema.mirek_maximum or FALLBACK_MAX_MIREDS
                     )
                 )
                 self._attr_max_color_temp_kelvin = (
                     color_util.color_temperature_mired_to_kelvin(
-                        color_temp.mirek_schema.mirek_minimum
+                        color_temp.mirek_schema.mirek_minimum or FALLBACK_MIN_MIREDS
                     )
                 )
                 # counters for color mode vote and average temp
-                if (
-                    light.on.on
-                    and color_temp.mirek is not None
-                    and color_temp.mirek_valid
-                ):
+                if light.on.on and color_temp.mirek and color_temp.mirek_valid:
                     lights_in_colortemp_mode += 1
                     light_in_colortemp_mode = True
                     temp_total += color_util.color_temperature_mired_to_kelvin(
@@ -367,15 +372,15 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
     @callback
     def _get_names_and_entity_ids_for_resource_ids(
         self, resource_ids: tuple[str]
-    ) -> tuple[set[str], set[str]]:
+    ) -> tuple[list[str], list[str]]:
         """Return the names and entity ids for the given Hue (light) resource IDs."""
         ent_reg = er.async_get(self.hass)
-        light_names: set[str] = set()
-        light_entities: set[str] = set()
+        light_names: dict[str, None] = {}
+        light_entities: list[str] = []
         for resource_id in resource_ids:
-            light_names.add(self.controller.get_device(resource_id).metadata.name)
+            light_names[self.controller.get_device(resource_id).metadata.name] = None
             if entity_id := ent_reg.async_get_entity_id(
                 self.platform.domain, DOMAIN, resource_id
             ):
-                light_entities.add(entity_id)
-        return light_names, light_entities
+                light_entities.append(entity_id)
+        return list(light_names), light_entities

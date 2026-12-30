@@ -4,12 +4,11 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, Mock
 
+from pytest_homeassistant.common import MockConfigEntry
 from refoss_ha.discovery import Listener
 
 from homeassistant.components.refoss.const import DOMAIN
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +30,10 @@ class FakeDiscovery:
     async def initialize(self) -> None:
         """Initialize socket server."""
         self.sock = Mock()
+
+    def clean_up(self) -> None:
+        """Close socket."""
+        self.sock = None
 
     async def broadcast_msg(self, wait_for: int = 0):
         """Search for devices, return mocked data."""

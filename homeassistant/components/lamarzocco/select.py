@@ -79,12 +79,16 @@ ENTITIES: tuple[LaMarzoccoSelectEntityDescription, ...] = (
         select_option_fn=lambda machine, option: machine.set_steam_level(
             STEAM_LEVEL_HA_TO_LM[option]
         ),
-        current_option_fn=lambda machine: STEAM_LEVEL_LM_TO_HA[
-            cast(
-                SteamBoilerLevel,
-                machine.dashboard.config[WidgetType.CM_STEAM_BOILER_LEVEL],
-            ).target_level
-        ],
+        current_option_fn=lambda machine: (
+            STEAM_LEVEL_LM_TO_HA[
+                cast(
+                    SteamBoilerLevel,
+                    machine.dashboard.config[WidgetType.CM_STEAM_BOILER_LEVEL],
+                ).target_level
+            ]
+            if WidgetType.CM_STEAM_BOILER_LEVEL in machine.dashboard.config
+            else None
+        ),
         supported_fn=(
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
@@ -104,6 +108,9 @@ ENTITIES: tuple[LaMarzoccoSelectEntityDescription, ...] = (
         current_option_fn=lambda machine: PREBREW_MODE_LM_TO_HA[
             cast(PreBrewing, machine.dashboard.config[WidgetType.CM_PRE_BREWING]).mode
         ],
+        available_fn=lambda coordinator: (
+            WidgetType.CM_PRE_BREWING in coordinator.device.dashboard.config
+        ),
         supported_fn=(
             lambda coordinator: (
                 coordinator.device.dashboard.model_name

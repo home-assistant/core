@@ -2,12 +2,14 @@
 
 from typing import override
 
+from fluss_api import FlussApiClientError
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import FlussApiClientError, FlussConfigEntry
+from .coordinator import FlussConfigEntry
 from .entity import FlussEntity
 
 PARALLEL_UPDATES = 1
@@ -36,8 +38,8 @@ class FlussButton(FlussEntity, ButtonEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return True only when the device is online."""
-        return super().available and self.device["internetConnected"]
+        """Return True unless the device is known to be offline."""
+        return super().available and self.device.get("internetConnected", True)
 
     @override
     async def async_press(self) -> None:

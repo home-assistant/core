@@ -16,15 +16,15 @@ from pymelcloud.atw_device import (
 from pymelcloud.device import PROPERTY_POWER
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -101,7 +101,7 @@ async def async_setup_entry(
 class MelCloudClimate(MelCloudEntity, ClimateEntity):
     """Base climate device."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_name = None
 
     def __init__(
@@ -218,13 +218,13 @@ class AtaDeviceClimate(MelCloudClimate):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._device.room_temperature
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._device.target_temperature
 
@@ -232,13 +232,19 @@ class AtaDeviceClimate(MelCloudClimate):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         set_dict: dict[str, Any] = {}
-        if ATTR_HVAC_MODE in kwargs:
+        if ClimateServiceArgument.HVAC_MODE in kwargs:
             self._apply_set_hvac_mode(
-                cast(HVACMode, kwargs.get(ATTR_HVAC_MODE, self.hvac_mode)), set_dict
+                cast(
+                    HVACMode,
+                    kwargs.get(ClimateServiceArgument.HVAC_MODE, self.hvac_mode),
+                ),
+                set_dict,
             )
 
-        if ATTR_TEMPERATURE in kwargs:
-            set_dict["target_temperature"] = kwargs.get(ATTR_TEMPERATURE)
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            set_dict["target_temperature"] = kwargs.get(
+                ClimateServiceArgument.TEMPERATURE
+            )
 
         if set_dict:
             await self.coordinator.async_set(set_dict)
@@ -440,13 +446,13 @@ class AtwDeviceZoneClimate(MelCloudClimate):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._zone.room_temperature
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._zone.target_temperature
 
@@ -454,6 +460,8 @@ class AtwDeviceZoneClimate(MelCloudClimate):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         await self._zone.set_target_temperature(
-            kwargs.get(ATTR_TEMPERATURE, self.target_temperature)
+            kwargs.get(
+                ClimateServiceArgument.TEMPERATURE, self.native_target_temperature
+            )
         )
         await self.coordinator.async_request_refresh()

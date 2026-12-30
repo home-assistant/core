@@ -1,6 +1,7 @@
 """Configuration for GeoNet NZ Quakes tests."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.geonetnz_quakes import (
     CONF_MINIMUM_MAGNITUDE,
@@ -9,13 +10,12 @@ from homeassistant.components.geonetnz_quakes import (
 )
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_SCAN_INTERVAL,
     CONF_UNIT_SYSTEM,
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -24,9 +24,11 @@ def config_entry():
     return MockConfigEntry(
         domain=DOMAIN,
         data={
-            CONF_LATITUDE: -41.2,
-            CONF_LONGITUDE: 174.7,
-            CONF_RADIUS: 25,
+            CONF_LOCATION: {
+                CONF_LATITUDE: -41.2,
+                CONF_LONGITUDE: 174.7,
+                CONF_RADIUS: 25000,
+            },
             CONF_UNIT_SYSTEM: "metric",
             CONF_SCAN_INTERVAL: 300.0,
             CONF_MMI: 4,
@@ -34,4 +36,5 @@ def config_entry():
         },
         title="-41.2, 174.7",
         unique_id="-41.2, 174.7",
+        version=2,
     )

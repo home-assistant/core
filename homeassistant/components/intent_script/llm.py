@@ -8,7 +8,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import intent
 from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext, Tool
 
-from . import DOMAIN, ScriptIntentHandler
+from .const import DOMAIN
+from .helpers import ScriptIntentHandler
 
 
 @callback
@@ -47,6 +48,9 @@ def async_get_tools(
             + unicode_slug.slugify(handler.intent_type, separator="_", lowercase=False),
             handler,
             integration=DOMAIN,
+            # The script and the response templates use slots that the slot
+            # schema does not list.
+            allow_unknown_arguments=True,
         )
         for handler in handlers
     ]

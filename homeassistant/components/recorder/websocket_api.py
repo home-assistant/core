@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import datetime as dt
-import logging
 from typing import Any, Literal, cast
 
 import probatio
@@ -13,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.json import json_bytes
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.recorder import get_instance
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import (
     ApparentPowerConverter,
@@ -63,9 +62,7 @@ from .statistics import (
     update_statistics_issues,
     validate_statistics,
 )
-from .util import PERIOD_SCHEMA, get_instance, resolve_period
-
-_LOGGER = logging.getLogger(__name__)
+from .util import PERIOD_SCHEMA, resolve_period
 
 CLEAR_STATISTICS_TIME_OUT = 10
 UPDATE_STATISTICS_METADATA_TIME_OUT = 10
@@ -394,6 +391,16 @@ async def ws_update_statistics_issues(
     {
         probatio.Required("type"): "recorder/clear_statistics",
         probatio.Required("statistic_ids"): [str],
+        probatio.Inclusive(
+            "start_time",
+            "time_range",
+            "start_time and end_time must be provided together",
+        ): cv.datetime,
+        probatio.Inclusive(
+            "end_time",
+            "time_range",
+            "start_time and end_time must be provided together",
+        ): cv.datetime,
     }
 )
 @websocket_api.async_response
@@ -402,16 +409,32 @@ async def ws_clear_statistics(
 ) -> None:
     """Clear statistics for a list of statistic_ids.
 
+    With a time range, only the statistics which overlap the range are cleared.
+
     Note: The WS call posts a job to the recorder's queue and then returns, it doesn't
     wait until the job is completed.
     """
+    start_time: dt | None = None
+    end_time: dt | None = None
+    if "start_time" in msg:
+        start_time = dt_util.as_utc(msg["start_time"])
+        end_time = dt_util.as_utc(msg["end_time"])
+        if start_time >= end_time:
+            connection.send_error(
+                msg["id"], "invalid_time_range", "start_time must be before end_time"
+            )
+            return
+
     done_event = asyncio.Event()
 
     def clear_statistics_done() -> None:
         hass.loop.call_soon_threadsafe(done_event.set)
 
     get_instance(hass).async_clear_statistics(
-        msg["statistic_ids"], on_done=clear_statistics_done
+        msg["statistic_ids"],
+        start_time=start_time,
+        end_time=end_time,
+        on_done=clear_statistics_done,
     )
     try:
         async with asyncio.timeout(CLEAR_STATISTICS_TIME_OUT):
@@ -447,7 +470,7 @@ async def ws_get_statistics_metadata(
     {
         probatio.Required("type"): "recorder/update_statistics_metadata",
         probatio.Required("statistic_id"): str,
-        probatio.Optional("unit_class"): probatio.Any(str, None),
+        probatio.Required("unit_class"): probatio.Any(str, None),
         probatio.Required("unit_of_measurement"): probatio.Any(str, None),
     }
 )
@@ -466,20 +489,12 @@ async def ws_update_statistics_metadata(
     def update_statistics_metadata_done() -> None:
         hass.loop.call_soon_threadsafe(done_event.set)
 
-    if "unit_class" not in msg:
-        _LOGGER.warning(
-            "WS command recorder/update_statistics_metadata called without "
-            "specifying unit_class in metadata, this is deprecated and will "
-            "stop working in HA Core 2026.11"
-        )
-
     async_update_statistics_metadata(
         hass,
         msg["statistic_id"],
-        new_unit_class=msg.get("unit_class", UNDEFINED),
+        new_unit_class=msg["unit_class"],
         new_unit_of_measurement=msg["unit_of_measurement"],
         on_done=update_statistics_metadata_done,
-        _called_from_ws_api=True,
     )
     try:
         async with asyncio.timeout(UPDATE_STATISTICS_METADATA_TIME_OUT):
@@ -590,8 +605,7 @@ async def ws_adjust_sum_statistics(
     {
         probatio.Required("type"): "recorder/import_statistics",
         probatio.Required("metadata"): {
-            probatio.Optional("has_mean"): bool,
-            probatio.Optional("mean_type"): probatio.All(
+            probatio.Required("mean_type"): probatio.All(
                 probatio.In(StatisticMeanType.__members__.values()),
                 probatio.Coerce(StatisticMeanType),
             ),
@@ -599,7 +613,7 @@ async def ws_adjust_sum_statistics(
             probatio.Required("name"): probatio.Any(str, None),
             probatio.Required("source"): str,
             probatio.Required("statistic_id"): str,
-            probatio.Optional("unit_class"): probatio.Any(str, None),
+            probatio.Required("unit_class"): probatio.Any(str, None),
             probatio.Required("unit_of_measurement"): probatio.Any(str, None),
         },
         probatio.Required("stats"): [
@@ -624,22 +638,10 @@ def ws_import_statistics(
     The unit_class specifies which unit conversion class to use, if applicable.
     """
     metadata = msg["metadata"]
-    if "mean_type" not in metadata:
-        _LOGGER.warning(
-            "WS command recorder/import_statistics called without specifying "
-            "mean_type in metadata, this is deprecated and will stop working "
-            "in HA Core 2026.11"
-        )
-    if "unit_class" not in metadata:
-        _LOGGER.warning(
-            "WS command recorder/import_statistics called without specifying "
-            "unit_class in metadata, this is deprecated and will stop working "
-            "in HA Core 2026.11"
-        )
     stats = msg["stats"]
 
     if valid_entity_id(metadata["statistic_id"]):
-        async_import_statistics(hass, metadata, stats, _called_from_ws_api=True)
+        async_import_statistics(hass, metadata, stats)
     else:
-        async_add_external_statistics(hass, metadata, stats, _called_from_ws_api=True)
+        async_add_external_statistics(hass, metadata, stats)
     connection.send_result(msg["id"])

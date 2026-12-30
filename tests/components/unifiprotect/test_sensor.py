@@ -25,22 +25,13 @@ from uiprotect.websocket import WebsocketState
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.sensor import (
     ALL_DEVICES_SENSORS,
-    CAMERA_DISABLED_SENSORS,
-    CAMERA_SENSORS,
     LIGHT_SENSORS,
-    MOTION_TRIP_SENSORS,
-    NVR_DISABLED_SENSORS,
     NVR_SENSORS,
     SENSE_SENSORS,
     ProtectSensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import utcnow
@@ -74,7 +65,6 @@ def get_sensor_by_key(sensors: tuple, key: str) -> ProtectSensorEntityDescriptio
 
 
 # Constants for test slicing (subsets of sensor tuples)
-CAMERA_SENSORS_WRITE = CAMERA_SENSORS[:5]
 SENSE_SENSORS_WRITE = SENSE_SENSORS[:8]
 
 
@@ -85,11 +75,11 @@ async def test_sensor_camera_remove(
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
     await init_entry(hass, ufp, [doorbell, unadopted_camera])
-    assert_entity_counts(hass, Platform.SENSOR, 24, 12)
+    assert_entity_counts(hass, Platform.SENSOR, 10, 8)
     await remove_entities(hass, ufp, [doorbell, unadopted_camera])
-    assert_entity_counts(hass, Platform.SENSOR, 12, 9)
+    assert_entity_counts(hass, Platform.SENSOR, 8, 8)
     await adopt_devices(hass, ufp, [doorbell, unadopted_camera])
-    assert_entity_counts(hass, Platform.SENSOR, 24, 12)
+    assert_entity_counts(hass, Platform.SENSOR, 10, 8)
 
 
 async def test_sensor_sensor_remove(
@@ -99,11 +89,11 @@ async def test_sensor_sensor_remove(
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
     await init_entry(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
     await remove_entities(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 12, 9)
+    assert_entity_counts(hass, Platform.SENSOR, 8, 8)
     await adopt_devices(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
 
 
 async def test_sensor_sense_capability_creation_filter(
@@ -169,7 +159,7 @@ async def test_sensor_setup_sensor(
     # The private fixture reports -50; the sensor must read the public value.
     setup_public_sensor(ufp, signal_strength=-71, signal_quality=87)
     await init_entry(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
 
     expected_values = (
         "10",
@@ -192,7 +182,7 @@ async def test_sensor_setup_sensor(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal strength
     unique_id, entity_id = await ids_from_device_description(
@@ -217,7 +207,7 @@ async def test_sensor_setup_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-71"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal quality
     _, entity_id = await ids_from_device_description(
@@ -238,9 +228,15 @@ async def test_sensor_setup_sensor_none(
 ) -> None:
     """Test sensor entity setup for sensor devices with no sensors enabled."""
 
-    setup_public_sensor(ufp)
+    setup_public_sensor(
+        ufp,
+        motion_enabled=False,
+        temperature_enabled=False,
+        humidity_enabled=False,
+        light_enabled=False,
+    )
     await init_entry(hass, ufp, [sensor])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
 
     expected_values = (
         "10",
@@ -263,7 +259,7 @@ async def test_sensor_setup_sensor_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_battery_public_ws_update(
@@ -362,8 +358,9 @@ async def test_sensor_battery_refreshes_on_public_ws_reconnect(
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
-    # Value changes while the socket is down; the bootstrap holds the new value.
-    sensor_all.battery_status.percentage = 55
+    # Value changes while the socket is down; the fake rebuilds on lookup, so
+    # re-seed it with the new value.
+    setup_public_sensor(ufp, percentage=55)
     ufp.devices_ws_state_subscription(WebsocketState.CONNECTED)
     await hass.async_block_till_done()
 
@@ -374,18 +371,12 @@ async def test_sensor_setup_nvr(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
-    fixed_now: datetime,
 ) -> None:
     """Test sensor entity setup for NVR device."""
 
     reset_objects(ufp.api.bootstrap)
     nvr: NVR = ufp.api.bootstrap.nvr
-    nvr.up_since = fixed_now
-    nvr.system_info.cpu.average_load = 50.0
-    nvr.system_info.cpu.temperature = 50.0
     nvr.storage_stats.utilization = 50.0
-    nvr.system_info.memory.available = 50.0
-    nvr.system_info.memory.total = 100.0
     nvr.storage_stats.storage_distribution.timelapse_recordings.percentage = 50.0
     nvr.storage_stats.storage_distribution.continuous_recordings.percentage = 50.0
     nvr.storage_stats.storage_distribution.detections_recordings.percentage = 50.0
@@ -397,10 +388,9 @@ async def test_sensor_setup_nvr(
     await hass.config_entries.async_setup(ufp.entry.entry_id)
     await hass.async_block_till_done()
 
-    assert_entity_counts(hass, Platform.SENSOR, 12, 9)
+    assert_entity_counts(hass, Platform.SENSOR, 8, 8)
 
     expected_values = (
-        fixed_now.replace(second=0, microsecond=0).isoformat(),
         "50.0",
         "50.0",
         "50.0",
@@ -426,25 +416,7 @@ async def test_sensor_setup_nvr(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-
-    expected_values = ("50.0", "50.0", "50.0")
-    for index, description in enumerate(NVR_DISABLED_SENSORS):
-        unique_id, entity_id = await ids_from_device_description(
-            hass, Platform.SENSOR, nvr, description
-        )
-
-        entity = entity_registry.async_get(entity_id)
-        assert entity
-        assert entity.disabled is not description.entity_registry_enabled_default
-        assert entity.unique_id == unique_id
-
-        await enable_entity(hass, ufp.entry.entry_id, entity_id)
-
-        state = hass.states.get(entity_id)
-        assert state
-        assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_nvr_missing_values(
@@ -454,32 +426,12 @@ async def test_sensor_nvr_missing_values(
 
     reset_objects(ufp.api.bootstrap)
     nvr: NVR = ufp.api.bootstrap.nvr
-    nvr.system_info.memory.available = None
-    nvr.system_info.memory.total = None
-    nvr.up_since = None
     nvr.storage_stats.capacity = None
 
     await hass.config_entries.async_setup(ufp.entry.entry_id)
     await hass.async_block_till_done()
 
-    assert_entity_counts(hass, Platform.SENSOR, 12, 9)
-
-    # Uptime
-    description = get_sensor_by_key(NVR_SENSORS, "uptime")
-    unique_id, entity_id = await ids_from_device_description(
-        hass, Platform.SENSOR, nvr, description
-    )
-
-    entity = entity_registry.async_get(entity_id)
-    assert entity
-    assert entity.unique_id == unique_id
-
-    await enable_entity(hass, ufp.entry.entry_id, entity_id)
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert_entity_counts(hass, Platform.SENSOR, 8, 8)
 
     # Recording capacity
     description = get_sensor_by_key(NVR_SENSORS, "record_capacity")
@@ -494,25 +446,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "0"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-
-    # Memory utilization
-    description = get_sensor_by_key(NVR_DISABLED_SENSORS, "memory_utilization")
-    unique_id, entity_id = await ids_from_device_description(
-        hass, Platform.SENSOR, nvr, description
-    )
-
-    entity = entity_registry.async_get(entity_id)
-    assert entity
-    assert entity.disabled is True
-    assert entity.unique_id == unique_id
-
-    await enable_entity(hass, ufp.entry.entry_id, entity_id)
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_setup_camera(
@@ -520,73 +454,11 @@ async def test_sensor_setup_camera(
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     doorbell: Camera,
-    fixed_now: datetime,
 ) -> None:
     """Test sensor entity setup for camera devices."""
 
     await init_entry(hass, ufp, [doorbell])
-    assert_entity_counts(hass, Platform.SENSOR, 24, 12)
-
-    expected_values = (
-        fixed_now.replace(microsecond=0).isoformat(),
-        "0.0001",
-        "0.0001",
-        "20.0",
-    )
-    for index, description in enumerate(CAMERA_SENSORS_WRITE):
-        if not description.entity_registry_enabled_default:
-            continue
-        unique_id, entity_id = await ids_from_device_description(
-            hass, Platform.SENSOR, doorbell, description
-        )
-
-        entity = entity_registry.async_get(entity_id)
-        assert entity
-        assert entity.disabled is not description.entity_registry_enabled_default
-        assert entity.unique_id == unique_id
-
-        state = hass.states.get(entity_id)
-        assert state
-        assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-
-    expected_values = ("0.0001", "0.0001")
-    for index, description in enumerate(CAMERA_DISABLED_SENSORS):
-        unique_id, entity_id = await ids_from_device_description(
-            hass, Platform.SENSOR, doorbell, description
-        )
-
-        entity = entity_registry.async_get(entity_id)
-        assert entity
-        assert entity.disabled is not description.entity_registry_enabled_default
-        assert entity.unique_id == unique_id
-
-        await enable_entity(hass, ufp.entry.entry_id, entity_id)
-
-        state = hass.states.get(entity_id)
-        assert state
-        assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-
-    # Wired signal (phy_rate / link speed)
-    unique_id, entity_id = await ids_from_device_description(
-        hass,
-        Platform.SENSOR,
-        doorbell,
-        get_sensor_by_key(ALL_DEVICES_SENSORS, "phy_rate"),
-    )
-
-    entity = entity_registry.async_get(entity_id)
-    assert entity
-    assert entity.disabled is True
-    assert entity.unique_id == unique_id
-
-    await enable_entity(hass, ufp.entry.entry_id, entity_id)
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "1000"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert_entity_counts(hass, Platform.SENSOR, 10, 8)
 
     # Wi-Fi signal
     unique_id, entity_id = await ids_from_device_description(
@@ -606,41 +478,7 @@ async def test_sensor_setup_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-50"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_sensor_setup_camera_with_last_trip_time(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    ufp: MockUFPFixture,
-    doorbell: Camera,
-    fixed_now: datetime,
-) -> None:
-    """Test sensor entity setup for camera devices with last trip time."""
-
-    await init_entry(hass, ufp, [doorbell])
-    assert_entity_counts(hass, Platform.SENSOR, 24, 24)
-
-    # Last Trip Time
-    unique_id, entity_id = await ids_from_device_description(
-        hass,
-        Platform.SENSOR,
-        doorbell,
-        get_sensor_by_key(MOTION_TRIP_SENSORS, "motion_last_trip_time"),
-    )
-
-    entity = entity_registry.async_get(entity_id)
-    assert entity
-    assert entity.unique_id == unique_id
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert (
-        state.state
-        == (fixed_now - timedelta(hours=1)).replace(microsecond=0).isoformat()
-    )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_update_alarm(
@@ -649,7 +487,7 @@ async def test_sensor_update_alarm(
     """Test sensor motion entity."""
 
     await init_entry(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
 
     _, entity_id = await ids_from_device_description(
         hass,
@@ -709,7 +547,7 @@ async def test_sensor_update_alarm_with_last_trip_time(
         tampering_detected_at=fixed_now - timedelta(hours=3),
     )
     await init_entry(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 23)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 18)
 
     # Last Trip Time
     unique_id, entity_id = await ids_from_device_description(
@@ -729,7 +567,7 @@ async def test_sensor_update_alarm_with_last_trip_time(
         state.state
         == (fixed_now - timedelta(hours=2)).replace(microsecond=0).isoformat()
     )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Door and motion map to different public fields; asserting both with
     # different offsets is what catches a swapped path.
@@ -766,7 +604,7 @@ async def test_sensor_precision(
     """Test sensor precision value is respected."""
 
     await init_entry(hass, ufp, [sensor_all])
-    assert_entity_counts(hass, Platform.SENSOR, 23, 14)
+    assert_entity_counts(hass, Platform.SENSOR, 18, 13)
     nvr: NVR = ufp.api.bootstrap.nvr
 
     _, entity_id = await ids_from_device_description(

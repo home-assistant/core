@@ -5,7 +5,8 @@ from collections.abc import Generator
 import logging
 from pathlib import Path
 import subprocess
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from typing import Any
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -113,6 +114,35 @@ def assert_server_output_not_logged(
     _assert_server_output_logged(server_stdout, caplog, loglevel, False)
 
 
+def assert_server_log_logged(
+    server_stdout: list[str], caplog: pytest.LogCaptureFixture, message: str
+) -> None:
+    """Check buffered server stdout was logged in one entry after a message."""
+    assert (
+        "homeassistant.components.go2rtc.server",
+        logging.WARNING,
+        "\n".join([message, *server_stdout]),
+    ) in caplog.record_tuples
+
+
+def _watch_spawn(mock_create_subprocess: AsyncMock) -> asyncio.Event:
+    """Return an event that is set when the next go2rtc process is spawned."""
+    spawned = asyncio.Event()
+
+    def _spawn(*args: Any, **kwargs: Any) -> Any:
+        spawned.set()
+        return DEFAULT
+
+    mock_create_subprocess.side_effect = _spawn
+    return spawned
+
+
+async def _wait_for_respawn(spawned: asyncio.Event) -> None:
+    """Wait for the watchdog, which runs outside the tasks Home Assistant tracks."""
+    async with asyncio.timeout(5):
+        await spawned.wait()
+
+
 @pytest.mark.parametrize(
     ("enable_ui", "username", "password"),
     [
@@ -208,7 +238,7 @@ async def test_server_failed_to_start(
 
     # Verify go2rtc binary stdout was logged with debug and warning level
     assert_server_output_logged(server_stdout, caplog, logging.DEBUG)
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(server_stdout, caplog, "Go2rtc server log:")
 
     assert (
         "homeassistant.components.go2rtc.server",
@@ -278,9 +308,9 @@ async def test_log_level_mapping(
     mock_create_subprocess.return_value.wait.side_effect = wait_event
 
     await server.start()
+    spawned = _watch_spawn(mock_create_subprocess)
 
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Verify go2rtc binary stdout was logged with default level
     for i, entry in enumerate(server_stdout):
@@ -291,10 +321,11 @@ async def test_log_level_mapping(
         ) in caplog.record_tuples
 
     evt.set()
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await _wait_for_respawn(spawned)
 
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(
+        server_stdout, caplog, "Go2rtc unexpectedly stopped, server log:"
+    )
 
     await server.stop()
 
@@ -319,20 +350,22 @@ async def test_server_restart_process_exit(
     await server.start()
     mock_create_subprocess.assert_awaited_once()
     mock_create_subprocess.reset_mock()
+    spawned = _watch_spawn(mock_create_subprocess)
 
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     mock_create_subprocess.assert_not_awaited()
 
     # Verify go2rtc binary stdout was not yet logged with warning level
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
     evt.set()
-    await asyncio.sleep(0.1)
+    await _wait_for_respawn(spawned)
     mock_create_subprocess.assert_awaited_once()
 
     # Verify go2rtc binary stdout was logged with warning level
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(
+        server_stdout, caplog, "Go2rtc unexpectedly stopped, server log:"
+    )
 
     await server.stop()
 
@@ -352,16 +385,18 @@ async def test_server_restart_process_error(
     await server.start()
     mock_create_subprocess.assert_awaited_once()
     mock_create_subprocess.reset_mock()
+    spawned = _watch_spawn(mock_create_subprocess)
 
     # Verify go2rtc binary stdout was not yet logged with warning level
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await _wait_for_respawn(spawned)
     mock_create_subprocess.assert_awaited_once()
 
     # Verify go2rtc binary stdout was logged with warning level
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(
+        server_stdout, caplog, "Go2rtc unexpectedly stopped, server log:"
+    )
 
     await server.stop()
 
@@ -381,16 +416,18 @@ async def test_server_restart_api_error(
     await server.start()
     mock_create_subprocess.assert_awaited_once()
     mock_create_subprocess.reset_mock()
+    spawned = _watch_spawn(mock_create_subprocess)
 
     # Verify go2rtc binary stdout was not yet logged with warning level
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await _wait_for_respawn(spawned)
     mock_create_subprocess.assert_awaited_once()
 
     # Verify go2rtc binary stdout was logged with warning level
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(
+        server_stdout, caplog, "Go2rtc unexpectedly stopped, server log:"
+    )
 
     await server.stop()
 
@@ -411,16 +448,18 @@ async def test_server_restart_error(
     await server.start()
     mock_create_subprocess.assert_awaited_once()
     mock_create_subprocess.reset_mock()
+    spawned = _watch_spawn(mock_create_subprocess)
 
     # Verify go2rtc binary stdout was not yet logged with warning level
     assert_server_output_not_logged(server_stdout, caplog, logging.WARNING)
 
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
+    await _wait_for_respawn(spawned)
     mock_create_subprocess.assert_awaited_once()
 
     # Verify go2rtc binary stdout was logged with warning level
-    assert_server_output_logged(server_stdout, caplog, logging.WARNING)
+    assert_server_log_logged(
+        server_stdout, caplog, "Go2rtc unexpectedly stopped, server log:"
+    )
 
     assert "Unexpected error when restarting go2rtc server" in caplog.text
 

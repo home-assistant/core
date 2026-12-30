@@ -84,9 +84,22 @@
       "setpoint_status": {
         "name": "Setpoint status"
       }
+    },
+    "switch": {
+      "emergency_heat": {
+        "name": "Emergency heat"
+      }
+    },
+    "time": {
+      "hold_until": {
+        "name": "Hold until"
+      }
     }
   },
   "exceptions": {
+    "failed_to_set_emergency_heat": {
+      "message": "Failed to set emergency heat"
+    },
     "failed_to_set_fan_mode": {
       "message": "Failed to set fan mode"
     },
@@ -99,11 +112,14 @@
     "failed_to_set_preset_mode": {
       "message": "Failed to set preset mode"
     },
+    "failed_to_set_room_priority": {
+      "message": "Failed to set room priority"
+    },
     "failed_to_set_temperature": {
       "message": "Failed to set temperature"
     },
-    "invalid_fan_mode": {
-      "message": "The fan mode {fan_mode} is not supported by this device"
+    "hold_until_invalid_time": {
+      "message": "The hold time must be in steps of {step} minutes, with no seconds"
     }
   },
   "services": {

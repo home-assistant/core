@@ -1,7 +1,7 @@
 """Helper to help store data."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 import inspect
@@ -9,7 +9,7 @@ from json import JSONDecodeError, JSONEncoder
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from propcache.api import cached_property
 
@@ -33,6 +33,9 @@ from homeassistant.util.file import WriteError, write_utf8_file, write_utf8_file
 from homeassistant.util.hass_dict import HassKey
 
 from . import json as json_helper
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
 
 # mypy: allow-untyped-calls, allow-untyped-defs, no-warn-return-any
 # mypy: no-check-untyped-defs
@@ -223,6 +226,72 @@ class _StoreManager:
             self._files = set(os.listdir(self._storage_path))
 
 
+class _FileStoreIO:
+    """File operations and preload cache for one Store."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        key: str,
+        path: str,
+        private: bool,
+        atomic_writes: bool,
+    ) -> None:
+        self._hass = hass
+        self._key = key
+        self._manager = get_internal_store_manager(hass)
+        self.path = path
+        self._private = private
+        self._atomic_writes = atomic_writes
+
+    async def async_load(self) -> json_util.JsonValueType:
+        """Read from the file cache or disk."""
+        if cache := self._manager.async_fetch(self._key):
+            exists, data = cache
+            return data if exists else {}
+        return await self._hass.async_add_executor_job(self._load)
+
+    async def async_write(self, mode: str, json_data: str | bytes) -> None:
+        """Persist a prepared storage envelope in the executor."""
+        await self._hass.async_add_executor_job(self._write, mode, json_data)
+
+    async def async_move_corrupt(self, postfix: str) -> str:
+        """Preserve a corrupt file in the executor."""
+        return await self._hass.async_add_executor_job(self._move_corrupt, postfix)
+
+    async def async_remove(self) -> None:
+        """Remove the stored envelope in the executor."""
+        await self._hass.async_add_executor_job(self._remove)
+
+    @callback
+    def async_invalidate_cache(self) -> None:
+        """Invalidate file data before a write or removal."""
+        self._manager.async_invalidate(self._key)
+
+    def _load(self) -> json_util.JsonValueType:
+        """Read the serialized storage envelope."""
+        return json_util.load_json(self.path)
+
+    def _write(self, mode: str, json_data: str | bytes) -> None:
+        """Persist a prepared storage envelope."""
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        write_method = (
+            write_utf8_file_atomic if self._atomic_writes else write_utf8_file
+        )
+        write_method(self.path, json_data, self._private, mode=mode)
+
+    def _move_corrupt(self, postfix: str) -> str:
+        """Preserve a corrupt file for recovery."""
+        corrupt_path = f"{self.path}{postfix}"
+        os.rename(self.path, corrupt_path)
+        return corrupt_path
+
+    def _remove(self) -> None:
+        """Remove the stored envelope, if present."""
+        with suppress(FileNotFoundError):
+            os.unlink(self.path)
+
+
 class Store[_T: Mapping[str, Any] | Sequence[Any]]:
     """Class to help storing data."""
 
@@ -237,6 +306,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         encoder: type[JSONEncoder] | None = None,
         max_readable_version: int | None = None,
         minor_version: int = 1,
+        owner: str | ConfigEntry | None = None,
         read_only: bool = False,
         serialize_in_event_loop: bool = True,
     ) -> None:
@@ -260,26 +330,36 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             Users should support serializing in a separate thread for stores which
             are expected to store large amounts of data to avoid blocking the event
             loop during serialization.
+
+            owner: The integration domain or config entry that owns the stored
+            data. It is written to the file on every save. When the config entry
+            unloads, data that async_delay_save has not written yet is written.
         """
         self.version = version
         self.minor_version = minor_version
         self.key = key
         self.hass = hass
-        self._private = private
+        self._owner: dict[str, str] | None = None
+        self._owner_entry: ConfigEntry | None = None
+        self._flush_on_unload = False
+        if isinstance(owner, str):
+            self._owner = {"domain": owner}
+        elif owner is not None:
+            self._owner = {"domain": owner.domain, "entry_id": owner.entry_id}
+            self._owner_entry = owner
+        self._io = _FileStoreIO(hass, key, self.path, private, atomic_writes)
         self._data: dict[str, Any] | None = None
         self._delay_handle: asyncio.TimerHandle | None = None
         self._unsub_final_write_listener: CALLBACK_TYPE | None = None
         self._write_lock = asyncio.Lock()
         self._load_future: asyncio.Future[_T | None] | None = None
         self._encoder = encoder
-        self._atomic_writes = atomic_writes
         self._read_only = read_only
         self._load_empty = False
         self._max_readable_version = (
             max_readable_version if max_readable_version is not None else version
         )
         self._next_write_time = 0.0
-        self._manager = get_internal_store_manager(hass)
         self._serialize_in_event_loop = serialize_in_event_loop
 
     @cached_property
@@ -358,15 +438,9 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             # We make a copy because code might assume it's safe to mutate loaded data
             # and we don't want that to mess with what we're trying to store.
             data = deepcopy(data)
-        elif cache := self._manager.async_fetch(self.key):
-            exists, data = cache
-            if not exists:
-                return None
         else:
             try:
-                data = await self.hass.async_add_executor_job(
-                    json_util.load_json, self.path
-                )
+                data = await self._io.async_load()
             except HomeAssistantError as err:
                 if isinstance(err.__cause__, JSONDecodeError):
                     # If we have a JSONDecodeError, it means the file is corrupt.
@@ -376,10 +450,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
                     # allow startup to continue so they can restore from a backup.
                     isotime = dt_util.utcnow().isoformat()
                     corrupt_postfix = f".corrupt.{isotime}"
-                    corrupt_path = f"{self.path}{corrupt_postfix}"
-                    await self.hass.async_add_executor_job(
-                        os.rename, self.path, corrupt_path
-                    )
+                    corrupt_path = await self._io.async_move_corrupt(corrupt_postfix)
                     storage_key = self.key
                     _LOGGER.error(
                         "Unrecoverable error decoding storage %s at %s; "
@@ -392,10 +463,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
                         corrupt_path,
                         err,
                     )
-                    from .issue_registry import (  # noqa: PLC0415
-                        IssueSeverity,
-                        async_create_issue,
-                    )
+                    from .issue_registry import IssueSeverity, async_create_issue  # noqa: PLC0415
 
                     issue_domain = HOMEASSISTANT_DOMAIN
                     if (
@@ -463,8 +531,12 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         return stored
 
     async def async_save(self, data: _T) -> None:
-        """Save data."""
-        self._data = {
+        """Save data.
+
+        Raises SerializationError if the data cannot be serialized and
+        WriteError if the data cannot be written.
+        """
+        self._data = save_data = {
             "version": self.version,
             "minor_version": self.minor_version,
             "key": self.key,
@@ -475,7 +547,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             self._async_ensure_final_write_listener()
             return
 
-        await self._async_handle_write_data()
+        await self._async_handle_write_data(save_data)
 
     @callback
     def async_delay_save(
@@ -496,6 +568,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             "key": self.key,
             "data_func": data_func,
         }
+        self._async_ensure_flush_on_unload()
 
         next_when = self.hass.loop.time() + delay
         if self._delay_handle and self._delay_handle.when() < next_when:
@@ -532,6 +605,22 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         )
 
     @callback
+    def _async_ensure_flush_on_unload(self) -> None:
+        """Ensure that we write if the config entry unloads before delay has passed."""
+        if self._owner_entry is not None and not self._flush_on_unload:
+            self._flush_on_unload = True
+            self._owner_entry.async_on_unload(self._async_flush_on_unload)
+
+    @callback
+    def _async_flush_on_unload(self) -> Coroutine[Any, Any, None] | None:
+        """Finish a pending or running write before the config entry is unloaded."""
+        # A config entry calls each unload callback once, so register again next time
+        self._flush_on_unload = False
+        if self._data is None and not self._write_lock.locked():
+            return None
+        return self._async_callback_delayed_write()
+
+    @callback
     def _async_ensure_final_write_listener(self) -> None:
         """Ensure that we write if we quit before delay has passed."""
         if self._unsub_final_write_listener is None:
@@ -553,6 +642,8 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         if self._delay_handle is not None:
             self._delay_handle.cancel()
             self._delay_handle = None
+        # The write time belongs to the timer that was just cleaned up.
+        self._next_write_time = 0.0
 
     async def _async_callback_delayed_write(self) -> None:
         """Handle a delayed write callback."""
@@ -560,63 +651,65 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         if self.hass.state is CoreState.stopping:
             self._async_ensure_final_write_listener()
             return
-        await self._async_handle_write_data()
+        await self._async_handle_write_data_log_errors()
 
     async def _async_callback_final_write(self, _event: Event) -> None:
         """Handle a write because Home Assistant is in final write state."""
         self._unsub_final_write_listener = None
-        await self._async_handle_write_data()
+        await self._async_handle_write_data_log_errors()
 
-    async def _async_handle_write_data(self, *_args):
-        """Handle writing the config."""
+    async def _async_handle_write_data_log_errors(self) -> None:
+        """Write the data and log a write error, because no caller waits for it."""
+        try:
+            await self._async_handle_write_data()
+        except WriteError as err:
+            _LOGGER.error("Error writing config for %s: %s", self.key, err)
+
+    async def _async_handle_write_data(
+        self, save_data: dict[str, Any] | None = None
+    ) -> None:
+        """Handle writing the config.
+
+        A direct save passes its own data and writes it, so the caller gets
+        the result of its own write.
+        """
         async with self._write_lock:
-            self._manager.async_invalidate(self.key)
-            self._async_cleanup_delay_listener()
-            self._async_cleanup_final_write_listener()
+            self._io.async_invalidate_cache()
 
-            if self._data is None:
-                # Another write already consumed the data
+            if save_data is None or self._data is save_data:
+                self._async_cleanup_delay_listener()
+                self._async_cleanup_final_write_listener()
+                if self._data is None:
+                    # Another write already consumed the data
+                    return
+                save_data = self._data
+                self._data = None
+            elif self._data is None:
+                # Another write already took this data or newer data
                 return
-
-            data = self._data
-            self._data = None
 
             if self._read_only:
                 return
 
-            try:
-                await self._async_write_data(data)
-            except (json_util.SerializationError, WriteError) as err:
-                _LOGGER.error("Error writing config for %s: %s", self.key, err)
+            await self._async_write_data(save_data)
 
     async def _async_write_data(self, data: dict) -> None:
         if self._serialize_in_event_loop:
-            if "data_func" in data:
-                data["data"] = data.pop("data_func")()
-            mode, json_data = json_helper.prepare_save_json(data, encoder=self._encoder)
-            await self.hass.async_add_executor_job(
-                self._write_prepared_data, mode, json_data
+            mode, json_data = self._prepare_data(data)
+        else:
+            mode, json_data = await self.hass.async_add_executor_job(
+                self._prepare_data, data
             )
-            return
-        await self.hass.async_add_executor_job(self._write_data, data)
+        _LOGGER.debug("Writing data for %s to %s", self.key, self.path)
+        await self._io.async_write(mode, json_data)
 
-    def _write_data(self, data: dict) -> None:
-        """Write the data."""
+    def _prepare_data(self, data: dict) -> tuple[str, str | bytes]:
+        """Serialize data for the I/O implementation."""
         if "data_func" in data:
             data["data"] = data.pop("data_func")()
-        mode, json_data = json_helper.prepare_save_json(data, encoder=self._encoder)
-        self._write_prepared_data(mode, json_data)
-
-    def _write_prepared_data(self, mode: str, json_data: str | bytes) -> None:
-        """Write the data."""
-        path = self.path
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-
-        _LOGGER.debug("Writing data for %s to %s", self.key, path)
-        write_method = (
-            write_utf8_file_atomic if self._atomic_writes else write_utf8_file
-        )
-        write_method(path, json_data, self._private, mode=mode)
+        if self._owner is not None:
+            data["owner"] = self._owner
+        return json_helper.prepare_save_json(data, encoder=self._encoder)
 
     async def _async_migrate_func(self, old_major_version, old_minor_version, old_data):
         """Migrate to the new version."""
@@ -624,9 +717,10 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
     async def async_remove(self) -> None:
         """Remove all data."""
-        self._manager.async_invalidate(self.key)
+        self._data = None
         self._async_cleanup_delay_listener()
         self._async_cleanup_final_write_listener()
 
-        with suppress(FileNotFoundError):
-            await self.hass.async_add_executor_job(os.unlink, self.path)
+        async with self._write_lock:
+            self._io.async_invalidate_cache()
+            await self._io.async_remove()

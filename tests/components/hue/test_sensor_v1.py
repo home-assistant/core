@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import aiohue
 from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
 
 from homeassistant.components import hue
 from homeassistant.components.hue.const import ATTR_HUE_EVENT
@@ -13,8 +15,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import create_mock_bridge, setup_platform
-
-from tests.common import async_capture_events, async_fire_time_changed
 
 PRESENCE_SENSOR_1_PRESENT = {
     "state": {"presence": True, "lastupdated": "2019-01-01T01:00:00"},
@@ -297,6 +297,8 @@ async def test_sensors_with_multiple_bridges(
 ) -> None:
     """Test the update_items function with some sensors."""
     mock_bridge_2 = create_mock_bridge(hass, api_version=1)
+    mock_bridge_2.api.config.bridge_id = "ff:ff:ff:ff:ff:fe"
+    mock_bridge_2.api.config.bridgeid = "ff:ff:ff:ff:ff:fe"
     mock_bridge_2.mock_sensor_responses.append(
         {
             "1": PRESENCE_SENSOR_3_PRESENT,
@@ -380,7 +382,9 @@ async def test_unsupported_sensors(hass: HomeAssistant, mock_bridge_v1: Mock) ->
     assert len(hass.states.async_all()) == 7
 
 
-async def test_new_sensor_discovered(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
+async def test_new_sensor_discovered(
+    hass: HomeAssistant, mock_bridge_v1: Mock, freezer: FrozenDateTimeFactory
+) -> None:
     """Test if 2nd update has a new sensor."""
     mock_bridge_v1.mock_sensor_responses.append(SENSOR_RESPONSE)
 
@@ -401,9 +405,9 @@ async def test_new_sensor_discovered(hass: HomeAssistant, mock_bridge_v1: Mock) 
 
     mock_bridge_v1.mock_sensor_responses.append(new_sensor_response)
 
-    # Force updates to run again
-    await mock_bridge_v1.sensor_manager.coordinator.async_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(sensor_base.SensorManager.SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert len(mock_bridge_v1.mock_requests) == 2
     assert len(hass.states.async_all()) == 10
@@ -416,7 +420,9 @@ async def test_new_sensor_discovered(hass: HomeAssistant, mock_bridge_v1: Mock) 
     assert temperature.state == "17.75"
 
 
-async def test_sensor_removed(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
+async def test_sensor_removed(
+    hass: HomeAssistant, mock_bridge_v1: Mock, freezer: FrozenDateTimeFactory
+) -> None:
     """Test if 2nd update has removed sensor."""
     mock_bridge_v1.mock_sensor_responses.append(SENSOR_RESPONSE)
 
@@ -430,11 +436,9 @@ async def test_sensor_removed(hass: HomeAssistant, mock_bridge_v1: Mock) -> None
     keys = ("1", "2", "3")
     mock_bridge_v1.mock_sensor_responses.append({k: SENSOR_RESPONSE[k] for k in keys})
 
-    # Force updates to run again
-    await mock_bridge_v1.sensor_manager.coordinator.async_refresh()
-
-    # To flush out the service call to update the group
-    await hass.async_block_till_done()
+    freezer.tick(sensor_base.SensorManager.SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert len(mock_bridge_v1.mock_requests) == 2
     assert len(hass.states.async_all()) == 3
@@ -456,15 +460,42 @@ async def test_update_timeout(hass: HomeAssistant, mock_bridge_v1: Mock) -> None
     assert len(hass.states.async_all()) == 0
 
 
-async def test_update_unauthorized(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
-    """Test bridge marked as not authorized if unauthorized during update."""
-    mock_bridge_v1.api.sensors.update = Mock(side_effect=aiohue.Unauthorized)
+@pytest.mark.parametrize(
+    ("error", "unauthorized_calls", "expected_log"),
+    [
+        pytest.param(
+            aiohue.Unauthorized(),
+            1,
+            "Error fetching sensor data: Unauthorized",
+            id="unauthorized",
+        ),
+        pytest.param(
+            aiohue.AiohueException("Bridge error"),
+            0,
+            "Error fetching sensor data: Hue error: Bridge error",
+            id="hue_error",
+        ),
+    ],
+)
+async def test_update_error(
+    hass: HomeAssistant,
+    mock_bridge_v1: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: aiohue.AiohueException,
+    unauthorized_calls: int,
+    expected_log: str,
+) -> None:
+    """Test a rejected app key and other bridge errors during update."""
+    mock_bridge_v1.api.sensors.update = Mock(side_effect=error)
     await setup_platform(
         hass, mock_bridge_v1, [Platform.BINARY_SENSOR, Platform.SENSOR]
     )
     assert len(mock_bridge_v1.mock_requests) == 0
     assert len(hass.states.async_all()) == 0
-    assert len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == 1
+    assert (
+        len(mock_bridge_v1.handle_unauthorized_error.mock_calls) == unauthorized_calls
+    )
+    assert expected_log in caplog.text
 
 
 async def test_hue_events(

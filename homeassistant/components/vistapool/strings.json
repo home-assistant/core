@@ -34,7 +34,7 @@
       },
       "user": {
         "data": {
-          "password": "Password",
+          "password": "[%key:common::config_flow::data::password%]",
           "username": "Vistapool Username"
         },
         "data_description": {
@@ -112,6 +112,9 @@
     "button": {
       "led_pulse": {
         "name": "LED next color"
+      },
+      "sync_time": {
+        "name": "Sync time"
       }
     },
     "light": {
@@ -260,7 +263,7 @@
       "message": "Invalid Vistapool credentials."
     },
     "no_pools": {
-      "message": "No pools were found on this account."
+      "message": "[%key:component::vistapool::config::error::no_pools%]"
     },
     "set_failed": {
       "message": "Failed to set {entity}."

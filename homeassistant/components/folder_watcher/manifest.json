@@ -1,11 +1,12 @@
 {
   "domain": "folder_watcher",
   "name": "Folder watcher",
+  "categories": ["computers_network.monitoring"],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://www.home-assistant.io/integrations/folder_watcher",
   "iot_class": "local_polling",
   "loggers": ["watchdog"],
   "quality_scale": "internal",
-  "requirements": ["watchdog==6.0.0"]
+  "requirements": ["watchdog==7.1.1"]
 }

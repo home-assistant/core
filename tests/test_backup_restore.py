@@ -4,14 +4,14 @@ from io import BytesIO
 import json
 from pathlib import Path
 import tarfile
+import tempfile
 from typing import Any
 from unittest import mock
 
 import pytest
+from pytest_homeassistant.common import get_fixture_path
 
 from homeassistant import backup_restore
-
-from .common import get_fixture_path
 
 
 def restore_result_file_content(config_dir: Path) -> dict[str, Any] | None:
@@ -432,34 +432,79 @@ def test_restore_backup_rejects_unsafe_files(tmp_path: Path) -> None:
     assert result["error_type"] in {"AbsolutePathError", "OutsideDestinationError"}
 
 
-def test_restore_backup_rejects_absolute_symlink(tmp_path: Path) -> None:
-    """Test rejection of a symlink whose linkname escapes the destination.
+def _tar_member(
+    name: str, *, data: bytes = b"", linkname: str | None = None
+) -> tuple[tarfile.TarInfo, bytes | None]:
+    """Return a tar member and its data."""
+    info = tarfile.TarInfo(name=name)
+    if linkname is not None:
+        info.type = tarfile.SYMTYPE
+        info.linkname = linkname
+        return info, None
+    info.size = len(data)
+    return info, data
 
-    A SYMTYPE entry followed by a regular file whose name traverses the
-    symlink would otherwise land attacker-controlled bytes outside the
-    extraction directory. The tar filter resolves the path after the
-    symlink and rejects the entry.
-    """
+
+BACKUP_JSON = json.dumps(
+    {"homeassistant": {"version": "0.0.0"}, "compressed": False}
+).encode()
+
+
+@pytest.mark.parametrize(
+    ("members", "missing_member"),
+    [
+        pytest.param([], "backup.json", id="no_backup_json"),
+        pytest.param(
+            [_tar_member("./backup.json", linkname="/etc/passwd")],
+            "backup.json",
+            id="backup_json_symlink",
+        ),
+        pytest.param(
+            [_tar_member("./backup.json", data=BACKUP_JSON)],
+            "homeassistant.tar",
+            id="no_homeassistant_tar",
+        ),
+        pytest.param(
+            [
+                _tar_member("./backup.json", data=BACKUP_JSON),
+                _tar_member("homeassistant.tar", linkname="/etc/passwd"),
+            ],
+            "homeassistant.tar",
+            id="homeassistant_tar_absolute_symlink",
+        ),
+        pytest.param(
+            [
+                _tar_member("./backup.json", data=BACKUP_JSON),
+                _tar_member("other.tar", data=b"not a tar"),
+                _tar_member("homeassistant.tar", linkname="other.tar"),
+            ],
+            "homeassistant.tar",
+            id="homeassistant_tar_relative_symlink",
+        ),
+        pytest.param(
+            [
+                _tar_member("./backup.json", data=BACKUP_JSON),
+                # Would escape the destination if the outer tar was extracted
+                _tar_member("pwn", linkname="/tmp"),  # noqa: S108
+                _tar_member("pwn/ha_escape_target", data=b"pwned"),
+            ],
+            "homeassistant.tar",
+            id="outer_symlink_escape",
+        ),
+    ],
+)
+def test_restore_backup_rejects_invalid_outer_members(
+    members: list[tuple[tarfile.TarInfo, bytes | None]],
+    missing_member: str,
+    tmp_path: Path,
+) -> None:
+    """Test only regular files are read from the outer backup tar."""
     backup_file_path = tmp_path / "backups" / "test.tar"
     backup_file_path.parent.mkdir()
 
     with tarfile.open(backup_file_path, "w") as tar:
-        backup_json = json.dumps(
-            {"homeassistant": {"version": "0.0.0"}, "compressed": False}
-        ).encode()
-        info = tarfile.TarInfo(name="./backup.json")
-        info.size = len(backup_json)
-        tar.addfile(info, BytesIO(backup_json))
-
-        symlink = tarfile.TarInfo(name="pwn")
-        symlink.type = tarfile.SYMTYPE
-        symlink.linkname = "/tmp"  # noqa: S108
-        tar.addfile(symlink)
-
-        payload = b"pwned"
-        evil = tarfile.TarInfo(name="pwn/ha_escape_target")
-        evil.size = len(payload)
-        tar.addfile(evil, BytesIO(payload))
+        for info, data in members:
+            tar.addfile(info, BytesIO(data) if data is not None else None)
 
     with (
         mock.patch(
@@ -472,11 +517,274 @@ def test_restore_backup_rejects_absolute_symlink(tmp_path: Path) -> None:
                 restore_homeassistant=True,
             ),
         ),
-        pytest.raises(tarfile.FilterError),
+        pytest.raises(ValueError, match=f"Backup does not contain {missing_member}"),
     ):
         backup_restore.restore_backup(tmp_path.as_posix())
 
+    assert restore_result_file_content(tmp_path) == {
+        "error": f"Backup does not contain {missing_member}",
+        "error_type": "ValueError",
+        "success": False,
+    }
     assert not Path("/tmp/ha_escape_target").exists()  # noqa: S108
+
+
+def _inner_member(
+    name: str,
+    *,
+    data: bytes = b"",
+    member_type: bytes = tarfile.REGTYPE,
+    linkname: str = "",
+) -> tuple[tarfile.TarInfo, bytes | None]:
+    """Return a member of the inner Home Assistant tar and its data."""
+    info = tarfile.TarInfo(name=name)
+    info.type = member_type
+    info.linkname = linkname
+    if member_type != tarfile.REGTYPE:
+        info.mode = 0o755
+        return info, None
+    info.size = len(data)
+    return info, data
+
+
+def _restore_inner_members(
+    config_dir: Path,
+    members: list[tuple[tarfile.TarInfo, bytes | None]],
+    *,
+    restore_homeassistant: bool = True,
+) -> None:
+    """Restore a backup with the given members in its Home Assistant tar."""
+    inner = BytesIO()
+    with tarfile.open(fileobj=inner, mode="w") as tar:
+        for info, data in members:
+            tar.addfile(info, BytesIO(data) if data is not None else None)
+
+    backup_file_path = config_dir / "backups" / "test.tar"
+    backup_file_path.parent.mkdir()
+    with tarfile.open(backup_file_path, "w") as tar:
+        for info, data in (
+            _tar_member("./backup.json", data=BACKUP_JSON),
+            _tar_member("./homeassistant.tar", data=inner.getvalue()),
+        ):
+            tar.addfile(info, BytesIO(data))
+
+    with mock.patch(
+        "homeassistant.backup_restore.restore_backup_file_content",
+        return_value=backup_restore.RestoreBackupFileContent(
+            backup_file_path=backup_file_path,
+            password=None,
+            remove_after_restore=False,
+            restore_database=True,
+            restore_homeassistant=restore_homeassistant,
+        ),
+    ):
+        backup_restore.restore_backup(config_dir.as_posix())
+
+
+@pytest.fixture
+def extract_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the folder holding the temporary directory used for extraction."""
+    parent = tmp_path / "extract"
+    parent.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(parent))
+    return parent
+
+
+@pytest.mark.parametrize(
+    ("links", "error"),
+    [
+        pytest.param(
+            [("data/hl", tarfile.LNKTYPE, "../../victim")],
+            tarfile.LinkOutsideDestinationError,
+            id="relative",
+        ),
+        pytest.param(
+            [("data/hl", tarfile.LNKTYPE, "{victim}")],
+            tarfile.AbsoluteLinkError,
+            id="absolute",
+        ),
+        pytest.param(
+            [
+                ("data/sym", tarfile.SYMTYPE, "../../../victim"),
+                ("data/hl", tarfile.LNKTYPE, "data/sym"),
+            ],
+            tarfile.LinkOutsideDestinationError,
+            id="through_symlink",
+        ),
+    ],
+)
+def test_restore_backup_rejects_hardlink_outside(
+    links: list[tuple[str, bytes, str]],
+    error: type[tarfile.FilterError],
+    extract_parent: Path,
+    tmp_path: Path,
+) -> None:
+    """Test that a hard link to outside the destination is rejected.
+
+    A regular file of the same name would otherwise overwrite the link target.
+    """
+    victim = extract_parent / "victim"
+    victim.write_text("original")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+
+    with pytest.raises(error):
+        _restore_inner_members(
+            config_dir,
+            [
+                _inner_member("data", member_type=tarfile.DIRTYPE),
+                *(
+                    _inner_member(
+                        name,
+                        member_type=member_type,
+                        linkname=linkname.format(victim=victim),
+                    )
+                    for name, member_type, linkname in links
+                ),
+                _inner_member("data/hl", data=b"overwritten"),
+            ],
+        )
+
+    assert victim.read_text() == "original"
+    assert not (config_dir / "hl").exists()
+    result = restore_result_file_content(config_dir)
+    assert result is not None
+    assert result["success"] is False
+    assert result["error_type"] == error.__name__
+
+
+def test_restore_backup_hardlink_parent_through_symlink_stays_inside(
+    extract_parent: Path, tmp_path: Path
+) -> None:
+    """Test that a hard link target is normalized before it is checked and used.
+
+    As given, dir/../victim leaves the destination through the symlink, while
+    its normalized form is a file inside of the destination.
+    """
+    victim = extract_parent / "victim"
+    victim.write_text("original")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+
+    _restore_inner_members(
+        config_dir,
+        [
+            _inner_member("data", member_type=tarfile.DIRTYPE),
+            _inner_member("victim", data=b"inside"),
+            _inner_member("dir", member_type=tarfile.SYMTYPE, linkname=".."),
+            _inner_member(
+                "data/hl", member_type=tarfile.LNKTYPE, linkname="dir/../victim"
+            ),
+            _inner_member("data/hl", data=b"overwritten"),
+        ],
+    )
+
+    assert victim.read_text() == "original"
+    assert (config_dir / "hl").read_text() == "overwritten"
+
+
+def test_restore_backup_keeps_internal_hardlink(tmp_path: Path) -> None:
+    """Test that a hard link between files of the backup still restores."""
+    _restore_inner_members(
+        tmp_path,
+        [
+            _inner_member("data", member_type=tarfile.DIRTYPE),
+            _inner_member("data/dir/file", data=b"content"),
+            _inner_member(
+                "data/hardlink", member_type=tarfile.LNKTYPE, linkname="data/dir/file"
+            ),
+        ],
+    )
+
+    assert (tmp_path / "dir" / "file").read_text() == "content"
+    assert (tmp_path / "hardlink").read_text() == "content"
+    assert restore_result_file_content(tmp_path) == {
+        "error": None,
+        "error_type": None,
+        "success": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("restore_homeassistant", "name", "member_type", "kind"),
+    [
+        pytest.param(True, "data", tarfile.SYMTYPE, "folder", id="data_symlink"),
+        pytest.param(True, "data", tarfile.REGTYPE, "folder", id="data_file"),
+        pytest.param(True, "data", tarfile.FIFOTYPE, "folder", id="data_fifo"),
+        pytest.param(
+            False, "data", tarfile.SYMTYPE, "folder", id="database_only_data_symlink"
+        ),
+        pytest.param(
+            False,
+            "data/home-assistant_v2.db",
+            tarfile.SYMTYPE,
+            "file",
+            id="database_symlink",
+        ),
+        pytest.param(
+            False,
+            "data/home-assistant_v2.db-wal",
+            tarfile.SYMTYPE,
+            "file",
+            id="database_wal_symlink",
+        ),
+        pytest.param(
+            False,
+            "data/home-assistant_v2.db",
+            tarfile.FIFOTYPE,
+            "file",
+            id="database_fifo",
+        ),
+        pytest.param(
+            False,
+            "data/home-assistant_v2.db",
+            tarfile.DIRTYPE,
+            "file",
+            id="database_folder",
+        ),
+    ],
+)
+def test_restore_backup_rejects_unexpected_entry(
+    restore_homeassistant: bool,
+    name: str,
+    member_type: bytes,
+    kind: str,
+    tmp_path: Path,
+) -> None:
+    """Test that restore rejects an entry it reads having the wrong type."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leaked.txt").write_text("secret")
+    (outside / "home-assistant_v2.db").write_text("secret")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "home-assistant_v2.db").write_text("before_restore")
+    (config_dir / "configuration.yaml").write_text("before_restore")
+    entry = name.removeprefix("data/")
+
+    with pytest.raises(
+        ValueError, match=f"Backup entry {entry} must be a regular {kind}"
+    ):
+        _restore_inner_members(
+            config_dir,
+            [
+                _inner_member(
+                    name,
+                    member_type=member_type,
+                    linkname=str(outside / "home-assistant_v2.db"),
+                )
+            ],
+            restore_homeassistant=restore_homeassistant,
+        )
+
+    assert (config_dir / "home-assistant_v2.db").read_text() == "before_restore"
+    assert (config_dir / "configuration.yaml").read_text() == "before_restore"
+    assert not (config_dir / "leaked.txt").exists()
+    assert restore_result_file_content(config_dir) == {
+        "error": f"Backup entry {entry} must be a regular {kind}",
+        "error_type": "ValueError",
+        "success": False,
+    }
 
 
 @pytest.mark.parametrize(("remove_after_restore"), [True, False])

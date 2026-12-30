@@ -1,16 +1,24 @@
 """The tests for the siren component."""
 
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import import_and_test_deprecated_constant_enum
 
+from homeassistant.components import siren
 from homeassistant.components.siren import (
     SirenEntity,
+    SirenEntityCapabilityAttribute,
     SirenEntityDescription,
+    SirenService,
+    SirenServiceArgument,
     process_turn_on_params,
 )
 from homeassistant.components.siren.const import SirenEntityFeature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 
 class MockSirenEntity(SirenEntity):
@@ -57,10 +65,10 @@ async def test_sync_turn_off(hass: HomeAssistant) -> None:
 
 
 async def test_no_available_tones(hass: HomeAssistant) -> None:
-    """Test ValueError when siren advertises tones but has no available_tones."""
+    """Test ServiceValidationError when siren advertises tones but has no available_tones."""
     siren = MockSirenEntity(SirenEntityFeature.TONES)
     siren.hass = hass
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         process_turn_on_params(siren, {"tone": "test"})
 
 
@@ -92,16 +100,63 @@ async def test_available_tones_dict(hass: HomeAssistant) -> None:
 
 
 async def test_missing_tones_list(hass: HomeAssistant) -> None:
-    """Test ValueError when setting a tone that is missing from available_tones list."""
+    """Test ServiceValidationError when setting a tone that is missing from available_tones list."""
     siren = MockSirenEntity(SirenEntityFeature.TONES, ["a", "b"])
     siren.hass = hass
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         process_turn_on_params(siren, {"tone": "test"})
 
 
 async def test_missing_tones_dict(hass: HomeAssistant) -> None:
-    """Test ValueError when setting a tone that is missing from available_tones dict."""
+    """Test ServiceValidationError when setting a tone that is missing from available_tones dict."""
     siren = MockSirenEntity(SirenEntityFeature.TONES, {1: "a", 2: "b"})
     siren.hass = hass
-    with pytest.raises(ValueError):
+    with pytest.raises(ServiceValidationError):
         process_turn_on_params(siren, {"tone": 3})
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(siren, id="siren"),
+        pytest.param(siren.const, id="siren.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(
+            SirenEntityCapabilityAttribute.AVAILABLE_TONES, id="ATTR_AVAILABLE_TONES"
+        ),
+        pytest.param(SirenServiceArgument.DURATION, id="ATTR_DURATION"),
+        pytest.param(SirenServiceArgument.TONE, id="ATTR_TONE"),
+        pytest.param(SirenServiceArgument.VOLUME_LEVEL, id="ATTR_VOLUME_LEVEL"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SirenService.TOGGLE, id="SERVICE_TOGGLE"),
+        pytest.param(SirenService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(SirenService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, siren, replacement, "SERVICE_", "2028.2.0"
+    )

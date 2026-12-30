@@ -3,10 +3,12 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+import textwrap
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.local_calendar.const import (
@@ -21,22 +23,23 @@ from homeassistant.components.local_calendar.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from tests.common import MockConfigEntry
-
 
 @pytest.fixture
-def mock_ics_content():
+def mock_ics_content() -> bytes:
     """Mock ics file content."""
-    return b"""BEGIN:VCALENDAR
-                VERSION:2.0
-                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
-                END:VCALENDAR
-            """
+    return textwrap.dedent(
+        """\
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+        END:VCALENDAR
+        """
+    ).encode()
 
 
 @pytest.fixture
 def mock_process_uploaded_file(
-    tmp_path: Path, mock_ics_content: str
+    tmp_path: Path, mock_ics_content: bytes
 ) -> Generator[MagicMock]:
     """Mock upload ics file."""
     file_id_ics = str(uuid4())
@@ -74,7 +77,7 @@ async def test_form(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.local_calendar.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -113,7 +116,7 @@ async def test_form_import_ics(
 
     with patch(
         "homeassistant.components.local_calendar.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         file_id = mock_process_uploaded_file.file_id
         result3 = await hass.config_entries.flow.async_configure(
@@ -154,6 +157,7 @@ async def test_duplicate_name(
 async def test_invalid_ics(
     hass: HomeAssistant,
     mock_process_uploaded_file: MagicMock,
+    tmp_path: Path,
 ) -> None:
     """Test invalid ics content raises error."""
     result = await hass.config_entries.flow.async_init(
@@ -175,3 +179,21 @@ async def test_invalid_ics(
     )
     assert result3["type"] is FlowResultType.FORM
     assert result3["errors"] == {CONF_ICS_FILE: "invalid_ics_file"}
+
+    valid_ics = tmp_path / "valid.ics"
+    await hass.async_add_executor_job(
+        valid_ics.write_text,
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//hacksw/handcal//NONSGML v1.0//EN\nEND:VCALENDAR\n",
+    )
+    mock_process_uploaded_file.side_effect = None
+    mock_process_uploaded_file.return_value.__enter__.return_value = valid_ics
+    with patch(
+        "homeassistant.components.local_calendar.async_setup_entry",
+        return_value=None,
+    ):
+        result4 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_ICS_FILE: file_id[CONF_ICS_FILE]},
+        )
+        await hass.async_block_till_done()
+    assert result4["type"] is FlowResultType.CREATE_ENTRY

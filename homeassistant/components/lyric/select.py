@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import LYRIC_EXCEPTIONS
+from .const import DOMAIN, LYRIC_EXCEPTIONS
 from .coordinator import LyricConfigEntry, LyricDataUpdateCoordinator
 from .entity import LyricDeviceEntity
 
@@ -41,6 +41,7 @@ async def async_setup_entry(
         for location in coordinator.data.locations
         for device in location.devices
         if device.device_class == "Thermostat"
+        and device.mac_id is not None
         and coordinator.data.rooms_dict.get(device.mac_id)
     )
 
@@ -68,7 +69,8 @@ class LyricRoomPrioritySelect(LyricDeviceEntity, SelectEntity):
     @property
     def _rooms(self) -> dict[int, LyricRoom]:
         """Return the rooms for this thermostat."""
-        return self.coordinator.data.rooms_dict.get(self._mac_id, {})
+        rooms = self.coordinator.data.rooms_dict.get(self._mac_id, {})
+        return {room_id: room for room_id, room in rooms.items() if room_id is not None}
 
     @property
     @override
@@ -108,14 +110,13 @@ class LyricRoomPrioritySelect(LyricDeviceEntity, SelectEntity):
             rooms: list[int] = []
         else:
             priority_type = PRIORITY_TYPE_PICK_A_ROOM
-            room_id = next(
-                (rid for rid, room in self._rooms.items() if room.room_name == option),
-                None,
-            )
-            if room_id is None:
-                _LOGGER.error("Room not found: %s", option)
-                return
-            rooms = [room_id]
+            rooms = [
+                next(
+                    room_id
+                    for room_id, room in self._rooms.items()
+                    if room.room_name == option
+                )
+            ]
 
         _LOGGER.debug("Set room priority: type=%s, rooms=%s", priority_type, rooms)
         try:
@@ -125,8 +126,9 @@ class LyricRoomPrioritySelect(LyricDeviceEntity, SelectEntity):
                 priority_type=priority_type,
                 rooms=rooms,
             )
-        except LYRIC_EXCEPTIONS as exception:
+        except LYRIC_EXCEPTIONS as err:
             raise HomeAssistantError(
-                f"Failed to set room priority: {exception}"
-            ) from exception
+                translation_domain=DOMAIN,
+                translation_key="failed_to_set_room_priority",
+            ) from err
         await self.coordinator.async_refresh()

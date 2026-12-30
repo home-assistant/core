@@ -4,6 +4,8 @@ from unittest.mock import Mock, patch
 
 from bleak.exc import BleakError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 
 from homeassistant import config_entries
 from homeassistant.components.togrill.const import DOMAIN
@@ -11,9 +13,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from . import TOGRILL_SERVICE_INFO, TOGRILL_SERVICE_INFO_NO_NAME, setup_entry
-
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import inject_bluetooth_service_info
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -76,6 +75,7 @@ async def test_user_selection_ignored(
         user_input={"address": TOGRILL_SERVICE_INFO.address},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == TOGRILL_SERVICE_INFO.address
 
 
 async def test_failed_connect(
@@ -103,9 +103,25 @@ async def test_failed_connect(
     assert result["reason"] == "failed_to_read_config"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(BleakError("something went wrong"), id="bleak"),
+        pytest.param(TimeoutError(), id="timeout"),
+    ],
+)
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
 async def test_failed_read(
     hass: HomeAssistant,
     mock_client: Mock,
+    error: Exception,
+    disconnect_error: Exception | None,
 ) -> None:
     """Test failure to read from device."""
 
@@ -117,7 +133,8 @@ async def test_failed_read(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    mock_client.read.side_effect = BleakError("something went wrong")
+    mock_client.read.side_effect = error
+    mock_client.disconnect.side_effect = disconnect_error
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

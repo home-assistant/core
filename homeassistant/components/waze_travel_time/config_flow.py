@@ -6,7 +6,6 @@ import probatio
 
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -30,6 +29,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -51,6 +51,7 @@ from .const import (
     UNITS,
     VEHICLE_TYPES,
 )
+from .coordinator import WazeTravelTimeConfigEntry
 from .helpers import is_valid_config_entry
 
 OPTIONS_SCHEMA = probatio.Schema(
@@ -87,6 +88,7 @@ OPTIONS_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_AVOID_TOLL_ROADS): BooleanSelector(),
         probatio.Optional(CONF_AVOID_SUBSCRIPTION_ROADS): BooleanSelector(),
         probatio.Optional(CONF_AVOID_FERRIES): BooleanSelector(),
+        probatio.Optional(CONF_AVOID_HIGHWAYS): BooleanSelector(),
         probatio.Optional(CONF_TIME_DELTA): DurationSelector(
             DurationSelectorConfig(
                 allow_negative=True,
@@ -163,13 +165,13 @@ class WazeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Waze Travel Time."""
 
     VERSION = 2
-    MINOR_VERSION = 3
+    MINOR_VERSION = 5
 
     @staticmethod
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: WazeTravelTimeConfigEntry,
     ) -> WazeOptionsFlow:
         """Get the options flow for this handler."""
         return WazeOptionsFlow()
@@ -219,6 +221,7 @@ class WazeConfigFlow(ConfigFlow, domain=DOMAIN):
         data = self._get_reconfigure_entry().data.copy()
         data[CONF_REGION] = data[CONF_REGION].lower()
 
+        # pylint: disable-next=home-assistant-step_id-match-method
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(CONFIG_SCHEMA, data),

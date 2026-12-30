@@ -9,12 +9,16 @@ from pyecobee import (
     ECOBEE_PASSWORD,
     ECOBEE_REFRESH_TOKEN,
     ECOBEE_USERNAME,
+    EcobeeApiError,
     EcobeeAuthFailedError,
     EcobeeAuthMfaRequiredError,
     EcobeeAuthUnknownError,
+    EcobeeConnectionError,
     ExpiredTokenError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from typing_extensions import Sentinel as sentinel
 
 from homeassistant.components.ecobee.const import CONF_REFRESH_TOKEN, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -22,8 +26,6 @@ from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_USERNAME, Plat
 from homeassistant.core import HomeAssistant
 
 from . import GENERIC_THERMOSTAT_INFO
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 def _api_key_entry(hass: HomeAssistant) -> MockConfigEntry:
@@ -50,14 +52,14 @@ def _credentials_entry(hass: HomeAssistant) -> MockConfigEntry:
     return entry
 
 
-_DEFAULT_THERMOSTATS = object()
+_DEFAULT_THERMOSTATS = sentinel("_DEFAULT_THERMOSTATS")
 
 
 def _build_mock_ecobee(
     *,
     refresh_returns: bool = True,
     config: dict | None = None,
-    thermostats: list | None = _DEFAULT_THERMOSTATS,
+    thermostats: list | _DEFAULT_THERMOSTATS | None = _DEFAULT_THERMOSTATS,
 ) -> MagicMock:
     """Return a MagicMock shaped like a successfully-refreshed pyecobee.Ecobee."""
     ecobee = MagicMock()
@@ -156,6 +158,7 @@ async def test_setup_fails_when_no_thermostats(hass: HomeAssistant) -> None:
 
     assert await _setup_with_mock(hass, entry, ecobee) is False
     assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "No ecobee devices found to set up"
 
 
 async def test_setup_triggers_reauth_on_mfa_required(hass: HomeAssistant) -> None:
@@ -304,3 +307,23 @@ async def test_runtime_refresh_persists_new_refresh_token(
     await hass.async_block_till_done()
 
     assert entry.data[CONF_REFRESH_TOKEN] == "rotated-refresh-token"
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        EcobeeConnectionError("timeout"),
+        EcobeeApiError("service unavailable"),
+    ],
+)
+async def test_setup_retries_on_connection_or_api_error(
+    hass: HomeAssistant, exc: Exception
+) -> None:
+    """Connection or API errors during initial update trigger SETUP_RETRY."""
+    entry = _api_key_entry(hass)
+    ecobee = _build_mock_ecobee()
+    ecobee.update.side_effect = exc
+
+    assert await _setup_with_mock(hass, entry, ecobee) is False
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not _has_reauth_flow(hass)

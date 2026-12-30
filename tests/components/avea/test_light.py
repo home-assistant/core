@@ -6,21 +6,23 @@ from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.avea.const import UNKNOWN_NAME
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import AVEA_DISCOVERY_INFO, AVEA_FIRMWARE_VERSION, AVEA_SERIAL_NUMBER
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 
 @pytest.fixture
@@ -208,7 +210,7 @@ async def test_turn_on_and_off(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(4095)
@@ -217,7 +219,7 @@ async def test_turn_on_and_off(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: "light.bedroom", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(2056)
@@ -226,7 +228,7 @@ async def test_turn_on_and_off(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_HS_COLOR: (0, 100)},
+        {TargetKey.ENTITY_ID: "light.bedroom", LightServiceArgument.HS_COLOR: (0, 100)},
         blocking=True,
     )
     bulb.set_rgb.assert_called_with(255, 0, 0)
@@ -235,7 +237,7 @@ async def test_turn_on_and_off(
     await hass.services.async_call(
         "light",
         "turn_off",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(0)
@@ -263,7 +265,7 @@ async def test_turn_on_restores_last_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom", ATTR_BRIGHTNESS: 10},
+        {TargetKey.ENTITY_ID: "light.bedroom", LightServiceArgument.BRIGHTNESS: 10},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(161)
@@ -272,7 +274,7 @@ async def test_turn_on_restores_last_brightness(
     await hass.services.async_call(
         "light",
         "turn_off",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(0)
@@ -286,7 +288,7 @@ async def test_turn_on_restores_last_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.bedroom"},
+        {TargetKey.ENTITY_ID: "light.bedroom"},
         blocking=True,
     )
     bulb.set_brightness.assert_called_with(161)

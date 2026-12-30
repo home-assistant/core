@@ -8,9 +8,11 @@ from pyecobee import (
     ECOBEE_REFRESH_TOKEN,
     ECOBEE_USERNAME,
     Ecobee,
+    EcobeeApiError,
     EcobeeAuthFailedError,
     EcobeeAuthMfaRequiredError,
     EcobeeAuthUnknownError,
+    EcobeeConnectionError,
     ExpiredTokenError,
 )
 
@@ -42,7 +44,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> None:
     """Set up ecobee via a config entry."""
     api_key = entry.data.get(CONF_API_KEY)
     username = entry.data.get(CONF_USERNAME)
@@ -64,17 +66,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> bo
             translation_key="failed_to_refresh_tokens",
         )
 
-    await runtime_data.update()
+    try:
+        await runtime_data.update()
+    except (EcobeeConnectionError, EcobeeApiError) as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="update_failed",
+        ) from err
 
     if runtime_data.ecobee.thermostats is None:
-        LOGGER.error("No ecobee devices found to set up")
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="no_devices_found",
+        )
 
     entry.runtime_data = runtime_data
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    return True
 
 
 class EcobeeData:
@@ -86,7 +94,7 @@ class EcobeeData:
     def __init__(
         self,
         hass: HomeAssistant,
-        entry: ConfigEntry,
+        entry: EcobeeConfigEntry,
         api_key: str | None = None,
         username: str | None = None,
         password: str | None = None,
@@ -134,7 +142,7 @@ class EcobeeData:
                 translation_key="mfa_reauthentication_needed",
             ) from err
         except EcobeeAuthFailedError as err:
-            if self.ecobee.config.get(ECOBEE_USERNAME):
+            if self.ecobee.config and self.ecobee.config.get(ECOBEE_USERNAME):
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key="credentials_rejected",
@@ -147,7 +155,7 @@ class EcobeeData:
             LOGGER.exception("Unexpected error refreshing ecobee tokens")
             return False
 
-        if success:
+        if success and self.ecobee.config:
             data = {}
             if self.ecobee.config.get(ECOBEE_API_KEY):
                 data = {
@@ -171,6 +179,6 @@ class EcobeeData:
         return False
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> None:
     """Unload the config entry and platforms."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

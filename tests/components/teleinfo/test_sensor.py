@@ -5,7 +5,12 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-import serial
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+import serialx
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.teleinfo.const import DOMAIN
@@ -21,8 +26,6 @@ from .conftest import (
     MOCK_DECODED_DATA_TEMPO,
     MOCK_FRAME,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ADCO = "021861348497"
 
@@ -58,12 +61,25 @@ async def test_all_entities(
 
 
 @pytest.mark.parametrize(
-    ("side_effect_attr", "side_effect"),
+    ("side_effect_attr", "side_effect", "expected_error"),
     [
-        ("mock_serial_port", serial.SerialException("device disconnected")),
-        ("mock_serial_port", TimeoutError("no data")),
+        (
+            "mock_serial_port",
+            OSError("device disconnected"),
+            "Failed to communicate with Teleinfo dongle",
+        ),
+        (
+            "mock_serial_port",
+            serialx.SerialException("port error"),
+            "Failed to communicate with Teleinfo dongle",
+        ),
+        (
+            "mock_serial_port",
+            TimeoutError("no data"),
+            "Timeout waiting for Teleinfo data",
+        ),
     ],
-    ids=["serial_error", "timeout"],
+    ids=["os_error", "serial_error", "timeout"],
 )
 async def test_sensor_unavailable_on_error(
     hass: HomeAssistant,
@@ -72,8 +88,10 @@ async def test_sensor_unavailable_on_error(
     mock_serial_port: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     side_effect_attr: str,
     side_effect: Exception,
+    expected_error: str,
 ) -> None:
     """Test sensors become unavailable on each failure mode at the next poll."""
     mock_config_entry.add_to_hass(hass)
@@ -92,6 +110,7 @@ async def test_sensor_unavailable_on_error(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert f"Error fetching teleinfo data: {expected_error}" in caplog.text
 
 
 async def test_sensor_unavailable_on_decode_error(
@@ -137,7 +156,7 @@ async def test_sensor_recovers_after_error(
     assert entity_id is not None
 
     # Simulate serial error on the next poll.
-    mock_serial_port.side_effect = serial.SerialException("device disconnected")
+    mock_serial_port.side_effect = OSError("device disconnected")
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()

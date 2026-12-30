@@ -53,6 +53,7 @@ from .migration import (
     async_remove_duplicate_entries,
     async_remove_legacy_files,
 )
+from .profiles import async_withdraw_profile_suggestions
 from .utils.backup import restore_interrupted_backups
 from .utils.file_system import async_exists
 from .utils.logger import LOGGER
@@ -65,6 +66,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Set once the old plugin path is served, a route can not be removed on reload
 DATA_LEGACY_PLUGIN_PATH: HassKey[None] = HassKey(f"{DOMAIN}_legacy_plugin_path")
+DATA_CREATED_WWW_DIRECTORY: HassKey[None] = HassKey(f"{DOMAIN}_created_www_directory")
 
 
 class LegacyPanelRedirectView(HomeAssistantView):
@@ -96,7 +98,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Not tied to the entry, the panel explains a setup that failed. It is
     # reached from the Settings dashboard, so it never shows in the sidebar.
     async_register_built_in_panel(
-        hass, DOMAIN, require_admin=True, show_in_sidebar=False
+        hass,
+        DOMAIN,
+        sidebar_icon="mdi:store",
+        sidebar_title=DOMAIN,
+        require_admin=True,
+        show_in_sidebar=False,
     )
 
     # The custom integration lived at /hacs, where bookmarks still point
@@ -154,18 +161,19 @@ async def _async_serve_legacy_plugin_path(
 
 
 async def _async_ensure_www_directory(hass: HomeAssistant) -> bool:
-    """Create the www directory when it is missing, return if it was created.
+    """Create the www directory when it is missing, return if created this run.
 
     The frontend only registers /local when www/ exists at startup, so creating
     it here makes the next start serve what the Marketplace installs into it.
     """
     www_directory = hass.config.path("www")
     if await async_exists(hass, www_directory):
-        return False
+        return DATA_CREATED_WWW_DIRECTORY in hass.data
 
     await hass.async_add_executor_job(
         partial(os.makedirs, www_directory, exist_ok=True)
     )
+    hass.data[DATA_CREATED_WWW_DIRECTORY] = None
     LOGGER.info(
         "Created %s, dashboard resources are served after a restart", www_directory
     )
@@ -175,10 +183,12 @@ async def _async_ensure_www_directory(hass: HomeAssistant) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: MarketplaceConfigEntry
-) -> bool:
+) -> None:
     """Set up the Marketplace from its config entry."""
     async_adopt_legacy_install(hass, config_entry)
     await async_migrate_dashboard_resources(hass)
+    # Suggested again when the catalog is still out of reach with this profile
+    async_withdraw_profile_suggestions(hass)
 
     config_entry.runtime_data = marketplace = MarketplaceManager(hass, config_entry)
     LOGGER.info("Starting the Marketplace")
@@ -203,8 +213,6 @@ async def async_setup_entry(
     _async_start_once_started(hass, config_entry)
 
     await _async_follow_removed_users(hass, config_entry)
-
-    return True
 
 
 async def _async_prepare_config_directory(
@@ -322,7 +330,7 @@ async def _async_follow_removed_users(
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: MarketplaceConfigEntry
-) -> bool:
+) -> None:
     """Unload the Marketplace, once the installs that run are done."""
     marketplace = config_entry.runtime_data
 
@@ -330,8 +338,7 @@ async def async_unload_entry(
     await marketplace.async_wait_for_installs()
 
     # Nothing stops before this, a failed unload leaves the Marketplace running
-    if not await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS):
-        return False
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
     # Cancelled first, the startup tasks add the recurring ones
     if (startup_task := marketplace.startup_task) is not None:
@@ -356,8 +363,6 @@ async def async_unload_entry(
     marketplace.disable(DisabledReason.REMOVED)
 
     hass.data.pop(STORAGE_CACHE_KEY, None)
-
-    return True
 
 
 async def async_remove_config_entry_device(

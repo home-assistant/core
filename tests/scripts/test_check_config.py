@@ -6,11 +6,10 @@ import os
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import get_test_config_dir
 
 from homeassistant.config import YAML_CONFIG_FILE
 from homeassistant.scripts import check_config
-
-from tests.common import get_test_config_dir
 
 BASE_CONFIG = (
     "homeassistant:\n"
@@ -180,6 +179,29 @@ def test_bootstrap_error() -> None:
     assert res["secrets"] == {}
     assert res["warn"] == {}
     assert res["yaml_files"] == {}
+
+
+@pytest.mark.parametrize(
+    ("hass_config_yaml", "expected"),
+    [
+        ("homeassistant:\n  latitude: 200\n  name: 2026-12-25\n", "2026-12-25"),
+        (
+            "homeassistant:\n  latitude: 200\n  name: 2026-12-25 10:30:00\n",
+            "2026-12-25T10:30:00",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_is_file", "mock_hass_config_yaml")
+def test_run_json_with_yaml_timestamp(
+    capsys: pytest.CaptureFixture[str], expected: str
+) -> None:
+    """Test --json reports an invalid section holding an unquoted YAML timestamp."""
+    with patch("sys.argv", ["", "--json", "--config", get_test_config_dir()]):
+        assert check_config.run([]) == 1
+
+    message, config = json.loads(capsys.readouterr().out)["errors"]["homeassistant"]
+    assert "invalid latitude" in message
+    assert config["name"] == expected
 
 
 @pytest.mark.parametrize("hass_config_yaml", [BASE_CONFIG])

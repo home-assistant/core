@@ -1,11 +1,15 @@
 """Test the Waze Travel Time config flow."""
 
+from unittest.mock import MagicMock
+
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.waze_travel_time.config_flow import WazeConfigFlow
 from homeassistant.components.waze_travel_time.const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_BASE_COORDINATES,
@@ -28,8 +32,6 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from . import get_default_options
 from .const import CONFIG_FLOW_USER_INPUT, MOCK_CONFIG
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures("validate_config_entry")
@@ -120,6 +122,7 @@ async def test_options(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: True,
+            CONF_AVOID_HIGHWAYS: True,
             CONF_AVOID_SUBSCRIPTION_ROADS: True,
             CONF_AVOID_TOLL_ROADS: True,
             CONF_BASE_COORDINATES: {
@@ -138,6 +141,7 @@ async def test_options(hass: HomeAssistant) -> None:
     assert result["title"] == ""
     assert result["data"] == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
         CONF_BASE_COORDINATES: {
@@ -154,6 +158,7 @@ async def test_options(hass: HomeAssistant) -> None:
 
     assert entry.options == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
         CONF_BASE_COORDINATES: {
@@ -202,9 +207,10 @@ async def test_dupe(hass: HomeAssistant) -> None:
     assert result2["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.usefixtures("invalidate_config_entry")
 async def test_invalid_config_entry(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    invalidate_config_entry: MagicMock,
 ) -> None:
     """Test we get the form."""
     result = await hass.config_entries.flow.async_init(
@@ -222,10 +228,20 @@ async def test_invalid_config_entry(
 
     assert "Error trying to validate entry" in caplog.text
 
+    invalidate_config_entry.side_effect = None
+
+    result3 = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        CONFIG_FLOW_USER_INPUT,
+    )
+    await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
 
 @pytest.mark.usefixtures("mock_update")
 async def test_reset_filters(hass: HomeAssistant) -> None:
-    """Test resetting inclusive and exclusive filters to empty string."""
+    """Test resetting inclusive and exclusive filters to an empty list."""
     options = {**DEFAULT_OPTIONS}
     options[CONF_INCL_FILTER] = ["test"]
     options[CONF_EXCL_FILTER] = ["test"]
@@ -249,6 +265,7 @@ async def test_reset_filters(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: True,
+            CONF_AVOID_HIGHWAYS: True,
             CONF_AVOID_SUBSCRIPTION_ROADS: True,
             CONF_AVOID_TOLL_ROADS: True,
             CONF_REALTIME: False,
@@ -259,10 +276,11 @@ async def test_reset_filters(hass: HomeAssistant) -> None:
 
     assert config_entry.options == {
         CONF_AVOID_FERRIES: True,
+        CONF_AVOID_HIGHWAYS: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
-        CONF_EXCL_FILTER: [""],
-        CONF_INCL_FILTER: [""],
+        CONF_EXCL_FILTER: [],
+        CONF_INCL_FILTER: [],
         CONF_REALTIME: False,
         CONF_TIME_DELTA: {"minutes": 0},
         CONF_UNITS: IMPERIAL_UNITS,
@@ -289,6 +307,7 @@ async def test_reset_base_coordinates(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_AVOID_FERRIES: False,
+            CONF_AVOID_HIGHWAYS: False,
             CONF_AVOID_SUBSCRIPTION_ROADS: False,
             CONF_AVOID_TOLL_ROADS: False,
             CONF_REALTIME: True,

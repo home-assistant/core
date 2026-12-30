@@ -4,17 +4,21 @@ from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 
 from homeassistant.components.wmspro.const import DOMAIN
-from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_IGNORE,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from . import remove_config_entry, setup_config_entry, unload_config_entry
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 
 async def test_config_flow(
@@ -38,6 +42,7 @@ async def test_config_flow(
             },
         )
 
+    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
     assert result.get("type") is FlowResultType.CREATE_ENTRY
     assert result.get("title") == "1.2.3.4"
     assert result.get("data") == {
@@ -75,6 +80,7 @@ async def test_config_flow_from_dhcp(
     assert result.get("data") == {
         CONF_HOST: "1.2.3.4",
     }
+    assert result["result"].unique_id == "00:11:22:33:44:55"
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -212,6 +218,32 @@ async def test_config_flow_from_dhcp_no_update(
     assert hass.config_entries.async_entries(DOMAIN)[0].data[CONF_HOST] == "webcontrol"
 
 
+async def test_config_flow_from_dhcp_ignored_entry(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_hub_refresh: AsyncMock,
+) -> None:
+    """Test DHCP discovery aborts when the device was ignored."""
+    ignored_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IGNORE,
+        unique_id="00:11:22:33:44:55",
+        data={},
+    )
+    ignored_entry.add_to_hass(hass)
+
+    info = DhcpServiceInfo(
+        ip="1.2.3.4", hostname="webcontrol", macaddress="001122334455"
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=info
+    )
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN)[0].data == {}
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
 async def test_config_flow_ping_failed(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_hub_refresh: AsyncMock
 ) -> None:
@@ -254,8 +286,15 @@ async def test_config_flow_ping_failed(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize("method", ["ping", "refresh"])
+@pytest.mark.parametrize("exception", [aiohttp.ClientError, TimeoutError])
 async def test_config_flow_cannot_connect(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_hub_refresh: AsyncMock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_hub_ping: AsyncMock,
+    mock_hub_refresh: AsyncMock,
+    method: str,
+    exception: type[Exception],
 ) -> None:
     """Test we handle cannot connect error."""
     result = await hass.config_entries.flow.async_init(
@@ -264,8 +303,8 @@ async def test_config_flow_cannot_connect(
     assert result.get("type") is FlowResultType.FORM
 
     with patch(
-        "wmspro.webcontrol.WebControlPro.ping",
-        side_effect=aiohttp.ClientError,
+        f"wmspro.webcontrol.WebControlPro.{method}",
+        side_effect=exception,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -296,8 +335,13 @@ async def test_config_flow_cannot_connect(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize("method", ["ping", "refresh"])
 async def test_config_flow_unknown_error(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_hub_refresh: AsyncMock
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_hub_ping: AsyncMock,
+    mock_hub_refresh: AsyncMock,
+    method: str,
 ) -> None:
     """Test we handle an unknown error."""
     result = await hass.config_entries.flow.async_init(
@@ -306,7 +350,7 @@ async def test_config_flow_unknown_error(
     assert result.get("type") is FlowResultType.FORM
 
     with patch(
-        "wmspro.webcontrol.WebControlPro.ping",
+        f"wmspro.webcontrol.WebControlPro.{method}",
         side_effect=RuntimeError,
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -401,6 +445,7 @@ async def test_config_flow_multiple_entries(
             CONF_HOST: "5.6.7.8",
         },
     )
+    # pylint: disable-next=home-assistant-tests-config-flow-unique-id
     assert result.get("type") is FlowResultType.CREATE_ENTRY
     assert result.get("title") == "5.6.7.8"
     assert result.get("data") == {

@@ -8,12 +8,10 @@ import httpx2
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_AUTHENTICATION,
@@ -151,15 +149,20 @@ class RestNotificationService(BaseNotificationService):
         data = {self._message_param_name: message}
 
         if self._title_param_name is not None:
-            data[self._title_param_name] = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+            data[self._title_param_name] = kwargs.get(
+                NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT
+            )
 
-        if self._target_param_name is not None and ATTR_TARGET in kwargs:
+        if (
+            self._target_param_name is not None
+            and NotifyServiceArgument.TARGET in kwargs
+        ):
             # Target is a list as of 0.29 and we don't want to break existing
             # integrations, so just return the first target in the list.
-            data[self._target_param_name] = kwargs[ATTR_TARGET][0]
+            data[self._target_param_name] = kwargs[NotifyServiceArgument.TARGET][0]
 
         if self._data_template or self._data:
-            kwargs[ATTR_MESSAGE] = message
+            kwargs[NotifyServiceArgument.MESSAGE] = message
 
             def _data_template_creator(value: Any) -> Any:
                 """Recursive template creator helper function."""
@@ -206,28 +209,23 @@ class RestNotificationService(BaseNotificationService):
                 auth=self._auth,
             )
 
-        if (
-            response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
-            and response.status_code < 600
-        ):
+        if HTTPStatus.INTERNAL_SERVER_ERROR <= response.status_code < 600:
             _LOGGER.exception(
                 "Server error. Response %d: %s:",
                 response.status_code,
                 response.reason_phrase,
             )
         elif (
-            response.status_code >= HTTPStatus.BAD_REQUEST
-            and response.status_code < HTTPStatus.INTERNAL_SERVER_ERROR
+            HTTPStatus.BAD_REQUEST
+            <= response.status_code
+            < HTTPStatus.INTERNAL_SERVER_ERROR
         ):
             _LOGGER.exception(
                 "Client error. Response %d: %s:",
                 response.status_code,
                 response.reason_phrase,
             )
-        elif (
-            response.status_code >= HTTPStatus.OK
-            and response.status_code < HTTPStatus.MULTIPLE_CHOICES
-        ):
+        elif HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
             _LOGGER.debug(
                 "Success. Response %d: %s:",
                 response.status_code,

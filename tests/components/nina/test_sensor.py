@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from pynina import Warning
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import STATE_UNAVAILABLE, Platform
@@ -11,8 +12,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_single_platform
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -47,23 +46,23 @@ async def test_sensors_without_corona_filter(
         nina_warnings,
     )
 
-    state_w1 = hass.states.get("sensor.aach_stadt_severity_1")
+    state_w1 = hass.states.get("sensor.aach_severity_1")
 
     assert state_w1.state == "minor"
 
-    state_w2 = hass.states.get("sensor.aach_stadt_severity_2")
+    state_w2 = hass.states.get("sensor.aach_severity_2")
 
     assert state_w2.state == "minor"
 
-    state_w3 = hass.states.get("sensor.aach_stadt_severity_3")
+    state_w3 = hass.states.get("sensor.aach_severity_3")
 
     assert state_w3.state == STATE_UNAVAILABLE  # Warning expired
 
-    state_w4 = hass.states.get("sensor.aach_stadt_severity_4")
+    state_w4 = hass.states.get("sensor.aach_severity_4")
 
     assert state_w4.state == STATE_UNAVAILABLE
 
-    state_w5 = hass.states.get("sensor.aach_stadt_severity_5")
+    state_w5 = hass.states.get("sensor.aach_severity_5")
 
     assert state_w5.state == STATE_UNAVAILABLE
 
@@ -84,22 +83,22 @@ async def test_sensors_with_area_filter(
         nina_warnings,
     )
 
-    state_w1 = hass.states.get("sensor.aach_stadt_severity_1")
+    state_w1 = hass.states.get("sensor.aach_severity_1")
 
     assert state_w1.state == "minor"
 
-    state_w2 = hass.states.get("sensor.aach_stadt_severity_2")
+    state_w2 = hass.states.get("sensor.aach_severity_2")
 
     assert state_w2.state == STATE_UNAVAILABLE
 
-    state_w3 = hass.states.get("sensor.aach_stadt_severity_3")
+    state_w3 = hass.states.get("sensor.aach_severity_3")
 
     assert state_w3.state == STATE_UNAVAILABLE
 
-    state_w4 = hass.states.get("sensor.aach_stadt_severity_4")
+    state_w4 = hass.states.get("sensor.aach_severity_4")
 
     assert state_w4.state == STATE_UNAVAILABLE
 
-    state_w5 = hass.states.get("sensor.aach_stadt_severity_5")
+    state_w5 = hass.states.get("sensor.aach_severity_5")
 
     assert state_w5.state == STATE_UNAVAILABLE

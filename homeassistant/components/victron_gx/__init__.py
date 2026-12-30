@@ -1,6 +1,9 @@
 """The victron_gx integration."""
 
+import asyncio
+from functools import partial
 import logging
+from pathlib import Path
 
 from homeassistant.components.automation import (
     DOMAIN as AUTOMATION_DOMAIN,
@@ -17,7 +20,7 @@ from homeassistant.helpers import (
 )
 
 from .const import DOMAIN
-from .hub import Hub, VictronGxConfigEntry
+from .hub import Hub, VictronGxConfigEntry, checkpoint_path
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +39,7 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.TIME,
+    Platform.UPDATE,
 ]
 
 
@@ -92,6 +96,7 @@ def _async_check_legacy_sensors(
             DOMAIN,
             issue_id,
             breaks_in_ha_version=_LEGACY_SENSOR_BREAKS_IN_VERSION,
+            config_entry_id=config_entry.entry_id,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=translation_key,
@@ -99,7 +104,7 @@ def _async_check_legacy_sensors(
         )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> None:
     """Set up victron_gx from a config entry."""
     _LOGGER.debug("async_setup_entry called for entry: %s", entry.entry_id)
 
@@ -118,6 +123,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     try:
         await hub.start()
+    except asyncio.CancelledError:
+        await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        hub.unregister_all_new_metric_callbacks()
+        raise
     except Exception as err:
         _LOGGER.error(
             "Error starting hub for entry %s: %s",
@@ -137,19 +146,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) ->
     )
 
     _LOGGER.debug("async_setup_entry completed for entry: %s", entry.entry_id)
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> None:
     """Unload a config entry."""
     _LOGGER.debug("async_unload_entry called for entry: %s", entry.entry_id)
     hub = entry.runtime_data
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unload_ok:
-        await hub.stop()
-        hub.unregister_all_new_metric_callbacks()
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    hub.unregister_all_new_metric_callbacks()
+    await hub.stop()
 
-    return unload_ok
+
+async def async_remove_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> None:
+    """Remove the config entry's energy checkpoint."""
+    path = Path(checkpoint_path(hass, entry.entry_id))
+    await hass.async_add_executor_job(partial(path.unlink, missing_ok=True))
 
 
 async def async_remove_config_entry_device(

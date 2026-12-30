@@ -4,11 +4,13 @@ from typing import Any, override
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
-from . import BroadlinkDevice
-from .const import DOMAIN
+from .const import BROADLINK_DATA, RF_LEARN_OPTIONS, RF_LEARN_SWEEP
+from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
 
 DAY_ID_TO_NAME = {
@@ -29,10 +31,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Broadlink select."""
-    # Uses legacy hass.data[DOMAIN] pattern
-    # pylint: disable-next=home-assistant-use-runtime-data
-    device = hass.data[DOMAIN].devices[config_entry.entry_id]
-    async_add_entities([BroadlinkDayOfWeek(device)])
+    device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
+    if device.api.type == "HYS":
+        async_add_entities([BroadlinkDayOfWeek(device)])
+    elif device.api.type == "RM4PRO":
+        async_add_entities([BroadlinkRfLearnFrequency(device)])
 
 
 class BroadlinkDayOfWeek(BroadlinkEntity, SelectEntity):
@@ -67,5 +70,44 @@ class BroadlinkDayOfWeek(BroadlinkEntity, SelectEntity):
             second=self._coordinator.data["sec"],
             day=DAY_NAME_TO_ID[option],
         )
+        self._attr_current_option = option
+        self.async_write_ha_state()
+
+
+class BroadlinkRfLearnFrequency(BroadlinkEntity, SelectEntity, RestoreEntity):
+    """The carrier a Broadlink remote listens on when learning an RF command."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_options = RF_LEARN_OPTIONS
+    _attr_current_option = RF_LEARN_SWEEP
+    _attr_translation_key = "rf_learn_frequency"
+
+    def __init__(self, device: BroadlinkDevice) -> None:
+        """Initialize the select."""
+        super().__init__(device)
+
+        self._attr_unique_id = f"{device.unique_id}-rf_learn_frequency"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True: the choice is kept here, not on the device."""
+        return True
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the last chosen option."""
+        await super().async_added_to_hass()
+        if (
+            last_state := await self.async_get_last_state()
+        ) is not None and last_state.state in RF_LEARN_OPTIONS:
+            self._attr_current_option = last_state.state
+        self._device.rf_learn_option = self._attr_current_option
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change where RF learning listens. Nothing is sent to the device."""
+        self._device.rf_learn_option = option
         self._attr_current_option = option
         self.async_write_ha_state()

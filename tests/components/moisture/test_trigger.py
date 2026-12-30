@@ -3,19 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.moisture.trigger import TRIGGERS
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_OFF,
-    STATE_ON,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     TargetSupport,
     TriggerStateDescription,
     assert_trigger_behavior_all,
@@ -30,6 +18,12 @@ from tests.components.common import (
     parametrize_trigger_states,
     target_entities,
 )
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.moisture.trigger import TRIGGERS
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -99,7 +93,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -108,7 +102,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -149,7 +143,7 @@ async def test_moisture_trigger_binary_sensor_behavior_each(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -158,7 +152,7 @@ async def test_moisture_trigger_binary_sensor_behavior_each(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -199,7 +193,7 @@ async def test_moisture_trigger_binary_sensor_behavior_first(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -208,7 +202,7 @@ async def test_moisture_trigger_binary_sensor_behavior_first(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOISTURE
             },
             trigger_from_none=False,
         ),
@@ -247,12 +241,12 @@ async def test_moisture_trigger_binary_sensor_behavior_all(
         *parametrize_numerical_state_value_changed_trigger_states(
             "moisture.changed",
             device_class=SensorDeviceClass.MOISTURE,
-            unit_attributes={ATTR_UNIT_OF_MEASUREMENT: "%"},
+            unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
         ),
         *parametrize_numerical_state_value_crossed_threshold_trigger_states(
             "moisture.crossed_threshold",
             device_class=SensorDeviceClass.MOISTURE,
-            unit_attributes={ATTR_UNIT_OF_MEASUREMENT: "%"},
+            unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
         ),
     ],
 )
@@ -289,7 +283,7 @@ async def test_moisture_trigger_sensor_behavior_each(
         *parametrize_numerical_state_value_crossed_threshold_trigger_states(
             "moisture.crossed_threshold",
             device_class=SensorDeviceClass.MOISTURE,
-            unit_attributes={ATTR_UNIT_OF_MEASUREMENT: "%"},
+            unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
         ),
     ],
 )
@@ -326,7 +320,7 @@ async def test_moisture_trigger_sensor_crossed_threshold_behavior_first(
         *parametrize_numerical_state_value_crossed_threshold_trigger_states(
             "moisture.crossed_threshold",
             device_class=SensorDeviceClass.MOISTURE,
-            unit_attributes={ATTR_UNIT_OF_MEASUREMENT: "%"},
+            unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
         ),
     ],
 )
@@ -388,8 +382,8 @@ async def test_moisture_trigger_ignores_limit_entity_with_wrong_unit(
 ) -> None:
     """Test numerical triggers do not fire if limit entities have the wrong unit."""
     moisture_attrs = {
-        ATTR_DEVICE_CLASS: SensorDeviceClass.MOISTURE,
-        ATTR_UNIT_OF_MEASUREMENT: "%",
+        EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.MOISTURE,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: "%",
     }
     await assert_trigger_ignores_limit_entities_with_wrong_unit(
         hass,

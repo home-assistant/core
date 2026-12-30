@@ -1,20 +1,22 @@
 """Tests for the Ollama integration."""
 
 from collections.abc import AsyncGenerator
-import datetime
+import datetime as dt
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+import httpx2
 from ollama import Message, ResponseError
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation, ollama
 from homeassistant.components.conversation import trace
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_LLM_HASS_API, MATCH_ALL
+from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -24,7 +26,6 @@ from homeassistant.helpers import (
     llm,
 )
 
-from tests.common import MockConfigEntry
 from tests.components.conversation import (
     MockChatLog,
     mock_chat_log,  # noqa: F401
@@ -98,6 +99,7 @@ async def test_chat(
     assert [event["event_type"] for event in trace_events] == [
         trace.ConversationTraceEventType.ASYNC_PROCESS,
         trace.ConversationTraceEventType.AGENT_DETAIL,
+        trace.ConversationTraceEventType.TURN_CONTENT,
     ]
     # AGENT_DETAIL event contains the raw prompt passed to the model
     detail_event = trace_events[1]
@@ -364,6 +366,9 @@ async def test_function_call(
         result.response.speech["plain"]["speech"]
         == "I have successfully called the function"
     )
+    tool_result_message = mock_chat.call_args.kwargs["messages"][-1]
+    assert tool_result_message["role"] == "tool"
+    assert tool_result_message["tool_name"] == "test_tool"
     mock_tool.async_call.assert_awaited_once_with(
         hass,
         llm.ToolInput(
@@ -377,6 +382,7 @@ async def test_function_call(
             language="en",
             assistant="conversation",
             device_id=None,
+            agent_id=agent_id,
         ),
     )
 
@@ -461,6 +467,7 @@ async def test_function_exception(
             language="en",
             assistant="conversation",
             device_id=None,
+            agent_id=agent_id,
         ),
     )
 
@@ -501,7 +508,7 @@ async def test_history_conversion(
                 data={
                     "speech": {"plain": {"speech": "4:24 PM", "extra_data": None}},
                     "response_type": "action_done",
-                    "speech_slots": {"time": datetime.time(16, 24, 17, 813343)},
+                    "speech_slots": {"time": dt.time(16, 24, 17, 813343)},
                     "data": {"success": [], "failed": []},
                 }
             ),
@@ -551,6 +558,7 @@ async def test_history_conversion(
             ),
             Message(
                 role="tool",
+                tool_name="HassGetCurrentTime",
                 content=(
                     '{"data":{"speech":{"plain":{"speech":"4:24 PM",'
                     '"extra_data":null}},'
@@ -701,6 +709,76 @@ async def test_message_history_trimming(
         assert args[4].kwargs["messages"][5]["content"] == "message 5"
 
 
+async def test_message_history_trimming_with_tool_calls(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_chat_log: MockChatLog,  # noqa: F811
+) -> None:
+    """Test that trimming keeps whole rounds, including their tool messages."""
+    agent_id = "conversation.ollama_conversation"
+
+    for i in range(3):
+        mock_chat_log.async_add_user_content(
+            conversation.UserContent(content=f"question {i}")
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(
+                agent_id=agent_id,
+                tool_calls=[
+                    llm.ToolInput(
+                        tool_name="test_tool",
+                        tool_args={},
+                        id=f"call-{i}",
+                        external=True,
+                    )
+                ],
+            )
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.ToolResultContent(
+                agent_id=agent_id,
+                tool_call_id=f"call-{i}",
+                tool_name="test_tool",
+                result=llm.ToolResult(data=f"result {i}"),
+            )
+        )
+        mock_chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=agent_id, content=f"answer {i}")
+        )
+
+    with patch(
+        "ollama.AsyncClient.chat",
+        return_value=stream_generator(
+            {"message": {"role": "assistant", "content": "test response"}}
+        ),
+    ) as mock_chat:
+        # mock_init_component sets "max_history" to 2
+        await conversation.async_converse(
+            hass,
+            "current question",
+            mock_chat_log.conversation_id,
+            Context(),
+            agent_id=agent_id,
+        )
+
+    messages = mock_chat.call_args.kwargs["messages"]
+
+    # System prompt, the last two rounds in full, then the current question
+    assert [(message["role"], message.get("content")) for message in messages[1:]] == [
+        ("user", "question 1"),
+        ("assistant", None),
+        ("tool", '{"data":"result 1","error":false}'),
+        ("assistant", "answer 1"),
+        ("user", "question 2"),
+        ("assistant", None),
+        ("tool", '{"data":"result 2","error":false}'),
+        ("assistant", "answer 2"),
+        ("user", "current question"),
+    ]
+    assert messages[0]["role"] == "system"
+
+
 async def test_message_history_unlimited(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_init_component
 ) -> None:
@@ -760,6 +838,35 @@ async def test_error_handling(
     assert result.response.error_code == "unknown", result
 
 
+@pytest.mark.parametrize(
+    "error",
+    [httpx2.ConnectError("unreachable"), ResponseError("model not found", 404)],
+)
+async def test_stream_error_handling(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    error: Exception,
+) -> None:
+    """Test errors raised while the streamed response is read."""
+
+    async def stream(*args, **kwargs) -> AsyncGenerator[dict[str, Any]]:
+        raise error
+        yield
+
+    with patch("ollama.AsyncClient.chat", side_effect=stream):
+        result = await conversation.async_converse(
+            hass, "hello", None, Context(), agent_id=mock_config_entry.entry_id
+        )
+
+    assert result.response.response_type is intent.IntentResponseType.ERROR, result
+    assert result.response.error_code == "unknown", result
+    assert (
+        "problem talking to the Ollama server"
+        in result.response.speech["plain"]["speech"]
+    )
+
+
 async def test_template_error(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -801,7 +908,7 @@ async def test_conversation_agent(
 
     state = hass.states.get("conversation.ollama_conversation")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     entity_entry = entity_registry.async_get("conversation.ollama_conversation")
     assert entity_entry
@@ -835,7 +942,7 @@ async def test_conversation_agent_with_assist(
     state = hass.states.get("conversation.ollama_conversation")
     assert state
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == conversation.ConversationEntityFeature.CONTROL
     )
 

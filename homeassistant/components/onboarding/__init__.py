@@ -18,12 +18,22 @@ from .const import (
     STEP_USER,
     STEPS,
 )
-from .views import BaseOnboardingView, NoAuthBaseOnboardingView  # noqa: F401
+from .views import BaseOnboardingView, NoAuthBaseOnboardingView
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 4
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+
+__all__ = [
+    "DOMAIN",
+    "BaseOnboardingView",
+    "NoAuthBaseOnboardingView",
+    "OnboardingStoreData",
+    "async_add_listener",
+    "async_is_onboarded",
+    "async_is_user_onboarded",
+]
 
 
 @dataclass
@@ -93,7 +103,9 @@ def async_add_listener(hass: HomeAssistant, listener: Callable[[], None]) -> Non
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the onboarding component."""
-    store = OnboardingStorage(hass, STORAGE_VERSION, STORAGE_KEY, private=True)
+    store = OnboardingStorage(
+        hass, STORAGE_VERSION, STORAGE_KEY, private=True, owner=DOMAIN
+    )
     data: OnboardingStoreData | None
     if (data := await store.async_load()) is None:
         data = {"done": []}

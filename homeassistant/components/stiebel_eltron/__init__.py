@@ -3,14 +3,10 @@
 from modbus_connection import ModbusTcpParams
 from pystiebeleltron import StiebelEltronModbusError, get_controller_model
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import (
-    ConfigEntryError,
-    ConfigEntryNotReady,
-    HomeAssistantError,
-)
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
 from .const import DEFAULT_PORT, UNIT_ID
 from .coordinator import StiebelEltronConfigEntry, StiebelEltronDataCoordinator
@@ -20,7 +16,7 @@ _PLATFORMS: list[Platform] = [Platform.CLIMATE]
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: StiebelEltronConfigEntry
-) -> bool:
+) -> None:
     """Set up STIEBEL ELTRON from a config entry."""
 
     host = entry.data[CONF_HOST]
@@ -30,9 +26,7 @@ async def async_setup_entry(
         unit = async_get_unit(
             hass, entry, ModbusTcpParams(host=host, port=port), UNIT_ID
         )
-    # Another integration already holds this host and port with link settings
-    # that cannot be honoured on one connection.
-    except HomeAssistantError as exception:
+    except ModbusDeviceInUseError as exception:
         raise ConfigEntryError(str(exception)) from exception
 
     try:
@@ -46,12 +40,11 @@ async def async_setup_entry(
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
-    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant,
     entry: StiebelEltronConfigEntry,
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)

@@ -8,14 +8,14 @@ import re
 import string
 from typing import Any
 
+from hassfest.model import Config, Integration, IntegrationType
 import probatio
 from probatio.humanize import humanize_error
 
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.issue_registry import FRONTEND_HANDLED_ISSUES
-from script.translations import upload
 
-from .model import Config, Integration, IntegrationType
+from .translation_data import generate_upload_data
 
 UNDEFINED = 0
 REQUIRED = 1
@@ -115,6 +115,65 @@ def find_references(
             found.append({"source": f"{prefix}::{key}", "ref": match.group(1)})
 
 
+def find_referenced_keys(strings: dict[str, Any], found: set[str]) -> None:
+    """Find the keys that references point to."""
+    for value in strings.values():
+        if isinstance(value, dict):
+            find_referenced_keys(value, found)
+        elif isinstance(value, str) and (match := re.match(RE_REFERENCE, value)):
+            found.add(match.group(1))
+
+
+def _literal(value: Any) -> str | None:
+    """Return a string value that is not a reference."""
+    if isinstance(value, str) and value and not re.match(RE_REFERENCE, value):
+        return value
+    return None
+
+
+def find_duplicate_strings(
+    integration: Integration,
+    strings: dict[str, Any],
+    referenced: set[str],
+) -> None:
+    """Find config and options flow strings that should be references."""
+    copies: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+
+    for flow in ("config", "options"):
+        if not isinstance(flow_strings := strings.get(flow), dict):
+            continue
+        for step_id, step in flow_strings.get("step", {}).items():
+            if value := _literal(step.get("description")):
+                copies.setdefault(("description", value), []).append(
+                    (flow, "step", step_id, "description")
+                )
+            for kind in ("data", "data_description"):
+                for field, field_value in step.get(kind, {}).items():
+                    if value := _literal(field_value):
+                        copies.setdefault((kind, value), []).append(
+                            (flow, "step", step_id, kind, field)
+                        )
+        for kind in ("abort", "error"):
+            for key, message in flow_strings.get(kind, {}).items():
+                if value := _literal(message):
+                    copies.setdefault(("message", value), []).append((flow, kind, key))
+
+    for paths in copies.values():
+        source, *duplicates = sorted(
+            paths, key=lambda path: (path[0] != "config", path[2] != "user", path)
+        )
+        for duplicate in duplicates:
+            # Lokalise supports only one level of references
+            if f"component::{integration.domain}::{'::'.join(duplicate)}" in referenced:
+                continue
+            integration.add_warning_or_error(
+                not integration.core,
+                "translations",
+                f"{'.'.join(duplicate)} duplicates {'.'.join(source)}; use "
+                f"[%key:component::{integration.domain}::{'::'.join(source)}%]",
+            )
+
+
 def removed_title_validator(value: Any) -> Any:
     """Mark removed title."""
     config, integration = _CURRENT_TRANSLATION.get()
@@ -179,6 +238,26 @@ def custom_translation_value_validator(
         return validate_translation_value(value, allow_placeholders, allow_urls)
 
     return _validator
+
+
+def overview_label_validator(value: Any) -> str:
+    """Validate an object selector field overview label.
+
+    The frontend only provides the formatted field value, so the translation
+    must contain the {value} placeholder and no other placeholders.
+    """
+    string_value = translation_value_validator(value)
+    placeholders = {
+        field_name
+        for _, field_name, _, _ in string.Formatter().parse(string_value)
+        if field_name
+    }
+    if placeholders != {"value"}:
+        raise probatio.Invalid(
+            "the overview label must contain the {value} placeholder "
+            "and no other placeholders"
+        )
+    return string_value
 
 
 def string_no_single_quoted_placeholders(value: str) -> str:
@@ -356,6 +435,87 @@ _EXCEPTIONS_SCHEMA = {
 }
 
 
+RELEASE_NOTES_MESSAGES_SCHEMA = cv.schema_with_slug_keys(
+    translation_value_validator,
+    slug_validator=translation_key_validator,
+)
+
+
+def update_integration_only(value: Any) -> Any:
+    """Validate shared release notes messages are only defined by update."""
+    _, integration = _CURRENT_TRANSLATION.get()
+    if integration.domain != "update":
+        raise probatio.Invalid(
+            "release notes messages of other integrations belong in "
+            "entity::update::release_notes_messages"
+        )
+    return value
+
+
+ENTITY_COMPONENT_TRANSLATION_SCHEMA = {
+    probatio.Optional("name"): str,
+    probatio.Optional("state"): cv.schema_with_slug_keys(
+        custom_translation_value_validator(allow_placeholders=False),
+        slug_validator=translation_key_validator,
+    ),
+    probatio.Optional("state_attributes"): cv.schema_with_slug_keys(
+        {
+            probatio.Optional("name"): str,
+            probatio.Optional("state"): cv.schema_with_slug_keys(
+                custom_translation_value_validator(allow_placeholders=False),
+                slug_validator=translation_key_validator,
+            ),
+        },
+        slug_validator=translation_key_validator,
+    ),
+}
+
+ENTITY_TRANSLATION_SCHEMA = {
+    probatio.Optional("name"): translation_value_validator,
+    probatio.Optional("state"): cv.schema_with_slug_keys(
+        custom_translation_value_validator(allow_placeholders=False),
+        slug_validator=translation_key_validator,
+    ),
+    probatio.Optional("state_attributes"): cv.schema_with_slug_keys(
+        {
+            probatio.Optional("name"): custom_translation_value_validator(
+                allow_placeholders=False
+            ),
+            probatio.Optional("state"): cv.schema_with_slug_keys(
+                custom_translation_value_validator(allow_placeholders=False),
+                slug_validator=translation_key_validator,
+            ),
+        },
+        slug_validator=translation_key_validator,
+    ),
+    probatio.Optional("unit_of_measurement"): custom_translation_value_validator(
+        allow_placeholders=False
+    ),
+}
+
+ENTITY_COMPONENT_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional("release_notes_messages"): probatio.All(
+            update_integration_only, RELEASE_NOTES_MESSAGES_SCHEMA
+        ),
+        probatio.Any("_", cv.slug): ENTITY_COMPONENT_TRANSLATION_SCHEMA,
+    }
+)
+
+ENTITY_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional("update"): {
+            probatio.Optional("release_notes_messages"): RELEASE_NOTES_MESSAGES_SCHEMA,
+            translation_key_validator: ENTITY_TRANSLATION_SCHEMA,
+        },
+        cv.slug: cv.schema_with_slug_keys(
+            ENTITY_TRANSLATION_SCHEMA,
+            slug_validator=translation_key_validator,
+        ),
+    }
+)
+
+
 def _with_integration(
     schema: probatio.Schema, config: Config, integration: Integration
 ) -> Callable[[Any], Any]:
@@ -455,7 +615,8 @@ def _gen_strings_schema(
                         # New format:
                         # "key": {
                         #   "name": "translated field name",
-                        #   "description": "translated field description"
+                        #   "description": "translated field description",
+                        #   "overview_label": "translated label: {value}"
                         # }
                         cv.schema_with_slug_keys(
                             {
@@ -463,6 +624,9 @@ def _gen_strings_schema(
                                 probatio.Optional(
                                     "description"
                                 ): translation_value_validator,
+                                probatio.Optional(
+                                    "overview_label"
+                                ): overview_label_validator,
                             },
                             slug_validator=translation_key_validator,
                         ),
@@ -498,68 +662,14 @@ def _gen_strings_schema(
                 probatio.Optional("description"): translation_value_validator,
             },
             probatio.Optional("issues"): gen_issues_schema(frontend_issues),
-            probatio.Optional("entity_component"): cv.schema_with_slug_keys(
-                {
-                    probatio.Optional("name"): str,
-                    probatio.Optional("state"): cv.schema_with_slug_keys(
-                        custom_translation_value_validator(allow_placeholders=False),
-                        slug_validator=translation_key_validator,
-                    ),
-                    probatio.Optional("state_attributes"): cv.schema_with_slug_keys(
-                        {
-                            probatio.Optional("name"): str,
-                            probatio.Optional("state"): cv.schema_with_slug_keys(
-                                custom_translation_value_validator(
-                                    allow_placeholders=False
-                                ),
-                                slug_validator=translation_key_validator,
-                            ),
-                        },
-                        slug_validator=translation_key_validator,
-                    ),
-                },
-                slug_validator=probatio.Any("_", cv.slug),
-            ),
+            probatio.Optional("entity_component"): ENTITY_COMPONENT_SCHEMA,
             probatio.Optional("device"): cv.schema_with_slug_keys(
                 {
                     probatio.Optional("name"): translation_value_validator,
                 },
                 slug_validator=translation_key_validator,
             ),
-            probatio.Optional("entity"): cv.schema_with_slug_keys(
-                cv.schema_with_slug_keys(
-                    {
-                        probatio.Optional("name"): translation_value_validator,
-                        probatio.Optional("state"): cv.schema_with_slug_keys(
-                            custom_translation_value_validator(
-                                allow_placeholders=False
-                            ),
-                            slug_validator=translation_key_validator,
-                        ),
-                        probatio.Optional("state_attributes"): cv.schema_with_slug_keys(
-                            {
-                                probatio.Optional(
-                                    "name"
-                                ): custom_translation_value_validator(
-                                    allow_placeholders=False
-                                ),
-                                probatio.Optional("state"): cv.schema_with_slug_keys(
-                                    custom_translation_value_validator(
-                                        allow_placeholders=False
-                                    ),
-                                    slug_validator=translation_key_validator,
-                                ),
-                            },
-                            slug_validator=translation_key_validator,
-                        ),
-                        probatio.Optional(
-                            "unit_of_measurement"
-                        ): custom_translation_value_validator(allow_placeholders=False),
-                    },
-                    slug_validator=translation_key_validator,
-                ),
-                slug_validator=cv.slug,
-            ),
+            probatio.Optional("entity"): ENTITY_SCHEMA,
             **_EXCEPTIONS_SCHEMA,
             probatio.Optional("services"): cv.schema_with_slug_keys(
                 {
@@ -669,6 +779,39 @@ def gen_ha_hardware_schema(
     return _with_integration(schema, config, integration)
 
 
+def gen_homeassistant_schema(
+    config: Config, integration: Integration
+) -> Callable[[Any], Any]:
+    """Generate the strings schema for the homeassistant integration."""
+    schema = _gen_strings_schema(False, _frontend_issues(integration)).extend(
+        {
+            # The integration categories shared by the website, the
+            # frontend and the Marketplace.
+            probatio.Optional("integration_category"): cv.schema_with_slug_keys(
+                {
+                    probatio.Required("name"): translation_value_validator,
+                    probatio.Required("description"): translation_value_validator,
+                    probatio.Optional("subcategory"): cv.schema_with_slug_keys(
+                        {probatio.Required("name"): translation_value_validator},
+                        slug_validator=translation_key_validator,
+                    ),
+                },
+                slug_validator=translation_key_validator,
+            ),
+            # The protocols Home Assistant uses to reach the devices or
+            # service of an integration.
+            probatio.Optional("integration_connectivity"): cv.schema_with_slug_keys(
+                {
+                    probatio.Required("name"): translation_value_validator,
+                    probatio.Required("description"): translation_value_validator,
+                },
+                slug_validator=translation_key_validator,
+            ),
+        }
+    )
+    return _with_integration(schema, config, integration)
+
+
 ONBOARDING_SCHEMA = probatio.Schema(
     {
         probatio.Required("area"): {str: translation_value_validator},
@@ -681,6 +824,7 @@ def validate_translation_file(
     config: Config,
     integration: Integration,
     all_strings: dict[str, Any] | None,
+    referenced: set[str],
 ) -> None:
     """Validate translation files for integration."""
     if config.specific_integrations:
@@ -701,6 +845,8 @@ def validate_translation_file(
         strings_schema = ONBOARDING_SCHEMA
     elif integration.domain == "homeassistant_hardware":
         strings_schema = gen_ha_hardware_schema(config, integration)
+    elif integration.domain == "homeassistant":
+        strings_schema = gen_homeassistant_schema(config, integration)
     else:
         strings_schema = gen_strings_schema(config, integration)
 
@@ -725,6 +871,11 @@ def validate_translation_file(
         else:
             if strings_file.name == "strings.json":
                 find_references(strings, name, references)
+                find_duplicate_strings(
+                    integration,
+                    strings,
+                    referenced | {reference["ref"] for reference in references},
+                )
 
                 if (title := strings.get("title")) is not None:
                     integration.translated_name = True
@@ -769,10 +920,12 @@ def validate_translation_file(
 
 def validate(integrations: dict[str, Integration], config: Config) -> None:
     """Handle JSON files inside integrations."""
+    referenced: set[str] = set()
     if config.specific_integrations:
         all_strings = None
     else:
-        all_strings = upload.generate_upload_data()  # type: ignore[no-untyped-call]
+        all_strings = generate_upload_data(config.root)
+        find_referenced_keys(all_strings, referenced)
 
     for integration in integrations.values():
-        validate_translation_file(config, integration, all_strings)
+        validate_translation_file(config, integration, all_strings, referenced)

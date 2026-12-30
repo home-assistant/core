@@ -65,6 +65,9 @@ ENTITIES: tuple[LaMarzoccoSensorEntityDescription, ...] = (
                 is not None
             )
         ),
+        supported_fn=lambda coordinator: (
+            WidgetType.CM_COFFEE_BOILER in coordinator.device.dashboard.config
+        ),
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     LaMarzoccoSensorEntityDescription(
@@ -86,7 +89,8 @@ ENTITIES: tuple[LaMarzoccoSensorEntityDescription, ...] = (
         ),
         available_fn=(
             lambda coordinator: (
-                cast(
+                WidgetType.CM_STEAM_BOILER_LEVEL in coordinator.device.dashboard.config
+                and cast(
                     SteamBoilerLevel,
                     coordinator.device.dashboard.config[
                         WidgetType.CM_STEAM_BOILER_LEVEL
@@ -141,6 +145,8 @@ ENTITIES: tuple[LaMarzoccoSensorEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 in (ModelName.GS3_AV, ModelName.GS3_MP, ModelName.LINEA_MINI)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
     ),

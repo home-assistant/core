@@ -4,6 +4,7 @@ import base64
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 from yalexs.manager.ratelimit import _RateLimitChecker
 
 from homeassistant.components.application_credentials import (
@@ -14,8 +15,6 @@ from homeassistant.components.application_credentials import (
 from homeassistant.components.august.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry, load_fixture
 
 USER_ID = "a76c25e5-49aa-4c14-cd0c-48a6931e2081"
 CLIENT_ID = "1"
@@ -78,12 +77,6 @@ def mock_legacy_config_entry_fixture() -> MockConfigEntry:
 def load_jwt_fixture() -> str:
     """Load Fixture data."""
     return load_fixture("jwt", DOMAIN).strip("\n")
-
-
-@pytest.fixture(name="legacy_jwt")
-def load_legacy_jwt_fixture() -> str:
-    """Load legacy JWT fixture data."""
-    return load_fixture("legacy_jwt", DOMAIN).strip("\n")
 
 
 @pytest.fixture(name="reauth_jwt")
@@ -158,6 +151,6 @@ def skip_cloud_fixture():
 def mock_setup_entry():
     """Mock setup entry."""
     with patch(
-        "homeassistant.components.august.async_setup_entry", return_value=True
+        "homeassistant.components.august.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry

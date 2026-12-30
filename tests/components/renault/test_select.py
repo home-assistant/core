@@ -4,21 +4,20 @@ from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_load_fixture, snapshot_platform
 from renault_api.kamereon import schemas
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.renault.const import DOMAIN
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import async_load_fixture, snapshot_platform
 
 pytestmark = pytest.mark.usefixtures("patch_renault_account", "patch_get_vehicles")
 
@@ -113,8 +112,8 @@ async def test_select_charge_mode(
     await hass.async_block_till_done()
 
     data = {
-        ATTR_ENTITY_ID: "select.reg_zoe_40_charge_mode",
-        ATTR_OPTION: "always",
+        TargetKey.ENTITY_ID: "select.reg_zoe_40_charge_mode",
+        SelectServiceArgument.OPTION: "always",
     }
 
     with patch(
@@ -126,7 +125,7 @@ async def test_select_charge_mode(
         ),
     ) as mock_action:
         await hass.services.async_call(
-            SELECT_DOMAIN, SERVICE_SELECT_OPTION, service_data=data, blocking=True
+            SELECT_DOMAIN, SelectService.SELECT_OPTION, service_data=data, blocking=True
         )
     assert len(mock_action.mock_calls) == 1
     assert mock_action.mock_calls[0][1] == ("always",)

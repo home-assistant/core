@@ -4,31 +4,28 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from switchbot import SwitchbotOperationError
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import SMART_THERMOSTAT_RADIATOR_SERVICE_INFO
 
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import inject_bluetooth_service_info
-
 
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
-        (SERVICE_SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
-        (SERVICE_SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
+        (ClimateService.SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
+        (ClimateService.SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
+        (ClimateService.SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
     ],
 )
 async def test_smart_thermostat_radiator_controlling(
@@ -54,12 +51,12 @@ async def test_smart_thermostat_radiator_controlling(
         **{mock_method: mocked_instance},
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -69,9 +66,9 @@ async def test_smart_thermostat_radiator_controlling(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
-        (SERVICE_SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
-        (SERVICE_SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
+        (ClimateService.SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
+        (ClimateService.SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
+        (ClimateService.SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
     ],
 )
 @pytest.mark.parametrize(
@@ -107,12 +104,12 @@ async def test_exception_handling_smart_thermostat_radiator_service(
         **{mock_method: AsyncMock(side_effect=exception)},
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         with pytest.raises(HomeAssistantError, match=error_message):
             await hass.services.async_call(
                 CLIMATE_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )

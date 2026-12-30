@@ -1,192 +1,237 @@
-"""Support for OpenWRT (ubus) routers."""
+"""Support for OpenWrt (ubus) routers as a device tracker."""
 
-import logging
-import re
+import asyncio
 from typing import override
 
-from openwrt.ubus import Ubus
 import probatio
 
 from homeassistant.components.device_tracker import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
-    DeviceScanner,
+    AsyncSeeCallback,
+    ScannerEntity,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-_LOGGER = logging.getLogger(__name__)
-
-CONF_DHCP_SOFTWARE = "dhcp_software"
-DEFAULT_DHCP_SOFTWARE = "dnsmasq"
-DHCP_SOFTWARES = ["dnsmasq", "odhcpd", "none"]
+from .const import (
+    CONF_DHCP_SOFTWARE,
+    DEFAULT_SSL,
+    DEFAULT_VERIFY_SSL,
+    DOMAIN,
+    SIGNAL_CLIENTS_UPDATED,
+)
+from .coordinator import UbusConfigEntry, async_get_ubus_data
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_HOST): cv.string,
         probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
         probatio.Required(CONF_USERNAME): cv.string,
-        probatio.Optional(
-            CONF_DHCP_SOFTWARE, default=DEFAULT_DHCP_SOFTWARE
-        ): probatio.In(DHCP_SOFTWARES),
+        probatio.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
+        probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
+        # Names come from the router's leases whatever the DHCP software is.
+        probatio.Optional(CONF_DHCP_SOFTWARE): cv.string,
     }
 )
 
 
-def get_scanner(hass: HomeAssistant, config: ConfigType) -> DeviceScanner | None:
-    """Validate the configuration and return an ubus scanner."""
-    config = config[DEVICE_TRACKER_DOMAIN]
+async def async_setup_scanner(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_see: AsyncSeeCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> bool:
+    """Import the legacy YAML device tracker into a config entry."""
+    import_data = {
+        CONF_HOST: config[CONF_HOST],
+        CONF_USERNAME: config[CONF_USERNAME],
+        CONF_PASSWORD: config[CONF_PASSWORD],
+        CONF_SSL: config[CONF_SSL],
+        CONF_VERIFY_SSL: config[CONF_VERIFY_SSL],
+    }
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=import_data
+    )
 
-    dhcp_sw = config[CONF_DHCP_SOFTWARE]
-    scanner: DeviceScanner
-    if dhcp_sw == "dnsmasq":
-        scanner = DnsmasqUbusDeviceScanner(config)
-    elif dhcp_sw == "odhcpd":
-        scanner = OdhcpdUbusDeviceScanner(config)
-    else:
-        scanner = UbusDeviceScanner(config)
+    if result["type"] is FlowResultType.ABORT and result["reason"] in (
+        "cannot_connect",
+        "invalid_auth",
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"yaml_import_{result['reason']}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=f"yaml_import_{result['reason']}",
+            translation_placeholders={"host": config[CONF_HOST]},
+        )
+        return False
 
-    return scanner if scanner.success_init else None
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version="2027.5.0",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "OpenWrt (ubus)",
+        },
+    )
+    return True
 
 
-def _refresh_on_access_denied(func):
-    """If remove rebooted, it lost our session so rebuild one and try again."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: UbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the device tracker for a ubus config entry."""
+    coordinator = config_entry.runtime_data
+    data = async_get_ubus_data(hass)
+    entry_id = config_entry.entry_id
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
 
-    def decorator(self, *args, **kwargs):
-        """Wrap the function to refresh session_id on PermissionError."""
-        try:
-            return func(self, *args, **kwargs)
-        except PermissionError:
-            _LOGGER.warning(
-                "Invalid session detected. Trying to refresh session_id and re-run RPC"
-            )
-            self.ubus.connect()
-
-            return func(self, *args, **kwargs)
-
-    return decorator
-
-
-class UbusDeviceScanner(DeviceScanner):
-    """Class which queries a wireless router running OpenWrt firmware.
-
-    Adapted from Tomato scanner.
-    """
-
-    def __init__(self, config):
-        """Initialize the scanner."""
-        self.host = config[CONF_HOST]
-        self.username = config[CONF_USERNAME]
-        self.password = config[CONF_PASSWORD]
-
-        self.parse_api_pattern = re.compile(r"(?P<param>\w*) = (?P<value>.*);")
-        self.last_results = {}
-        self.url = f"http://{self.host}/ubus"
-
-        self.ubus = Ubus(self.url, self.username, self.password)
-        self.hostapd = []
-        self.mac2name = None
-        self.success_init = self.ubus.connect() is not None
-
-    @override
-    def scan_devices(self):
-        """Scan for new devices and return a list with found device IDs."""
-        self._update_info()
-        return self.last_results
-
-    def _generate_mac2name(self):
-        """Return empty MAC to name dict. Overridden if DHCP server is set."""
-        self.mac2name = {}
-
-    @_refresh_on_access_denied
-    @override
-    def get_device_name(self, device):
-        """Return the name of the given device or None if we don't know."""
-        if self.mac2name is None:
-            self._generate_mac2name()
-        if self.mac2name is None:
-            # Generation of mac2name dictionary failed
-            return None
-        return self.mac2name.get(device.upper(), None)
-
-    @override
-    async def async_get_extra_attributes(self, device: str) -> dict[str, str]:
-        """Return the host to distinguish between multiple routers."""
-        return {"host": self.host}
-
-    @_refresh_on_access_denied
-    def _update_info(self):
-        """Ensure the information from the router is up to date.
-
-        Returns boolean if scanning successful.
-        """
-        if not self.success_init:
+    @callback
+    def _is_new_tracker(mac: str) -> bool:
+        """Return whether this entry creates the tracker of a connected client."""
+        if mac in data.owners:
             return False
+        if entity_id := entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, mac
+        ):
+            return entity_registry.entities[entity_id].config_entry_id == entry_id
+        # A deleted tracker comes back on the device of the entry it belonged
+        # to, once that entry is loaded.
+        connection = (dr.CONNECTION_NETWORK_MAC, mac)
+        if device_entries := [
+            entry.entry_id
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if device_registry.async_get_device_by_connection(
+                connection, entry.entry_id
+            )
+        ]:
+            return entry_id in device_entries
+        # A client without a tracker or device belongs to the first entry
+        # which sees it.
+        return coordinator.last_update_success and mac in coordinator.data
 
-        _LOGGER.debug("Checking hostapd")
+    @callback
+    def _async_update_devices() -> None:
+        # The platform is reset before the unload callbacks stop this listener.
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
+        clients = data.clients
+        new_macs = [mac for mac in clients if _is_new_tracker(mac)]
+        data.owners.update(dict.fromkeys(new_macs, entry_id))
+        if new_macs:
+            async_add_entities(
+                UbusScannerEntity(hass, entry_id, mac, clients[mac]) for mac in new_macs
+            )
+        # Rename here, as trackers are disabled by default and get no updates.
+        for mac, name in clients.items():
+            if (
+                name
+                and (
+                    device_entry := device_registry.async_get_device_by_connection(
+                        (dr.CONNECTION_NETWORK_MAC, mac), entry_id
+                    )
+                )
+                and device_entry.name != name
+            ):
+                device_registry.async_update_device(device_entry.id, name=name)
 
-        if not self.hostapd:
-            hostapd = self.ubus.get_hostapd()
-            self.hostapd.extend(hostapd.keys())
-
-        self.last_results = []
-        results = 0
-        # for each access point
-        for hostapd in self.hostapd:
-            if result := self.ubus.get_hostapd_clients(hostapd):
-                results = results + 1
-                # Check for each device is authorized (valid wpa key)
-                for key in result["clients"]:
-                    device = result["clients"][key]
-                    if device["authorized"]:
-                        self.last_results.append(key)
-
-        return bool(results)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, _async_update_devices)
+    )
+    _async_update_devices()
 
 
-class DnsmasqUbusDeviceScanner(UbusDeviceScanner):
-    """Implement the Ubus device scanning for the dnsmasq DHCP server."""
+class UbusScannerEntity(ScannerEntity):
+    """A client of any loaded OpenWrt router, owned by one config entry."""
 
-    def __init__(self, config):
-        """Initialize the scanner."""
-        super().__init__(config)
-        self.leasefile = None
+    _attr_should_poll = False
+
+    def __init__(
+        self, hass: HomeAssistant, entry_id: str, mac: str, name: str | None
+    ) -> None:
+        """Initialize the tracked device."""
+        self._data = async_get_ubus_data(hass)
+        self._mac = mac
+        connection = (dr.CONNECTION_NETWORK_MAC, mac)
+        if name:
+            self._attr_device_info = dr.DeviceInfo(connections={connection}, name=name)
+        elif dr.async_get(hass).async_get_device_by_connection(connection, entry_id):
+            # Without a hostname, keep the name of an existing device.
+            self._attr_device_info = dr.DeviceInfo(connections={connection})
+        else:
+            self._attr_device_info = dr.DeviceInfo(connections={connection}, name=mac)
 
     @override
-    def _generate_mac2name(self):
-        if self.leasefile is None:
-            if result := self.ubus.get_uci_config("dhcp", "dnsmasq"):
-                values = result["values"].values()
-                self.leasefile = next(iter(values))["leasefile"]
-            else:
-                return
+    async def async_added_to_hass(self) -> None:
+        """Follow the updates of every loaded entry."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_CLIENTS_UPDATED, self.async_write_ha_state
+            )
+        )
 
-        result = self.ubus.file_read(self.leasefile)
-        if result:
-            self.mac2name = {}
-            for line in result["data"].splitlines():
-                hosts = line.split(" ")
-                self.mac2name[hosts[1].upper()] = hosts[3]
-        else:
-            # Error, handled in the ubus.file_read()
-            return
+    async def async_update(self) -> None:
+        """Refresh every loaded router, as any of them may see the client."""
+        await asyncio.gather(
+            *(
+                coordinator.async_request_refresh()
+                for coordinator in self._data.coordinators.values()
+            )
+        )
 
-
-class OdhcpdUbusDeviceScanner(UbusDeviceScanner):
-    """Implement the Ubus device scanning for the odhcp DHCP server."""
-
+    @property
     @override
-    def _generate_mac2name(self):
-        if result := self.ubus.get_dhcp_method("ipv4leases"):
-            self.mac2name = {}
-            for device in result["device"].values():
-                for lease in device["leases"]:
-                    mac = lease["mac"]  # mac = aabbccddeeff
-                    # Convert it to expected format with colon
-                    mac = ":".join(mac[i : i + 2] for i in range(0, len(mac), 2))
-                    self.mac2name[mac.upper()] = lease["hostname"]
-        else:
-            # Error, handled in the ubus.get_dhcp_method()
-            return
+    def available(self) -> bool:
+        """Return whether the client is seen, or every router can be asked."""
+        return super().available and (
+            self._mac in self._data.clients or self._data.complete
+        )
+
+    @property
+    @override
+    def mac_address(self) -> str:
+        """Return the MAC address of the device."""
+        return self._mac
+
+    @property
+    @override
+    def is_connected(self) -> bool:
+        """Return whether the device is connected to any loaded router."""
+        return self._mac in self._data.clients
+
+    @property
+    @override
+    def hostname(self) -> str | None:
+        """Return the hostname of the device."""
+        return self._data.clients.get(self._mac)

@@ -7,7 +7,9 @@ from aiokem import AioKem, AuthenticationError
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -19,12 +21,21 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import RehlkoConfigEntry, RehlkoRuntimeData, RehlkoUpdateCoordinator
+from .services import async_setup_services
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 _LOGGER = logging.getLogger(__name__)
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-async def async_setup_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> bool:
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Rehlko integration."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> None:
     """Set up Rehlko from a config entry."""
     websession = async_get_clientsession(hass)
     rehlko = AioKem(session=websession, home_timezone=dt_util.get_default_time_zone())
@@ -53,7 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> bo
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="invalid_auth",
-            translation_placeholders={CONF_EMAIL: entry.data[CONF_EMAIL]},
+            translation_placeholders={"email": entry.data[CONF_EMAIL]},
         ) from ex
     except CONNECTION_EXCEPTIONS as ex:
         raise ConfigEntryNotReady(
@@ -90,10 +101,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> bo
     rehlko.set_retry_policy(retry_count=3, retry_delays=[5, 10, 20])
     # Rehlko service can be slow to respond, increase timeout for polls.
     rehlko.set_timeout(100)
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: RehlkoConfigEntry) -> None:
     """Unload a config entry."""
     await entry.runtime_data.rehlko.close()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

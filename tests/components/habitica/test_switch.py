@@ -5,23 +5,17 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import ERROR_BAD_REQUEST, ERROR_TOO_MANY_REQUESTS
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -55,9 +49,9 @@ async def test_switch(
 @pytest.mark.parametrize(
     ("service_call"),
     [
-        SERVICE_TURN_ON,
-        SERVICE_TURN_OFF,
-        SERVICE_TOGGLE,
+        SwitchService.TURN_ON,
+        SwitchService.TURN_OFF,
+        SwitchService.TOGGLE,
     ],
 )
 async def test_turn_on_off_toggle(
@@ -77,7 +71,7 @@ async def test_turn_on_off_toggle(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service_call,
-        {ATTR_ENTITY_ID: "switch.test_user_rest_in_the_inn"},
+        {TargetKey.ENTITY_ID: "switch.test_user_rest_in_the_inn"},
         blocking=True,
     )
 
@@ -87,9 +81,9 @@ async def test_turn_on_off_toggle(
 @pytest.mark.parametrize(
     ("service_call"),
     [
-        SERVICE_TURN_ON,
-        SERVICE_TURN_OFF,
-        SERVICE_TOGGLE,
+        SwitchService.TURN_ON,
+        SwitchService.TURN_OFF,
+        SwitchService.TOGGLE,
     ],
 )
 @pytest.mark.parametrize(
@@ -122,6 +116,6 @@ async def test_turn_on_off_toggle_exceptions(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service_call,
-            {ATTR_ENTITY_ID: "switch.test_user_rest_in_the_inn"},
+            {TargetKey.ENTITY_ID: "switch.test_user_rest_in_the_inn"},
             blocking=True,
         )

@@ -11,7 +11,7 @@ import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_panel_exists
-from homeassistant.const import CONF_FILENAME
+from homeassistant.const import CONF_FILENAME, CONF_ICON, EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection, storage
@@ -20,10 +20,8 @@ from homeassistant.util.yaml import Secrets, load_yaml_dict
 
 from .const import (
     CONF_ALLOW_SINGLE_WORD,
-    CONF_ICON,
     CONF_URL_PATH,
     DOMAIN,
-    EVENT_LOVELACE_UPDATED,
     LOVELACE_CONFIG_FILE,
     LOVELACE_DATA,
     MODE_STORAGE,
@@ -105,7 +103,7 @@ class LovelaceStorage(LovelaceConfig):
         super().__init__(hass, url_path, config)
 
         self._store = storage.Store[dict[str, Any]](
-            hass, CONFIG_STORAGE_VERSION, storage_key
+            hass, CONFIG_STORAGE_VERSION, storage_key, owner=DOMAIN
         )
         self._data: dict[str, Any] | None = None
         self._json_config: json_fragment | None = None
@@ -282,7 +280,9 @@ class DashboardsCollection(collection.DictStorageCollection):
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the dashboards collection."""
         super().__init__(
-            storage.Store(hass, DASHBOARDS_STORAGE_VERSION, DASHBOARDS_STORAGE_KEY),
+            storage.Store(
+                hass, DASHBOARDS_STORAGE_VERSION, DASHBOARDS_STORAGE_KEY, owner=DOMAIN
+            ),
         )
 
     @override

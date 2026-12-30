@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
-from pysmlight import Api2
+from pysmlight import Api2, Info
 from pysmlight.const import Devices
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 
@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -83,18 +83,20 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
             self.client = Api2(self._host, session=async_get_clientsession(self.hass))
 
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
+            except SmlightConnectionError:
+                errors["base"] = "cannot_connect"
+            except SmlightAuthError:
+                return await self.async_step_auth()
+            else:
+                if info is not None:
                     self._device_name = str(info.hostname)
 
                     if info.model not in Devices:
                         return self.async_abort(reason="unsupported_device")
 
-                    return await self._async_complete_entry(user_input)
-            except SmlightConnectionError:
-                errors["base"] = "cannot_connect"
-            except SmlightAuthError:
-                return await self.async_step_auth()
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
@@ -108,8 +110,14 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
+            except SmlightConnectionError:
+                return self.async_abort(reason="cannot_connect")
+            except SmlightAuthError:
+                errors["base"] = "invalid_auth"
+            else:
+                if info is not None:
                     self._device_name = str(info.hostname)
 
                     if info.model not in Devices:
@@ -126,11 +134,7 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
                             },
                         )
 
-                    return await self._async_complete_entry(user_input)
-            except SmlightConnectionError:
-                return self.async_abort(reason="cannot_connect")
-            except SmlightAuthError:
-                errors["base"] = "invalid_auth"
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="auth", data_schema=STEP_AUTH_DATA_SCHEMA, errors=errors
@@ -145,7 +149,7 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
         self._device_name = discovery_info.hostname.removesuffix(".local.")
         self._host = discovery_info.host
 
-        self.context["title_placeholders"] = {CONF_NAME: self._device_name}
+        self.context["title_placeholders"] = {"name": self._device_name}
         self.client = Api2(self._host, session=async_get_clientsession(self.hass))
 
         # fallback for legacy firmware older than v2.3.x
@@ -170,21 +174,18 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
-
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
+            except SmlightConnectionError:
+                return self.async_abort(reason="cannot_connect")
+            except SmlightAuthError:
+                return await self.async_step_auth()
+            else:
+                if info is not None:
                     if info.model not in Devices:
                         return self.async_abort(reason="unsupported_device")
 
-                return await self._async_complete_entry(user_input)
-
-            except SmlightConnectionError:
-                return self.async_abort(reason="cannot_connect")
-
-            except SmlightAuthError:
-                return await self.async_step_auth()
-
-        self._set_confirm_only()
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="confirm_discovery",
@@ -289,10 +290,8 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
         return False
 
     async def _async_complete_entry(
-        self, user_input: dict[str, Any]
+        self, user_input: dict[str, Any], info: Info
     ) -> ConfigFlowResult:
-        info = await self.client.get_info()
-
         await self.async_set_unique_id(
             format_mac(info.MAC), raise_on_progress=self.source != SOURCE_USER
         )

@@ -1,12 +1,17 @@
 """Constants for the teslemetry tests."""
 
+from pytest_homeassistant.common import load_json_object_fixture
+
 from homeassistant.components.teslemetry.const import DOMAIN, TeslemetryState
 from homeassistant.const import CONF_ACCESS_TOKEN
 
-from tests.common import load_json_object_fixture
-
 UNIQUE_ID = "abc-123"
+VIN = "LRW3F7EK4NC700000"
 CONFIG_V1 = {CONF_ACCESS_TOKEN: "abc-123"}
+
+# The vehicle in products.json, and the Bluetooth address a subentry pairs it at.
+VIN = "LRW3F7EK4NC700000"
+ADDRESS = "AA:BB:CC:DD:EE:FF"
 
 WAKE_UP_ONLINE = {"response": {"state": TeslemetryState.ONLINE}, "error": None}
 
@@ -28,6 +33,9 @@ VEHICLE_DATA_NONE["response"]["vehicle_state"]["rt"] = None
 VEHICLE_DATA_NONE["response"]["charge_state"]["charge_port_door_open"] = None
 LIVE_STATUS = load_json_object_fixture("live_status.json", DOMAIN)
 SITE_INFO = load_json_object_fixture("site_info.json", DOMAIN)
+POWERWALL_STATUS = load_json_object_fixture("powerwall_status.json", DOMAIN)
+POWERWALL_COMPONENTS = load_json_object_fixture("powerwall_components.json", DOMAIN)
+POWERWALL_CONFIG = load_json_object_fixture("powerwall_config.json", DOMAIN)
 SITE_INFO_WEEK_CROSSING = load_json_object_fixture(
     "site_info_week_crossing.json", DOMAIN
 )
@@ -65,6 +73,12 @@ ENERGY_TOTALS = {
 
 # An empty or malformed day: every field comes back null.
 ENERGY_TOTALS_NULL = dict.fromkeys(ENERGY_TOTALS)
+
+# The paired site's `gateway_id` in the products fixture.
+GATEWAY_DIN = "ABC123"
+
+# Wh delivered per Wall Connector DIN; a DIN with no session that day is absent.
+WALL_CONNECTOR_TOTALS = {"abd-123": 7250}
 
 COMMAND_OK = {"response": {"result": True, "reason": ""}}
 COMMAND_REASON = {"response": {"result": False, "reason": "already closed"}}
@@ -120,6 +134,7 @@ METADATA = {
         "123456": {
             "access": True,
             "name": "Energy Site",
+            "paired": True,
         }
     },
 }
@@ -157,6 +172,41 @@ METADATA_LEGACY = {
         "123456": {
             "access": True,
             "name": "Energy Site",
+            "paired": True,
+        }
+    },
+}
+METADATA_OLD_FIRMWARE = {
+    "uid": UNIQUE_ID,
+    "region": "NA",
+    "scopes": [
+        "openid",
+        "offline_access",
+        "user_data",
+        "vehicle_device_data",
+        "vehicle_cmds",
+        "vehicle_charging_cmds",
+        "vehicle_location",
+        "energy_device_data",
+        "energy_cmds",
+    ],
+    "vehicles": {
+        "LRW3F7EK4NC700000": {
+            "proxy": True,
+            "access": True,
+            "polling": False,
+            "firmware": "2024.20",
+            "discounted": False,
+            "fleet_telemetry": "1.0.2",
+            "name": "Home Assistant",
+            "config": VEHICLE_CONFIG,
+        }
+    },
+    "energy_sites": {
+        "123456": {
+            "access": True,
+            "name": "Energy Site",
+            "paired": True,
         }
     },
 }
@@ -180,6 +230,7 @@ METADATA_NOSCOPE = {
         "123456": {
             "access": True,
             "name": "Energy Site",
+            "paired": True,
         }
     },
 }
@@ -200,6 +251,7 @@ METADATA_ENERGY = {
         "123456": {
             "access": True,
             "name": "Energy Site",
+            "paired": True,
         }
     },
 }
@@ -207,3 +259,15 @@ PRODUCTS_ENERGY = load_json_object_fixture("products.json", DOMAIN)
 PRODUCTS_ENERGY["response"] = [
     product for product in PRODUCTS_ENERGY["response"] if "energy_site_id" in product
 ]
+
+CONFIG_JSON_APPLIED = {
+    "response": {
+        "min_site_meter_power_ac": -5.0,
+        "max_site_meter_power_ac": 14.0,
+        "on_grid_solar_curtailment_enabled": True,
+        "applied": True,
+    }
+}
+CONFIG_JSON_NOT_APPLIED = {
+    "response": {**CONFIG_JSON_APPLIED["response"], "applied": False}
+}

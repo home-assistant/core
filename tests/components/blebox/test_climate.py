@@ -5,35 +5,28 @@ from unittest.mock import AsyncMock, Mock, PropertyMock
 
 import blebox_uniapi
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import async_setup_config_entry, async_setup_entity, mock_feature
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(name="saunabox")
@@ -96,19 +89,20 @@ async def test_init(
     state = hass.states.get(entity_id)
     assert state.name == "My sauna"
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & ClimateEntityFeature.TARGET_TEMPERATURE
 
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF
+    ]
 
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_HVAC_MODE not in state.attributes
-    assert ATTR_HVAC_ACTION not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
 
-    assert state.attributes[ATTR_MIN_TEMP] == -54.3
-    assert state.attributes[ATTR_MAX_TEMP] == 124.3
-    assert state.attributes[ATTR_TEMPERATURE] is None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == -54.3
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 124.3
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
     assert state.state == STATE_UNKNOWN
 
@@ -132,9 +126,9 @@ async def test_update(saunabox, hass: HomeAssistant, config) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 64.3
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 40.9
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 64.3
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 40.9
     assert state.state == HVACMode.OFF
 
 
@@ -162,8 +156,11 @@ async def test_set_hvac_mode_heat(saunabox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "climate",
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.HEAT},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
         blocking=True,
     )
 
@@ -180,8 +177,8 @@ async def test_set_hvac_mode_off(saunabox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "climate",
-        SERVICE_SET_HVAC_MODE,
-        {"entity_id": entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {"entity_id": entity_id, ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
         blocking=True,
     )
 
@@ -198,8 +195,8 @@ async def test_set_thermo(saunabox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "climate",
-        SERVICE_SET_TEMPERATURE,
-        {"entity_id": entity_id, ATTR_TEMPERATURE: 43.21},
+        ClimateService.SET_TEMPERATURE,
+        {"entity_id": entity_id, ClimateServiceArgument.TEMPERATURE: 43.21},
         blocking=True,
     )
 
@@ -238,8 +235,13 @@ async def test_hvac_action_heating(saunabox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF, HVACMode.HEAT]
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+    ]
 
 
 async def test_hvac_action_off(thermobox, hass: HomeAssistant) -> None:
@@ -252,5 +254,8 @@ async def test_hvac_action_off(thermobox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF, HVACMode.COOL]
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.COOL,
+    ]

@@ -37,11 +37,14 @@ async def read_config_data(
 
     try:
         packet_a0 = await client.read(PacketA0Notify)
-    except BleakError as exc:
+    except (BleakError, TimeoutError) as exc:
         LOGGER.debug("Failed to read data", exc_info=True)
         raise AbortFlow("failed_to_read_config") from exc
     finally:
-        await client.disconnect()
+        try:
+            await client.disconnect()
+        except BleakError, TimeoutError:
+            LOGGER.debug("Failed to disconnect", exc_info=True)
 
     return {
         CONF_MODEL: info.name,
@@ -95,7 +98,6 @@ class ToGrillBluetoothConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return await self._async_create_entry_internal(discovery_info)
 
-        self._set_confirm_only()
         placeholders = {"name": discovery_info.name}
         self.context["title_placeholders"] = placeholders
         return self.async_show_form(

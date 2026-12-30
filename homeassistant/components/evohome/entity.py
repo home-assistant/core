@@ -14,13 +14,15 @@ from evohomeasync2.const import (
     ZoneModelType as EvoZoneModelType,
     ZoneType as EvoZoneType,
 )
-from evohomeasync2.typedefs import EvoDhwScheduleDayOfWeekT, EvoZonScheduleDayOfWeekT
 
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
-from .coordinator import EvoDataUpdateCoordinator
+from .const import DOMAIN, MANUFACTURER, NEXT_SP_FROM, THIS_SP_FROM
+from .coordinator import EvoLocationCoordinator
+from .helpers import as_camel_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,19 +48,46 @@ def is_valid_zone(zone: evo.Zone) -> bool:
     )
 
 
-def unique_zone_id(evo_device: evo.Zone) -> str:
-    """Return a unique identifier for a zone-based entity.
+def evo_device_info(
+    coordinator: EvoLocationCoordinator,
+    evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
+) -> DeviceInfo:
+    """Return the device info of a controller (TCS), or of one of its children.
 
-    Some systems assign the zone the same ID as its parent TCS; in that case
-    we append 'z' so the zone entity doesn't collide with the controller entity.
+    The controller's device is registered at setup, and its zones and DHW are
+    children of it, as in the TCC model.
     """
-    if evo_device.id == evo_device.tcs.id:
-        return f"{evo_device.id}z"
-    return evo_device.id
+
+    if isinstance(evo_device, evo.ControlSystem):
+        return DeviceInfo(identifiers={(DOMAIN, evo_device.id)})
+
+    via_device_id = dr.async_get_device_id_by_identifier(
+        coordinator.hass,
+        (DOMAIN, evo_device.tcs.id),
+        config_entry_id=coordinator.config_entry.entry_id,
+    )
+
+    if isinstance(evo_device, evo.Zone):
+        identifier = unique_zone_id(evo_device)
+        model = as_camel_case(evo_device.model)
+    else:
+        identifier = evo_device.id
+        model = evo_device.type
+
+    return DeviceInfo(
+        identifiers={(DOMAIN, identifier)},
+        manufacturer=MANUFACTURER,
+        model=model,
+        name=evo_device.name,
+        via_device_id=via_device_id,
+    )
 
 
-class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
+class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
     """Base for Evohome's Climate & WaterHeater entities."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
 
     _evo_device: evo.ControlSystem | evo.HotWater | evo.Zone
     _evo_id_attr: str
@@ -66,13 +95,14 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
 
     def __init__(
         self,
-        coordinator: EvoDataUpdateCoordinator,
+        coordinator: EvoLocationCoordinator,
         evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
     ) -> None:
         """Initialize an evohome-compatible entity (TCS, DHW, zone)."""
         super().__init__(coordinator, context=evo_device.id)
         self._evo_device = evo_device
 
+        self._attr_device_info = evo_device_info(coordinator, evo_device)
         self._device_state_attrs: dict[str, Any] = {}
 
     @property
@@ -81,10 +111,14 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
         """Return the evohome-specific state attributes."""
         return {"status": self._device_state_attrs}
 
-    @callback
     @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    async def async_added_to_hass(self) -> None:
+        """When entity is added to hass, set its extra state attrs."""
+        await super().async_added_to_hass()
+        self._update_state_attrs()
+
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
         self._device_state_attrs[self._evo_id_attr] = self._evo_device.id
 
@@ -93,11 +127,12 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
 
         self._device_state_attrs = _recurse_and_revert(self._device_state_attrs)
 
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._update_state_attrs()
         super()._handle_coordinator_update()
-
-    async def update_attrs(self) -> None:
-        """Update the entity's extra state attrs."""
-        self._handle_coordinator_update()
 
 
 class EvoChild(EvoEntity):
@@ -110,7 +145,7 @@ class EvoChild(EvoEntity):
     _evo_id: str
 
     def __init__(
-        self, coordinator: EvoDataUpdateCoordinator, evo_device: evo.HotWater | evo.Zone
+        self, coordinator: EvoLocationCoordinator, evo_device: evo.HotWater | evo.Zone
     ) -> None:
         """Initialize an evohome-compatible child entity (DHW, zone)."""
         super().__init__(coordinator, evo_device)
@@ -118,18 +153,23 @@ class EvoChild(EvoEntity):
         self._evo_id = evo_device.id
         self._evo_tcs = evo_device.tcs
 
-        self._schedule: (
-            list[EvoDhwScheduleDayOfWeekT] | list[EvoZonScheduleDayOfWeekT] | None
-        ) = None
         self._setpoints: dict[str, Any] = {}
 
+    @override
+    async def async_added_to_hass(self) -> None:
+        """When entity is added to hass, also listen for high-precision temps."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.account.async_add_listener(self._handle_coordinator_update)
+        )
+
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature of a Zone."""
 
         assert isinstance(self._evo_device, evo.HotWater | evo.Zone)  # mypy check
 
-        if (temp := self.coordinator.temps.get(self._evo_id)) is not None:
+        if (temp := self.coordinator.account.data.get(self._evo_id)) is not None:
             # use high-precision temps if available
             return temp
         return self._evo_device.temperature
@@ -141,71 +181,36 @@ class EvoChild(EvoEntity):
         Only Zones & DHW controllers (but not the TCS) can have schedules.
         """
 
-        if not self._schedule:
+        try:
+            this_sp = self._evo_device.this_switchpoint
+            next_sp = self._evo_device.next_switchpoint
+        except evo.NotFetchedError, evo.InvalidGetScheduleError:
+            return self._setpoints  # the coordinator has yet to fetch a valid schedule
+
+        if this_sp is None or next_sp is None:  # there is no schedule
             return self._setpoints
 
-        this_sp_dtm, this_sp_val = self._evo_device.this_switchpoint
-        next_sp_dtm, next_sp_val = self._evo_device.next_switchpoint
+        this_sp_dtm, this_sp_val = this_sp
+        next_sp_dtm, next_sp_val = next_sp
 
         key = "temp" if isinstance(self._evo_device, evo.Zone) else "state"
 
         self._setpoints = {
-            "this_sp_from": this_sp_dtm,
+            THIS_SP_FROM: this_sp_dtm,
             f"this_sp_{key}": this_sp_val,
-            "next_sp_from": next_sp_dtm,
+            NEXT_SP_FROM: next_sp_dtm,
             f"next_sp_{key}": next_sp_val,
         }
 
         return self._setpoints
 
-    async def _update_schedule(self, force_refresh: bool = False) -> None:
-        """Get the latest schedule, if any."""
-
-        async def get_schedule() -> None:
-            try:
-                schedule = await self.coordinator.call_client_api(
-                    self._evo_device.get_schedule(),  # type: ignore[arg-type]
-                    request_refresh=False,
-                )
-            except evo.InvalidScheduleError as err:
-                _LOGGER.warning(
-                    "%s: Unable to retrieve a valid schedule: %s",
-                    self._evo_device,
-                    err,
-                )
-                self._schedule = []
-                return
-            else:
-                self._schedule = schedule  # type: ignore[assignment]
-
-            _LOGGER.debug("Schedule['%s'] = %s", self.name, schedule)
-
-        if (
-            force_refresh
-            or self._schedule is None
-            or (
-                (until := self._setpoints.get("next_sp_from")) is not None
-                and until < dt_util.utcnow()
-            )
-        ):  # must use self._setpoints, not self.setpoints
-            await get_schedule()
-
-        _ = self.setpoints  # update the setpoints attr
-
-    @callback
     @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
         self._device_state_attrs = {
             "activeFaults": self._evo_device.active_faults,
             "setpoints": self.setpoints,
         }
 
-        super()._handle_coordinator_update()
-
-    @override
-    async def update_attrs(self) -> None:
-        """Update the entity's extra state attrs."""
-        await self._update_schedule()
-        await super().update_attrs()
+        super()._update_state_attrs()

@@ -14,7 +14,7 @@ from .const import DOMAIN
 from .helpers import async_get_zha_device_proxy
 
 if TYPE_CHECKING:
-    from zha.zigbee.device import Device
+    from zha.zigbee.device import ZigbeeDevice
 
 
 @callback
@@ -30,7 +30,7 @@ def async_describe_events(
         """Describe ZHA logbook event."""
         device: dr.DeviceEntry | None = None
         device_name: str = "Unknown device"
-        zha_device: Device | None = None
+        zha_device: ZigbeeDevice | None = None
         event_data = event.data
         event_type: str | None = None
         event_subtype: str | None = None
@@ -44,7 +44,8 @@ def async_describe_events(
             zha_device = async_get_zha_device_proxy(
                 hass, event.data[ATTR_DEVICE_ID]
             ).device
-        except KeyError, AttributeError:
+        except KeyError, AttributeError, ValueError:
+            # A `ValueError` is raised while ZHA is not loaded
             pass
 
         if (

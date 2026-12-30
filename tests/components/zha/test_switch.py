@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import call, patch
 
 import pytest
-from zigpy.device import Device
+from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.typing import UNDEFINED
 from zigpy.zcl.clusters import general
@@ -12,7 +12,7 @@ import zigpy.zcl.foundation as zcl_f
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.zha.helpers import (
@@ -50,7 +50,7 @@ def switch_platform_only():
 async def test_switch(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
 ) -> None:
     """Test ZHA switch platform."""
 
@@ -145,7 +145,7 @@ async def test_switch(
     cluster.read_attributes.reset_mock()
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": entity_id},
         blocking=True,
     )

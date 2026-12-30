@@ -6,19 +6,14 @@ from unittest.mock import AsyncMock, patch
 
 from aioaquarite import AquariteError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import (
-    DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -67,8 +62,8 @@ async def test_light_string_value(
 @pytest.mark.parametrize(
     ("service", "expected_value"),
     [
-        pytest.param(SERVICE_TURN_ON, 1, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, 0, id="turn_off"),
+        pytest.param(LightService.TURN_ON, 1, id="turn_on"),
+        pytest.param(LightService.TURN_OFF, 0, id="turn_off"),
     ],
 )
 async def test_light_set_value(
@@ -89,7 +84,7 @@ async def test_light_set_value(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.my_pool_light"},
+        {TargetKey.ENTITY_ID: "light.my_pool_light"},
         blocking=True,
     )
 
@@ -115,8 +110,8 @@ async def test_light_set_value_raises_on_api_error(
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "light.my_pool_light"},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: "light.my_pool_light"},
             blocking=True,
         )
     assert excinfo.value.translation_key == "set_failed"

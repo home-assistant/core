@@ -8,8 +8,20 @@ from unittest.mock import ANY, MagicMock, patch
 
 from bleak import BleakError
 from bleak.backends.scanner import AdvertisementDataCallback
+from bluetooth_auto_recovery import AdapterRecoveryResult
 from dbus_fast import InvalidMessageError
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_call_logger_set_level,
+    async_fire_time_changed,
+)
+from pytest_homeassistant.components.bluetooth import (
+    async_setup_with_one_adapter,
+    generate_advertisement_data,
+    generate_ble_device,
+    patch_bluetooth_time,
+)
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.const import (
@@ -22,19 +34,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from . import (
-    async_setup_with_one_adapter,
-    generate_advertisement_data,
-    generate_ble_device,
-    patch_bluetooth_time,
-)
-
-from tests.common import (
-    MockConfigEntry,
-    async_call_logger_set_level,
-    async_fire_time_changed,
-)
-
 # If the adapter is in a stuck state the following errors are raised:
 NEED_RESET_ERRORS = [
     "org.bluez.Error.Failed",
@@ -42,6 +41,8 @@ NEED_RESET_ERRORS = [
     "org.bluez.Error.NotReady",
     "not found",
 ]
+
+_RECOVERED = AdapterRecoveryResult(True, "hci0")
 
 
 @pytest.mark.usefixtures("enable_bluetooth", "macos_adapter")
@@ -192,7 +193,8 @@ async def test_adapter_needs_reset_at_start(hass: HomeAssistant, error: str) -> 
             side_effect=[BleakError(error), BleakError(error), None],
         ),
         patch(
-            "habluetooth.util.recover_adapter", return_value=True
+            "habluetooth.util.recover_adapter_with_result",
+            return_value=_RECOVERED,
         ) as mock_recover_adapter,
     ):
         await async_setup_with_one_adapter(hass)
@@ -363,7 +365,8 @@ async def test_adapter_recovery(hass: HomeAssistant) -> None:
                 + SCANNER_WATCHDOG_INTERVAL.total_seconds(),
             ),
             patch(
-                "habluetooth.util.recover_adapter", return_value=True
+                "habluetooth.util.recover_adapter_with_result",
+                return_value=_RECOVERED,
             ) as mock_recover_adapter,
         ):
             async_fire_time_changed(hass, dt_util.utcnow() + SCANNER_WATCHDOG_INTERVAL)
@@ -453,7 +456,8 @@ async def test_adapter_scanner_fails_to_start_first_time(hass: HomeAssistant) ->
                 + SCANNER_WATCHDOG_INTERVAL.total_seconds(),
             ),
             patch(
-                "habluetooth.util.recover_adapter", return_value=True
+                "habluetooth.util.recover_adapter_with_result",
+                return_value=_RECOVERED,
             ) as mock_recover_adapter,
         ):
             async_fire_time_changed(hass, dt_util.utcnow() + SCANNER_WATCHDOG_INTERVAL)
@@ -472,7 +476,8 @@ async def test_adapter_scanner_fails_to_start_first_time(hass: HomeAssistant) ->
                 + SCANNER_WATCHDOG_INTERVAL.total_seconds(),
             ),
             patch(
-                "habluetooth.util.recover_adapter", return_value=True
+                "habluetooth.util.recover_adapter_with_result",
+                return_value=_RECOVERED,
             ) as mock_recover_adapter,
         ):
             async_fire_time_changed(hass, dt_util.utcnow() + SCANNER_WATCHDOG_INTERVAL)
@@ -540,7 +545,8 @@ async def test_adapter_fails_to_start_and_takes_a_bit_to_init(
                 return_value=scanner,
             ),
             patch(
-                "habluetooth.util.recover_adapter", return_value=True
+                "habluetooth.util.recover_adapter_with_result",
+                return_value=_RECOVERED,
             ) as mock_recover_adapter,
         ):
             await async_setup_with_one_adapter(hass)
@@ -595,7 +601,10 @@ async def test_restart_takes_longer_than_watchdog_time(
             "habluetooth.scanner.OriginalBleakScanner",
             return_value=scanner,
         ),
-        patch("habluetooth.util.recover_adapter", return_value=True),
+        patch(
+            "habluetooth.util.recover_adapter_with_result",
+            return_value=_RECOVERED,
+        ),
     ):
         await async_setup_with_one_adapter(hass)
 

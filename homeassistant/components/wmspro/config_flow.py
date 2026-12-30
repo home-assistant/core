@@ -8,7 +8,12 @@ import aiohttp
 import probatio
 from wmspro.webcontrol import WebControlPro
 
-from homeassistant.config_entries import SOURCE_DHCP, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_IGNORE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -42,6 +47,8 @@ class WebControlProConfigFlow(ConfigFlow, domain=DOMAIN):
             DOMAIN, unique_id
         )
         if entry:
+            if entry.source == SOURCE_IGNORE:
+                return self.async_abort(reason="already_configured")
             try:  # Check if current host is a valid IP address
                 ipaddress.ip_address(entry.data[CONF_HOST])
             except ValueError:  # Do not touch name-based host
@@ -74,16 +81,23 @@ class WebControlProConfigFlow(ConfigFlow, domain=DOMAIN):
             hub = WebControlPro(host, session)
             try:
                 pong = await hub.ping()
-            except aiohttp.ClientError:
+            except aiohttp.ClientError, TimeoutError:
                 errors["base"] = "cannot_connect"
             except Exception:
-                _LOGGER.exception("Unexpected exception")
+                _LOGGER.exception("Unexpected error during ping to %s", host)
                 errors["base"] = "unknown"
             else:
                 if not pong:
                     errors["base"] = "cannot_connect"
-                else:
+            if not errors:
+                try:
                     await hub.refresh()
+                except aiohttp.ClientError, TimeoutError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error during refresh of %s", host)
+                    errors["base"] = "unknown"
+                else:
                     rooms = set(hub.rooms.keys())
                     for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
                         if (

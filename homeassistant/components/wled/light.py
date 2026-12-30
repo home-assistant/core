@@ -3,28 +3,26 @@
 from functools import partial
 from typing import Any, cast, override
 
-from wled import LightCapability
+from wled import Device as WLEDDevice, LightCapability, combine_white, split_white
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.group import IntegrationSpecificGroup
 
 from .const import (
+    ATTR_BRIGHTNESS,
     ATTR_CCT,
     ATTR_COLOR_PRIMARY,
+    ATTR_EFFECT,
     ATTR_ON,
     ATTR_SEGMENT_ID,
+    ATTR_TRANSITION,
     COLOR_TEMP_K_MAX,
     COLOR_TEMP_K_MIN,
     LIGHT_CAPABILITIES_COLOR_MODE_MAPPING,
@@ -34,6 +32,14 @@ from .entity import WLEDEntity
 from .helpers import kelvin_to_255, kelvin_to_255_reverse, wled_exception_handler
 
 PARALLEL_UPDATES = 1
+
+# The light capabilities firmware sets. Any other bit, like manual white,
+# doesn't change which colors a segment can do.
+_COLOR_CAPABILITIES = (
+    LightCapability.RGB_COLOR
+    | LightCapability.WHITE_CHANNEL
+    | LightCapability.COLOR_TEMPERATURE
+)
 
 
 async def async_setup_entry(
@@ -105,9 +111,9 @@ class WLEDMainLight(WLEDEntity, LightEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
         transition = None
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             # WLED uses 100ms per unit, so 10 = 1 second.
-            transition = round(kwargs[ATTR_TRANSITION] * 10)
+            transition = round(kwargs[LightServiceArgument.TRANSITION] * 10)
 
         await self.coordinator.wled.master(on=False, transition=transition)
 
@@ -116,12 +122,14 @@ class WLEDMainLight(WLEDEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         transition = None
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             # WLED uses 100ms per unit, so 10 = 1 second.
-            transition = round(kwargs[ATTR_TRANSITION] * 10)
+            transition = round(kwargs[LightServiceArgument.TRANSITION] * 10)
 
         await self.coordinator.wled.master(
-            on=True, brightness=kwargs.get(ATTR_BRIGHTNESS), transition=transition
+            on=True,
+            brightness=kwargs.get(LightServiceArgument.BRIGHTNESS),
+            transition=transition,
         )
 
     @callback
@@ -130,6 +138,28 @@ class WLEDMainLight(WLEDEntity, LightEntity):
         """Update attributes when the coordinator updates."""
         self._update_group_member()
         super()._handle_coordinator_update()
+
+
+def _has_warm_and_cold_white(device: WLEDDevice, segment: int) -> bool:
+    """Return whether a segment's white is split over warm and cold white.
+
+    That takes LEDs with separate warm and cold white on every output the
+    segment is on, and WLED using the color temperature for them, rather
+    than calculating it from the RGB color.
+    """
+    capabilities = device.state.segments[segment].light_capabilities
+    if (
+        capabilities is None
+        or _COLOR_CAPABILITIES not in capabilities
+        or device.led_config is None
+        or device.led_config.cct_from_rgb
+    ):
+        return False
+
+    outputs = device.segment_led_outputs(segment)
+    return bool(outputs) and all(
+        output.has_rgb and output.has_white and output.has_cct for output in outputs
+    )
 
 
 class WLEDSegmentLight(WLEDEntity, LightEntity):
@@ -165,8 +195,13 @@ class WLEDSegmentLight(WLEDEntity, LightEntity):
         if (
             capabilities := coordinator.data.state.segments[segment].light_capabilities
         ) is not None and (
-            color_modes := LIGHT_CAPABILITIES_COLOR_MODE_MAPPING.get(capabilities)
+            color_modes := LIGHT_CAPABILITIES_COLOR_MODE_MAPPING.get(
+                capabilities & _COLOR_CAPABILITIES
+            )
         ) is not None:
+            # With separate warm and cold white, the white channel holds both.
+            if _has_warm_and_cold_white(coordinator.data, segment):
+                color_modes = [ColorMode.COLOR_TEMP, ColorMode.RGBWW]
             self._color_modes = color_modes
             self._attr_supported_color_modes = set(color_modes)
             self._has_white_channel = LightCapability.WHITE_CHANNEL in capabilities
@@ -228,6 +263,27 @@ class WLEDSegmentLight(WLEDEntity, LightEntity):
 
     @property
     @override
+    def rgbww_color(self) -> tuple[int, int, int, int, int] | None:
+        """Return the color value, with the white split over cold and warm."""
+        segment = self.coordinator.data.state.segments[self._segment]
+        if not (color := segment.color):
+            return None
+
+        red, green, blue, *white = color.primary
+        warm, cold = split_white(
+            white[0] if white else 0, segment.cct, cct_blend=self._cct_blend
+        )
+        return (red, green, blue, cold, warm)
+
+    @property
+    def _cct_blend(self) -> int:
+        """Return how the device blends warm and cold white, in percent."""
+        if (led_config := self.coordinator.data.led_config) is None:
+            return 0
+        return led_config.cct_blend
+
+    @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the CT color value in K."""
         cct = self.coordinator.data.state.segments[self._segment].cct
@@ -279,9 +335,9 @@ class WLEDSegmentLight(WLEDEntity, LightEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
         transition = None
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             # WLED uses 100ms per unit, so 10 = 1 second.
-            transition = round(kwargs[ATTR_TRANSITION] * 10)
+            transition = round(kwargs[LightServiceArgument.TRANSITION] * 10)
 
         # If there is no main control, and only 1 segment, handle the main
         if not self.coordinator.has_main_light:
@@ -301,15 +357,22 @@ class WLEDSegmentLight(WLEDEntity, LightEntity):
             ATTR_SEGMENT_ID: self._segment,
         }
 
-        if ATTR_RGB_COLOR in kwargs:
-            data[ATTR_COLOR_PRIMARY] = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            data[ATTR_COLOR_PRIMARY] = kwargs[LightServiceArgument.RGB_COLOR]
 
-        if ATTR_RGBW_COLOR in kwargs:
-            data[ATTR_COLOR_PRIMARY] = kwargs[ATTR_RGBW_COLOR]
+        if LightServiceArgument.RGBW_COLOR in kwargs:
+            data[ATTR_COLOR_PRIMARY] = kwargs[LightServiceArgument.RGBW_COLOR]
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.RGBWW_COLOR in kwargs:
+            red, green, blue, cold, warm = kwargs[LightServiceArgument.RGBWW_COLOR]
+            white, data[ATTR_CCT] = combine_white(warm, cold, cct_blend=self._cct_blend)
+            data[ATTR_COLOR_PRIMARY] = (red, green, blue, white)
+
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             data[ATTR_CCT] = kelvin_to_255(
-                kwargs[ATTR_COLOR_TEMP_KELVIN], COLOR_TEMP_K_MIN, COLOR_TEMP_K_MAX
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+                COLOR_TEMP_K_MIN,
+                COLOR_TEMP_K_MAX,
             )
             # A color temperature only shows on white light: the white channel
             # where there is one, otherwise full white.
@@ -318,15 +381,15 @@ class WLEDSegmentLight(WLEDEntity, LightEntity):
                     (0, 0, 0, 255) if self._has_white_channel else (255, 255, 255)
                 )
 
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             # WLED uses 100ms per unit, so 10 = 1 second.
-            data[ATTR_TRANSITION] = round(kwargs[ATTR_TRANSITION] * 10)
+            data[ATTR_TRANSITION] = round(kwargs[LightServiceArgument.TRANSITION] * 10)
 
-        if ATTR_BRIGHTNESS in kwargs:
-            data[ATTR_BRIGHTNESS] = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            data[ATTR_BRIGHTNESS] = kwargs[LightServiceArgument.BRIGHTNESS]
 
-        if ATTR_EFFECT in kwargs:
-            data[ATTR_EFFECT] = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            data[ATTR_EFFECT] = kwargs[LightServiceArgument.EFFECT]
 
         # If there is no main control, and only 1 segment, handle the main
         if not self.coordinator.has_main_light:

@@ -9,13 +9,12 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import ClientSession
 from linkplay.bridge import LinkPlayBridge, LinkPlayDevice
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.plugins import AiohttpClientMocker
 
 from homeassistant.components.linkplay.const import DOMAIN
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry, load_fixture
-from tests.conftest import AiohttpClientMocker
 
 HOST = "10.0.0.150"
 HOST_REENTRY = "10.0.0.66"
@@ -51,7 +50,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.linkplay.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -65,24 +64,6 @@ def mock_config_entry() -> MockConfigEntry:
         data={CONF_HOST: HOST},
         unique_id=UUID,
     )
-
-
-@pytest.fixture
-def mock_player_ex(
-    mock_player_ex: AsyncMock,
-) -> AsyncMock:
-    """Mock a update_status of the LinkPlayPlayer."""
-    mock_player_ex.return_value = load_fixture("getPlayerEx.json", DOMAIN)
-    return mock_player_ex
-
-
-@pytest.fixture
-def mock_status_ex(
-    mock_status_ex: AsyncMock,
-) -> AsyncMock:
-    """Mock a update_status of the LinkPlayDevice."""
-    mock_status_ex.return_value = load_fixture("getStatusEx.json", DOMAIN)
-    return mock_status_ex
 
 
 @contextmanager

@@ -6,6 +6,8 @@ import logging
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
+from pytest_homeassistant.common import flush_store
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -16,9 +18,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.dt import utcnow
-
-from tests.common import flush_store
-from tests.typing import WebSocketGenerator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -373,6 +372,49 @@ async def test_attach_entity_component_collection(hass: HomeAssistant) -> None:
     assert hass.states.get("test.mock_1") is None
 
 
+async def test_entity_component_collection_update_after_entity_id_change(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test updates still reach the entity after its entity ID changed."""
+    ent_comp = entity_component.EntityComponent(_LOGGER, "test", hass)
+    await ent_comp.async_setup({})
+    coll = MockObservableCollection(None)
+    collection.sync_entity_lifecycle(hass, "test", "test", ent_comp, coll, MockEntity)
+
+    await coll.notify_changes(
+        [
+            collection.CollectionChange(
+                collection.CHANGE_ADDED,
+                "mock_id",
+                {"id": "mock_id", "state": "initial", "name": "Mock 1"},
+            )
+        ],
+    )
+
+    entity_registry.async_update_entity("test.mock_1", new_entity_id="test.renamed")
+    await hass.async_block_till_done()
+    assert hass.states.get("test.renamed").state == "initial"
+
+    await coll.notify_changes(
+        [
+            collection.CollectionChange(
+                collection.CHANGE_UPDATED,
+                "mock_id",
+                {"id": "mock_id", "state": "second", "name": "Mock 1 updated"},
+            )
+        ],
+    )
+
+    assert hass.states.get("test.renamed").name == "Mock 1 updated"
+    assert hass.states.get("test.renamed").state == "second"
+
+    await coll.notify_changes(
+        [collection.CollectionChange(collection.CHANGE_REMOVED, "mock_id", None)],
+    )
+
+    assert hass.states.get("test.renamed") is None
+
+
 async def test_entity_component_collection_abort(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
@@ -618,9 +660,10 @@ async def test_storage_collection_websocket(
 
     # Delete invalid ID
     await client.send_json_auto_id(
-        {"type": "test_item/collection/update", "test_item_id": "non-existing"}
+        {"type": "test_item/collection/delete", "test_item_id": "non-existing"}
     )
     response = await client.receive_json()
+    invalid_delete_id = response["id"]
     assert not response["success"]
     assert response["error"]["code"] == "not_found"
     assert len(changes) == 2
@@ -630,6 +673,7 @@ async def test_storage_collection_websocket(
         {"type": "test_item/collection/delete", "test_item_id": "initial_name"}
     )
     response = await client.receive_json()
+    assert response["id"] == invalid_delete_id + 1
     assert response["success"]
 
     assert len(changes) == 3
@@ -816,7 +860,7 @@ async def test_storage_collection_websocket_subscribe(
 
     # Delete invalid ID
     await client.send_json_auto_id(
-        {"type": "test_item/collection/update", "test_item_id": "non-existing"}
+        {"type": "test_item/collection/delete", "test_item_id": "non-existing"}
     )
     response = await client.receive_json()
     assert not response["success"]

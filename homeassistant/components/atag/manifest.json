@@ -1,8 +1,10 @@
 {
   "domain": "atag",
   "name": "Atag",
-  "codeowners": ["@MatsNL"],
+  "categories": ["climate.thermostats_heating"],
+  "codeowners": ["@MatsNl"],
   "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/atag",
   "integration_type": "device",
   "iot_class": "local_polling",

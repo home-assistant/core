@@ -1,12 +1,20 @@
 """Storage for auth models."""
 
+import asyncio
 from datetime import timedelta
 import hmac
 import itertools
 from logging import getLogger
 from typing import Any
+from weakref import WeakValueDictionary
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -40,6 +48,9 @@ INITIAL_LOAD_SAVE_DELAY = 300
 
 DEFAULT_SAVE_DELAY = 1
 
+# Limits auth store writes caused by frequently used long-lived access tokens.
+LONG_LIVED_ACCESS_TOKEN_USAGE_SAVE_DELAY = 60
+
 
 class AuthStore:
     """Stores authentication info.
@@ -58,9 +69,23 @@ class AuthStore:
         self._groups: dict[str, models.Group] = None  # type: ignore[assignment]
         self._perm_lookup: PermissionLookup = None  # type: ignore[assignment]
         self._store = Store[dict[str, list[dict[str, Any]]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, private=True, atomic_writes=True
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            private=True,
+            atomic_writes=True,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self._token_id_to_user_id: dict[str, str] = {}
+        self._usage_save_timer: asyncio.TimerHandle | None = None
+        # An auth code for new credentials can be redeemed up to 10 minutes after
+        # sign in. They are revoked when the login they were issued for changes.
+        self._new_credentials: WeakValueDictionary[str, models.Credentials] = (
+            WeakValueDictionary()
+        )
+        self._revoked_credentials: WeakValueDictionary[str, models.Credentials] = (
+            WeakValueDictionary()
+        )
 
     async def async_get_groups(self) -> list[models.Group]:
         """Retrieve all users."""
@@ -138,6 +163,34 @@ class AuthStore:
         user.credentials.append(credentials)
         self._async_schedule_save()
         credentials.is_new = False
+        self._new_credentials.pop(credentials.id, None)
+
+    @callback
+    def async_track_new_credentials(self, credentials: models.Credentials) -> None:
+        """Track new credentials until they are given to a user."""
+        self._new_credentials[credentials.id] = credentials
+
+    @callback
+    def async_revoke_new_credentials(
+        self,
+        auth_provider_type: str,
+        auth_provider_id: str | None,
+        data: dict[str, Any],
+    ) -> None:
+        """Revoke the new credentials of an auth provider that have this exact data."""
+        for credentials_id, credentials in list(self._new_credentials.items()):
+            if (
+                credentials.auth_provider_type == auth_provider_type
+                and credentials.auth_provider_id == auth_provider_id
+                and credentials.data == data
+            ):
+                del self._new_credentials[credentials_id]
+                self._revoked_credentials[credentials_id] = credentials
+
+    @callback
+    def async_new_credentials_revoked(self, credentials: models.Credentials) -> bool:
+        """Return if new credentials were revoked since they were issued."""
+        return credentials.id in self._revoked_credentials
 
     async def async_remove_user(self, user: models.User) -> None:
         """Remove a user."""
@@ -199,6 +252,11 @@ class AuthStore:
                 user.credentials.pop(found)
                 break
 
+        self.async_revoke_new_credentials(
+            credentials.auth_provider_type,
+            credentials.auth_provider_id,
+            credentials.data,
+        )
         self._async_schedule_save()
 
     async def async_create_refresh_token(
@@ -287,6 +345,36 @@ class AuthStore:
         self._async_schedule_save()
 
     @callback
+    def async_log_long_lived_access_token_usage(
+        self, refresh_token: models.RefreshToken, remote_ip: str | None = None
+    ) -> None:
+        """Update long-lived access token last used information."""
+        refresh_token.last_used_at = dt_util.utcnow()
+        refresh_token.last_used_ip = remote_ip
+        # Any save collects the usage when writing, so one timer covers all tokens
+        if self._usage_save_timer is not None:
+            return
+        if self.hass.is_stopping:
+            self._async_schedule_save()
+            return
+        self._usage_save_timer = self.hass.loop.call_later(
+            LONG_LIVED_ACCESS_TOKEN_USAGE_SAVE_DELAY, self._async_save_token_usage
+        )
+
+    @callback
+    def _async_save_token_usage(self) -> None:
+        """Save the logged long-lived access token usage."""
+        self._usage_save_timer = None
+        self._async_schedule_save()
+
+    @callback
+    def _async_flush_token_usage(self, _event: Event) -> None:
+        """Save pending long-lived access token usage on shutdown."""
+        if self._usage_save_timer is not None:
+            self._usage_save_timer.cancel()
+            self._async_save_token_usage()
+
+    @callback
     def async_set_expiry(
         self, refresh_token: models.RefreshToken, *, enable_expiry: bool
     ) -> None:
@@ -306,6 +394,10 @@ class AuthStore:
         self, credentials: models.Credentials, data: dict[str, Any]
     ) -> None:
         """Update credentials data."""
+        for login in (credentials.data, data):
+            self.async_revoke_new_credentials(
+                credentials.auth_provider_type, credentials.auth_provider_id, login
+            )
         credentials.data = data
         self._async_schedule_save()
 
@@ -314,6 +406,10 @@ class AuthStore:
         if self._loaded:
             raise RuntimeError("Auth storage is already loaded")
         self._loaded = True
+        # Shutdown jobs run while requests are still authenticated
+        self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_flush_token_usage
+        )
 
         dev_reg = dr.async_get(self.hass)
         ent_reg = er.async_get(self.hass)
@@ -520,6 +616,9 @@ class AuthStore:
     @callback
     def _data_to_save(self) -> dict[str, list[dict[str, Any]]]:
         """Return the data to store."""
+        if self._usage_save_timer is not None:
+            self._usage_save_timer.cancel()
+            self._usage_save_timer = None
         users = [
             {
                 "id": user.id,

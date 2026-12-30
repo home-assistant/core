@@ -3,11 +3,17 @@
 from http import HTTPStatus
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
 from homeassistant.components import number
+from homeassistant.components.number import NumberService, NumberServiceArgument
 from homeassistant.components.rainbird import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -21,9 +27,6 @@ from .conftest import (
     mock_response,
     mock_response_error,
 )
-
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
 
 @pytest.fixture
@@ -94,10 +97,10 @@ async def test_set_value(
 
     await hass.services.async_call(
         number.DOMAIN,
-        number.SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: "number.rain_bird_controller_rain_delay",
-            number.ATTR_VALUE: 3,
+            TargetKey.ENTITY_ID: "number.rain_bird_controller_rain_delay",
+            NumberServiceArgument.VALUE: 3,
         },
         blocking=True,
     )
@@ -127,10 +130,10 @@ async def test_set_value_error(
     with pytest.raises(HomeAssistantError, match=expected_msg):
         await hass.services.async_call(
             number.DOMAIN,
-            number.SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.rain_bird_controller_rain_delay",
-                number.ATTR_VALUE: 3,
+                TargetKey.ENTITY_ID: "number.rain_bird_controller_rain_delay",
+                NumberServiceArgument.VALUE: 3,
             },
             blocking=True,
         )

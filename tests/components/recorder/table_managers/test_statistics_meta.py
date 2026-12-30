@@ -4,6 +4,7 @@ import logging
 import threading
 
 import pytest
+from pytest_homeassistant.typing import RecorderInstanceGenerator
 
 from homeassistant.components import recorder
 from homeassistant.components.recorder.db_schema import StatisticsMeta
@@ -14,8 +15,6 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.const import DEGREE
 from homeassistant.core import HomeAssistant
-
-from tests.typing import RecorderInstanceGenerator
 
 
 async def test_passing_mutually_exclusive_options_to_get_many(
@@ -80,7 +79,6 @@ async def test_invalid_mean_types(
             1,
             {
                 "mean_type": StatisticMeanType.NONE,
-                "has_mean": False,
                 "has_sum": True,
                 "name": "Total imported energy",
                 "source": "recorder",
@@ -93,7 +91,6 @@ async def test_invalid_mean_types(
             2,
             {
                 "mean_type": StatisticMeanType.CIRCULAR,
-                "has_mean": False,
                 "has_sum": False,
                 "name": "Wind direction",
                 "source": "recorder",
@@ -106,7 +103,6 @@ async def test_invalid_mean_types(
             3,
             {
                 "mean_type": StatisticMeanType.ARITHMETIC,
-                "has_mean": True,
                 "has_sum": False,
                 "name": "Wind speed",
                 "source": "recorder",

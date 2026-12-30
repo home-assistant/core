@@ -1,6 +1,7 @@
 """Coordinator module for managing Growatt data fetching."""
 
-import datetime
+from collections.abc import Callable
+import datetime as dt
 import json
 import logging
 import math
@@ -29,6 +30,7 @@ from .const import (
     DEFAULT_URL,
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
+    RATE_LIMIT_RETRY_AFTER,
     V1_DEVICE_TYPES,
 )
 from .models import GrowattRuntimeData
@@ -38,17 +40,17 @@ if TYPE_CHECKING:
 
 type GrowattConfigEntry = ConfigEntry[GrowattRuntimeData]
 
-SCAN_INTERVAL = datetime.timedelta(minutes=5)
-_MAX_POWER_READING_AGE = datetime.timedelta(minutes=10)
+SCAN_INTERVAL = dt.timedelta(minutes=5)
+_MAX_POWER_READING_AGE = dt.timedelta(minutes=10)
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _latest_power_value(
-    power_overview: dict[str, Any], now: datetime.datetime
+    power_overview: dict[str, Any], now: dt.datetime
 ) -> float | None:
     """Return the newest recent power value from a plant power overview."""
-    latest_time: datetime.datetime | None = None
+    latest_time: dt.datetime | None = None
     latest_power: float | None = None
 
     for reading in power_overview.get("powers", []):
@@ -105,6 +107,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Thread safety: written in the executor thread, read on the event loop after
         # async_refresh() awaits the executor job — ordering guarantees safe access.
         self.device_list: list[dict[str, str]] | None = None
+        self.rate_limited_until: dt.datetime | None = None
         # Flag set on the event loop (request_device_list_scan) and consumed in the
         # executor thread (_sync_update_data). Bool assignment is atomic under CPython's GIL.
         self._fetch_device_list: bool = False
@@ -336,7 +339,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             time_str = sph_energy.get("time")
             if time_str:
                 try:
-                    parsed = datetime.datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
+                    parsed = dt.datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
                     combined["lastdataupdate"] = parsed.replace(
                         tzinfo=dt_util.get_default_time_zone()
                     )
@@ -365,7 +368,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Create datetime from the latest entry
                 date_now = dt_util.now().date()
                 last_updated_time = dt_util.parse_time(str(sorted_keys[-1]))
-                mix_detail["lastdataupdate"] = datetime.datetime.combine(
+                mix_detail["lastdataupdate"] = dt.datetime.combine(
                     date_now,
                     last_updated_time,  # type: ignore[arg-type]
                     dt_util.get_default_time_zone(),
@@ -402,6 +405,13 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="fetch_data_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except growattServer.GrowattRateLimitError as err:
+            self.rate_limited_until = dt_util.utcnow() + RATE_LIMIT_RETRY_AFTER
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="rate_limit_exceeded",
+                retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
+            ) from err
 
     def request_device_list_scan(self) -> None:
         """Request that the next _sync_update_data also fetches the device list.
@@ -418,7 +428,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def get_data(
         self, entity_description: GrowattSensorEntityDescription
-    ) -> str | int | float | datetime.datetime | datetime.date | None:
+    ) -> str | int | float | dt.datetime | dt.date | None:
         """Get the data."""
         variable = entity_description.api_key
         api_value = self.data.get(variable)
@@ -515,6 +525,25 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return return_value
 
+    async def async_write(self, func: Callable[..., Any], *args: Any) -> None:
+        """Run a V1 API write in the executor, raising HomeAssistantError on failure."""
+        try:
+            await self.hass.async_add_executor_job(func, *args)
+        except growattServer.GrowattV1ApiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_error_with_code",
+                translation_placeholders={
+                    "error": err.error_msg or str(err),
+                    "code": str(err.error_code),
+                },
+            ) from err
+        except RequestException as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_connection_error",
+            ) from err
+
     async def update_time_segment(
         self, segment_id: int, batt_mode: int, start_time, end_time, enabled: bool
     ) -> None:
@@ -543,25 +572,15 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            # Use V1 API for token authentication
-            # The library's _process_response will raise
-            # GrowattV1ApiError if error_code != 0
-            await self.hass.async_add_executor_job(
-                self.api.min_write_time_segment,
-                self.device_id,
-                segment_id,
-                batt_mode,
-                start_time,
-                end_time,
-                enabled,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
+        await self.async_write(
+            self.api.min_write_time_segment,
+            self.device_id,
+            segment_id,
+            batt_mode,
+            start_time,
+            end_time,
+            enabled,
+        )
 
         # Update coordinator's cached data without making an
         # API call (avoids rate limit)
@@ -675,21 +694,14 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            await self.hass.async_add_executor_job(
-                self.api.sph_write_ac_charge_times,
-                self.device_id,
-                charge_power,
-                charge_stop_soc,
-                mains_enabled,
-                periods,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
+        await self.async_write(
+            self.api.sph_write_ac_charge_times,
+            self.device_id,
+            charge_power,
+            charge_stop_soc,
+            mains_enabled,
+            periods,
+        )
 
         if self.data:
             self.data["chargePowerCommand"] = charge_power
@@ -726,20 +738,13 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="token_auth_required",
             )
 
-        try:
-            await self.hass.async_add_executor_job(
-                self.api.sph_write_ac_discharge_times,
-                self.device_id,
-                discharge_power,
-                discharge_stop_soc,
-                periods,
-            )
-        except growattServer.GrowattV1ApiError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
+        await self.async_write(
+            self.api.sph_write_ac_discharge_times,
+            self.device_id,
+            discharge_power,
+            discharge_stop_soc,
+            periods,
+        )
 
         if self.data:
             self.data["disChargePowerCommand"] = discharge_power

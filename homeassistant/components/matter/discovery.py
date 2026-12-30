@@ -10,14 +10,16 @@ from homeassistant.core import callback
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
 from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
+from .camera import DISCOVERY_SCHEMAS as CAMERA_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SENSOR_SCHEMAS
-from .const import FEATUREMAP_ATTRIBUTE_ID
+from .const import CLUSTER_REVISION_ATTRIBUTE_ID, FEATUREMAP_ATTRIBUTE_ID
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
 from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import UNSET, MatterDiscoverySchema, MatterEntityInfo
+from .notify import DISCOVERY_SCHEMAS as NOTIFY_SCHEMAS
 from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
@@ -31,12 +33,14 @@ from .water_heater import DISCOVERY_SCHEMAS as WATER_HEATER_SCHEMAS
 DISCOVERY_SCHEMAS: dict[Platform, list[MatterDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.BUTTON: BUTTON_SCHEMAS,
+    Platform.CAMERA: CAMERA_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SENSOR_SCHEMAS,
     Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.LIGHT: LIGHT_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
+    Platform.NOTIFY: NOTIFY_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
@@ -57,9 +61,36 @@ def iter_schemas() -> Generator[MatterDiscoverySchema]:
         yield from platform_schemas
 
 
+def _matches_cluster_revision(
+    endpoint: MatterEndpoint,
+    primary_attribute: type[ClusterAttributeDescriptor],
+    schema: MatterDiscoverySchema,
+) -> bool:
+    """Return whether the endpoint's ClusterRevision matches the schema."""
+    if schema.cluster_revision_min is None and schema.cluster_revision_max is None:
+        return True
+    raw_cluster_revision = endpoint.get_attribute_value(
+        primary_attribute.cluster_id, CLUSTER_REVISION_ATTRIBUTE_ID
+    )
+    if raw_cluster_revision in (None, NullValue, 0):
+        # ClusterRevision starts at 1 (Matter spec 7.13.1); 0 means the
+        # attribute could not be read, so do not filter out the schema
+        return True
+    cluster_revision_value = int(raw_cluster_revision)
+    if (
+        schema.cluster_revision_min is not None
+        and cluster_revision_value < schema.cluster_revision_min
+    ) or (
+        schema.cluster_revision_max is not None
+        and cluster_revision_value > schema.cluster_revision_max
+    ):
+        return False
+    return True
+
+
 @callback
 def async_discover_entities(
-    endpoint: MatterEndpoint,
+    endpoint: MatterEndpoint, server_schema: int
 ) -> Generator[MatterEntityInfo]:
     """Run discovery on MatterEndpoint and return matching MatterEntityInfo(s)."""
     discovered_attributes: set[type[ClusterAttributeDescriptor]] = set()
@@ -69,26 +100,30 @@ def async_discover_entities(
         if any(x in schema.required_attributes for x in discovered_attributes):
             continue
 
+        # check minimum server schema version
+        if (
+            schema.server_schema_min is not None
+            and server_schema < schema.server_schema_min
+        ):
+            continue
+
         primary_attribute = schema.required_attributes[0]
 
         # check vendor_id
-        if (
-            schema.vendor_id is not None
-            and device_info.vendorID not in schema.vendor_id
+        if schema.vendor_id is not None and (
+            device_info is None or device_info.vendorID not in schema.vendor_id
         ):
             continue
 
         # check product_id
-        if (
-            schema.product_id is not None
-            and device_info.productID not in schema.product_id
+        if schema.product_id is not None and (
+            device_info is None or device_info.productID not in schema.product_id
         ):
             continue
 
         # check product_name
-        if (
-            schema.product_name is not None
-            and device_info.productName not in schema.product_name
+        if schema.product_name is not None and (
+            device_info is None or device_info.productName not in schema.product_name
         ):
             continue
 
@@ -132,9 +167,10 @@ def async_discover_entities(
         ):
             continue
 
-        # check for required value in cluster featuremap
-        if schema.featuremap_contains is not None and (
-            not bool(
+        # check for required features in cluster featuremap (all must be set)
+        if (
+            schema.featuremap_contains is not None
+            and (
                 int(
                     endpoint.get_attribute_value(
                         primary_attribute.cluster_id, FEATUREMAP_ATTRIBUTE_ID
@@ -142,7 +178,12 @@ def async_discover_entities(
                 )
                 & schema.featuremap_contains
             )
+            != schema.featuremap_contains
         ):
+            continue
+
+        # check for required cluster revision range
+        if not _matches_cluster_revision(endpoint, primary_attribute, schema):
             continue
 
         # BEGIN checks on actual attribute values
@@ -200,6 +241,9 @@ def async_discover_entities(
         ):
             continue
 
+        if schema.endpoint_filter is not None and not schema.endpoint_filter(endpoint):
+            continue
+
         # FINISH all validation checks
         # all checks passed, this value belongs to an entity
 
@@ -207,9 +251,10 @@ def async_discover_entities(
         if schema.optional_attributes:
             # check optional attributes
             for optional_attribute in schema.optional_attributes:
-                if optional_attribute in attributes_to_watch:
-                    continue
-                if endpoint.has_attribute(None, optional_attribute):
+                if (
+                    optional_attribute not in attributes_to_watch
+                    and endpoint.has_attribute(None, optional_attribute)
+                ):
                     attributes_to_watch.append(optional_attribute)
 
         yield MatterEntityInfo(

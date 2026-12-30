@@ -22,16 +22,14 @@ from homeassistant.components.weather import (
 LOGGER = logging.getLogger(__package__)
 
 CONF_TIMESTEP = "timestep"
-FORECAST_TYPES = [DAILY, HOURLY, NOWCAST]
 
 DEFAULT_TIMESTEP = 60
 DEFAULT_FORECAST_TYPE = DAILY
 DOMAIN = "tomorrowio"
+SUBENTRY_TYPE_LOCATION = "location"
 INTEGRATION_NAME = "Tomorrow.io"
 DEFAULT_NAME = INTEGRATION_NAME
 ATTRIBUTION = "Powered by Tomorrow.io"
-
-MAX_REQUESTS_PER_DAY = 100
 
 CLEAR_CONDITIONS = {"night": ATTR_CONDITION_CLEAR_NIGHT, "day": ATTR_CONDITION_SUNNY}
 
@@ -40,11 +38,6 @@ MAX_FORECASTS = {
     HOURLY: 24,
     NOWCAST: 30,
 }
-
-# Additional attributes
-ATTR_WIND_GUST = "wind_gust"
-ATTR_CLOUD_COVER = "cloud_cover"
-ATTR_PRECIPITATION_TYPE = "precipitation_type"
 
 # V4 constants
 CONDITIONS = {

@@ -49,7 +49,7 @@ SENSOR_TYPES: tuple[ZamgSensorEntityDescription, ...] = (
         key="pressure",
         name="Pressure",
         native_unit_of_measurement=UnitOfPressure.HPA,
-        device_class=SensorDeviceClass.PRESSURE,
+        device_class=SensorDeviceClass.ATMOSPHERIC_PRESSURE,
         state_class=SensorStateClass.MEASUREMENT,
         para_name="P",
     ),
@@ -57,7 +57,7 @@ SENSOR_TYPES: tuple[ZamgSensorEntityDescription, ...] = (
         key="pressure_sealevel",
         name="Pressure at Sea Level",
         native_unit_of_measurement=UnitOfPressure.HPA,
-        device_class=SensorDeviceClass.PRESSURE,
+        device_class=SensorDeviceClass.ATMOSPHERIC_PRESSURE,
         state_class=SensorStateClass.MEASUREMENT,
         para_name="PRED",
     ),
@@ -184,7 +184,7 @@ async def async_setup_entry(
     )
 
 
-class ZamgSensor(CoordinatorEntity, SensorEntity):
+class ZamgSensor(CoordinatorEntity[ZamgDataUpdateCoordinator], SensorEntity):
     """Implementation of a ZAMG sensor."""
 
     _attr_attribution = ATTRIBUTION

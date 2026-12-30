@@ -30,7 +30,7 @@
       },
       "backoff": {
         "description": "Too many incorrect PIN attempts.",
-        "title": "Authenticate to your MotionMount"
+        "title": "[%key:component::motionmount::config::step::auth::title%]"
       },
       "user": {
         "data": {
@@ -51,11 +51,6 @@
     }
   },
   "entity": {
-    "binary_sensor": {
-      "motionmount_is_moving": {
-        "name": "Moving"
-      }
-    },
     "number": {
       "motionmount_extension": {
         "name": "Extension"

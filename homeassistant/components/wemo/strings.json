@@ -11,6 +11,11 @@
       "long_press": "Wemo button was pressed for 2 seconds"
     }
   },
+  "exceptions": {
+    "update_failed": {
+      "message": "WeMo update failed"
+    }
+  },
   "options": {
     "error": {
       "long_press_requires_subscription": "Local push update subscriptions must be enabled to use long-press events",
@@ -34,7 +39,7 @@
       "description": "Sets the target humidity of WeMo humidifier devices.",
       "fields": {
         "target_humidity": {
-          "description": "Target humidity.",
+          "description": "[%key:component::humidifier::services::set_humidity::fields::humidity::description%]",
           "name": "Target humidity"
         }
       },

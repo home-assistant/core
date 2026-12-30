@@ -1,11 +1,12 @@
 """Support for Broadlink devices."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 import logging
 
-import broadlink as blk
-from broadlink.exceptions import (
+import broadlink_async as blk
+from broadlink_async.exceptions import (
     AuthenticationError,
     AuthorizationError,
     BroadlinkException,
@@ -15,19 +16,21 @@ from broadlink.exceptions import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_MAC,
-    CONF_NAME,
-    CONF_TIMEOUT,
-    CONF_TYPE,
-    Platform,
-)
+from homeassistant.const import CONF_HOST, CONF_MAC, CONF_TIMEOUT, CONF_TYPE, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import DEFAULT_PORT, DOMAIN, DOMAINS_AND_TYPES
+from .const import (
+    BROADLINK_DATA,
+    DEFAULT_PORT,
+    DOMAIN,
+    DOMAINS_AND_TYPES,
+    RF_LEARN_CUSTOM,
+    RF_LEARN_DEFAULT_CUSTOM_MHZ,
+    RF_LEARN_PRESETS,
+    RF_LEARN_SWEEP,
+)
 from .updater import BroadlinkUpdateManager, get_update_manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +54,12 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
         self.fw_version: int | None = None
         self.authorized: bool | None = None
         self.reset_jobs: list[CALLBACK_TYPE] = []
+        # Held across read-modify-write requests that resend device settings.
+        self.settings_lock = asyncio.Lock()
+        # Where RF learning listens: an option of the RF learning frequency
+        # select, and the carrier in MHz used when that option is custom.
+        self.rf_learn_option = RF_LEARN_SWEEP
+        self.rf_learn_custom_frequency = RF_LEARN_DEFAULT_CUSTOM_MHZ
 
     @property
     def name(self) -> str:
@@ -61,6 +70,13 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
     def unique_id(self) -> str | None:
         """Return the unique id of the device."""
         return self.config.unique_id
+
+    @property
+    def rf_learn_frequency(self) -> float | None:
+        """Return the carrier RF learning listens on in MHz, or None to sweep."""
+        if self.rf_learn_option == RF_LEARN_CUSTOM:
+            return self.rf_learn_custom_frequency
+        return RF_LEARN_PRESETS.get(self.rf_learn_option)
 
     @property
     def mac_address(self) -> str:
@@ -148,9 +164,7 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
             raise
 
         self.update_manager = update_manager
-        # Uses legacy hass.data[DOMAIN] pattern
-        # pylint: disable-next=home-assistant-use-runtime-data
-        self.hass.data[DOMAIN].devices[config.entry_id] = self
+        self.hass.data[BROADLINK_DATA].devices[config.entry_id] = self
         self.reset_jobs.append(config.add_update_listener(self.async_update))
 
         # Forward entry setup to related domains.
@@ -226,4 +240,4 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
             self.api.host[0],
         )
 
-        self.config.async_start_reauth(self.hass, data={CONF_NAME: self.name})
+        self.config.async_start_reauth(self.hass)

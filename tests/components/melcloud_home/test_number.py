@@ -8,21 +8,20 @@ from aiomelcloudhome.exceptions import (
     MelCloudHomeTimeoutError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -157,8 +156,11 @@ async def test_set_value(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: value,
+        },
         blocking=True,
     )
 
@@ -217,14 +219,17 @@ async def test_set_value_validation_error(
     entity_id: str,
     value: float,
 ) -> None:
-    """Test that setting min >= max or max <= min raises HomeAssistantError."""
+    """Test that setting min >= max or max <= min raises ServiceValidationError."""
     await setup_integration(hass, mock_config_entry)
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                NumberServiceArgument.VALUE: value,
+            },
             blocking=True,
         )
 
@@ -304,7 +309,10 @@ async def test_set_value_exceptions(
     with pytest.raises(expected_exception):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                NumberServiceArgument.VALUE: value,
+            },
             blocking=True,
         )

@@ -4,14 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
+from pytest_homeassistant.common import async_load_fixture, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.blueprint import DOMAIN, importer
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-
-from tests.common import async_load_fixture, load_fixture
-from tests.test_util.aiohttp import AiohttpClientMocker
 
 
 @pytest.fixture(scope="module")
@@ -149,7 +148,7 @@ async def test_fetch_blueprint_from_github_url(
         "trigger_event": {
             "selector": {"text": {"multiline": False, "multiple": False}}
         },
-        "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+        "a_number": {"selector": {"number": {"mode": "box", "step": "any"}}},
     }
     assert imported_blueprint.suggested_filename == "balloob/motion_light"
     assert imported_blueprint.blueprint.metadata["source_url"] == url

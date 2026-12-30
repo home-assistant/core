@@ -4,7 +4,6 @@ from typing import override
 
 from aiomusiccast.capabilities import Capability
 
-from homeassistant.const import ATTR_CONNECTIONS
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -64,15 +63,16 @@ class MusicCastDeviceEntity(MusicCastEntity):
             manufacturer=BRAND,
             model=self.coordinator.data.model_name,
             sw_version=str(self.coordinator.data.system_version),
+            configuration_url=self.coordinator.musiccast.web_page_url,
         )
 
         if self._zone_id == DEFAULT_ZONE:
-            device_info[ATTR_CONNECTIONS] = {
+            device_info.connections = {
                 (CONNECTION_NETWORK_MAC, mac)
                 for mac in self.coordinator.data.mac_addresses.values()
             }
         else:
-            device_info["via_device_id"] = dr.async_get_device_id_by_identifier(
+            device_info.via_device_id = dr.async_get_device_id_by_identifier(
                 self.coordinator.hass,
                 (DOMAIN, self.coordinator.data.device_id),
                 config_entry_id=self.coordinator.config_entry.entry_id,

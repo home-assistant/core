@@ -1,5 +1,7 @@
 """Storage handlers."""
 
+import glob
+import os
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -9,7 +11,7 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import json as json_util
 from homeassistant.util.hass_dict import HassKey
 
-from ..const import LEGACY_HACS_STORAGE_VERSION, STORAGE_VERSION
+from ..const import DOMAIN, LEGACY_HACS_STORAGE_VERSION, STORAGE_VERSION
 from .logger import LOGGER
 
 STORENAME = "marketplace"
@@ -54,8 +56,20 @@ def get_storage_for_key(hass: HomeAssistant, key: str) -> Store[Any]:
             atomic_writes=True,
             # The repositories file is large, encoding it stays off the event loop
             serialize_in_event_loop=False,
+            owner=DOMAIN,
         )
     return cache[key]
+
+
+def corrupt_copy_of_missing_file(path: str) -> str | None:
+    """Return the path of the renamed copy of a corrupt storage file, or None.
+
+    The storage helper renames a file with invalid JSON to <path>.corrupt.<time>
+    and loads nothing. A copy next to an existing file is stale and ignored.
+    """
+    if os.path.exists(path):
+        return None
+    return max(glob.glob(f"{glob.escape(path)}.corrupt.*"), default=None)
 
 
 def _load_legacy_file(path: str) -> Any:
@@ -98,6 +112,9 @@ async def _async_adopt_legacy_data(
     from the custom integration picks up where it left off.
     """
     if (legacy_key := LEGACY_STORAGE_KEYS.get(key)) is None:
+        return None
+    # Our own file was renamed as corrupt, adopting the older legacy data would hide that
+    if await hass.async_add_executor_job(corrupt_copy_of_missing_file, store.path):
         return None
 
     legacy_path = hass.config.path(STORAGE_DIR, legacy_key)

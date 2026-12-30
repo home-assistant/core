@@ -1,25 +1,23 @@
 """Define fixtures for Elexa Guardian tests."""
 
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.guardian import CONF_UID, DOMAIN
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.guardian.async_setup_entry", return_value=True
+        "homeassistant.components.guardian.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -103,10 +101,8 @@ def platforms_fixture() -> list[Platform]:
     return []
 
 
-@pytest.fixture(name="setup_guardian")
-async def setup_guardian_fixture(
-    hass: HomeAssistant,
-    config: dict[str, Any],
+@pytest.fixture(name="patch_guardian")
+def patch_guardian_fixture(
     platforms: list[Platform],
     data_sensor_pair_dump: JsonObjectType,
     data_sensor_pair_sensor: JsonObjectType,
@@ -116,8 +112,8 @@ async def setup_guardian_fixture(
     data_system_ping: JsonObjectType,
     data_valve_status: JsonObjectType,
     data_wifi_status: JsonObjectType,
-) -> AsyncGenerator[None]:
-    """Define a fixture to set up Guardian."""
+) -> Generator[None]:
+    """Patch the Guardian library."""
     with (
         patch("aioguardian.client.Client.connect"),
         patch(
@@ -160,9 +156,16 @@ async def setup_guardian_fixture(
             platforms,
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, config)
-        await hass.async_block_till_done()
         yield
+
+
+@pytest.fixture(name="setup_guardian")
+async def setup_guardian_fixture(
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_guardian: None
+) -> None:
+    """Define a fixture to set up Guardian."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.fixture(name="unique_id")

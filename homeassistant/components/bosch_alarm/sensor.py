@@ -12,8 +12,8 @@ from homeassistant.components.sensor import SensorEntity, SensorEntityDescriptio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import BoschAlarmConfigEntry
 from .entity import BoschAlarmAreaEntity
+from .types import BoschAlarmConfigEntry
 
 ALARM_TYPES = {
     "burglary": {
@@ -114,9 +114,9 @@ class BoschAreaSensor(BoschAlarmAreaEntity, SensorEntity):
             area_id,
             unique_id,
             config_entry_id,
-            entity_description.observe_alarms,
-            entity_description.observe_ready,
-            entity_description.observe_status,
+            observe_alarms=entity_description.observe_alarms,
+            observe_ready=entity_description.observe_ready,
+            observe_status=entity_description.observe_status,
         )
         self.entity_description = entity_description
         self._attr_unique_id = f"{self._area_unique_id}_{entity_description.key}"

@@ -1,7 +1,5 @@
 """Tests for the serial_port_selector usb dependency pylint plugin."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

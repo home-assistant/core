@@ -3,6 +3,9 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
@@ -10,10 +13,6 @@ from homeassistant.components.lyngdorf.const import SSDP_ST
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
-
-from tests.common import MockConfigEntry
-from tests.components.diagnostics import get_diagnostics_for_config_entry
-from tests.typing import ClientSessionGenerator
 
 
 @pytest.fixture
@@ -64,3 +63,24 @@ async def test_diagnostics_includes_ssdp_description(
         )
 
     assert result["ssdp"] == snapshot
+
+
+@pytest.mark.usefixtures("receiver_without_optional_features")
+async def test_diagnostics_without_optional_features(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test features the model lacks report as empty."""
+    state = (
+        await get_diagnostics_for_config_entry(hass, hass_client, init_integration)
+    )["state"]
+
+    assert state["sound_mode"] is None
+    assert state["available_sound_modes"] == []
+    assert state["audio_input"] is None
+    assert state["available_audio_inputs"] == []
+    assert state["streaming_source"] is None
+    assert state["available_stream_types"] == []
+    assert state["voicing"] is None
+    assert state["available_voicings"] == []

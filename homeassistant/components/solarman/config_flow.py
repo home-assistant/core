@@ -60,6 +60,9 @@ class SolarmanConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 device_info = config_data.get(CONF_DEVICE, config_data)
 
+                if device_info[CONF_TYPE] not in MODEL_NAME_MAP:
+                    return self.async_abort(reason="unsupported_device")
+
                 self.device_sn = device_info[CONF_SN]
                 self.model = device_info[CONF_TYPE]
                 self.mac = dr.format_mac(device_info[CONF_MAC])
@@ -93,9 +96,14 @@ class SolarmanConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle zeroconf discovery."""
+        model = discovery_info.properties.get(CONF_PRODUCT_TYPE)
+        device_sn = discovery_info.properties.get(CONF_SERIAL)
+        if model not in MODEL_NAME_MAP or not device_sn:
+            return self.async_abort(reason="unsupported_device")
+
         self.host = discovery_info.host
-        self.model = discovery_info.properties[CONF_PRODUCT_TYPE]
-        self.device_sn = discovery_info.properties[CONF_SERIAL]
+        self.model = model
+        self.device_sn = device_sn
 
         self.client = Solarman(
             async_get_clientsession(self.hass), self.host, DEFAULT_PORT
@@ -138,17 +146,14 @@ class SolarmanConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        self._set_confirm_only()
-
         name = f"{self.model} ({self.device_sn})"
         self.context["title_placeholders"] = {"name": name}
 
         return self.async_show_form(
             step_id="discovery_confirm",
             description_placeholders={
-                CONF_MODEL: self.model,
-                CONF_SN: self.device_sn,
-                CONF_HOST: self.host,
-                CONF_MAC: self.mac or "",
+                "model": self.model,
+                "sn": self.device_sn,
+                "host": self.host,
             },
         )

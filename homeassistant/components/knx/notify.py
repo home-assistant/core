@@ -1,6 +1,6 @@
 """Support for KNX notify entities."""
 
-from typing import override
+from typing import Any, override
 
 from xknx.devices import Notification as XknxNotification
 
@@ -65,7 +65,9 @@ class _KnxNotify(NotifyEntity):
     _device: XknxNotification
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification to knx bus."""
         await self._device.set(message)
 
@@ -108,9 +110,10 @@ class KnxUiNotify(_KnxNotify, KnxUiEntity):
             entity_config=config.entity,
         )
         knx_conf = config.knx
+        assert knx_conf.ga_send.dpt is not None  # required for notify
         self._device = XknxNotification(
             knx_module.xknx,
-            name=config.entity.xknx_name,
+            name=config.entity.name,
             group_address=knx_conf.ga_send.write,
             value_type=knx_conf.ga_send.dpt,
         )

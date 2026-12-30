@@ -2,37 +2,33 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
 from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_THERMOSTAT
 from pyhap.service import Service
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_OFF,
     FAN_ON,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_SWING_MODE,
     SWING_OFF,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import State, callback
 from homeassistant.util.percentage import percentage_to_ordered_list_item
@@ -85,6 +81,14 @@ HC_HASS_TO_HOMEKIT_FAN_STATE = {
 }
 
 
+def _get_fan_active(state: State | None) -> int:
+    """Return the HomeKit Active value for the linked climate fan."""
+    if state is None or state.state in CLIMATE_INACTIVE_STATES:
+        return 0
+    fan_mode = state.attributes.get(ClimateEntityStateAttribute.FAN_MODE)
+    return int(not isinstance(fan_mode, str) or fan_mode.lower() != FAN_OFF)
+
+
 class HomeKitClimateAccessory(HomeAccessory):
     """Base class for the Thermostat and HeaterCooler accessories."""
 
@@ -102,11 +106,14 @@ class HomeKitClimateAccessory(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize the shared climate accessory state."""
         super().__init__(*args, category=CATEGORY_THERMOSTAT)
-        self._unit = self.hass.config.units.temperature_unit
-
         state = self.hass.states.get(self.entity_id)
         assert state
         attributes = state.attributes
+        # A state restored from an old registry entry can lack the capability
+        self._unit = attributes.get(
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT,
+            self.hass.config.units.temperature_unit,
+        )
         features = attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
 
         # ``fan_modes`` maps lowercased names to their original casing;
@@ -141,8 +148,25 @@ class HomeKitClimateAccessory(HomeAccessory):
                 ClimateEntityCapabilityAttribute.FAN_MODES,
                 ClimateEntityCapabilityAttribute.SWING_MODES,
                 ClimateEntityCapabilityAttribute.HVAC_MODES,
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT,
             )
         )
+
+    @callback
+    @override
+    def async_update_state_callback(self, new_state: State | None) -> None:
+        """Reload when the temperature unit changed, also across an unavailable state."""
+        if (
+            new_state is not None
+            and new_state.state != STATE_UNAVAILABLE
+            and new_state.attributes.get(
+                ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT, self._unit
+            )
+            != self._unit
+        ):
+            self.async_reload()
+            return
+        super().async_update_state_callback(new_state)
 
     def get_temperature_range(self, state: State) -> tuple[float, float]:
         """Return the min and max temperature range."""
@@ -184,7 +208,7 @@ class HomeKitClimateAccessory(HomeAccessory):
         Subclasses can override this to serialize their writes.
         """
         self.async_call_service(
-            CLIMATE_DOMAIN, service, {ATTR_ENTITY_ID: self.entity_id, **params}
+            CLIMATE_DOMAIN, service, {TargetKey.ENTITY_ID: self.entity_id, **params}
         )
 
     def _update_temperature_char(
@@ -225,8 +249,8 @@ class HomeKitClimateAccessory(HomeAccessory):
             cool_char.properties[PROP_MAX_VALUE],
         )
         return {
-            ATTR_TARGET_TEMP_HIGH: self._temperature_to_states(high),
-            ATTR_TARGET_TEMP_LOW: self._temperature_to_states(low),
+            ClimateServiceArgument.TARGET_TEMP_HIGH: self._temperature_to_states(high),
+            ClimateServiceArgument.TARGET_TEMP_LOW: self._temperature_to_states(low),
         }
 
     def _temperature_to_homekit(self, temp: float) -> float:
@@ -243,12 +267,12 @@ class HomeKitClimateAccessory(HomeAccessory):
         if not self.ordered_fan_speeds or not 0 < speed <= 100:
             return None
         mode = fan_speed_to_mode(self.ordered_fan_speeds, self.fan_modes, speed)
-        return {ATTR_FAN_MODE: mode}
+        return {ClimateServiceArgument.FAN_MODE: mode}
 
     def _set_fan_speed(self, speed: int) -> None:
         """Send the climate fan mode for a HomeKit rotation speed."""
         if (params := self._fan_speed_params(speed)) is not None:
-            self._dispatch_climate_write(SERVICE_SET_FAN_MODE, params)
+            self._dispatch_climate_write(ClimateService.SET_FAN_MODE, params)
 
     def _swing_mode_params(self, swing_on: int) -> dict[str, Any] | None:
         """Return the set_swing_mode data for a HomeKit swing toggle."""
@@ -256,13 +280,15 @@ class HomeKitClimateAccessory(HomeAccessory):
             return None
         _LOGGER.debug("%s: Set swing mode to %s", self.entity_id, swing_on)
         return {
-            ATTR_SWING_MODE: self.swing_on_mode if swing_on else self.swing_off_mode
+            ClimateServiceArgument.SWING_MODE: self.swing_on_mode
+            if swing_on
+            else self.swing_off_mode
         }
 
     def _set_swing_mode(self, swing_on: int) -> None:
         """Send the climate swing mode for a HomeKit swing toggle."""
         if (params := self._swing_mode_params(swing_on)) is not None:
-            self._dispatch_climate_write(SERVICE_SET_SWING_MODE, params)
+            self._dispatch_climate_write(ClimateService.SET_SWING_MODE, params)
 
     def _update_fan_speed_char(self, attributes: Mapping[str, Any]) -> None:
         """Update the rotation speed characteristic from the current fan mode."""
@@ -335,13 +361,16 @@ class HomeKitClimateAccessory(HomeAccessory):
         """Send the climate fan mode for a HomeKit fan active toggle."""
         _LOGGER.debug("%s: Set fan active to %s", self.entity_id, active)
         if FAN_OFF not in self.fan_modes:
-            _LOGGER.debug(
-                "%s: Fan does not support off, resetting to on", self.entity_id
+            _LOGGER.debug("%s: Fan does not support off", self.entity_id)
+            self._reject_char_write(
+                self.char_fan_active,
+                _get_fan_active(self.hass.states.get(self.entity_id)),
             )
-            self._reject_char_write(self.char_fan_active, 1)
             return
         mode = self._get_on_mode() if active else self.fan_modes[FAN_OFF]
-        self._dispatch_climate_write(SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: mode})
+        self._dispatch_climate_write(
+            ClimateService.SET_FAN_MODE, {ClimateServiceArgument.FAN_MODE: mode}
+        )
 
     def _set_fan_auto(self, auto: int) -> None:
         """Send the climate fan mode for a HomeKit fan auto toggle.
@@ -351,7 +380,9 @@ class HomeKitClimateAccessory(HomeAccessory):
         """
         _LOGGER.debug("%s: Set fan auto to %s", self.entity_id, auto)
         mode = self.fan_modes[FAN_AUTO] if auto else self._get_on_mode()
-        self._dispatch_climate_write(SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: mode})
+        self._dispatch_climate_write(
+            ClimateService.SET_FAN_MODE, {ClimateServiceArgument.FAN_MODE: mode}
+        )
 
     @callback
     def _async_update_fan_service(self, new_state: State) -> None:
@@ -361,10 +392,11 @@ class HomeKitClimateAccessory(HomeAccessory):
         self._update_swing_char(attributes)
         self._update_fan_speed_char(attributes)
 
-        fan_mode = attributes.get(ClimateEntityStateAttribute.FAN_MODE)
-        fan_mode_lower = fan_mode.lower() if isinstance(fan_mode, str) else None
         if CHAR_TARGET_FAN_STATE in self.fan_chars:
-            self.char_target_fan_state.set_value(1 if fan_mode_lower == FAN_AUTO else 0)
+            fan_mode = attributes.get(ClimateEntityStateAttribute.FAN_MODE)
+            self.char_target_fan_state.set_value(
+                int(isinstance(fan_mode, str) and fan_mode.lower() == FAN_AUTO)
+            )
 
         if CHAR_CURRENT_FAN_STATE in self.fan_chars and (
             hvac_action := attributes.get(ClimateEntityStateAttribute.HVAC_ACTION)
@@ -373,9 +405,4 @@ class HomeKitClimateAccessory(HomeAccessory):
                 HC_HASS_TO_HOMEKIT_FAN_STATE[hvac_action]
             )
 
-        self.char_fan_active.set_value(
-            int(
-                new_state.state not in CLIMATE_INACTIVE_STATES
-                and fan_mode_lower != FAN_OFF
-            )
-        )
+        self.char_fan_active.set_value(_get_fan_active(new_state))

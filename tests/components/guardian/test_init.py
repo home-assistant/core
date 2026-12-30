@@ -4,13 +4,12 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.guardian import CONF_UID, DOMAIN
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture(name="platforms")
@@ -24,7 +23,7 @@ async def test_paired_sensor_via_device_id(
     freezer: FrozenDateTimeFactory,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
-    setup_guardian: None,  # relies on config_entry fixture
+    setup_guardian: None,
 ) -> None:
     """Test that a paired sensor is linked to the valve controller via via_device_id."""
     # Advance time so the sensor pair dump coordinator refreshes and discovers the

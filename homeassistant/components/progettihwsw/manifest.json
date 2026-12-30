@@ -1,8 +1,10 @@
 {
   "domain": "progettihwsw",
   "name": "ProgettiHWSW Automation",
-  "codeowners": ["@ardaseremet"],
+  "categories": ["diy_makers.boards_hardware", "plugs_switches"],
+  "codeowners": ["@ArdaSeremet"],
   "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/progettihwsw",
   "integration_type": "device",
   "iot_class": "local_polling",

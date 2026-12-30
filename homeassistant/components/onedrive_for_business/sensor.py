@@ -4,8 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
-from onedrive_personal_sdk.const import DriveState
-from onedrive_personal_sdk.models.items import DriveQuota
+from aioonedrive.const import DriveState
+from aioonedrive.models.items import DriveQuota
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -101,11 +101,11 @@ class OneDriveDriveStateSensor(
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_translation_key = description.key
-        self._attr_unique_id = f"{coordinator.data.id}_{description.key}"
+        self._attr_unique_id = f"{coordinator.data.id.upper()}_{description.key}"
         self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
             name=coordinator.data.name or coordinator.config_entry.title,
-            identifiers={(DOMAIN, coordinator.data.id)},
+            identifiers={(DOMAIN, coordinator.data.id.upper())},
             manufacturer="Microsoft",
             model=f"OneDrive {coordinator.data.drive_type.value.capitalize()}",
         )

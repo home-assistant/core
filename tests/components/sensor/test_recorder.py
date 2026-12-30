@@ -11,6 +11,27 @@ from unittest.mock import ANY, Mock, patch
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    async_capture_events,
+    mock_platform,
+    setup_test_component_platform,
+)
+from pytest_homeassistant.components.recorder.common import (
+    assert_dict_of_states_equal_without_context_and_last_changed,
+    assert_multiple_states_equal_without_context_and_last_changed,
+    async_recorder_block_till_done,
+    async_wait_recording_done,
+    db_state_attributes_to_native,
+    db_state_to_native,
+    do_adhoc_statistics,
+    get_start_time,
+    statistics_during_period,
+)
+from pytest_homeassistant.typing import (
+    MockHAClientWebSocket,
+    RecorderInstanceContextManager,
+    WebSocketGenerator,
+)
 
 from homeassistant import loader
 from homeassistant.components.recorder import (
@@ -40,9 +61,9 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.components.recorder.util import get_instance, session_scope
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
     DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.sensor.recorder import (
@@ -50,7 +71,12 @@ from homeassistant.components.sensor.recorder import (
     STATE_CLASS_REMOVED_ISSUE,
     UNITS_CHANGED_ISSUE,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, DEGREE, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    DEGREE,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
+)
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -58,24 +84,6 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
 from .common import MockSensor
-
-from tests.common import mock_platform, setup_test_component_platform
-from tests.components.recorder.common import (
-    assert_dict_of_states_equal_without_context_and_last_changed,
-    assert_multiple_states_equal_without_context_and_last_changed,
-    async_recorder_block_till_done,
-    async_wait_recording_done,
-    db_state_attributes_to_native,
-    db_state_to_native,
-    do_adhoc_statistics,
-    get_start_time,
-    statistics_during_period,
-)
-from tests.typing import (
-    MockHAClientWebSocket,
-    RecorderInstanceContextManager,
-    WebSocketGenerator,
-)
 
 BATTERY_SENSOR_ATTRIBUTES = {
     "device_class": "battery",
@@ -198,6 +206,8 @@ def assert_issues(
         expected_issue = ir.IssueEntry(
             active=True,
             breaks_in_ha_version=None,
+            config_entry_id=None,
+            config_subentry_id=None,
             created=ANY,
             data=expected_issue_data,
             dismissed_version=None,
@@ -352,7 +362,6 @@ async def test_compile_hourly_statistics(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -377,6 +386,227 @@ async def test_compile_hourly_statistics(
         ]
     }
     assert "Error while processing event StatisticsTask" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value"),
+    [
+        ("state_class", ["measurement"]),
+        ("unit_of_measurement", ["°C"]),
+        ("device_class", ["temperature"]),
+    ],
+)
+async def test_compile_hourly_statistics_unhashable_attribute(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    attribute: str,
+    value: Any,
+) -> None:
+    """Test statistics are compiled when another sensor has an unhashable attribute.
+
+    State attributes are not validated, so an integration can set any of these to a
+    value which is not hashable. Statistics compilation uses them as dict keys and set
+    members, so the resulting TypeError escapes the session which has already inserted
+    this cycle's statistics for every sensor, discarding all of them.
+    """
+    zero = get_start_time(dt_util.utcnow())
+    await async_setup_component(hass, DOMAIN, {})
+    # Wait for the sensor recorder platform to be added
+    await async_recorder_block_till_done(hass)
+    attributes = {
+        "device_class": "temperature",
+        "state_class": "measurement",
+        "unit_of_measurement": "°C",
+    }
+    with freeze_time(zero) as freezer:
+        await async_record_states(hass, freezer, zero, "sensor.test1", attributes)
+    with freeze_time(zero) as freezer:
+        await async_record_states(
+            hass, freezer, zero, "sensor.broken", {**attributes, attribute: value}
+        )
+    await async_wait_recording_done(hass)
+
+    do_adhoc_statistics(hass, start=zero)
+    await async_wait_recording_done(hass)
+
+    assert "Error while processing event StatisticsTask" not in caplog.text
+    # The unrelated sensor's statistics must not be discarded
+    stats = statistics_during_period(hass, zero, period="5minute")
+    assert "sensor.test1" in stats
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value"),
+    [
+        ("state_class", ["measurement"]),
+        ("unit_of_measurement", ["°C"]),
+        ("device_class", ["temperature"]),
+    ],
+)
+async def test_list_statistic_ids_unhashable_attribute(
+    hass: HomeAssistant,
+    attribute: str,
+    value: Any,
+) -> None:
+    """Test listing statistic ids when a sensor has an unhashable attribute."""
+    await async_setup_component(hass, DOMAIN, {})
+    # Wait for the sensor recorder platform to be added
+    await async_recorder_block_till_done(hass)
+    attributes = {
+        "device_class": "temperature",
+        "state_class": "measurement",
+        "unit_of_measurement": "°C",
+    }
+    hass.states.async_set("sensor.test1", 10, attributes=attributes)
+    hass.states.async_set(
+        "sensor.broken", 10, attributes={**attributes, attribute: value}
+    )
+    await async_wait_recording_done(hass)
+
+    statistic_ids = await async_list_statistic_ids(hass)
+    assert [entry["statistic_id"] for entry in statistic_ids] == ["sensor.test1"]
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value"),
+    [
+        ("state_class", ["measurement"]),
+        ("unit_of_measurement", ["°C"]),
+        ("device_class", ["temperature"]),
+    ],
+)
+async def test_validate_statistics_unhashable_attribute(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    attribute: str,
+    value: Any,
+) -> None:
+    """Test validating statistics when a sensor has an unhashable attribute."""
+    await async_setup_component(hass, DOMAIN, {})
+    await async_recorder_block_till_done(hass)
+    client = await hass_ws_client()
+
+    hass.states.async_set(
+        "sensor.broken",
+        10,
+        attributes={
+            "device_class": "temperature",
+            "state_class": "measurement",
+            "unit_of_measurement": "°C",
+            attribute: value,
+        },
+    )
+    await hass.async_block_till_done()
+
+    await assert_validation_result(hass, client, {}, {})
+
+
+@pytest.mark.parametrize(
+    ("unit", "unit_class", "supported_unit"),
+    [
+        pytest.param(
+            "°C", "temperature", "K, °C, °F", id="metadata_unit_with_converter"
+        ),
+        pytest.param("beats", None, "beats", id="metadata_unit_without_converter"),
+    ],
+)
+async def test_validate_statistics_unhashable_unit_with_metadata(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    unit: str,
+    unit_class: str | None,
+    supported_unit: str,
+) -> None:
+    """Test validating statistics of a recorded sensor whose unit is not hashable."""
+    now = get_start_time(dt_util.utcnow())
+    await async_setup_component(hass, DOMAIN, {})
+    await async_recorder_block_till_done(hass)
+    client = await hass_ws_client()
+    attributes = {"state_class": "measurement", "unit_of_measurement": unit}
+
+    hass.states.async_set(
+        "sensor.test", 10, attributes=attributes, timestamp=now.timestamp()
+    )
+    await async_recorder_block_till_done(hass)
+    do_adhoc_statistics(hass, start=now)
+    await async_recorder_block_till_done(hass)
+    await assert_statistic_ids(
+        hass, [{"statistic_id": "sensor.test", "unit_of_measurement": unit}]
+    )
+
+    hass.states.async_set(
+        "sensor.test",
+        11,
+        attributes={**attributes, "unit_of_measurement": [unit]},
+        timestamp=now.timestamp(),
+    )
+    await async_recorder_block_till_done(hass)
+
+    # An unhashable unit can never match the unit of the recorded statistics
+    expected = {
+        "sensor.test": [
+            {
+                "data": {
+                    "metadata_unit": unit,
+                    "metadata_unit_class": unit_class,
+                    "state_unit": [unit],
+                    "state_unit_class": None,
+                    "statistic_id": "sensor.test",
+                    "supported_unit": supported_unit,
+                },
+                "type": UNITS_CHANGED_ISSUE,
+            }
+        ],
+    }
+    await assert_validation_result(hass, client, expected, {UNITS_CHANGED_ISSUE})
+
+
+@pytest.mark.parametrize(
+    "units",
+    [
+        # The first state determines the unit class, without a converter the units
+        # of all states are collected
+        pytest.param([["°C"], "°C"], id="malformed_first"),
+        # With a converter, each state's unit is checked against the valid units
+        pytest.param(["°C", ["°C"], "°C"], id="malformed_between"),
+    ],
+)
+async def test_compile_hourly_statistics_unhashable_unit_in_history(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    units: list[Any],
+) -> None:
+    """Test a historical state with an unhashable unit is left out of statistics.
+
+    Only the current state is checked when picking the sensors to compile statistics
+    for, so a state with a malformed unit earlier in the period is still in the
+    history which is compiled.
+    """
+    zero = get_start_time(dt_util.utcnow())
+    await async_setup_component(hass, DOMAIN, {})
+    # Wait for the sensor recorder platform to be added
+    await async_recorder_block_till_done(hass)
+    attributes = {"device_class": "temperature", "state_class": "measurement"}
+    with freeze_time(zero) as freezer:
+        for minute, unit in enumerate(units):
+            freezer.move_to(zero + timedelta(minutes=minute))
+            hass.states.async_set(
+                "sensor.test1",
+                # The malformed state's value would stand out in the statistics
+                10 if isinstance(unit, str) else 100,
+                attributes={**attributes, "unit_of_measurement": unit},
+                timestamp=(zero + timedelta(minutes=minute)).timestamp(),
+            )
+    await async_wait_recording_done(hass)
+
+    do_adhoc_statistics(hass, start=zero)
+    await async_wait_recording_done(hass)
+
+    assert "Error while processing event StatisticsTask" not in caplog.text
+    # Only the state with a valid unit is compiled
+    stats = statistics_during_period(hass, zero, period="5minute")
+    assert stats["sensor.test1"][0]["mean"] == pytest.approx(10)
+    assert stats["sensor.test1"][0]["max"] == pytest.approx(10)
 
 
 async def test_compile_hourly_statistics_angle(
@@ -410,7 +640,6 @@ async def test_compile_hourly_statistics_angle(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -525,7 +754,6 @@ async def test_compile_hourly_statistics_with_some_same_last_updated(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -618,7 +846,6 @@ async def test_compile_hourly_statistics_with_some_same_last_updated_angle(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -762,7 +989,6 @@ async def test_compile_hourly_statistics_with_all_same_last_updated(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": False,
             "name": None,
@@ -905,7 +1131,6 @@ async def test_compile_hourly_statistics_only_state_is_at_end_of_period(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": False,
             "name": None,
@@ -989,7 +1214,6 @@ async def test_compile_hourly_statistics_purged_state_changes(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1076,7 +1300,6 @@ async def test_compile_hourly_statistics_ignore_future_state(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1169,7 +1392,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1179,7 +1401,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         },
         {
             "display_unit_of_measurement": "invalid",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1190,7 +1411,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         },
         {
             "display_unit_of_measurement": None,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1202,7 +1422,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test6",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1213,7 +1432,6 @@ async def test_compile_hourly_statistics_wrong_unit(
         {
             "statistic_id": "sensor.test7",
             "display_unit_of_measurement": "°C",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -1385,7 +1603,6 @@ async def test_compile_hourly_sum_statistics_amount(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": statistics_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1590,7 +1807,6 @@ async def test_compile_hourly_sum_statistics_amount_reset_every_state_change(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1700,7 +1916,6 @@ async def test_compile_hourly_sum_statistics_amount_invalid_last_reset(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1797,7 +2012,6 @@ async def test_compile_hourly_sum_statistics_nan_inf_state(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -1945,7 +2159,6 @@ async def test_compile_hourly_sum_statistics_negative_state(
     statistic_ids = await async_list_statistic_ids(hass)
     assert {
         "display_unit_of_measurement": display_unit,
-        "has_mean": False,
         "mean_type": StatisticMeanType.NONE,
         "has_sum": True,
         "name": None,
@@ -2048,7 +2261,6 @@ async def test_compile_hourly_sum_statistics_total_no_reset(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2162,7 +2374,6 @@ async def test_compile_hourly_sum_statistics_total_increasing(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2290,7 +2501,6 @@ async def test_compile_hourly_sum_statistics_total_increasing_small_dip(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2395,7 +2605,6 @@ async def test_compile_hourly_energy_statistics_unsupported(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2498,7 +2707,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2509,7 +2717,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test2",
             "display_unit_of_measurement": "kWh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -2520,7 +2727,6 @@ async def test_compile_hourly_energy_statistics_multiple(
         {
             "statistic_id": "sensor.test3",
             "display_unit_of_measurement": "Wh",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -3274,7 +3480,6 @@ async def test_list_statistic_ids(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
             "mean_type": mean_type,
             "has_sum": statistic_type == "sum",
             "name": None,
@@ -3291,7 +3496,6 @@ async def test_list_statistic_ids(
                 {
                     "statistic_id": "sensor.test1",
                     "display_unit_of_measurement": display_unit,
-                    "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
                     "mean_type": mean_type,
                     "has_sum": statistic_type == "sum",
                     "name": None,
@@ -3399,7 +3603,6 @@ async def test_compile_hourly_statistics_changing_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3435,7 +3638,6 @@ async def test_compile_hourly_statistics_changing_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3527,7 +3729,6 @@ async def test_compile_hourly_statistics_changing_units_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "cats",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3610,7 +3811,6 @@ async def test_compile_hourly_statistics_changing_units_3(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3646,7 +3846,6 @@ async def test_compile_hourly_statistics_changing_units_3(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3762,7 +3961,6 @@ async def test_compile_hourly_statistics_convert_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit_1,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3810,7 +4008,6 @@ async def test_compile_hourly_statistics_convert_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit_2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -3891,7 +4088,6 @@ async def test_compile_hourly_statistics_convert_zero_to_inverse_unit(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "km/kWh",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4063,7 +4259,6 @@ async def test_compile_hourly_statistics_equivalent_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4095,7 +4290,6 @@ async def test_compile_hourly_statistics_equivalent_units_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4208,7 +4402,6 @@ async def test_compile_hourly_statistics_equivalent_units_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4311,7 +4504,6 @@ async def test_compile_hourly_statistics_custom_equivalent_units(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": state_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4494,7 +4686,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_1,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4546,7 +4737,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_2,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4607,7 +4797,6 @@ async def test_compile_hourly_statistics_changing_device_class_1(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": unit_3,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4713,7 +4902,6 @@ async def test_compile_hourly_statistics_changing_device_class_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4763,7 +4951,6 @@ async def test_compile_hourly_statistics_changing_device_class_2(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": display_unit,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4852,7 +5039,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": None,
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -4866,7 +5052,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         "sensor.test1": (
             1,
             {
-                "has_mean": True,
                 "mean_type": StatisticMeanType.ARITHMETIC,
                 "has_sum": False,
                 "name": None,
@@ -4897,7 +5082,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": None,
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -4911,7 +5095,6 @@ async def test_compile_hourly_statistics_changing_state_class(
         "sensor.test1": (
             1,
             {
-                "has_mean": False,
                 "mean_type": StatisticMeanType.NONE,
                 "has_sum": True,
                 "name": None,
@@ -5138,7 +5321,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test1",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5149,7 +5331,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test2",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5160,7 +5341,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test3",
             "display_unit_of_measurement": "%",
-            "has_mean": True,
             "mean_type": StatisticMeanType.ARITHMETIC,
             "has_sum": False,
             "name": None,
@@ -5171,7 +5351,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test4",
             "display_unit_of_measurement": "EUR",
-            "has_mean": False,
             "mean_type": StatisticMeanType.NONE,
             "has_sum": True,
             "name": None,
@@ -5182,7 +5361,6 @@ async def test_compile_statistics_hourly_daily_monthly_summary(
         {
             "statistic_id": "sensor.test5",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -6558,6 +6736,7 @@ async def _one_hour_stats(hass: HomeAssistant, start: datetime) -> datetime:
 )
 async def test_update_statistics_issues(
     hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
     units,
     attributes,
 ) -> None:
@@ -6598,6 +6777,23 @@ async def test_update_statistics_issues(
         }
     }
     assert_issues(hass, expected)
+
+    # Ignore the issue, it's kept ignored while still valid
+    ir.async_ignore_issue(hass, DOMAIN, "state_class_removed_sensor.test", True)
+    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+    now = await _one_hour_stats(hass, now)
+    issue = issue_registry.async_get_issue(DOMAIN, "state_class_removed_sensor.test")
+    assert issue is not None
+    assert issue.dismissed_version is not None
+    assert events == []
+
+    # State class restored, the issue is deleted
+    hass.states.async_set(
+        "sensor.test", 14, attributes=attributes, timestamp=now.timestamp()
+    )
+    await hass.async_block_till_done()
+    now = await _one_hour_stats(hass, now)
+    assert_issues(hass, {})
 
 
 @pytest.mark.parametrize(
@@ -6826,8 +7022,8 @@ async def test_exclude_attributes(hass: HomeAssistant) -> None:
 
     states: list[State] = await hass.async_add_executor_job(_fetch_states)
     assert len(states) == 1
-    assert ATTR_OPTIONS not in states[0].attributes
-    assert ATTR_FRIENDLY_NAME in states[0].attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in states[0].attributes
+    assert EntityStateAttribute.FRIENDLY_NAME in states[0].attributes
 
 
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
@@ -6842,10 +7038,32 @@ async def test_exclude_attributes(hass: HomeAssistant) -> None:
 )
 async def test_clean_up_repairs(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Test cleaning up repairs."""
+    # A statistics issue created before a restart is loaded as inactive
+    hass_storage[ir.STORAGE_KEY] = {
+        "version": ir.STORAGE_VERSION_MAJOR,
+        "minor_version": ir.STORAGE_VERSION_MINOR,
+        "data": {
+            "issues": [
+                {
+                    "config_entry_id": None,
+                    "config_subentry_id": None,
+                    "created": "2022-07-19T09:41:13.746514+00:00",
+                    "dismissed_version": None,
+                    "domain": DOMAIN,
+                    "is_persistent": False,
+                    "issue_id": "units_changed_sensor.inactive",
+                },
+            ]
+        },
+    }
+    await issue_registry.async_load()
+    assert not issue_registry.issues[(DOMAIN, "units_changed_sensor.inactive")].active
+
     await async_setup_component(hass, DOMAIN, {})
     client = await hass_ws_client()
 
@@ -6861,21 +7079,32 @@ async def test_clean_up_repairs(
             translation_key="",
         )
 
-    create_issue("test", "test_issue", None)
+    create_issue("test", "state_class_removed_sensor.test", None)
     create_issue(DOMAIN, "test_issue_1", None)
     create_issue(DOMAIN, "test_issue_2", {"issue_type": "another_issue"})
-    create_issue(DOMAIN, "test_issue_3", {"issue_type": STATE_CLASS_REMOVED_ISSUE})
-    create_issue(DOMAIN, "test_issue_4", {"issue_type": UNITS_CHANGED_ISSUE})
-    create_issue(DOMAIN, "test_issue_5", {"issue_type": MEAN_TYPE_CHANGED_ISSUE})
+    create_issue(
+        DOMAIN,
+        "state_class_removed_sensor.test",
+        {"issue_type": STATE_CLASS_REMOVED_ISSUE},
+    )
+    create_issue(
+        DOMAIN, "units_changed_sensor.test", {"issue_type": UNITS_CHANGED_ISSUE}
+    )
+    create_issue(
+        DOMAIN,
+        "mean_type_changed_sensor.test",
+        {"issue_type": MEAN_TYPE_CHANGED_ISSUE},
+    )
 
     # Check the issues
     assert set(issue_registry.issues) == {
-        ("test", "test_issue"),
+        ("test", "state_class_removed_sensor.test"),
         ("sensor", "test_issue_1"),
         ("sensor", "test_issue_2"),
-        ("sensor", "test_issue_3"),
-        ("sensor", "test_issue_4"),
-        ("sensor", "test_issue_5"),
+        ("sensor", "state_class_removed_sensor.test"),
+        ("sensor", "units_changed_sensor.test"),
+        ("sensor", "mean_type_changed_sensor.test"),
+        ("sensor", "units_changed_sensor.inactive"),
     }
 
     # Request update of issues
@@ -6885,7 +7114,7 @@ async def test_clean_up_repairs(
 
     # Check the issues
     assert set(issue_registry.issues) == {
-        ("test", "test_issue"),
+        ("test", "state_class_removed_sensor.test"),
         ("sensor", "test_issue_1"),
         ("sensor", "test_issue_2"),
     }
@@ -6927,7 +7156,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -6984,7 +7212,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,
@@ -7014,7 +7241,6 @@ async def test_validate_statistics_mean_type_changed(
         {
             "statistic_id": "sensor.wind_direction",
             "display_unit_of_measurement": DEGREE,
-            "has_mean": False,
             "mean_type": StatisticMeanType.CIRCULAR,
             "has_sum": False,
             "name": None,

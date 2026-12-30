@@ -1,5 +1,6 @@
 """Bosch Smart Home Controller base entity."""
 
+from functools import partial
 from typing import override
 
 from boschshcpy import SHCDevice
@@ -10,6 +11,21 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
+
+
+def light_attached_child_lock_suffix(device_id: str) -> str:
+    """Return the child lock unique ID suffix of a Light Control II channel.
+
+    The channels of one Light/shutter control II module share the module's
+    serial, so ``{serial}_child_lock`` alone is not unique. Every channel
+    adds its channel number, taken from its own device ID
+    (``hdm:ZigBee:<serial>#<channel>``), so the unique ID does not depend on
+    which other channels the controller reports.
+    """
+    _, separator, channel = device_id.rpartition("#")
+    if not separator:
+        return "child_lock"
+    return f"{channel}_child_lock"
 
 
 async def async_remove_devices(
@@ -46,13 +62,10 @@ class SHCBaseEntity(Entity):
             else:
                 self.schedule_update_ha_state()
 
-        self._device.subscribe_callback(self.entity_id, on_state_changed)
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe from SHC events."""
-        await super().async_will_remove_from_hass()
-        self._device.unsubscribe_callback(self.entity_id)
+        self._device.subscribe_callback(self.unique_id, on_state_changed)
+        self.async_on_remove(
+            partial(self._device.unsubscribe_callback, self.unique_id, on_state_changed)
+        )
 
     @property
     def device_id(self) -> str:
@@ -82,7 +95,7 @@ class SHCEntity(SHCBaseEntity):
         if hub := dr.async_get(hass).async_get_device_by_identifier(
             (DOMAIN, device.root_device_id), entry_id
         ):
-            device_info["via_device_id"] = hub.id
+            device_info.via_device_id = hub.id
         self._attr_device_info = device_info
         super().__init__(device=device, parent_id=parent_id, entry_id=entry_id)
 
@@ -95,14 +108,10 @@ class SHCEntity(SHCBaseEntity):
             self.schedule_update_ha_state()
 
         for service in self._device.device_services:
-            service.subscribe_callback(self.entity_id, on_state_changed)
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe from SHC events."""
-        await super().async_will_remove_from_hass()
-        for service in self._device.device_services:
-            service.unsubscribe_callback(self.entity_id)
+            service.subscribe_callback(self.unique_id, on_state_changed)
+            self.async_on_remove(
+                partial(service.unsubscribe_callback, self.unique_id, on_state_changed)
+            )
 
     @property
     @override

@@ -9,7 +9,10 @@ from fivem import FiveM, FiveMServerOfflineError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailedUnreachable,
+)
 
 from .const import (
     ATTR_PLAYERS_LIST,
@@ -34,7 +37,7 @@ class FiveMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize server instance."""
         self.unique_id = entry.entry_id
         self.server = None
-        self.version = None
+        self.version: str | None = None
         self.game_name: str | None = None
 
         self.host = entry.data[CONF_HOST]
@@ -55,7 +58,7 @@ class FiveMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the FiveM server."""
         info = await self._fivem.get_info_raw()
         self.server = info["server"]
-        self.version = info["version"]
+        self.version = str(info["version"])
         self.game_name = info["vars"]["gamename"]
 
     @override
@@ -64,7 +67,7 @@ class FiveMDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             server = await self._fivem.get_server()
         except FiveMServerOfflineError as err:
-            raise UpdateFailed from err
+            raise UpdateFailedUnreachable from err
 
         players_list: list[str] = [player.name for player in server.players]
         players_list.sort()

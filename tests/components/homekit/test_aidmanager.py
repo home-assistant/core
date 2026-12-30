@@ -4,6 +4,7 @@ import os
 from unittest.mock import patch
 
 from fnv_hash_fast import fnv1a_32
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homekit.aidmanager import (
     AccessoryAidStorage,
@@ -13,8 +14,6 @@ from homeassistant.components.homekit.aidmanager import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import STORAGE_DIR
-
-from tests.common import MockConfigEntry
 
 
 async def test_aid_generation(
@@ -670,7 +669,7 @@ async def test_entity_is_allocated(
     with patch(
         "homeassistant.components.homekit.aidmanager.AccessoryAidStorage.async_schedule_save"
     ):
-        aid_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+        aid_storage = AccessoryAidStorage(hass, config_entry)
     await aid_storage.async_initialize()
 
     # Nothing allocated yet
@@ -696,7 +695,7 @@ async def test_accessory_type_round_trip(hass: HomeAssistant) -> None:
     """Test the stored accessory type persists through storage."""
     config_entry = MockConfigEntry(domain="test", data={})
     config_entry.add_to_hass(hass)
-    aid_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+    aid_storage = AccessoryAidStorage(hass, config_entry)
     await aid_storage.async_initialize()
     assert aid_storage.get_accessory_type("climate.demo") is None
 
@@ -708,14 +707,14 @@ async def test_accessory_type_round_trip(hass: HomeAssistant) -> None:
     aid_storage.async_set_accessory_type("climate.demo", "heater_cooler")
     await aid_storage.async_save()
 
-    fresh_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+    fresh_storage = AccessoryAidStorage(hass, config_entry)
     await fresh_storage.async_initialize()
     assert fresh_storage.get_accessory_type("climate.demo") == "heater_cooler"
 
     fresh_storage.async_set_accessory_type("climate.demo", None)
     await fresh_storage.async_save()
 
-    final_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+    final_storage = AccessoryAidStorage(hass, config_entry)
     await final_storage.async_initialize()
     assert final_storage.get_accessory_type("climate.demo") is None
 
@@ -736,7 +735,7 @@ async def test_accessory_type_survives_repeated_unique_id_changes(
         "climate", "device", "u1", device_id=device_entry.id
     )
 
-    aid_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+    aid_storage = AccessoryAidStorage(hass, config_entry)
     await aid_storage.async_initialize()
     aid_storage.async_set_accessory_type(climate_ent.entity_id, "heater_cooler")
 
@@ -769,7 +768,7 @@ async def test_accessory_type_survives_entity_renames(
         "climate", "device", "unique_id", device_id=device_entry.id
     )
 
-    aid_storage = AccessoryAidStorage(hass, config_entry.entry_id)
+    aid_storage = AccessoryAidStorage(hass, config_entry)
     await aid_storage.async_initialize()
 
     aid_storage.async_set_accessory_type(climate_ent.entity_id, "heater_cooler")

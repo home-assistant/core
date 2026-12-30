@@ -3,17 +3,16 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import initialize_entry
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -39,29 +38,43 @@ async def test_platform_setup_and_discovery(
 
 
 @pytest.mark.parametrize(
-    "mock_device_code",
-    ["sd_lr33znaodtyarrrz"],
+    ("mock_device_code", "entity_id", "code"),
+    [
+        pytest.param(
+            "sd_lr33znaodtyarrrz",
+            "button.v20_reset_duster_cloth",
+            "reset_duster_cloth",
+            id="reset_duster_cloth",
+        ),
+        pytest.param(
+            "msp_unvgwjvxa1dgmzjz",
+            "button.smart_litter_box_start_cleaning",
+            "start",
+            id="start_cleaning",
+        ),
+    ],
 )
 async def test_action(
     hass: HomeAssistant,
     mock_manager: Manager,
     mock_config_entry: MockConfigEntry,
     mock_device: CustomerDevice,
+    entity_id: str,
+    code: str,
 ) -> None:
     """Test button action."""
-    entity_id = "button.v20_reset_duster_cloth"
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
 
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
     await hass.services.async_call(
         BUTTON_DOMAIN,
-        SERVICE_PRESS,
+        ButtonService.PRESS,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
         },
         blocking=True,
     )
     mock_manager.send_commands.assert_called_once_with(
-        mock_device.id, [{"code": "reset_duster_cloth", "value": True}]
+        mock_device.id, [{"code": code, "value": True}]
     )

@@ -6,6 +6,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from httpx2 import HTTPStatusError, RequestError, TimeoutException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 from pythonxbox.api.provider.people.models import PeopleResponse
 
 from homeassistant import config_entries
@@ -31,10 +34,6 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 
 from .conftest import CLIENT_ID
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 
 @pytest.mark.usefixtures(
@@ -88,7 +87,7 @@ async def test_full_flow(
     )
 
     with patch(
-        "homeassistant.components.xbox.async_setup_entry", return_value=True
+        "homeassistant.components.xbox.async_setup_entry", return_value=None
     ) as mock_setup:
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -181,7 +180,7 @@ async def test_discovery(
     )
 
     with patch(
-        "homeassistant.components.xbox.async_setup_entry", return_value=True
+        "homeassistant.components.xbox.async_setup_entry", return_value=None
     ) as mock_setup:
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -789,8 +788,11 @@ async def test_flow_reauth(
         },
     )
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_schedule_reload"
+    ) as mock_reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        await hass.async_block_till_done()
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
@@ -799,6 +801,8 @@ async def test_flow_reauth(
 
     assert config_entry.data["token"]["refresh_token"] == "new-refresh-token"
     assert config_entry.data["token"]["access_token"] == "new-access-token"
+
+    mock_reload.assert_called_once_with(config_entry.entry_id)
 
 
 @pytest.mark.usefixtures(
@@ -859,7 +863,12 @@ async def test_flow_reauth_unique_id_mismatch(
         },
     )
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_schedule_reload"
+    ) as mock_reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
+
+    mock_reload.assert_not_called()

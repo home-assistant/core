@@ -47,7 +47,7 @@ class Network:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the Network class."""
         self._store = Store[dict[str, list[str]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True
+            hass, STORAGE_VERSION, STORAGE_KEY, atomic_writes=True, owner=DOMAIN
         )
         self._data: dict[str, list[str]] = {}
         self.adapters: list[Adapter] = []
@@ -68,6 +68,12 @@ class Network:
         """Configure from storage."""
         if not enable_adapters(self.adapters, self.configured_adapters):
             enable_auto_detected_adapters(self.adapters)
+
+    async def async_reload_adapters(self) -> None:
+        """Reload the adapters."""
+        self.adapters = await async_load_adapters()
+        self.async_configure()
+        _LOGGER.debug("Adapters: %s", self.adapters)
 
     async def async_reconfig(self, config: dict[str, Any]) -> None:
         """Reconfigure network."""

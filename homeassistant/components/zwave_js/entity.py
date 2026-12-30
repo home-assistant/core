@@ -1,12 +1,13 @@
 """Generic Z-Wave Entity Class."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, override
 
 from zwave_js_server.exceptions import BaseZwaveJSServerError
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.node import Node as ZwaveNode
+from zwave_js_server.model.endpoint import Endpoint
+from zwave_js_server.model.node import EndpointGroup, Node as ZwaveNode
 from zwave_js_server.model.value import (
     SetValueResult,
     Value as ZwaveValue,
@@ -15,10 +16,11 @@ from zwave_js_server.model.value import (
 
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity, EntityDescription
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 
 from .const import (
     DOMAIN,
@@ -28,22 +30,22 @@ from .const import (
     EVENT_VALUE_UPDATED,
     LOGGER,
 )
-from .discovery_data_template import BaseDiscoverySchemaDataTemplate
 from .helpers import (
     get_device_id,
     get_device_info,
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .models import PlatformZwaveDiscoveryInfo, ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .models import (
+    BaseDiscoverySchemaDataTemplate,
+    PlatformZwaveDiscoveryInfo,
+    ZwaveJSConfigEntry,
+)
 
 
 @dataclass(kw_only=True)
 class NewZwaveDiscoveryInfo(PlatformZwaveDiscoveryInfo):
-    """Info discovered from (primary) ZWave Value to create entity.
-
-    This is the new discovery info that will replace ZwaveDiscoveryInfo.
-    """
+    """Info discovered from (primary) ZWave Value to create entity."""
 
     entity_class: type[ZWaveBaseEntity]
     # the entity description to use
@@ -59,21 +61,22 @@ class ZWaveBaseEntity(Entity):
 
     _attr_should_poll = False
     _attr_has_entity_name = True
-    info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo
+    info: NewZwaveDiscoveryInfo
 
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a generic Z-Wave device entity."""
         self.config_entry = config_entry
         self.driver = driver
         self.info = info
         self._primary_value_removed = False
+        primary_value = info.primary_value
         # entities requiring additional values, can add extra ids to this list
-        self.watched_value_ids = {self.info.primary_value.value_id}
+        self.watched_value_ids = {primary_value.value_id}
 
         if self.info.additional_value_ids_to_watch:
             self.watched_value_ids = self.watched_value_ids.union(
@@ -81,19 +84,28 @@ class ZWaveBaseEntity(Entity):
             )
 
         # Entity class attributes
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            self.entity_description = info.entity_description
-        else:
-            if (enabled_default := info.entity_registry_enabled_default) is False:
-                self._attr_entity_registry_enabled_default = enabled_default
-            if (entity_category := info.entity_category) is not None:
-                self._attr_entity_category = entity_category
+        self.entity_description = info.entity_description
+        # The node device is precreated in the main handler. Endpoint child devices
+        # are created on demand via the device_info property for values that the
+        # device config assigns to a labeled endpoint or a non-main endpoint group.
+        self._endpoint_device: Endpoint | EndpointGroup | None = info.endpoint_device
         self._attr_name = self.generate_name()
-        self._attr_unique_id = get_unique_id(driver, self.info.primary_value.value_id)
+        self._attr_unique_id = get_unique_id(driver, primary_value.value_id)
         self._attr_assumed_state = self.info.assumed_state
-        # device is precreated in main handler
-        self._attr_device_info = DeviceInfo(
-            identifiers={get_device_id(driver, self.info.node)},
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo | ChildDeviceInfo | None:
+        """Return device info for this entity."""
+        if (endpoint_device := self._endpoint_device) is None:
+            return DeviceInfo(identifiers={get_device_id(self.driver, self.info.node)})
+        parent_device_id = dr.async_get_device_id_by_identifier(
+            self.hass,
+            get_device_id(self.driver, self.info.node),
+            config_entry_id=self.config_entry.entry_id,
+        )
+        return get_device_info(
+            self.driver, self.info.node, endpoint_device, parent_device_id
         )
 
     @callback
@@ -142,6 +154,10 @@ class ZWaveBaseEntity(Entity):
     @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added."""
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
+        )
+        self.async_on_remove(node_events.async_register_disc_info(self.info))
         # Add value_changed callbacks.
         self.async_on_remove(
             self.info.node.on(EVENT_VALUE_UPDATED, self._value_changed)
@@ -195,10 +211,8 @@ class ZWaveBaseEntity(Entity):
         primary_value = self.info.primary_value
         name = ""
         if (
-            hasattr(self, "entity_description")
-            and self.entity_description
-            and self.entity_description.name
-            and self.entity_description.name is not UNDEFINED
+            self.entity_description.name
+            and self.entity_description.name is not Undefined
         ):
             name = self.entity_description.name
 
@@ -221,22 +235,58 @@ class ZWaveBaseEntity(Entity):
         if additional_info := [item for item in (additional_info or []) if item]:
             name = f"{name} {' '.join(additional_info)}"
 
-        # Only append endpoint to name if there are equivalent values on a lower
-        # endpoint
-        if primary_value.endpoint is not None and any(
-            get_value_id_str(
-                self.info.node,
-                primary_value.command_class,
-                primary_value.property_,
-                endpoint=endpoint_idx,
-                property_key=primary_value.property_key,
-            )
-            in self.info.node.values
-            for endpoint_idx in range(primary_value.endpoint)
-        ):
-            name += f" ({primary_value.endpoint})"
+        # Disambiguate entities that would otherwise share a name because an equivalent
+        # value exists on another endpoint of the same device. On the node device a lower
+        # endpoint carrying the value appends a numeric suffix (the lowest endpoint stays
+        # unsuffixed). On a group child device every endpoint of the group that shares the
+        # value is labeled, since each endpoint's label is meaningful on its own. A
+        # per-endpoint child device holds a single endpoint, so its entities already get a
+        # clean name from that device.
+        endpoint = primary_value.endpoint
+        endpoint_device = self._endpoint_device
+        if endpoint:
+            if endpoint_device is None:
+                sibling_endpoints: Iterable[int] = range(endpoint)
+            elif isinstance(endpoint_device, EndpointGroup):
+                sibling_endpoints = [
+                    group_endpoint.index
+                    for group_endpoint in endpoint_device.endpoints
+                    if group_endpoint.index != endpoint
+                ]
+            else:
+                sibling_endpoints = ()
+            if any(
+                get_value_id_str(
+                    self.info.node,
+                    primary_value.command_class,
+                    primary_value.property_,
+                    endpoint=sibling_endpoint,
+                    property_key=primary_value.property_key,
+                )
+                in self.info.node.values
+                for sibling_endpoint in sibling_endpoints
+            ):
+                name = f"{name} {self._endpoint_name_suffix(endpoint)}".strip()
 
         return name.strip()
+
+    def _endpoint_name_suffix(self, endpoint: int) -> str:
+        """Return a suffix distinguishing an endpoint from its siblings on a device.
+
+        Inside an endpoint-group child device the endpoint's own label is more meaningful
+        than a number, so it is preferred, with the redundant group-label prefix removed
+        (the child device is already named by the group label). Falls back to the endpoint
+        index when no usable label is available.
+        """
+        if isinstance(self._endpoint_device, EndpointGroup) and (
+            label := self.info.node.endpoints[endpoint].endpoint_label
+        ):
+            group_label = self._endpoint_device.label
+            if group_label and label.startswith(group_label):
+                label = label[len(group_label) :].strip()
+            if label:
+                return label
+        return f"({endpoint})"
 
     @property
     @override
@@ -346,24 +396,14 @@ class ZWaveBaseEntity(Entity):
 
     async def _async_remove_and_rediscover(self, value: ZwaveValue) -> None:
         """Remove entity and trigger re-discovery with updated metadata."""
-        assert self.device_entry is not None
-        controller_events = (
-            self.config_entry.runtime_data.driver_events.controller_events
+        node_events = (
+            self.config_entry.runtime_data.driver_events.controller_events.node_events
         )
 
         # Remove entity first so the unique_id is freed up
         await self.async_remove()
 
-        # Now clear from discovered_value_ids and trigger re-discovery
-        # using the existing discovery info dict
-        controller_events.discovered_value_ids[self.device_entry.id].discard(
-            value.value_id
-        )
-        node_events = controller_events.node_events
-        value_updates_disc_info = node_events.value_updates_disc_info[
-            value.node.node_id
-        ]
-        node_events.async_on_value_added(value_updates_disc_info, value)
+        node_events.async_rediscover_value(value)
 
     @callback
     def get_zwave_value(

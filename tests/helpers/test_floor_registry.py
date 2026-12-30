@@ -7,12 +7,11 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_capture_events, flush_store
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.util.dt import utcnow
-
-from tests.common import async_capture_events, flush_store
 
 
 async def test_list_floors(floor_registry: fr.FloorRegistry) -> None:
@@ -689,6 +688,7 @@ async def test_migration_from_1_1(
         "version": fr.STORAGE_VERSION_MAJOR,
         "minor_version": fr.STORAGE_VERSION_MINOR,
         "key": fr.STORAGE_KEY,
+        "owner": {"domain": "homeassistant"},
         "data": {
             "floors": [
                 {

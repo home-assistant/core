@@ -1,8 +1,10 @@
 {
   "domain": "homevolt",
   "name": "Homevolt",
-  "codeowners": ["@danielhiversen", "@liudger"],
+  "categories": ["energy.solar_batteries"],
+  "codeowners": ["@Danielhiversen", "@liudger"],
   "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/homevolt",
   "integration_type": "device",
   "iot_class": "local_polling",

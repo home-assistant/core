@@ -33,7 +33,7 @@
       "alarm_label": {
         "default": "mdi:label-outline"
       },
-      "alarm_time": {
+      "next_alarm": {
         "default": "mdi:alarm"
       }
     }

@@ -35,7 +35,7 @@ class LaMarzoccoSwitchEntityDescription(
     """Description of a La Marzocco Switch."""
 
     control_fn: Callable[[LaMarzoccoMachine, bool], Coroutine[Any, Any, bool]]
-    is_on_fn: Callable[[LaMarzoccoMachine], bool]
+    is_on_fn: Callable[[LaMarzoccoMachine], bool | None]
 
 
 ENTITIES: tuple[LaMarzoccoSwitchEntityDescription, ...] = (
@@ -49,6 +49,8 @@ ENTITIES: tuple[LaMarzoccoSwitchEntityDescription, ...] = (
                     SteamBoilerLevel,
                     machine.dashboard.config[WidgetType.CM_STEAM_BOILER_LEVEL],
                 ).enabled
+                if WidgetType.CM_STEAM_BOILER_LEVEL in machine.dashboard.config
+                else None
             )
         ),
         supported_fn=(
@@ -75,6 +77,8 @@ ENTITIES: tuple[LaMarzoccoSwitchEntityDescription, ...] = (
             lambda coordinator: (
                 coordinator.device.dashboard.model_name
                 not in (ModelName.LINEA_MINI_R, ModelName.LINEA_MICRA)
+                and WidgetType.CM_STEAM_BOILER_TEMPERATURE
+                in coordinator.device.dashboard.config
             )
         ),
         bt_offline_mode=True,
@@ -106,6 +110,8 @@ MAIN_SWITCH_ENTITY = LaMarzoccoSwitchEntityDescription(
                 MachineStatus, machine.dashboard.config[WidgetType.CM_MACHINE_STATUS]
             ).mode
             is MachineMode.BREWING_MODE
+            if WidgetType.CM_MACHINE_STATUS in machine.dashboard.config
+            else None
         )
     ),
     bt_offline_mode=True,
@@ -178,7 +184,7 @@ class LaMarzoccoSwitchEntity(LaMarzoccoEntity, SwitchEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return true if device is on."""
         return self.entity_description.is_on_fn(self.coordinator.device)
 

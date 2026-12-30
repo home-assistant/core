@@ -8,29 +8,28 @@ from music_assistant_models.enums import DashboardType, EventType
 from music_assistant_models.errors import MusicAssistantError
 from music_assistant_models.player import PlayerMedia
 import pytest
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
-from homeassistant.components.music_assistant.const import (
-    ATTR_URL,
-    DASHBOARD_ID_PREFIX,
-    DOMAIN,
+from homeassistant.components.music_assistant.const import DASHBOARD_ID_PREFIX, DOMAIN
+from homeassistant.components.music_assistant.services import (
+    MusicAssistantService,
+    MusicAssistantServiceArgument,
 )
-from homeassistant.components.music_assistant.services import SERVICE_PLAY_ANNOUNCEMENT
 from homeassistant.const import (
     ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -42,9 +41,6 @@ from .common import (
     snapshot_music_assistant_entities,
     trigger_subscription_callback,
 )
-
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 KITCHEN_ENTITY_ID = "media_player.kitchen_display"
 HALLWAY_ENTITY_ID = "media_player.hallway_display"
@@ -106,11 +102,11 @@ async def _play_media(
     """Call media_player.play_media with the dashboard content type."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_CONTENT_TYPE: "dashboard",
-            ATTR_MEDIA_CONTENT_ID: media_content_id,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "dashboard",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
         },
         blocking=True,
     )
@@ -143,11 +139,20 @@ async def test_dashboard_player_entities_from_cache(
     assert state
     assert state.state == "playing"
     assert state.attributes["device_class"] == "tv"
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == "dashboard"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "now_playing/00:00:00:00:00:01"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Test Player 1"
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == "dashboard"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        == "now_playing/00:00:00:00:00:01"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Test Player 1"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == MediaPlayerEntityFeature.PLAY_MEDIA
         | MediaPlayerEntityFeature.BROWSE_MEDIA
         | MediaPlayerEntityFeature.TURN_OFF
@@ -157,7 +162,10 @@ async def test_dashboard_player_entities_from_cache(
     hallway_state = hass.states.get(HALLWAY_ENTITY_ID)
     assert hallway_state
     assert hallway_state.state == "idle"
-    assert hallway_state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
+    assert (
+        hallway_state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        is None
+    )
 
     # unmapped_player_display has an active session for a player unknown to
     # HA; the title falls back to the raw player id
@@ -165,11 +173,12 @@ async def test_dashboard_player_entities_from_cache(
     assert unmapped_state
     assert unmapped_state.state == "playing"
     assert (
-        unmapped_state.attributes[ATTR_MEDIA_CONTENT_ID]
+        unmapped_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
         == "now_playing/not-exposed-player"
     )
     assert (
-        unmapped_state.attributes[ATTR_MEDIA_TITLE] == "Now playing: not-exposed-player"
+        unmapped_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: not-exposed-player"
     )
 
 
@@ -237,11 +246,11 @@ async def test_dashboard_play_media_wrong_content_type(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: KITCHEN_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: "music",
-                ATTR_MEDIA_CONTENT_ID: "party",
+                TargetKey.ENTITY_ID: KITCHEN_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "party",
             },
             blocking=True,
         )
@@ -343,8 +352,8 @@ async def test_dashboard_turn_off(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: KITCHEN_ENTITY_ID},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: KITCHEN_ENTITY_ID},
         blocking=True,
     )
 
@@ -396,7 +405,10 @@ async def test_dashboard_browse_media_root(
     assert now_playing_child["media_class"] == "directory"
     assert now_playing_child["can_play"] is False
     assert now_playing_child["can_expand"] is True
-    assert now_playing_child["thumbnail"] is None
+    assert (
+        now_playing_child["thumbnail"]
+        == "/api/brands/integration/music_assistant/logo.png"
+    )
 
     # fully_kiosk_hallway supports party/now_playing/music_quiz (+ UNKNOWN,
     # which is always excluded)
@@ -656,8 +668,8 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "playing"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "party"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Party"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID] == "party"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Party"
 
     # a now_playing session takes over, for a specific player
     music_assistant_client.dashboard._sessions["fully_kiosk_hallway"] = (
@@ -676,8 +688,14 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "playing"
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "now_playing/00:00:00:00:00:02"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: My Super Test Player 2"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
+        == "now_playing/00:00:00:00:00:02"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: My Super Test Player 2"
+    )
 
     # the session ends
     del music_assistant_client.dashboard._sessions["fully_kiosk_hallway"]
@@ -689,7 +707,9 @@ async def test_dashboard_session_mirroring(
     )
     state = hass.states.get(HALLWAY_ENTITY_ID)
     assert state.state == "idle"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID) is None
+    )
 
 
 async def test_dashboard_session_media_image_party_and_music_quiz(
@@ -878,7 +898,10 @@ async def test_dashboard_now_playing_session_title_on_player_rename(
 
     # Kitchen display shows now_playing for Test Player 1
     state = hass.states.get(KITCHEN_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Test Player 1"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Test Player 1"
+    )
 
     # Player is renamed
     music_assistant_client.players._players["00:00:00:00:00:01"] = dataclasses.replace(
@@ -891,7 +914,10 @@ async def test_dashboard_now_playing_session_title_on_player_rename(
 
     # Title should reflect the new player name
     state = hass.states.get(KITCHEN_ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Now playing: Renamed Player"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Now playing: Renamed Player"
+    )
 
 
 async def test_dashboard_session_transition_now_playing_remote_to_party(
@@ -1060,10 +1086,10 @@ async def test_platform_entity_service_rejects_display(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_PLAY_ANNOUNCEMENT,
+            MusicAssistantService.PLAY_ANNOUNCEMENT,
             {
-                ATTR_ENTITY_ID: KITCHEN_ENTITY_ID,
-                ATTR_URL: "http://blah.com/announcement.mp3",
+                TargetKey.ENTITY_ID: KITCHEN_ENTITY_ID,
+                MusicAssistantServiceArgument.URL: "http://blah.com/announcement.mp3",
             },
             blocking=True,
         )
@@ -1095,10 +1121,10 @@ async def test_platform_entity_service_skips_display_indirect_target(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_PLAY_ANNOUNCEMENT,
+        MusicAssistantService.PLAY_ANNOUNCEMENT,
         {
             ATTR_DEVICE_ID: [player_device.id, display_device.id],
-            ATTR_URL: "http://blah.com/announcement.mp3",
+            MusicAssistantServiceArgument.URL: "http://blah.com/announcement.mp3",
         },
         blocking=True,
     )
@@ -1113,4 +1139,5 @@ async def test_platform_entity_service_skips_display_indirect_target(
         pre_announce_url=None,
         message=None,
         tts_engine=None,
+        language=None,
     )

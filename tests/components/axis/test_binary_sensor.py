@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -11,8 +12,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import ConfigEntryFactoryType, RtspEventMock
-
-from tests.common import snapshot_platform
 
 
 @pytest.mark.parametrize(
@@ -109,6 +108,33 @@ from tests.common import snapshot_platform
                 "topic": (
                     "tnsaxis:CameraApplicationPlatform/ObjectAnalytics/Device1Scenario8"
                 ),
+                "data_type": "active",
+                "data_value": "1",
+            }
+        ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Alarm",
+                "source_name": "source",
+                "source_idx": "CO2",
+                "data_type": "active",
+                "data_value": "1",
+            }
+        ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Masking",
+                "source_name": "sensor_name",
+                "source_idx": "D6310",
+                "data_type": "active",
+                "data_value": "0",
+            }
+        ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Vaping",
+                "source_name": "sensor_name",
+                "source_idx": "D6310",
                 "data_type": "active",
                 "data_value": "1",
             }

@@ -3,10 +3,18 @@
 from unittest.mock import patch
 
 from bthome_ble import BTHomeBluetoothDeviceData as DeviceData
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info_bleak,
+)
 
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import BluetoothChange
-from homeassistant.components.bthome.const import DOMAIN
+from homeassistant.components.bthome.const import (
+    CONF_BINDKEY,
+    CONF_DISCOVERED_EVENT_CLASSES,
+    DOMAIN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -16,8 +24,6 @@ from . import (
     TEMP_HUMI_ENCRYPTED_SERVICE_INFO,
     TEMP_HUMI_SERVICE_INFO,
 )
-
-from tests.common import MockConfigEntry
 
 
 async def test_async_step_bluetooth_valid_device(hass: HomeAssistant) -> None:
@@ -29,7 +35,7 @@ async def test_async_step_bluetooth_valid_device(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "bluetooth_confirm"
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input={}
         )
@@ -43,7 +49,7 @@ async def test_async_step_bluetooth_during_onboarding(hass: HomeAssistant) -> No
     """Test discovery via bluetooth during onboarding."""
     with (
         patch(
-            "homeassistant.components.bthome.async_setup_entry", return_value=True
+            "homeassistant.components.bthome.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "homeassistant.components.onboarding.async_is_onboarded",
@@ -76,7 +82,7 @@ async def test_async_step_bluetooth_valid_device_with_encryption(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "get_encryption_key"
 
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -108,7 +114,7 @@ async def test_async_step_bluetooth_valid_device_encryption_wrong_key(
     assert result2["errors"]["bindkey"] == "decryption_failed"
 
     # Test can finish flow
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -141,7 +147,7 @@ async def test_async_step_bluetooth_valid_device_encryption_wrong_key_length(
     assert result2["errors"]["bindkey"] == "expected_32_characters"
 
     # Test can finish flow
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -202,7 +208,7 @@ async def test_async_step_user_with_found_devices(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"address": "54:48:E6:8F:80:A5"},
@@ -232,7 +238,7 @@ async def test_async_step_user_replaces_ignored(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"address": "54:48:E6:8F:80:A5"},
@@ -265,7 +271,7 @@ async def test_async_step_user_with_found_devices_encryption(
     assert result1["type"] is FlowResultType.FORM
     assert result1["step_id"] == "get_encryption_key"
 
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -311,7 +317,7 @@ async def test_async_step_user_with_found_devices_encryption_wrong_key(
     assert result2["errors"]["bindkey"] == "decryption_failed"
 
     # Check can still finish flow
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -358,7 +364,7 @@ async def test_async_step_user_with_found_devices_encryption_wrong_key_length(
     assert result2["errors"]["bindkey"] == "expected_32_characters"
 
     # Check can still finish flow
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
@@ -389,7 +395,7 @@ async def test_async_step_user_device_added_between_steps(hass: HomeAssistant) -
     )
     entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"address": "A4:C1:38:8D:18:B2"},
@@ -478,7 +484,7 @@ async def test_async_step_user_takes_precedence_over_discovery(
         )
         assert result["type"] is FlowResultType.FORM
 
-    with patch("homeassistant.components.bthome.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.bthome.async_setup_entry", return_value=None):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={"address": "54:48:E6:8F:80:A5"},
@@ -532,6 +538,38 @@ async def test_async_step_reauth(hass: HomeAssistant) -> None:
     )
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "reauth_successful"
+
+
+async def test_async_step_reauth_keeps_known_events(hass: HomeAssistant) -> None:
+    """Test a new key doesn't erase the event classes the device has sent."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="54:48:E6:8F:80:A5",
+        data={
+            CONF_BINDKEY: "5b51a7c91cde6707c9ef18dada143a58",
+            CONF_DISCOVERED_EVENT_CLASSES: ["button"],
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    inject_bluetooth_service_info_bleak(hass, TEMP_HUMI_ENCRYPTED_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "get_encryption_key"
+
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"],
+        user_input={"bindkey": "231d39c1d7cc1ab1aee224cd096db932"},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_BINDKEY] == "231d39c1d7cc1ab1aee224cd096db932"
+    assert entry.data[CONF_DISCOVERED_EVENT_CLASSES] == ["button"]
 
 
 async def test_async_step_reauth_wrong_key(hass: HomeAssistant) -> None:

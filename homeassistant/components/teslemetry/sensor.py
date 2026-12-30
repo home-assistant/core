@@ -3,10 +3,21 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, override
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
+from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.powerwall import (
+    PV_STRING_STATES,
+    component_float,
+    current_power,
+    pv_power,
+    pv_string_current,
+    pv_string_state,
+    site_info,
+)
 from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
 from teslemetry_stream.const import CreditsEvent
 
@@ -33,25 +44,29 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from . import TeslemetryConfigEntry
 from .const import ENERGY_HISTORY_FIELDS
-from .coordinator import PERIOD_START
+from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
 from .entity import (
     TeslemetryEnergyHistoryEntity,
     TeslemetryEnergyInfoEntity,
     TeslemetryEnergyLiveEntity,
+    TeslemetryEnergyLocalComponentsEntity,
+    TeslemetryEnergyLocalConfigEntity,
+    TeslemetryEnergyLocalStatusEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
     TeslemetryWallConnectorEntity,
+    TeslemetryWallConnectorTotalsEntity,
 )
 from .helpers import async_remove_stale_vehicle_entities
-from .models import TeslemetryEnergyData, TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 PARALLEL_UPDATES = 0
 
@@ -260,7 +275,8 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
     TeslemetryVehicleSensorEntityDescription(
         key="charge_state_charge_energy_added",
         polling=True,
-        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargingEnergyIn(
+        # Measured at the battery for AC and DC sessions; ACChargingEnergyIn is AC only
+        streaming_listener=lambda vehicle, callback: vehicle.listen_DCChargingEnergyIn(
             callback
         ),
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -271,7 +287,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
     TeslemetryVehicleSensorEntityDescription(
         key="charge_state_charger_power",
         polling=True,
-        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargingPower(
+        streaming_listener=lambda vehicle, callback: vehicle.listen_ChargerPower(
             callback
         ),
         state_class=SensorStateClass.MEASUREMENT,
@@ -567,7 +583,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
         key="drive_state_active_route_traffic_minutes_delay",
         polling=True,
         streaming_listener=lambda vehicle, callback: (
-            vehicle.listen_RouteTrafficMinutesDelay(callback)
+            vehicle.listen_ActiveRouteTrafficMinutesDelay(callback)
         ),
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -578,7 +594,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
         key="drive_state_active_route_energy_at_arrival",
         polling=True,
         streaming_listener=lambda vehicle, callback: (
-            vehicle.listen_ExpectedEnergyPercentAtTripArrival(callback)
+            vehicle.listen_ActiveRouteExpectedEnergyPercentAtTripArrival(callback)
         ),
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
@@ -595,6 +611,17 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfLength.MILES,
         device_class=SensorDeviceClass.DISTANCE,
+    ),
+    TeslemetryVehicleSensorEntityDescription(
+        key="ac_charging_energy_in",
+        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargingEnergyIn(
+            callback
+        ),
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     TeslemetryVehicleSensorEntityDescription(
         key="bms_state",
@@ -1243,6 +1270,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
             callback
         ),
         state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -1253,6 +1281,7 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
             callback
         ),
         state_class=SensorStateClass.MEASUREMENT,
+        device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -1528,6 +1557,8 @@ class TeslemetryEnergySensorEntityDescription(SensorEntityDescription):
     """Describes Teslemetry Sensor entity."""
 
     value_fn: Callable[[StateType], StateType | datetime] = lambda x: x
+    # The cloud live status doesn't report this, only a paired local gateway.
+    local_only: bool = False
 
 
 ENERGY_LIVE_DESCRIPTIONS: tuple[TeslemetryEnergySensorEntityDescription, ...] = (
@@ -1538,6 +1569,27 @@ ENERGY_LIVE_DESCRIPTIONS: tuple[TeslemetryEnergySensorEntityDescription, ...] = 
         suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
+    ),
+    TeslemetryEnergySensorEntityDescription(
+        key="energy_left",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        local_only=True,
+    ),
+    TeslemetryEnergySensorEntityDescription(
+        key="total_pack_energy",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        local_only=True,
     ),
     TeslemetryEnergySensorEntityDescription(
         key="percentage_charged",
@@ -1578,6 +1630,7 @@ ENERGY_LIVE_DESCRIPTIONS: tuple[TeslemetryEnergySensorEntityDescription, ...] = 
         suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
+        value_fn=lambda value: value or 0,
     ),
     TeslemetryEnergySensorEntityDescription(
         key="generator_power",
@@ -1634,6 +1687,15 @@ WALL_CONNECTOR_DESCRIPTIONS: tuple[TeslemetrySensorEntityDescription, ...] = (
     ),
 )
 
+WALL_CONNECTOR_TOTALS_DESCRIPTION = SensorEntityDescription(
+    key="wall_connector_energy",
+    device_class=SensorDeviceClass.ENERGY,
+    native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+    suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+    suggested_display_precision=2,
+    state_class=SensorStateClass.TOTAL,
+)
+
 ENERGY_INFO_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key="vpp_backup_reserve_percent",
@@ -1658,6 +1720,119 @@ ENERGY_HISTORY_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = tuple(
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class TeslemetryLocalSensorEntityDescription(SensorEntityDescription):
+    """Describes a Teslemetry sensor read from the local gateway."""
+
+    value_fn: Callable[[dict[str, Any]], StateType]
+
+
+PV_STRINGS = ("A", "B", "C", "D", "E", "F")
+
+ENERGY_LOCAL_COMPONENTS_DESCRIPTIONS: tuple[
+    TeslemetryLocalSensorEntityDescription, ...
+] = (
+    *(
+        TeslemetryLocalSensorEntityDescription(
+            key=f"pv_string_{string.lower()}_voltage",
+            value_fn=partial(
+                component_float, kind="pch", name=f"PCH_PvVoltage{string}"
+            ),
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            suggested_display_precision=1,
+        )
+        for string in PV_STRINGS
+    ),
+    *(
+        TeslemetryLocalSensorEntityDescription(
+            key=f"pv_string_{string.lower()}_current",
+            # Idle strings report float noise, which the library reads as 0.
+            value_fn=partial(pv_string_current, string=string),
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            suggested_display_precision=2,
+        )
+        for string in PV_STRINGS
+    ),
+    *(
+        TeslemetryLocalSensorEntityDescription(
+            key=f"pv_string_{string.lower()}_state",
+            value_fn=partial(pv_string_state, string=string),
+            options=list(PV_STRING_STATES),
+            device_class=SensorDeviceClass.ENUM,
+        )
+        for string in PV_STRINGS
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="pv_power",
+        value_fn=pv_power,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+    ),
+)
+
+
+def _meter_power(location: str) -> Callable[[dict[str, Any]], StateType]:
+    """Return a function reading a meter location's power from the gateway status."""
+
+    def value_fn(data: dict[str, Any]) -> StateType:
+        return current_power(data).get(location)
+
+    return value_fn
+
+
+ENERGY_LOCAL_STATUS_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, ...] = (
+    TeslemetryLocalSensorEntityDescription(
+        key="solar_rgm_power",
+        value_fn=_meter_power("SOLAR_RGM"),
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.POWER,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="conductor_power",
+        value_fn=_meter_power("CONDUCTOR"),
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.POWER,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+ENERGY_LOCAL_CONFIG_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, ...] = (
+    TeslemetryLocalSensorEntityDescription(
+        key="grid_code",
+        value_fn=lambda data: site_info(data).grid_code,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="country",
+        value_fn=lambda data: site_info(data).country,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="distributor",
+        value_fn=lambda data: site_info(data).distributor,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
@@ -1666,8 +1841,14 @@ async def async_setup_entry(
     """Set up the Teslemetry sensor platform from a config entry."""
 
     location_scope = Scope.VEHICLE_LOCATION in entry.runtime_data.scopes
+    # Streaming vehicles are never polled, so their vehicle_config comes from metadata
+    vehicles_metadata = entry.runtime_data.metadata_coordinator.data["vehicles"]
     entities: list[SensorEntity] = []
     for vehicle in entry.runtime_data.vehicles:
+        hw4 = (
+            vehicles_metadata[vehicle.vin].get("config", {}).get("driver_assist")
+            == DRIVER_ASSIST_HW4
+        )
         for description in VEHICLE_DESCRIPTIONS:
             if description.requires_location_scope and not location_scope:
                 continue
@@ -1675,11 +1856,7 @@ async def async_setup_entry(
                 not vehicle.poll
                 and description.streaming_listener
                 and firmware_at_least(vehicle.firmware, description.streaming_firmware)
-                and (
-                    not description.requires_hw4
-                    or vehicle.coordinator.data.get("vehicle_config_driver_assist")
-                    == DRIVER_ASSIST_HW4
-                )
+                and (not description.requires_hw4 or hw4)
             ):
                 entities.append(TeslemetryStreamSensorEntity(vehicle, description))
             elif description.polling and vehicle.poll is not False:
@@ -1708,6 +1885,21 @@ async def async_setup_entry(
             description.key == "percentage_charged"
             and energysite.info_coordinator.data.get("components_battery")
         )
+        or (
+            description.key == "grid_services_power"
+            and energysite.info_coordinator.data.get("components_grid_services_enabled")
+        )
+        or (description.local_only and isinstance(energysite.api, EnergySiteRouter))
+    )
+
+    entities.extend(
+        TeslemetryEnergyLocalStatusSensorEntity(energysite, description)
+        for energysite in entry.runtime_data.energysites
+        if (status_coordinator := energysite.local_status_coordinator)
+        for description in ENERGY_LOCAL_STATUS_DESCRIPTIONS
+        # Without a first status, add every sensor so they recover with the gateway.
+        if status_coordinator.data is None
+        or description.value_fn(status_coordinator.data) is not None
     )
 
     entities.extend(
@@ -1716,6 +1908,16 @@ async def async_setup_entry(
         if energysite.live_coordinator
         for din in energysite.live_coordinator.data.get("wall_connectors", {})
         for description in WALL_CONNECTOR_DESCRIPTIONS
+    )
+
+    entities.extend(
+        TeslemetryWallConnectorTotalsSensorEntity(
+            energysite, din, WALL_CONNECTOR_TOTALS_DESCRIPTION
+        )
+        for energysite in entry.runtime_data.energysites
+        if energysite.live_coordinator
+        and energysite.wall_connector_totals_coordinator is not None
+        for din in energysite.live_coordinator.data.get("wall_connectors", {})
     )
 
     entities.extend(
@@ -1739,6 +1941,39 @@ async def async_setup_entry(
             or energysite.info_coordinator.data.get("components_solar")
         )
     )
+
+    entities.extend(
+        TeslemetryEnergyLocalSensorEntity(energysite, description)
+        for energysite in entry.runtime_data.energysites
+        if (coordinator := energysite.local_components_coordinator)
+        for description in ENERGY_LOCAL_COMPONENTS_DESCRIPTIONS
+        # Without a first refresh, add every sensor so they recover with the gateway.
+        if coordinator.data is None
+        or description.value_fn(coordinator.data) is not None
+    )
+
+    entities.extend(
+        TeslemetryEnergyLocalConfigSensorEntity(energysite, description)
+        for energysite in entry.runtime_data.energysites
+        if (config_coordinator := energysite.local_config_coordinator)
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+        # Without a first config, add every sensor so they recover with the gateway.
+        if config_coordinator.data is None
+        or description.value_fn(config_coordinator.data) is not None
+    )
+
+    # A paired site keeps its subentry while its gateway is unreachable.
+    unpaired_unique_ids = {
+        f"{energysite.id}-{description.key}"
+        for energysite in entry.runtime_data.energysites
+        if energysite.subentry_id is None
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+    }
+    entity_registry = er.async_get(hass)
+    # Another account's entry can own the sensors of a site they share.
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SENSOR and entity.unique_id in unpaired_unique_ids:
+            entity_registry.async_remove(entity.entity_id)
 
     if entry.runtime_data.stream is not None:
         entities.extend(
@@ -1905,11 +2140,44 @@ class TeslemetryEnergyLiveSensorEntity(TeslemetryEnergyLiveEntity, SensorEntity)
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the sensor is available."""
+        # Only the gateway serves local-only values, so the cloud stream's health
+        # does not apply to them.
+        if self.entity_description.local_only:
+            return self.coordinator.local_live_available
+        return super().available
+
     @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the sensor."""
         self._attr_available = not self.is_none
         self._attr_native_value = self.entity_description.value_fn(self._value)
+
+
+class TeslemetryEnergyLocalStatusSensorEntity(
+    TeslemetryEnergyLocalStatusEntity, SensorEntity
+):
+    """Teslemetry energy sensor read from the local gateway status."""
+
+    entity_description: TeslemetryLocalSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        description: TeslemetryLocalSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
 
 
 class TeslemetryWallConnectorSensorEntity(TeslemetryWallConnectorEntity, SensorEntity):
@@ -1958,6 +2226,29 @@ class TeslemetryEnergyInfoSensorEntity(TeslemetryEnergyInfoEntity, SensorEntity)
         self._attr_native_value = self._value
 
 
+class TeslemetryEnergyLocalConfigSensorEntity(
+    TeslemetryEnergyLocalConfigEntity, SensorEntity
+):
+    """Teslemetry energy sensor read from the local gateway configuration."""
+
+    entity_description: TeslemetryLocalSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        description: TeslemetryLocalSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
+
+
 class TeslemetryEnergyHistorySensorEntity(TeslemetryEnergyHistoryEntity, SensorEntity):
     """Base class for Tesla Fleet energy site metric sensors."""
 
@@ -1977,6 +2268,60 @@ class TeslemetryEnergyHistorySensorEntity(TeslemetryEnergyHistoryEntity, SensorE
         """Update the attributes of the sensor."""
         self._attr_native_value = self._value
         self._attr_last_reset = self.coordinator.data.get(PERIOD_START)
+
+
+class TeslemetryWallConnectorTotalsSensorEntity(
+    TeslemetryWallConnectorTotalsEntity, SensorEntity
+):
+    """Daily energy delivered by a Wall Connector."""
+
+    entity_description: SensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        din: str,
+        description: SensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, din, description.key)
+
+    @override
+    def _async_update_attrs(self) -> None:
+        """Update the attributes of the sensor."""
+        if PERIOD_START not in self.coordinator.data:
+            self._attr_native_value = None
+            self._attr_last_reset = None
+            return
+        # A Wall Connector with no session that day is absent from the totals.
+        self._attr_native_value = self.coordinator.data[WALL_CONNECTOR_TOTALS].get(
+            self.din, 0
+        )
+        self._attr_last_reset = self.coordinator.data[PERIOD_START]
+
+
+class TeslemetryEnergyLocalSensorEntity(
+    TeslemetryEnergyLocalComponentsEntity, SensorEntity
+):
+    """Teslemetry energy sensor read from the local gateway."""
+
+    entity_description: TeslemetryLocalSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        description: TeslemetryLocalSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
 
 
 class TeslemetryCreditBalanceSensor(RestoreSensor):

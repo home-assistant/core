@@ -19,6 +19,7 @@ from homeassistant.const import CONF_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import slugify
+from homeassistant.util.hass_dict import HassKey
 
 from . import entity_registry
 from .entity import Entity
@@ -489,8 +490,20 @@ class _CollectionLifeCycle[_EntityT: Entity = Entity]:
         # the entity registry event handled by Entity._async_registry_updated
         entities.pop(item_id, None)
 
+    def _get_entity(self, item_id: str) -> CollectionEntity | None:
+        """Return the live entity for an item."""
+        # Changing the entity ID removes and re-adds the entity, which drops it
+        # from self.entities, so look it up through the registry first
+        if entity_id := self.ent_reg.async_get_entity_id(
+            self.domain, self.platform, item_id
+        ):
+            entity = self.entity_component.get_entity(entity_id)
+            return entity if isinstance(entity, CollectionEntity) else None
+
+        return self.entities.get(item_id)
+
     async def _update_entity(self, change_set: CollectionChange) -> None:
-        if entity := self.entities.get(change_set.item_id):
+        if entity := self._get_entity(change_set.item_id):
             if change_set.item_hash:
                 self.ent_reg.async_update_entity_options(
                     entity.entity_id, "collection", {"hash": change_set.item_hash}
@@ -761,8 +774,35 @@ class StorageCollectionWebsocket[_StorageCollectionT: StorageCollection]:
                 websocket_api.ERR_NOT_FOUND,
                 f"Unable to find {self.item_id_key} {msg[self.item_id_key]}",
             )
+            return
 
         connection.send_result(msg["id"])
+
+
+@dataclass(slots=True, frozen=True)
+class HelperCollection:
+    """A storage collection of helpers that the user manages."""
+
+    storage_collection: StorageCollection
+    fields: VolDictType
+
+
+DATA_HELPER_COLLECTIONS: HassKey[dict[str, HelperCollection]] = HassKey(
+    "collection_helpers"
+)
+
+
+@callback
+def async_register_helper_collection(
+    hass: HomeAssistant,
+    domain: str,
+    storage_collection: StorageCollection,
+    fields: VolDictType,
+) -> None:
+    """Register the storage collection of a helper domain, so tools can manage it."""
+    hass.data.setdefault(DATA_HELPER_COLLECTIONS, {})[domain] = HelperCollection(
+        storage_collection, fields
+    )
 
 
 class DictStorageCollectionWebsocket(StorageCollectionWebsocket[DictStorageCollection]):

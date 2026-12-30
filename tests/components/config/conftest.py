@@ -10,10 +10,9 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import raise_contains_mocks
 
 from homeassistant.core import HomeAssistant
-
-from tests.common import raise_contains_mocks
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,12 +54,12 @@ def mock_config_store(data: dict[str, Any] | None = None) -> Generator[dict[str,
 
     with (
         patch(
-            "homeassistant.components.config.view._read",
+            "homeassistant.helpers.config_editor._read",
             side_effect=mock_read,
             autospec=True,
         ),
         patch(
-            "homeassistant.components.config.view._write",
+            "homeassistant.helpers.config_editor._write",
             side_effect=mock_write,
             autospec=True,
         ),

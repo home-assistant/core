@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.hassio import AddonError
 from homeassistant.components.homeassistant_hardware.firmware_config_flow import (
@@ -27,8 +28,6 @@ from .test_config_flow import (
     mock_firmware_info,
     mock_test_firmware_platform,  # noqa: F401
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -66,7 +65,6 @@ async def test_config_flow_thread_not_hassio(hass: HomeAssistant) -> None:
         assert result["reason"] == "not_hassio_thread"
         assert result["description_placeholders"] == {
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "spinel",
             "firmware_name": "Thread",
         }
 
@@ -112,7 +110,6 @@ async def test_config_flow_thread_addon_info_fails(
         assert result["reason"] == "addon_info_failed"
         assert result["description_placeholders"] == {
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "spinel",
             "firmware_name": "Thread",
             "addon_name": "OpenThread Border Router",
         }
@@ -163,7 +160,6 @@ async def test_config_flow_thread_addon_install_fails(
         assert result["reason"] == "addon_install_failed"
         assert result["description_placeholders"] == {
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "ezsp",
             "firmware_name": "Thread",
             "addon_name": "OpenThread Border Router",
         }
@@ -210,7 +206,6 @@ async def test_config_flow_thread_addon_set_config_fails(
         assert pick_thread_progress_result["reason"] == "addon_set_config_failed"
         assert pick_thread_progress_result["description_placeholders"] == {
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "ezsp",
             "firmware_name": "Thread",
             "addon_name": "OpenThread Border Router",
         }
@@ -256,7 +251,6 @@ async def test_config_flow_thread_flasher_run_fails(
         assert pick_thread_progress_result["reason"] == "addon_start_failed"
         assert pick_thread_progress_result["description_placeholders"] == {
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "ezsp",
             "firmware_name": "Thread",
             "addon_name": "OpenThread Border Router",
         }
@@ -300,7 +294,6 @@ async def test_config_flow_thread_confirmation_fails(hass: HomeAssistant) -> Non
         assert pick_thread_progress_result["description_placeholders"] == {
             "firmware_name": "Thread",
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "ezsp",
         }
 
 
@@ -338,12 +331,20 @@ async def test_config_flow_firmware_index_download_fails_and_required(
             user_input={"next_step_id": "zigbee_intent_recommended"},
         )
 
+        assert pick_result["type"] is FlowResultType.SHOW_PROGRESS
+        assert pick_result["step_id"] == "install_zigbee_firmware"
+
+        pick_result = await consume_progress_flow(
+            hass,
+            flow_id=pick_result["flow_id"],
+            valid_step_ids=("install_zigbee_firmware",),
+        )
+
         assert pick_result["type"] is FlowResultType.ABORT
         assert pick_result["reason"] == "fw_download_failed"
         assert pick_result["description_placeholders"] == {
             "firmware_name": "Zigbee",
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "spinel",
         }
 
 
@@ -381,12 +382,20 @@ async def test_config_flow_firmware_download_fails_and_required(
             user_input={"next_step_id": "zigbee_intent_recommended"},
         )
 
+        assert pick_result["type"] is FlowResultType.SHOW_PROGRESS
+        assert pick_result["step_id"] == "install_zigbee_firmware"
+
+        pick_result = await consume_progress_flow(
+            hass,
+            flow_id=pick_result["flow_id"],
+            valid_step_ids=("install_zigbee_firmware",),
+        )
+
         assert pick_result["type"] is FlowResultType.ABORT
         assert pick_result["reason"] == "fw_download_failed"
         assert pick_result["description_placeholders"] == {
             "firmware_name": "Zigbee",
             "model": TEST_HARDWARE_NAME,
-            "firmware_type": "spinel",
         }
 
 
@@ -438,7 +447,6 @@ async def test_options_flow_zigbee_to_thread_zha_configured(
     assert result["reason"] == "zha_still_using_stick"
     assert result["description_placeholders"] == {
         "model": TEST_HARDWARE_NAME,
-        "firmware_type": "ezsp",
         "firmware_name": "unknown",
     }
 
@@ -490,6 +498,5 @@ async def test_options_flow_thread_to_zigbee_otbr_configured(
     assert result["reason"] == "otbr_still_using_stick"
     assert result["description_placeholders"] == {
         "model": TEST_HARDWARE_NAME,
-        "firmware_type": "spinel",
         "firmware_name": "unknown",
     }

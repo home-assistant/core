@@ -7,12 +7,11 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as PLATFORM_DOMAIN,
-    PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_DEVICES, CONF_NAME, CONF_TYPE
 from homeassistant.core import HomeAssistant
@@ -35,11 +34,7 @@ from .const import (
     EVENT_KEY_ID,
 )
 from .entity import SwitchableRflinkDevice
-from .utils import (
-    brightness_to_rflink,
-    create_issue_yaml_migration,
-    rflink_to_brightness,
-)
+from .utils import brightness_to_rflink, create_issue_platform, rflink_to_brightness
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,11 +73,6 @@ RFLINK_PLATFORM = {
         )
     },
 }
-
-PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
-    RFLINK_PLATFORM,
-    extra=probatio.ALLOW_EXTRA,
-)
 
 
 def entity_type_for_device_id(device_id):
@@ -184,14 +174,11 @@ async def async_setup_platform(
             hass.data[DATA_DEVICE_REGISTER][EVENT_KEY_COMMAND] = add_new_device
 
     if discovery_info is None:
-        create_issue_yaml_migration(hass, PLATFORM_DOMAIN)
-        device_config = config[CONF_DEVICE_DEFAULTS]
-        async_add_entities(devices_from_config(config))
-        automatic_add_config(hass, config)
-    else:
-        device_config = discovery_info[CONF_DEVICE_DEFAULTS]
-        async_add_entities(devices_from_config(discovery_info))
-        automatic_add_config(hass, discovery_info)
+        create_issue_platform(hass, PLATFORM_DOMAIN)
+        return
+    device_config = discovery_info[CONF_DEVICE_DEFAULTS]
+    async_add_entities(devices_from_config(discovery_info))
+    automatic_add_config(hass, discovery_info)
 
 
 class RflinkLight(SwitchableRflinkDevice, LightEntity):
@@ -227,10 +214,10 @@ class DimmableRflinkLight(SwitchableRflinkDevice, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             # rflink only support 16 brightness levels
             self._brightness = rflink_to_brightness(
-                brightness_to_rflink(kwargs[ATTR_BRIGHTNESS])
+                brightness_to_rflink(kwargs[LightServiceArgument.BRIGHTNESS])
             )
 
         # Turn on light at the requested dim level

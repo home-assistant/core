@@ -9,8 +9,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -97,7 +98,7 @@ class PlugwiseWaterHeaterEntity(PlugwiseEntity, WaterHeaterEntity):
         self._attr_target_temperature_step = max(
             self.device[description.key]["resolution"], 1.0
         )
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
+        self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         self._attr_unique_id = f"{device_id}-{description.key}"
 
     @property
@@ -119,13 +120,13 @@ class PlugwiseWaterHeaterEntity(PlugwiseEntity, WaterHeaterEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current water temperature."""
         return self.device[self.entity_description.key].get("current")
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the water temperature we try to reach."""
         return self.device[self.entity_description.key].get("setpoint")
 
@@ -133,14 +134,13 @@ class PlugwiseWaterHeaterEntity(PlugwiseEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = float(kwargs[ATTR_TEMPERATURE])
+        temperature = float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
         if temperature < self._attr_min_temp or temperature > self._attr_max_temp:
             temperature_unit = self.hass.config.units.temperature_unit
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key=FAIL_SET_TEMP,
                 translation_placeholders={
-                    "temperature": str(temperature),
                     "max_temp": str(
                         TemperatureConverter.convert(
                             self._attr_max_temp,

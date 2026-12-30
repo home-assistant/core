@@ -418,7 +418,6 @@ OPTIONS_FLOW: dict[str, SchemaFlowMenuStep | SchemaFlowFormStep] = {
         OPTIONS_SCHEMA,
         suggested_values=_get_base_suggested_values,
         validate_user_input=_validate_user,
-        description_placeholders=_get_description_placeholders,
     ),
 }
 
@@ -441,6 +440,7 @@ class BayesianConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
         """Return subentries supported by this integration."""
         return {"observation": ObservationSubentryFlowHandler}
 
+    @callback
     @override
     def async_config_entry_title(self, options: Mapping[str, str]) -> str:
         """Return config entry title."""
@@ -492,6 +492,9 @@ class ObservationSubentryFlowHandler(ConfigSubentryFlow):
                     user_input,
                     other_subentries=other_subentries,
                 )
+            except SchemaFlowError as err:
+                errors["base"] = str(err)
+            else:
                 if reconfiguring:
                     return self.async_update_and_abort(
                         self._get_entry(),
@@ -503,8 +506,6 @@ class ObservationSubentryFlowHandler(ConfigSubentryFlow):
                     title=user_input.get(CONF_NAME),
                     data=user_input,
                 )
-            except SchemaFlowError as err:
-                errors["base"] = str(err)
 
         return self.async_show_form(
             step_id="reconfigure" if reconfiguring else str(obs_type),

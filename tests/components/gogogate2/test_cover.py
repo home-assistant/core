@@ -15,6 +15,7 @@ from ismartgate.common import (
     TransitionDoorStatus,
     Wifi,
 )
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
@@ -30,13 +31,13 @@ from homeassistant.components.gogogate2.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_DEVICE,
     CONF_IP_ADDRESS,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -46,8 +47,6 @@ from . import (
     _mocked_gogogate_open_door_response,
     _mocked_ismartgate_closed_door_response,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @patch("homeassistant.components.gogogate2.common.GogoGate2Api")
@@ -285,11 +284,15 @@ async def test_availability(ismartgateapi_mock, hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert hass.states.get("cover.mycontroller_door1")
     assert (
-        hass.states.get("cover.mycontroller_door1").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("cover.mycontroller_door1").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == CoverDeviceClass.GARAGE
     )
     assert (
-        hass.states.get("cover.mycontroller_door2").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("cover.mycontroller_door2").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == CoverDeviceClass.GATE
     )
 

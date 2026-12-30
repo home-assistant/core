@@ -35,7 +35,9 @@ def feedparser_fixture(feed_one_event: bytes) -> Mock:
 def setup_entry_fixture(feed_one_event: bytes) -> Mock:
     """Patch libraries."""
     with (
-        patch("homeassistant.components.feedreader.async_setup_entry") as setup_entry,
+        patch(
+            "homeassistant.components.feedreader.async_setup_entry", return_value=None
+        ) as setup_entry,
     ):
         yield setup_entry
 
@@ -65,7 +67,7 @@ async def test_user(hass: HomeAssistant, feedparser, setup_entry) -> None:
 async def test_user_errors(
     hass: HomeAssistant, feedparser, setup_entry, feed_one_event
 ) -> None:
-    """Test starting a flow by user which results in an URL error."""
+    """Test starting a flow by user which results in a URL error."""
     # init user flow
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -93,6 +95,23 @@ async def test_user_errors(
     assert result["title"] == FEED_TITLE
     assert result["data"][CONF_URL] == URL
     assert result["options"][CONF_MAX_ENTRIES] == DEFAULT_MAX_ENTRIES
+
+
+async def test_user_already_configured(hass: HomeAssistant, feedparser: Mock) -> None:
+    """Test that a feed URL can only be configured once."""
+    create_mock_entry(VALID_CONFIG_DEFAULT).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_URL: URL}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    # The flow aborts before the feed is fetched.
+    feedparser.assert_not_called()
 
 
 async def test_reconfigure(hass: HomeAssistant, feedparser) -> None:
@@ -130,7 +149,7 @@ async def test_reconfigure(hass: HomeAssistant, feedparser) -> None:
 async def test_reconfigure_errors(
     hass: HomeAssistant, feedparser, setup_entry, feed_one_event
 ) -> None:
-    """Test starting a reconfigure flow by user which results in an URL error."""
+    """Test starting a reconfigure flow by user which results in a URL error."""
     entry = create_mock_entry(VALID_CONFIG_DEFAULT)
     entry.add_to_hass(hass)
 

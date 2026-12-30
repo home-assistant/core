@@ -5,33 +5,20 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_MODE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_STEP,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HUMIDITY,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import entity_registry as er
@@ -42,8 +29,6 @@ from homeassistant.util.unit_system import (
 )
 
 from . import initialize_entry
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture(autouse=True)
@@ -86,11 +71,11 @@ async def test_us_customary_system(
         assert state.attributes == snapshot(
             name=entity.entity_id,
             include=props(
-                ATTR_CURRENT_TEMPERATURE,
-                ATTR_MAX_TEMP,
-                ATTR_MIN_TEMP,
-                ATTR_TARGET_TEMP_STEP,
-                ATTR_TEMPERATURE,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+                ClimateEntityCapabilityAttribute.MAX_TEMP,
+                ClimateEntityCapabilityAttribute.MIN_TEMP,
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE,
             ),
         )
 
@@ -101,50 +86,50 @@ async def test_us_customary_system(
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 22.7},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 22.7},
             [{"code": "temp_set", "value": 23}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: 2},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: 2},
             [{"code": "windspeed", "value": "2"}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             [{"code": "switch", "value": True}],
         ),
         (
             "kt_5wnlzekkstwcdsvm",
             "climate.air_conditioner",
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             [{"code": "switch", "value": False}],
         ),
         (
             "kt_ibmmirhhq62mmf1g",
             "climate.master_bedroom_ac",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
             [{"code": "switch", "value": True}, {"code": "mode", "value": "cold"}],
         ),
         (
             "wk_gc1bxoq2hafxpa35",
             "climate.polotentsosushitel",
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "holiday"},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "holiday"},
             [{"code": "mode", "value": "holiday"}],
         ),
         (
             "kt_wxqdp6ecfkd78zzz",
             "climate.mini_split",
-            SERVICE_SET_SWING_MODE,
-            {ATTR_SWING_MODE: "horizontal"},
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: "horizontal"},
             [{"code": "switch_horizontal", "value": True}],
         ),
     ],
@@ -168,8 +153,105 @@ async def test_action(
         CLIMATE_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             **service_data,
+        },
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id, expected_commands
+    )
+
+
+@pytest.mark.parametrize(
+    ("mock_device_code", "entity_id", "status_updates", "expected_state"),
+    [
+        pytest.param(
+            "wk_cpmgn2cf",
+            "climate.bathroom_radiator",
+            {"mode": "eco"},
+            HVACMode.HEAT_COOL,
+            id="preset_without_switch",
+        ),
+        pytest.param(
+            "wk_6kijc7nd",
+            "climate.kabinet",
+            {"mode": "program", "switch": True},
+            HVACMode.HEAT_COOL,
+            id="preset_switch_on",
+        ),
+        pytest.param(
+            "wk_6kijc7nd",
+            "climate.kabinet",
+            {"mode": "program", "switch": False},
+            HVACMode.OFF,
+            id="preset_switch_off",
+        ),
+        pytest.param(
+            "wk_t94pit6zjbask9qo",
+            "climate.floor_thermostat_kitchen",
+            {"mode": "off", "switch": True},
+            HVACMode.OFF,
+            id="hvac_mode_value",
+        ),
+    ],
+)
+async def test_hvac_mode_with_preset(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_id: str,
+    status_updates: dict[str, Any],
+    expected_state: HVACMode,
+) -> None:
+    """Test the HVAC mode while the mode DP holds a preset."""
+    mock_device.status.update(status_updates)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get(entity_id)
+    assert state is not None, f"{entity_id} does not exist"
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("mock_device_code", "entity_id", "status_updates", "expected_commands"),
+    [
+        pytest.param(
+            "wk_t94pit6zjbask9qo",
+            "climate.floor_thermostat_kitchen",
+            {"mode": "off", "switch": True},
+            [{"code": "switch", "value": True}, {"code": "mode", "value": "auto"}],
+            id="from_hvac_mode_value",
+        ),
+        pytest.param(
+            "wk_t94pit6zjbask9qo",
+            "climate.floor_thermostat_kitchen",
+            {"mode": "manual", "switch": False},
+            [{"code": "switch", "value": True}],
+            id="keep_active_preset",
+        ),
+    ],
+)
+async def test_set_switch_only_hvac_mode_with_preset(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_id: str,
+    status_updates: dict[str, Any],
+    expected_commands: list[dict[str, Any]],
+) -> None:
+    """Test setting the switch-only HVAC mode on a device with presets."""
+    mock_device.status.update(status_updates)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
         },
         blocking=True,
     )
@@ -186,12 +268,12 @@ async def test_action(
     ("service", "service_data"),
     [
         (
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: 2},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: 2},
         ),
         (
-            SERVICE_SET_HUMIDITY,
-            {ATTR_HUMIDITY: 50},
+            ClimateService.SET_HUMIDITY,
+            {ClimateServiceArgument.HUMIDITY: 50},
         ),
     ],
 )
@@ -214,13 +296,13 @@ async def test_action_not_supported(
 
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
-    assert state.attributes.get(ATTR_FAN_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) is None
     with pytest.raises(ServiceNotSupported):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 **service_data,
             },
             blocking=True,
@@ -338,15 +420,21 @@ async def test_temperature_unit_conversion(
 
     state = hass.states.get("climate.air_conditioner")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == expected_current
-    assert state.attributes[ATTR_TEMPERATURE] == expected_target
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_current
+    )
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_target
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: "climate.air_conditioner",
-            ATTR_TEMPERATURE: service_temperature,
+            TargetKey.ENTITY_ID: "climate.air_conditioner",
+            ClimateServiceArgument.TEMPERATURE: service_temperature,
         },
         blocking=True,
     )

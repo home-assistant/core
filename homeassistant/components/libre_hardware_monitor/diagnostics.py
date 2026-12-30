@@ -3,11 +3,13 @@
 from dataclasses import asdict, replace
 from typing import Any
 
+from librehardwaremonitor_api.model import LibreHardwareMonitorData
+
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .coordinator import LibreHardwareMonitorConfigEntry, LibreHardwareMonitorData
+from .coordinator import LibreHardwareMonitorConfigEntry
 
 TO_REDACT = {CONF_USERNAME, CONF_PASSWORD}
 
@@ -16,13 +18,13 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: LibreHardwareMonitorConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    lhm_data: LibreHardwareMonitorData = config_entry.runtime_data.data
+    lhm_data: LibreHardwareMonitorData | None = config_entry.runtime_data.data
 
     return {
         "config_entry_data": {
             **async_redact_data(dict(config_entry.data), TO_REDACT),
         },
-        "lhm_data": _as_dict(lhm_data),
+        "lhm_data": _as_dict(lhm_data) if lhm_data is not None else None,
     }
 
 

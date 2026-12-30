@@ -46,7 +46,7 @@ class ReolinkData:
     firmware_coordinator: ReolinkFirmwareCoordinator
 
 
-def is_connected(hass: HomeAssistant, config_entry: config_entries.ConfigEntry) -> bool:
+def is_connected(hass: HomeAssistant, config_entry: ReolinkConfigEntry) -> bool:
     """Check if an existing entry has a proper connection."""
     return (
         hasattr(config_entry, "runtime_data")
@@ -60,17 +60,27 @@ def get_host(hass: HomeAssistant, config_entry_id: str) -> ReolinkHost:
     config_entry: ReolinkConfigEntry | None = hass.config_entries.async_get_entry(
         config_entry_id
     )
-    if config_entry is None:
-        # pylint: disable-next=home-assistant-exception-not-translated
+    if (
+        config_entry is None
+        or config_entry.domain != DOMAIN
+        or config_entry.state is not config_entries.ConfigEntryState.LOADED
+    ):
         raise Unresolvable(
-            f"Could not find Reolink config entry id '{config_entry_id}'."
+            translation_domain=DOMAIN,
+            translation_key="config_entry_not_found",
+            translation_placeholders={"config_entry_id": config_entry_id},
         )
     return config_entry.runtime_data.host
 
 
-def get_store(hass: HomeAssistant, config_entry_id: str) -> Store[str]:
+def get_store(hass: HomeAssistant, config_entry: ReolinkConfigEntry) -> Store[str]:
     """Return the reolink store."""
-    return Store[str](hass, STORAGE_VERSION, f"{DOMAIN}.{config_entry_id}.json")
+    return Store[str](
+        hass,
+        STORAGE_VERSION,
+        f"{DOMAIN}.{config_entry.entry_id}.json",
+        owner=config_entry,
+    )
 
 
 def get_device_uid_and_ch(

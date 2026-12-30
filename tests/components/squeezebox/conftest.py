@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import MediaType
 from homeassistant.components.squeezebox import const
@@ -36,8 +37,6 @@ from homeassistant.components.squeezebox.const import (
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-
-from tests.common import MockConfigEntry
 
 VOLUME_STEP = 10
 BROWSE_LIMIT = 10
@@ -122,7 +121,7 @@ FAKE_QUERY_RESPONSE = {
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.squeezebox.async_setup_entry", return_value=True
+        "homeassistant.components.squeezebox.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -347,7 +346,9 @@ def mock_pysqueezebox_player(uuid: str) -> MagicMock:
         mock_player.async_browse = AsyncMock(side_effect=mock_async_browse)
         mock_player.async_query = AsyncMock(return_value=MagicMock())
         mock_player.generate_image_url_from_track_id = MagicMock(
-            return_value="http://lms.internal:9000/html/images/favorites.png"
+            side_effect=lambda track_id: (
+                f"http://lms.internal:9000/music/{track_id}/cover.jpg"
+            )
         )
         mock_player.set_announce_volume = MagicMock(return_value=True)
         mock_player.set_announce_timeout = MagicMock(return_value=True)

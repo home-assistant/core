@@ -1,16 +1,14 @@
 """Test fixtures for SimpleFIN."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 from simplefin4py import FinancialData
-from simplefin4py.exceptions import SimpleFinInvalidClaimTokenError
 
 from homeassistant.components.simplefin import CONF_ACCESS_URL
 from homeassistant.components.simplefin.const import DOMAIN
-
-from tests.common import MockConfigEntry, load_fixture
 
 MOCK_ACCESS_URL = "https://i:am@yomama.house.com"
 
@@ -19,7 +17,7 @@ MOCK_ACCESS_URL = "https://i:am@yomama.house.com"
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.simplefin.async_setup_entry", return_value=True
+        "homeassistant.components.simplefin.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -32,27 +30,6 @@ async def mock_config_entry() -> MockConfigEntry:
         data={CONF_ACCESS_URL: MOCK_ACCESS_URL},
         version=1,
     )
-
-
-@pytest.fixture
-def mock_claim_setup_token() -> str:
-    """Fixture to mock the claim_setup_token method of SimpleFin."""
-    with patch(
-        "homeassistant.components.simplefin.config_flow.SimpleFin.claim_setup_token",
-    ) as mock_claim_setup_token:
-        mock_claim_setup_token.return_value = "https://i:am@yomama.comma"
-        yield
-
-
-@pytest.fixture
-def mock_decode_claim_token_invalid_then_good() -> str:
-    """Fixture to mock the decode_claim_token method of SimpleFin."""
-    return_values = [SimpleFinInvalidClaimTokenError, "valid_return_value"]
-    with patch(
-        "homeassistant.components.simplefin.config_flow.SimpleFin.decode_claim_token",
-        new_callable=lambda: MagicMock(side_effect=return_values),
-    ):
-        yield
 
 
 @pytest.fixture

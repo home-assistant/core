@@ -6,7 +6,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import ATTR_LAST_TRIP_TIME, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -88,7 +88,7 @@ class VerisureDoorWindowSensor(
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
         return {
-            ATTR_LAST_TRIP_TIME: dt_util.parse_datetime(
+            "last_tripped_time": dt_util.parse_datetime(
                 self.coordinator.data["door_window"][self.serial_number]["reportTime"]
             )
         }

@@ -23,7 +23,10 @@ from aiohue.v2.models.convenience_area_motion import ConvenienceAreaMotion
 from aiohue.v2.models.entertainment_configuration import EntertainmentStatus
 from aiohue.v2.models.grouped_motion import GroupedMotion
 from aiohue.v2.models.motion import Motion
-from aiohue.v2.models.motion_area_configuration import MotionAreaHealth
+from aiohue.v2.models.motion_area_configuration import (
+    MotionAreaConfiguration,
+    MotionAreaHealth,
+)
 from aiohue.v2.models.resource import ResourceTypes
 from aiohue.v2.models.security_area_motion import SecurityAreaMotion
 from aiohue.v2.models.tamper import Tamper, TamperState
@@ -82,6 +85,12 @@ def _resource_valid(resource: SensorType, controller: ControllerType) -> bool:
         # zone/room, which is not useful to expose in HA
         if len(parent.children) <= 1:
             return False
+    if isinstance(resource, SecurityAreaMotion):
+        # the bridge announces this service before the MotionAware zone listing it
+        try:
+            controller.get_motion_area_configuration(resource.id)
+        except KeyError:
+            return False
     # default/other checks can go here (none for now)
     return True
 
@@ -128,6 +137,24 @@ async def async_setup_entry(
     register_items(api.sensors.tamper, HueTamperSensor)
     register_items(api.sensors.grouped_motion, HueGroupedMotionSensor)
     register_items(api.sensors.security_area_motion, HueMotionAwareSensor)
+
+    @callback
+    def async_add_motion_aware_sensor(
+        event_type: EventType, resource: MotionAreaConfiguration
+    ) -> None:
+        """Add the sensor of a MotionAware zone if its service is already known."""
+        controller = api.sensors.security_area_motion
+        async_add_entities(
+            HueMotionAwareSensor(bridge, controller, controller[service.rid])
+            for service in resource.services
+            if service.rid in controller
+        )
+
+    config_entry.async_on_unload(
+        api.config.motion_area_configuration.subscribe(
+            async_add_motion_aware_sensor, event_filter=EventType.RESOURCE_ADDED
+        )
+    )
 
 
 # pylint: disable-next=home-assistant-enforce-class-module
@@ -197,6 +224,22 @@ class HueMotionAwareSensor(HueMotionSensor):
         key="motion_sensor", device_class=BinarySensorDeviceClass.MOTION
     )
 
+    def __init__(
+        self,
+        bridge: HueBridge,
+        controller: SecurityAreaMotionController,
+        resource: SecurityAreaMotion,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(bridge, controller, resource)
+        self._motion_area_configuration = self.controller.get_motion_area_configuration(
+            resource.id
+        )
+        # link the MotionAware sensor to the room or zone it is associated with
+        self._attr_device_info = get_motion_area_device_info(
+            self.bridge.api, self._motion_area_configuration
+        )
+
     @property
     @override
     def name(self) -> str:
@@ -222,22 +265,6 @@ class HueMotionAwareSensor(HueMotionSensor):
             if (value := source.motion.value) is not None:
                 return value
         return None
-
-    def __init__(
-        self,
-        bridge: HueBridge,
-        controller: SecurityAreaMotionController,
-        resource: SecurityAreaMotion,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(bridge, controller, resource)
-        self._motion_area_configuration = self.controller.get_motion_area_configuration(
-            resource.id
-        )
-        # link the MotionAware sensor to the room or zone it is associated with
-        self._attr_device_info = get_motion_area_device_info(
-            self.bridge.api, self._motion_area_configuration
-        )
 
     @override
     async def async_added_to_hass(self) -> None:

@@ -5,7 +5,7 @@ from unittest.mock import call, patch
 
 import pytest
 from zhaquirks.builder import NumberDeviceClass, QuirkBuilder
-from zigpy.device import Device
+from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.typing import UNDEFINED
 from zigpy.zcl.clusters import general
@@ -13,7 +13,7 @@ import zigpy.zcl.foundation as zcl_f
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.zha.helpers import (
@@ -50,7 +50,7 @@ def number_platform_only():
 async def test_number(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
 ) -> None:
     """Test ZHA number platform."""
 
@@ -144,7 +144,7 @@ async def test_number(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -155,7 +155,7 @@ async def test_number(
 async def test_number_quirks_v2_metadata(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
 ) -> None:
     """Test that mode and device_class from quirks v2 metadata are passed through."""
     (

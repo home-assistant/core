@@ -6,9 +6,15 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 from infrared_protocols.commands.nec import NECCommand
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.infrared import (
+    EMITTER_ENTITY_ID,
+    RECEIVER_ENTITY_ID,
+)
+from pytest_homeassistant.components.infrared.common import MockInfraredReceiverEntity
 
 from homeassistant import config_entries
-from homeassistant.components.event import ATTR_EVENT_TYPE
+from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.components.kitchen_sink import DOMAIN
 from homeassistant.components.kitchen_sink.const import (
@@ -20,10 +26,6 @@ from homeassistant.components.kitchen_sink.const import (
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry
-from tests.components.infrared import EMITTER_ENTITY_ID, RECEIVER_ENTITY_ID
-from tests.components.infrared.common import MockInfraredReceiverEntity
 
 ENTITY_RECEIVED_IR_EVENT = "event.living_room_fan_received_ir_event"
 
@@ -88,8 +90,50 @@ async def test_event_receives_signal(
 
     assert (state := hass.states.get(ENTITY_RECEIVED_IR_EVENT)) is not None
     assert state.state == now.isoformat(timespec="milliseconds")
-    assert state.attributes[ATTR_EVENT_TYPE] == "power_on"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "power_on"
     assert state.attributes["raw_code"] == raw_timings
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == now.isoformat(timespec="milliseconds")
+
+
+@pytest.mark.parametrize(
+    ("timings", "expected_receiver_state"),
+    [
+        pytest.param([500, -500, 300, -300], STATE_UNKNOWN, id="not_nec"),
+        pytest.param(
+            NECCommand(
+                address=0x4321, command=INFRARED_CMD_POWER_ON, modulation=38000
+            ).get_raw_timings(),
+            STATE_UNKNOWN,
+            id="other_address",
+        ),
+        pytest.param(
+            NECCommand(
+                address=INFRARED_FAN_ADDRESS, command=0x7F, modulation=38000
+            ).get_raw_timings(),
+            "2026-01-01T12:00:00.000+00:00",
+            id="unknown_command",
+        ),
+    ],
+)
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
+@pytest.mark.usefixtures("config_entry")
+async def test_event_ignores_unrecognized_signal(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    timings: list[int],
+    expected_receiver_state: str,
+) -> None:
+    """Test signals that are not a known fan command fire no event."""
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=timings)
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_RECEIVED_IR_EVENT)) is not None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == expected_receiver_state
 
 
 @pytest.mark.usefixtures("config_entry")

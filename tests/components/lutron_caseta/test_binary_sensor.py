@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 from freezegun.api import FrozenDateTimeFactory
 from pylutron_caseta import BridgeDisconnectedError, BridgeResponseError
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
@@ -13,13 +14,11 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.components.lutron_caseta import DOMAIN
 from homeassistant.components.lutron_caseta.binary_sensor import SCAN_INTERVAL
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import MockBridge, async_setup_integration
-
-from tests.common import async_fire_time_changed
 
 
 class SingleSubscriberMockBridge(MockBridge):
@@ -104,7 +103,8 @@ async def test_battery_sensor_updates_on_schedule(
     assert initial_state.state == STATE_OFF
     assert initial_state.name == "Basement Bedroom Left Shade Battery"
     assert (
-        initial_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.BATTERY
+        initial_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.BATTERY
     )
 
     instance.battery_statuses["802"] = " Low "
@@ -235,3 +235,27 @@ async def test_battery_sensor_handles_bridge_response_error(
     )
     assert state is not None
     assert state.state == STATE_UNKNOWN
+
+
+async def test_battery_sensor_is_on_when_the_bridge_reports_bad(
+    hass: HomeAssistant,
+) -> None:
+    """Test the sensor reports a low battery when the bridge says Bad.
+
+    Regression test for https://github.com/home-assistant/core/issues/189525
+    """
+    instance = MockBridge()
+    instance.battery_statuses["802"] = "Bad"
+
+    def factory(*args: Any, **kwargs: Any) -> MockBridge:
+        """Return the mock bridge instance."""
+        return instance
+
+    await async_setup_integration(hass, factory)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(
+        "binary_sensor.basement_bedroom_basement_bedroom_left_shade_battery"
+    )
+    assert state is not None
+    assert state.state == STATE_ON

@@ -1,21 +1,18 @@
 """The tests for the wake on lan switch platform."""
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from pytest_homeassistant.common import async_mock_service
+
 from homeassistant.components import switch
+from homeassistant.components.switch import SwitchService
 from homeassistant.components.wake_on_lan.switch import WolSwitch
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
-
-from tests.common import async_mock_service
 
 
 async def test_valid_hostname(
@@ -41,8 +38,8 @@ async def test_valid_hostname(
     with patch("homeassistant.components.wake_on_lan.switch.sp.call", return_value=0):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -52,8 +49,8 @@ async def test_valid_hostname(
 
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -89,8 +86,8 @@ async def test_broadcast_config_ip_and_port(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
         blocking=True,
     )
 
@@ -126,8 +123,8 @@ async def test_broadcast_config_ip(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
         blocking=True,
     )
 
@@ -155,8 +152,8 @@ async def test_broadcast_config_port(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
         blocking=True,
     )
 
@@ -190,8 +187,8 @@ async def test_off_script(
     with patch("homeassistant.components.wake_on_lan.switch.sp.call", return_value=0):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -203,8 +200,8 @@ async def test_off_script(
     with patch("homeassistant.components.wake_on_lan.switch.sp.call", return_value=1):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -212,6 +209,58 @@ async def test_off_script(
         state = hass.states.get("switch.wake_on_lan")
         assert state.state == STATE_OFF
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("off_action", "error"),
+    [
+        pytest.param(
+            {"device_id": "abcd", "domain": "non_existing", "type": "turn_off"},
+            "Integration 'non_existing' not found",
+            id="device_action_unknown_domain",
+        ),
+        pytest.param(
+            {
+                "condition": "device",
+                "device_id": "abcd",
+                "domain": "non_existing",
+                "type": "is_on",
+            },
+            "Integration 'non_existing' not found",
+            id="device_condition_unknown_domain",
+        ),
+        pytest.param(
+            {"wait_for_trigger": {"trigger": "non_existing"}},
+            "Invalid trigger 'non_existing' specified",
+            id="wait_for_trigger_unknown_platform",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_send_magic_packet")
+async def test_invalid_off_script(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    off_action: dict[str, Any],
+    error: str,
+) -> None:
+    """Test the switch is not set up when the turn off actions are invalid."""
+    assert await async_setup_component(
+        hass,
+        switch.DOMAIN,
+        {
+            "switch": {
+                "platform": "wake_on_lan",
+                "mac": "00-01-02-03-04-05",
+                "host": "validhostname",
+                "turn_off": off_action,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.wake_on_lan") is None
+    assert "Invalid turn_off for Wake on LAN" in caplog.text
+    assert error in caplog.text
 
 
 async def test_no_hostname_state(
@@ -236,8 +285,8 @@ async def test_no_hostname_state(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -247,8 +296,8 @@ async def test_no_hostname_state(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -326,27 +375,46 @@ async def test_changed_entity_id(
     with patch("homeassistant.components.wake_on_lan.switch.sp.call", return_value=1):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.wake_on_lan"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.wake_on_lan"},
             blocking=True,
         )
         await hass.async_block_till_done()
     assert len(calls) == 1
 
+    entity = hass.data[switch.DOMAIN].get_entity("switch.wake_on_lan")
+    assert isinstance(entity, WolSwitch)
+    assert entity._off_script is not None
+
     # Change entity_id while loaded
-    entry = entity_registry.async_get("switch.wake_on_lan")
-    assert entry is not None
-    entity_registry.async_update_entity(
-        entry.entity_id, new_entity_id="switch.custom_wol"
-    )
-    await hass.async_block_till_done()
+    with (
+        patch.object(
+            entity._off_script,
+            "async_stop",
+            wraps=entity._off_script.async_stop,
+        ) as stop_mock,
+        patch.object(
+            entity._off_script,
+            "async_unload",
+            wraps=entity._off_script.async_unload,
+        ) as unload_mock,
+    ):
+        entity_registry.async_update_entity(
+            "switch.wake_on_lan", new_entity_id="switch.custom_wol"
+        )
+        await hass.async_block_till_done()
+
+    # The entity is not removed, so the off script is neither stopped nor unloaded
+    stop_mock.assert_not_called()
+    unload_mock.assert_not_called()
+    assert hass.states.get("switch.wake_on_lan") is None
 
     # Turn off should still work after entity_id change
     with patch("homeassistant.components.wake_on_lan.switch.sp.call", return_value=1):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.custom_wol"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.custom_wol"},
             blocking=True,
         )
         await hass.async_block_till_done()

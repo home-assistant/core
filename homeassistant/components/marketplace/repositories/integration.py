@@ -11,7 +11,7 @@ from awesomeversion.exceptions import AwesomeVersionException
 import probatio
 
 from homeassistant import components
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
     PACKAGE_CUSTOM_COMPONENTS,
     IntegrationNotLoaded,
@@ -22,7 +22,7 @@ from homeassistant.loader import (
 )
 from homeassistant.util.json import json_loads_object
 
-from ..const import DOMAIN, RESTART_ISSUE_PREFIX
+from ..const import DOMAIN
 from ..enums import RepositoryCategory, RepositoryFile
 from ..exceptions import (
     AppRepositoryError,
@@ -191,28 +191,17 @@ class IntegrationRepository(Repository):
     async def async_post_installation(self) -> None:
         """Run post installation steps."""
         self.pending_restart = True
+        found = await self.reload_custom_components()
         if self.data.config_flow:
-            found = await self.reload_custom_components()
             # Code new to this run is found like any other integration, code
             # the loader already knows keeps running until a restart.
             self.pending_restart = (
                 self._known_to_the_loader() or self.data.domain not in found
             )
 
-        if self.pending_restart:
-            self.logger.debug("%s Creating restart_required issue", self.string)
-            async_create_issue(
-                hass=self.marketplace.hass,
-                domain=DOMAIN,
-                issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
-                is_fixable=True,
-                issue_domain=self.data.domain or DOMAIN,
-                severity=IssueSeverity.WARNING,
-                translation_key="restart_required",
-                translation_placeholders={
-                    "name": self.display_name,
-                },
-            )
+        self._async_update_restart_issue(
+            required=self.pending_restart, issue_domain=self.data.domain or DOMAIN
+        )
 
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""
@@ -245,21 +234,14 @@ class IntegrationRepository(Repository):
         # Code this run loaded keeps running until a restart, and so does
         # an integration only set up from YAML
         loaded = self._known_to_the_loader()
-        if self.data.config_flow:
-            await self.reload_custom_components()
+        await self.reload_custom_components()
         self.pending_restart = loaded or not self.data.config_flow
 
-        if self.pending_restart:
-            async_create_issue(
-                hass=self.marketplace.hass,
-                domain=DOMAIN,
-                issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_uninstall",
-                is_fixable=True,
-                issue_domain=self.data.domain or DOMAIN,
-                severity=IssueSeverity.WARNING,
-                translation_key="restart_required_uninstall",
-                translation_placeholders={"name": self.display_name},
-            )
+        self._async_update_restart_issue(
+            required=self.pending_restart,
+            uninstall=True,
+            issue_domain=self.data.domain or DOMAIN,
+        )
 
     @override
     async def async_read_content_details(self) -> None:
@@ -406,10 +388,17 @@ class IntegrationRepository(Repository):
         self.logger.info("Reloading custom_component cache")
         # The loader mounts custom_components at startup, a first install
         # creates the folder after that
-        if PACKAGE_CUSTOM_COMPONENTS not in sys.modules:
-            async_mount_config_dir(self.marketplace.hass)
-        async_clear_custom_components_cache(self.marketplace.hass)
-        found = await async_get_custom_components(self.marketplace.hass)
+        try:
+            if PACKAGE_CUSTOM_COMPONENTS not in sys.modules:
+                async_mount_config_dir(self.marketplace.hass)
+            async_clear_custom_components_cache(self.marketplace.hass)
+            if self.data.domain:
+                # Requests during discovery must wait for the refreshed metadata.
+                async_invalidate_translations(self.marketplace.hass, {self.data.domain})
+            found = await async_get_custom_components(self.marketplace.hass)
+        finally:
+            if self.data.domain:
+                async_invalidate_translations(self.marketplace.hass, {self.data.domain})
         self.logger.info("Custom_component cache reloaded")
         return set(found)
 

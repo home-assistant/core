@@ -4,17 +4,16 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 import requests_mock
 
-from homeassistant.components.plex.const import DOMAIN, PLEX_SERVER_CONFIG, SERVERS
+from homeassistant.components.plex.const import DOMAIN, PLEX_SERVER_CONFIG
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_DATA, DEFAULT_OPTIONS, PLEX_DIRECT_URL
 from .helpers import websocket_connected
 from .mock_classes import MockGDM
-
-from tests.common import MockConfigEntry, load_fixture
 
 
 def plex_server_url(entry):
@@ -26,21 +25,9 @@ def plex_server_url(entry):
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.plex.async_setup_entry", return_value=True
+        "homeassistant.components.plex.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
-
-
-@pytest.fixture(name="album", scope="package")
-def album_fixture():
-    """Load album payload and return it."""
-    return load_fixture("plex/album.xml")
-
-
-@pytest.fixture(name="artist_albums", scope="package")
-def artist_albums_fixture():
-    """Load artist's albums payload and return it."""
-    return load_fixture("plex/artist_albums.xml")
 
 
 @pytest.fixture(name="children_20", scope="package")
@@ -155,12 +142,6 @@ def library_tvshows_sort_fixture():
 def library_music_sort_fixture():
     """Load sorting payload for music library and return it."""
     return load_fixture("plex/library_music_sort.xml")
-
-
-@pytest.fixture(name="library_movies_filtertypes", scope="package")
-def library_movies_filtertypes_fixture():
-    """Load filtertypes payload for movie library and return it."""
-    return load_fixture("plex/library_movies_filtertypes.xml")
 
 
 @pytest.fixture(name="library", scope="package")
@@ -309,6 +290,12 @@ def plextv_resources_two_servers_fixture():
     return load_fixture("plex/plextv_resources_two_servers.xml")
 
 
+@pytest.fixture(name="plextv_resources_other_server", scope="package")
+def plextv_resources_other_server_fixture():
+    """Load payload for plex.tv resources without the default server and return it."""
+    return load_fixture("plex/plextv_resources_other_server.xml")
+
+
 @pytest.fixture(name="plextv_shared_users", scope="package")
 def plextv_shared_users_fixture():
     """Load payload for plex.tv shared users and return it."""
@@ -375,22 +362,16 @@ def security_token_fixture():
     return load_fixture("plex/security_token.xml")
 
 
-@pytest.fixture(name="show_seasons", scope="package")
-def show_seasons_fixture():
-    """Load a show's seasons payload and return it."""
-    return load_fixture("plex/show_seasons.xml")
-
-
-@pytest.fixture(name="sonos_resources", scope="package")
-def sonos_resources_fixture():
-    """Load Sonos resources payload and return it."""
-    return load_fixture("plex/sonos_resources.xml")
-
-
 @pytest.fixture(name="hubs", scope="package")
 def hubs_fixture():
     """Load hubs resource payload and return it."""
     return load_fixture("plex/hubs.xml")
+
+
+@pytest.fixture(name="hubs_search", scope="package")
+def hubs_search_fixture():
+    """Load hub search resource payload and return it."""
+    return load_fixture("plex/hubs_search.xml")
 
 
 @pytest.fixture(name="hubs_music_library", scope="package")
@@ -601,7 +582,7 @@ def setup_plex_server(
             websocket_connected(mock_websocket)
             await hass.async_block_till_done()
 
-        return hass.data[DOMAIN][SERVERS][entry.unique_id]
+        return config_entry.runtime_data.server
 
     return _wrapper
 
