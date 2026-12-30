@@ -9,6 +9,7 @@ from homeassistant.const import Platform
 
 LOGGER = logging.getLogger(__package__)
 DOMAIN = "unifi"
+WLAN_MODEL = "UniFi WLAN"
 
 # The UniFi controller keeps a record of every client it has ever seen. On busy
 # or guest networks that is easily tens of thousands of drive-by devices.
