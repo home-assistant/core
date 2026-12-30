@@ -241,7 +241,6 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
         # the count of presses (detents) of the current multi-press sequence
         # already reported, per endpoint
         self._reported_counts: dict[int, int] = {}
-        self._last_event_number: int | None = None
 
     @override
     @callback
@@ -277,16 +276,6 @@ class MatterRotaryEventEntity(MatterEventEntityBase):
     @callback
     def _handle_switch_event(self, data: MatterNodeEvent) -> None:
         """Handle a Switch cluster event."""
-        # events can be delivered again after a resubscription,
-        # and replaying them would report rotation that didn't happen;
-        # event numbers increase for the life of a node, also across restarts
-        if (
-            self._last_event_number is not None
-            and data.event_number <= self._last_event_number
-        ):
-            return
-        self._last_event_number = data.event_number
-
         endpoint_id = data.endpoint_id
         event_data = data.data or {}
         reported = self._reported_counts.get(endpoint_id, 0)

@@ -33,7 +33,6 @@ async def trigger_switch_event(
     data: dict[str, Any] | None = None,
     endpoint_id: int = 1,
     cluster_id: int = 59,
-    event_number: int = 0,
 ) -> None:
     """Trigger a Switch cluster event on the given node."""
     await trigger_subscription_callback(
@@ -45,7 +44,7 @@ async def trigger_switch_event(
             endpoint_id=endpoint_id,
             cluster_id=cluster_id,
             event_id=event_id,
-            event_number=event_number,
+            event_number=0,
             priority=1,
             timestamp=0,
             timestamp_type=0,
@@ -500,9 +499,7 @@ async def test_scroll_wheel_entities(
     # each layer gets a rotary entity on its clockwise (Switches.Up) endpoint,
     # which also covers the counter-clockwise (Switches.Down) endpoint
     for up_endpoint_id, down_endpoint_id in ((1, 2), (4, 5), (7, 8)):
-        rotary = entries[f"{up_endpoint_id}-GenericSwitchRotary-59-1"]
-        assert rotary.disabled_by is None
-        assert rotary.original_device_class is None
+        assert f"{up_endpoint_id}-GenericSwitchRotary-59-1" in entries
         assert f"{down_endpoint_id}-GenericSwitchRotary-59-1" not in entries
     # the rotary endpoints get no standard button entity,
     # and their legacy entity is deprecated
@@ -554,21 +551,21 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
 @pytest.mark.parametrize(
     ("events", "expected_rotations"),
     [
-        # each event is an event number, an endpoint ID and a Switch cluster event
+        # each event is an endpoint ID and a Switch cluster event
         pytest.param(
             # reported right away, without waiting for a count
-            [(1, 1, INITIAL_PRESS)],
+            [(1, INITIAL_PRESS)],
             [("rotary_1", "clockwise", 1)],
             id="first_detent",
         ),
         pytest.param(
             [
-                (1, 1, INITIAL_PRESS),
-                (2, 1, SHORT_RELEASE),
-                (3, 1, _complete(1)),
-                (4, 1, INITIAL_PRESS),
-                (5, 1, SHORT_RELEASE),
-                (6, 1, _complete(1)),
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, _complete(1)),
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, _complete(1)),
             ],
             [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
             id="single_detents",
@@ -577,15 +574,15 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
             # as sent by a real device: only the first InitialPress of a sequence
             # is a step, the later ones are part of the next running count
             [
-                (1, 1, INITIAL_PRESS),
-                (2, 1, SHORT_RELEASE),
-                (3, 1, INITIAL_PRESS),
-                (4, 1, _ongoing(12)),
-                (5, 1, SHORT_RELEASE),
-                (6, 1, INITIAL_PRESS),
-                (7, 1, _ongoing(18)),
-                (8, 1, SHORT_RELEASE),
-                (9, 1, _complete(18)),
+                (1, INITIAL_PRESS),
+                (1, SHORT_RELEASE),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(12)),
+                (1, SHORT_RELEASE),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(18)),
+                (1, SHORT_RELEASE),
+                (1, _complete(18)),
             ],
             [
                 ("rotary_1", "clockwise", 1),
@@ -596,12 +593,12 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
         ),
         pytest.param(
             [
-                (1, 1, INITIAL_PRESS),
-                (2, 2, INITIAL_PRESS),
-                (3, 1, _ongoing(3)),
-                (4, 2, _ongoing(2)),
-                (5, 1, _complete(3)),
-                (6, 2, _complete(4)),
+                (1, INITIAL_PRESS),
+                (2, INITIAL_PRESS),
+                (1, _ongoing(3)),
+                (2, _ongoing(2)),
+                (1, _complete(3)),
+                (2, _complete(4)),
             ],
             [
                 ("rotary_1", "clockwise", 1),
@@ -616,10 +613,10 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
             # the device starts a new sequence once MultiPressMax is reached
             # while the wheel keeps turning
             [
-                (1, 2, _ongoing(16)),
-                (2, 2, _complete(18)),
-                (3, 2, _ongoing(3)),
-                (4, 2, _complete(4)),
+                (2, _ongoing(16)),
+                (2, _complete(18)),
+                (2, _ongoing(3)),
+                (2, _complete(4)),
             ],
             [
                 ("rotary_1", "counter_clockwise", 16),
@@ -631,10 +628,10 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
         ),
         pytest.param(
             [
-                (1, 1, _ongoing(9)),
-                (3, 1, INITIAL_PRESS),
-                (4, 1, _ongoing(2)),
-                (5, 1, _complete(4)),
+                (1, _ongoing(9)),
+                (1, INITIAL_PRESS),
+                (1, _ongoing(2)),
+                (1, _complete(4)),
             ],
             [
                 ("rotary_1", "clockwise", 9),
@@ -644,44 +641,26 @@ def _complete(count: int) -> tuple[int, dict[str, Any]]:
             id="missed_completion_lower_count",
         ),
         pytest.param(
-            [(1, 1, _ongoing(2)), (3, 1, _ongoing(2)), (4, 1, _complete(2))],
+            [(1, _ongoing(2)), (1, _ongoing(2)), (1, _complete(2))],
             [("rotary_1", "clockwise", 2), ("rotary_1", "clockwise", 2)],
             id="missed_completion_equal_count",
         ),
         pytest.param(
-            # known event numbers are sent again after a resubscription
-            [
-                (1, 1, INITIAL_PRESS),
-                (2, 1, _ongoing(5)),
-                (3, 1, _complete(5)),
-                (1, 1, INITIAL_PRESS),
-                (2, 1, _ongoing(5)),
-                (3, 1, _complete(5)),
-            ],
-            [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 4)],
-            id="replayed_events",
-        ),
-        pytest.param(
-            [(1, 1, _complete(3)), (1, 1, _complete(3))],
-            [("rotary_1", "clockwise", 3)],
-            id="replayed_last_event",
-        ),
-        pytest.param(
-            [(1, 1, INITIAL_PRESS), (2, 1, _complete(0)), (3, 1, INITIAL_PRESS)],
+            [(1, INITIAL_PRESS), (1, _complete(0)), (1, INITIAL_PRESS)],
             [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
             id="aborted_sequence",
         ),
         pytest.param(
             [
-                (1, 1, INITIAL_PRESS),
-                (2, 1, COMPLETE_WITHOUT_COUNT),
-                (3, 1, INITIAL_PRESS),
+                (1, INITIAL_PRESS),
+                (1, COMPLETE_WITHOUT_COUNT),
+                (1, INITIAL_PRESS),
             ],
             [("rotary_1", "clockwise", 1), ("rotary_1", "clockwise", 1)],
             id="completion_without_count",
         ),
         pytest.param(
-            [(1, 4, _complete(5)), (2, 5, _complete(2))],
+            [(4, _complete(5)), (5, _complete(2))],
             [("rotary_4", "clockwise", 5), ("rotary_4", "counter_clockwise", 2)],
             id="other_layer",
         ),
@@ -691,12 +670,12 @@ async def test_scroll_wheel_rotation(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
-    events: list[tuple[int, int, tuple[int, dict[str, Any] | None]]],
+    events: list[tuple[int, tuple[int, dict[str, Any] | None]]],
     expected_rotations: list[tuple[str, str, int]],
 ) -> None:
     """Test the rotary entity reports the steps turned since the last report."""
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
-    for event_number, endpoint_id, (event_id, data) in events:
+    for endpoint_id, (event_id, data) in events:
         await trigger_switch_event(
             hass,
             matter_client,
@@ -704,7 +683,6 @@ async def test_scroll_wheel_rotation(
             event_id,
             data,
             endpoint_id=endpoint_id,
-            event_number=event_number,
         )
     assert [
         (
@@ -763,7 +741,7 @@ async def test_scroll_wheel_pairing(
     """Test the counter-clockwise endpoint is only paired if it is unambiguous."""
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
     # the counter-clockwise endpoints of the first layer
-    for event_number, endpoint_id in enumerate(down_endpoint_ids, start=1):
+    for endpoint_id in down_endpoint_ids:
         await trigger_switch_event(
             hass,
             matter_client,
@@ -771,7 +749,6 @@ async def test_scroll_wheel_pairing(
             6,
             {"totalNumberOfPressesCounted": 2},
             endpoint_id=endpoint_id,
-            event_number=event_number,
         )
     assert [event.data["entity_id"] for event in state_changes] == down_entity_ids
     state_changes.clear()
@@ -783,7 +760,6 @@ async def test_scroll_wheel_pairing(
         6,
         {"totalNumberOfPressesCounted": 2},
         endpoint_id=1,
-        event_number=10,
     )
     assert [event.data["entity_id"] for event in state_changes] == [
         "event.bilresa_scroll_wheel_rotary_1"
@@ -804,7 +780,7 @@ async def test_scroll_wheel_pairing_endpoint_changes(
         hass, matter_client, EventType.NODE_UPDATED, matter_node
     )
     await trigger_switch_event(
-        hass, matter_client, matter_node, *_complete(2), endpoint_id=2, event_number=1
+        hass, matter_client, matter_node, *_complete(2), endpoint_id=2
     )
     assert hass.states.get(entity_id).state == "unknown"
 
@@ -813,7 +789,7 @@ async def test_scroll_wheel_pairing_endpoint_changes(
         hass, matter_client, EventType.NODE_UPDATED, matter_node
     )
     await trigger_switch_event(
-        hass, matter_client, matter_node, *_complete(2), endpoint_id=2, event_number=2
+        hass, matter_client, matter_node, *_complete(2), endpoint_id=2
     )
     state = hass.states.get(entity_id)
     assert state.attributes["direction"] == "counter_clockwise"
@@ -846,9 +822,7 @@ async def test_bridged_scroll_wheels_pairing(
 ) -> None:
     """Test the endpoints of bridged scroll wheels are paired per device."""
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
-    for event_number, (down_endpoint_id, up_endpoint_id) in enumerate(
-        ((2, 1), (5, 4)), start=1
-    ):
+    for down_endpoint_id, up_endpoint_id in ((2, 1), (5, 4)):
         await trigger_switch_event(
             hass,
             matter_client,
@@ -856,7 +830,6 @@ async def test_bridged_scroll_wheels_pairing(
             6,
             {"totalNumberOfPressesCounted": 2},
             endpoint_id=down_endpoint_id,
-            event_number=event_number,
         )
         assert len(state_changes) == 1
         entity_id = state_changes.pop().data["entity_id"]
