@@ -273,7 +273,13 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
         else:
             # The trigger can exist from an automation or an earlier discovery
             trigger = self._mqtt_data.device_triggers[self.trigger_id]
-            trigger.validate_topic(self._config[CONF_TOPIC])
+            try:
+                trigger.validate_topic(self._config[CONF_TOPIC])
+            except Exception:
+                self._remove_discovery_updated()
+                self._stop_device_updates()
+                self._mqtt_data.reload_dispatchers.remove(self._entry_unload)
+                raise
             trigger.discovery_data = self.discovery_data
             await trigger.update_trigger(self._config)
         debug_info.add_trigger_discovery_data(
