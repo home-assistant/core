@@ -291,6 +291,10 @@ class DashboardsCollection(collection.DictStorageCollection):
         if not allow_single_word and "-" not in url_path:
             raise probatio.Invalid("Url path needs to contain a hyphen (-)")
 
+        # The frontend finds a panel by the first path segment only.
+        if not {"/", "?", "#"}.isdisjoint(url_path):
+            raise probatio.Invalid("Url path can't contain /, ? or #")
+
         # Items and YAML dashboards can lack a registered panel, so check them all.
         if (
             async_panel_exists(self.hass, url_path)

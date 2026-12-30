@@ -17,7 +17,9 @@ from homeassistant.components import frontend
 from homeassistant.components.lovelace import DOMAIN, dashboard
 from homeassistant.const import EVENT_LOVELACE_UPDATED
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 
 
 @pytest.fixture(autouse=True)
@@ -1003,6 +1005,9 @@ async def test_storage_dashboard_change_url_path(
         pytest.param(
             {"url_path": "", "allow_single_word": True}, "invalid_format", id="empty"
         ),
+        pytest.param({"url_path": "my-path/subpage"}, "invalid_format", id="slash"),
+        pytest.param({"url_path": "my-path?query"}, "invalid_format", id="query"),
+        pytest.param({"url_path": "my-path#anchor"}, "invalid_format", id="fragment"),
         pytest.param(
             {"url_path": "other-url-path"}, "home_assistant_error", id="in_use"
         ),
@@ -1089,6 +1094,31 @@ async def test_storage_dashboard_url_path_reserved_by_yaml(
         "yaml-url-path": "yaml",
         "created-url-path": "storage",
     }
+
+
+@pytest.mark.parametrize(
+    "url_path", ["my-path/subpage", "my-path?query", "my-path#anchor"]
+)
+async def test_storage_dashboard_create_unreachable_url_path(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, url_path: str
+) -> None:
+    """Test a dashboard can't be created at a url path the frontend can't resolve."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "lovelace/dashboards/create",
+            "url_path": url_path,
+            "title": "Dashboard",
+        }
+    )
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
+    assert url_path not in hass.data[frontend.DATA_PANELS]
 
 
 async def test_storage_dashboard_change_url_path_single_word(
@@ -1366,6 +1396,82 @@ async def test_storage_dashboard_change_url_path_free_form_user_data(
     assert "renamed-url-path" in hass.data[frontend.DATA_PANELS]
     await client.send_json({"id": 3, "type": "frontend/get_user_data", "key": "core"})
     assert (await client.receive_json())["result"]["value"] is True
+
+
+@pytest.mark.parametrize("failing_key", ["system_data", "user_data_{user_id}"])
+async def test_storage_dashboard_change_url_path_unreadable_store(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+    hass_admin_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+    failing_key: str,
+) -> None:
+    """Test an unreadable store doesn't stop updating the other default panels."""
+    other_user = MockUser(name="Other").add_to_hass(hass)
+    failing_key = f"{frontend.DOMAIN}.{failing_key.format(user_id=hass_admin_user.id)}"
+    other_key = f"{frontend.DOMAIN}.user_data_{other_user.id}"
+    for key, version in ((failing_key, 2), (other_key, 1)):
+        hass_storage[key] = {
+            "version": version,
+            "key": key,
+            "data": {"core": {"default_panel": "created-url-path"}},
+        }
+    assert await async_setup_component(hass, "frontend", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    dashboard_id = await _create_dashboard(client)
+
+    await client.send_json(
+        {
+            "id": 2,
+            "type": "lovelace/dashboards/update",
+            "dashboard_id": dashboard_id,
+            "url_path": "renamed-url-path",
+        }
+    )
+
+    assert (await client.receive_json())["success"]
+    assert hass_storage[other_key]["data"]["core"]["default_panel"] == (
+        "renamed-url-path"
+    )
+    assert "Failed to update the default panel" in caplog.text
+    assert failing_key in caplog.text
+
+
+async def test_storage_dashboard_change_url_path_write_error(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+    hass_admin_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a rename succeeds when the new default panel can't be saved."""
+    user_key = f"{frontend.DOMAIN}.user_data_{hass_admin_user.id}"
+    hass_storage[user_key] = {
+        "version": 1,
+        "key": user_key,
+        "data": {"core": {"default_panel": "created-url-path"}},
+    }
+    assert await async_setup_component(hass, "frontend", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    dashboard_id = await _create_dashboard(client)
+
+    with patch.object(Store, "async_save", side_effect=WriteError("disk full")):
+        await client.send_json(
+            {
+                "id": 2,
+                "type": "lovelace/dashboards/update",
+                "dashboard_id": dashboard_id,
+                "url_path": "renamed-url-path",
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert "renamed-url-path" in hass.data[frontend.DATA_PANELS]
+    assert "Failed to update the default panel" in caplog.text
 
 
 async def test_storage_dashboard_change_url_path_concurrent(

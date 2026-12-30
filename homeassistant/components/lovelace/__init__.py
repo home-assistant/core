@@ -1,6 +1,7 @@
 """Support for the Lovelace UI."""
 
 import asyncio
+from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -322,26 +323,29 @@ async def _async_update_default_panel(
 ) -> None:
     """Point default panels to the new url path of a renamed dashboard."""
 
-    def moved(data: dict[str, Any]) -> dict[str, Any] | None:
-        core_data = data.get("core")
-        # User data is free-form, so "core" isn't always a dict.
-        if (
-            isinstance(core_data, dict)
-            and core_data.get("default_panel") == old_url_path
-        ):
-            return {**core_data, "default_panel": url_path}
-        return None
+    async def move(
+        store_load: Awaitable[frontend.SystemStore | frontend.UserStore],
+    ) -> None:
+        try:
+            store = await store_load
+            core_data = store.data.get("core")
+            # User data is free-form, so "core" isn't always a dict.
+            if (
+                isinstance(core_data, dict)
+                and core_data.get("default_panel") == old_url_path
+            ):
+                await store.async_set_item(
+                    "core", {**core_data, "default_panel": url_path}
+                )
+        except HomeAssistantError as err:
+            # The dashboard already moved, and the other stores still need updating.
+            _LOGGER.error("Failed to update the default panel: %s", err)
 
-    system_store = await frontend.async_system_store(hass)
-    if core_data := moved(system_store.data):
-        await system_store.async_set_item("core", core_data)
+    await move(frontend.async_system_store(hass))
     # A user's own default panel goes before the system one.
     for user in await hass.auth.async_get_users():
-        if user.system_generated:
-            continue
-        user_store = await frontend.async_user_store(hass, user.id)
-        if core_data := moved(user_store.data):
-            await user_store.async_set_item("core", core_data)
+        if not user.system_generated:
+            await move(frontend.async_user_store(hass, user.id))
 
 
 @callback
