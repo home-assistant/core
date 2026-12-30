@@ -874,6 +874,7 @@ class ControllerEvents:
 
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
+        self.node_events.values_to_rediscover.pop(node.node_id, None)
         self.node_events.async_remove_node_listeners(node.node_id)
         self.remove_node_device(device, dev_id)
 
@@ -1093,6 +1094,9 @@ class NodeEvents:
         self._added_disc_infos: defaultdict[str, list[ZwaveDiscoveryInfo]] = (
             defaultdict(list)
         )
+        # primary value IDs, keyed by node_id, that lost their entities and match
+        # no schema now, for example because of an unknown scale
+        self.values_to_rediscover: defaultdict[int, set[str]] = defaultdict(set)
         self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
         self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
 
@@ -1136,6 +1140,10 @@ class NodeEvents:
             async_discover_node_values(
                 node, device, self.controller_events.discovered_value_ids
             )
+        )
+        # Values that still match no schema after a reinterview stay in the set.
+        self.values_to_rediscover[node.node_id].difference_update(
+            disc_info.primary_value.value_id for disc_info in all_disc_infos
         )
         # An entity registry entry created by an earlier release for a value that is now
         # suppressed is intentionally not removed here; it is left to become unavailable
@@ -1204,6 +1212,12 @@ class NodeEvents:
                     ),
                 )
             )
+        self._node_listener_unsubs[node.node_id].append(
+            node.on(
+                EVENT_VALUE_UPDATED,
+                lambda event: self._async_rediscover_lost_value(event["value"]),
+            )
+        )
 
         # add listener for stateless node value notification events
         self._node_listener_unsubs[node.node_id].append(
@@ -1333,6 +1347,16 @@ class NodeEvents:
         self._async_discover_value(value, device, value_updates_disc_info)
 
     @callback
+    def _async_rediscover_lost_value(self, value: Value) -> None:
+        """Run discovery again for a value that lost its entities.
+
+        Wait for a value update, as the entities do when the scale changes, so a new
+        entity doesn't report the old value in the new scale.
+        """
+        if value.value_id in self.values_to_rediscover.get(value.node.node_id, ()):
+            self.async_rediscover_value(value)
+
+    @callback
     def async_register_disc_info(self, disc_info: ZwaveDiscoveryInfo) -> CALLBACK_TYPE:
         """Register the discovery info of an added entity.
 
@@ -1369,9 +1393,16 @@ class NodeEvents:
 
         LOGGER.debug("Rediscovering node %s value %s", value.node, value)
         self.controller_events.discovered_value_ids[device.id].discard(value.value_id)
-        self._async_discover_value(
+        values_to_rediscover = self.values_to_rediscover[value.node.node_id]
+        if self._async_discover_value(
             value, device, self.value_updates_disc_info[value.node.node_id]
-        )
+        ):
+            values_to_rediscover.discard(value.value_id)
+        else:
+            # No schema matches the value now, for example because its scale is
+            # unknown. Run discovery again on the next value update, so the entity
+            # comes back when a schema matches again.
+            values_to_rediscover.add(value.value_id)
 
     @callback
     def _async_discover_value(
@@ -1379,14 +1410,19 @@ class NodeEvents:
         value: Value,
         device: dr.DeviceEntry,
         value_updates_disc_info: dict[str, ZwaveDiscoveryInfo],
-    ) -> None:
-        """Run discovery on a value and handle the new discovery infos."""
+    ) -> bool:
+        """Run discovery on a value and handle the new discovery infos.
+
+        Return whether a schema matched the value.
+        """
         cached_endpoint_devices = self.endpoint_devices_by_node.setdefault(
             value.node.node_id, {}
         )
+        matched = False
         for disc_info in async_discover_single_value(
             value, device, self.controller_events.discovered_value_ids
         ):
+            matched = True
             if any(
                 _is_same_schema(disc_info, added_disc_info)
                 for added_disc_info in self._added_disc_infos.get(value.value_id, ())
@@ -1402,6 +1438,7 @@ class NodeEvents:
                     disc_info.endpoint_device
                 )
             self.async_handle_discovery_info(disc_info, value_updates_disc_info)
+        return matched
 
     @callback
     def async_on_value_notification(self, notification: ValueNotification) -> None:
