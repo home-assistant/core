@@ -237,6 +237,13 @@ async def test_aircon_set_hvac_mode(
             id="dry",
         ),
         pytest.param(
+            {"5": "smartac3.off_cold_room.json"},
+            AIRCON_WITH_SWING,
+            HVACMode.DRY,
+            None,
+            id="dry_without_temperature",
+        ),
+        pytest.param(
             {"5": "smartac3.off_no_temperature.json"},
             AIRCON_WITH_SWING,
             HVACMode.COOL,

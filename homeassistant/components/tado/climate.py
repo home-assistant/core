@@ -731,7 +731,9 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
         )
 
         temperature_to_send = self._target_temp
-        if self._current_tado_hvac_mode in TADO_MODES_WITH_NO_TEMP_SETTING:
+        if self._current_tado_hvac_mode in TADO_MODES_WITH_NO_TEMP_SETTING or (
+            self._ac_device and not self._is_valid_setting_for_hvac_mode("temperatures")
+        ):
             # A temperature cannot be passed with these modes
             temperature_to_send = None
 
