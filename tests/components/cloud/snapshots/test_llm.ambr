@@ -1,0 +1,61 @@
+# serializer version: 1
+# name: test_get_status
+  dict({
+    'active_subscription': True,
+    'alexa': dict({
+      'enabled': True,
+      'registered': False,
+      'report_state': True,
+    }),
+    'cloudhooks': 0,
+    'connection': 'connected',
+    'google_assistant': dict({
+      'enabled': True,
+      'local_connected': False,
+      'registered': False,
+      'report_state': True,
+      'secure_devices_pin_set': False,
+    }),
+    'last_disconnect_reason': None,
+    'logged_in': True,
+    'remote': dict({
+      'allow_remote_enable': True,
+      'certificate_expire_date': None,
+      'certificate_status': None,
+      'connected': False,
+      'enabled': False,
+      'url': None,
+    }),
+    'subscription_expiration': '2027-01-01T00:00:00+00:00',
+  })
+# ---
+# name: test_get_status_remote_access
+  dict({
+    'active_subscription': True,
+    'alexa': dict({
+      'enabled': True,
+      'registered': False,
+      'report_state': True,
+    }),
+    'cloudhooks': 1,
+    'connection': 'disconnected',
+    'google_assistant': dict({
+      'enabled': True,
+      'local_connected': False,
+      'registered': False,
+      'report_state': True,
+      'secure_devices_pin_set': True,
+    }),
+    'last_disconnect_reason': 'Connection lost',
+    'logged_in': True,
+    'remote': dict({
+      'allow_remote_enable': True,
+      'certificate_expire_date': '2027-03-01T00:00:00+00:00',
+      'certificate_status': <CertificateStatus.READY: 'ready'>,
+      'connected': True,
+      'enabled': True,
+      'url': 'https://home.ui.example.com',
+    }),
+    'subscription_expiration': '2027-01-01T00:00:00+00:00',
+  })
+# ---

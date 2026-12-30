@@ -99,6 +99,106 @@
     'state': 'on',
   })
 # ---
+# name: test_switches[aqara_camera_hub_g350][switch.aqara_camera_hub_g350_livestream_privacy-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000BB-MatterNodeDevice'), ('matter', 'serial_serial_187')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.aqara_camera_hub_g350_livestream_privacy',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Livestream privacy',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Livestream privacy',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'livestream_privacy',
+    'unique_id': '00000000000004D2-00000000000000BB-MatterNodeDevice-2-CameraAvStreamManagementSoftLivestreamPrivacyMode-1361-20',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[aqara_camera_hub_g350][switch.aqara_camera_hub_g350_livestream_privacy-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Camera Hub G350 Livestream privacy',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.aqara_camera_hub_g350_livestream_privacy',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switches[aqara_camera_hub_g350][switch.aqara_camera_hub_g350_recording_privacy-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000BB-MatterNodeDevice'), ('matter', 'serial_serial_187')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.aqara_camera_hub_g350_recording_privacy',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Recording privacy',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Recording privacy',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'recording_privacy',
+    'unique_id': '00000000000004D2-00000000000000BB-MatterNodeDevice-2-CameraAvStreamManagementSoftRecordingPrivacyMode-1361-19',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[aqara_camera_hub_g350][switch.aqara_camera_hub_g350_recording_privacy-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aqara Camera Hub G350 Recording privacy',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.aqara_camera_hub_g350_recording_privacy',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_switches[aqara_led_strip_t2][switch.aqara_led_strip_t2_music_sync-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1758,6 +1858,56 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.longan_link_hvac_child_lock',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switches[mock_camera][switch.mock_camera_livestream_privacy-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000016D-MatterNodeDevice'), ('matter', 'serial_serial_365')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.mock_camera_livestream_privacy',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Livestream privacy',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Livestream privacy',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'livestream_privacy',
+    'unique_id': '00000000000004D2-000000000000016D-MatterNodeDevice-1-CameraAvStreamManagementSoftLivestreamPrivacyMode-1361-20',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[mock_camera][switch.mock_camera_livestream_privacy-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Camera Livestream privacy',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.mock_camera_livestream_privacy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

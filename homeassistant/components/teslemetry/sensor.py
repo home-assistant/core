@@ -51,7 +51,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from .const import ENERGY_HISTORY_FIELDS
+from .const import CHARGE_STATES, ENERGY_HISTORY_FIELDS
 from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
 from .entity import (
     TeslemetryEnergyHistoryEntity,
@@ -91,15 +91,6 @@ BMS_STATES = {
     "Weld": "weld",
     "Test": "test",
     "SNA": "system_not_available",
-}
-
-CHARGE_STATES = {
-    "Starting": "starting",
-    "Charging": "charging",
-    "Stopped": "stopped",
-    "Complete": "complete",
-    "Disconnected": "disconnected",
-    "NoPower": "no_power",
 }
 
 DRIVE_INVERTER_STATES = {

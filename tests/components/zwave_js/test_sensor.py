@@ -3333,7 +3333,7 @@ def _air_temperature_value_updated_event(
         pytest.param(255, None, "68.0", None, id="invalid_scale"),
     ],
 )
-async def test_new_sensor_scale_change_rediscovers_entity(
+async def test_sensor_scale_change_rediscovers_entity(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
@@ -3344,7 +3344,7 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     expected_state: str,
     expected_unit: str | None,
 ) -> None:
-    """Test a scale change rediscovers the new-style sensor without a reload."""
+    """Test a scale change rediscovers the sensor without a reload."""
     entity_id = AIR_TEMPERATURE_SENSOR
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -3649,12 +3649,12 @@ async def test_temperature_sensor_uses_new_unit_system_after_invalid_scale(
     assert "sensor.private" not in entity_entry.options
 
 
-async def test_new_sensor_no_rediscovery_without_scale_change(
+async def test_sensor_no_rediscovery_without_scale_change(
     hass: HomeAssistant,
     multisensor_6: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test the new-style sensor is not rediscovered when the scale is unchanged."""
+    """Test the sensor is not rediscovered when the scale is unchanged."""
     entity_id = AIR_TEMPERATURE_SENSOR
     state_changed_events = async_capture_events(hass, EVENT_STATE_CHANGED)
 

@@ -2,8 +2,11 @@
 
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
+from weakref import ref
 
 from freezegun import freeze_time
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -46,7 +49,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_time,
+    async_track_state_change_event,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2153,6 +2159,101 @@ async def test_self_reset_hourly_dst2(hass: HomeAssistant) -> None:
     next_reset = dt_util.parse_datetime("2024-10-28T00:00:00.000000+01:00").isoformat()
     assert (
         state.attributes.get(UtilityMeterEntityStateAttribute.NEXT_RESET) == next_reset
+    )
+
+
+async def test_reset_timer_cleanup(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that only the pending reset callback stays alive."""
+    callbacks = []
+
+    def track_reset(*args):
+        unsub = async_track_point_in_time(*args)
+        callbacks.append(ref(unsub))
+        return unsub
+
+    freezer.move_to("2024-01-01 12:00:00")
+    with patch(
+        "homeassistant.components.utility_meter.sensor.async_track_point_in_time",
+        track_reset,
+    ):
+        assert await async_setup_component(hass, DOMAIN, gen_config(HOURLY))
+        await hass.async_block_till_done()
+
+        for _ in range(3):
+            freezer.tick(timedelta(hours=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    assert len(callbacks) == 4
+    assert [unsub() is not None for unsub in callbacks] == [False, False, False, True]
+
+
+async def test_reset_timer_cancelled_when_add_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that the reset timer is cancelled when the meter fails to be added."""
+    hass.set_state(CoreState.not_running)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("sensor.energy_bill", "1"),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "NaN",
+                    },
+                    "native_unit_of_measurement": "kWh",
+                    "last_reset": "2024-01-01T11:00:00+00:00",
+                    "last_period": "0",
+                    "last_valid_state": None,
+                    "status": "paused",
+                },
+            )
+        ],
+    )
+    freezer.move_to("2024-01-01 12:00:00")
+    assert await async_setup_component(hass, DOMAIN, gen_config(HOURLY))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.energy_bill") is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert "Attribute hass is None" not in caplog.text
+
+
+async def test_time_zone_change_replaces_reset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that a daily meter resets only at midnight in the new time zone."""
+    freezer.move_to("2024-01-01 12:00:00")
+    assert await async_setup_component(hass, DOMAIN, gen_config(DAILY))
+    await hass.async_block_till_done()
+
+    await hass.config.async_update(time_zone="America/New_York")
+    await hass.async_block_till_done()
+
+    freezer.move_to("2024-01-02 00:00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.energy_bill")
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.LAST_RESET]
+        == "2024-01-01T12:00:00+00:00"
+    )
+
+    freezer.move_to("2024-01-02 05:00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.energy_bill")
+    assert (
+        state.attributes[UtilityMeterEntityStateAttribute.LAST_RESET]
+        == "2024-01-02T05:00:00+00:00"
     )
 
 

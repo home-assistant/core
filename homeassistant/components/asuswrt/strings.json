@@ -71,6 +71,9 @@
       "5ghz_temperature": {
         "name": "5GHz temperature"
       },
+      "6ghz_2_temperature": {
+        "name": "6GHz temperature (Radio 2)"
+      },
       "6ghz_temperature": {
         "name": "6GHz temperature"
       },
