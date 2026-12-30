@@ -33,6 +33,16 @@
         "name": "Heating power limit"
       }
     },
+    "select": {
+      "lock_mode": {
+        "name": "Lock mode",
+        "state": {
+          "child_lock": "Child lock",
+          "commercial_lock": "Commercial lock",
+          "no_lock": "No lock"
+        }
+      }
+    },
     "sensor": {
       "control_signal": {
         "name": "Control signal"
@@ -58,11 +68,20 @@
     }
   },
   "exceptions": {
+    "lock_not_confirmed": {
+      "message": "The device did not confirm the selected lock mode."
+    },
     "non_integer_power_limit": {
       "message": "The heating power limit must be a whole percentage."
     },
     "power_limit_not_confirmed": {
       "message": "The heater did not confirm the requested power limit."
+    },
+    "read_lock_failed": {
+      "message": "Could not determine the active lock mode."
+    },
+    "set_lock_failed": {
+      "message": "Could not change the lock mode."
     },
     "set_power_limit_failed": {
       "message": "Could not set the heating power limit."
