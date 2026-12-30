@@ -30,6 +30,7 @@ from homeassistant.components.config.llm import (
     DeleteAreaTool,
     DeleteFloorTool,
     DeleteLabelTool,
+    DeleteRefreshTokensTool,
     GetAreaSettingsTool,
     GetConfigEntriesTool,
     GetCoreConfigTool,
@@ -184,6 +185,7 @@ async def test_async_get_tools(
         "config__update_core_config",
         "config__list_users",
         "config__list_refresh_tokens",
+        "config__delete_refresh_tokens",
         "config__get_entity_settings",
         "config__update_entity_settings",
         "config__remove_entity",
@@ -2371,6 +2373,152 @@ async def test_list_refresh_tokens_unknown_user(
         await tool.async_call(
             hass, llm.ToolInput(tool.name, {"user_id": "unknown"}), llm_context
         )
+
+
+@pytest.mark.parametrize(
+    ("argument", "target", "removed", "kept"),
+    [
+        pytest.param(
+            "token_id", "session", ["session"], ["long_lived", "other"], id="session"
+        ),
+        pytest.param(
+            "token_id", "long_lived", ["long_lived"], ["session", "other"], id="token"
+        ),
+        pytest.param(
+            "user_id", "admin", ["session"], ["long_lived", "other"], id="user"
+        ),
+    ],
+)
+async def test_delete_refresh_tokens(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    refresh_tokens: dict[str, str],
+    llm_context: llm.LLMContext,
+    argument: str,
+    target: str,
+    removed: list[str],
+    kept: list[str],
+) -> None:
+    """Test signing out a session, deleting a token and signing out a user."""
+    ids = {name: token_id for token_id, name in refresh_tokens.items()}
+    ids["admin"] = hass_admin_user.id
+    # The caller is another user than the one who loses the session or token
+    llm_context.context = Context(user_id=hass_read_only_user.id)
+    tool = DeleteRefreshTokensTool()
+    res = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {argument: ids[target]}), llm_context
+    )
+
+    assert res.error is False
+    assert res.data == {
+        "user_id": hass_admin_user.id,
+        "removed": [ids[name] for name in removed],
+    }
+    assert [hass.auth.async_get_refresh_token(ids[name]) for name in removed] == [
+        None
+    ] * len(removed)
+    assert all(hass.auth.async_get_refresh_token(ids[name]) for name in kept)
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "error"),
+    [
+        pytest.param({}, "Give either token_id or user_id", id="no_target"),
+        pytest.param(
+            {"token_id": "session", "user_id": "admin"},
+            "Give either token_id or user_id",
+            id="two_targets",
+        ),
+        pytest.param(
+            {"token_id": "unknown"}, "Session or token '.+' not found", id="token"
+        ),
+        pytest.param({"user_id": "unknown"}, "User '.+' not found", id="user"),
+        pytest.param(
+            {"token_id": "system"}, "Home Assistant made this user", id="system_token"
+        ),
+        pytest.param(
+            {"user_id": "system_user"}, "Home Assistant made this user", id="system"
+        ),
+        pytest.param(
+            {"token_id": "owner_token"}, "of the owner cannot", id="owner_token"
+        ),
+        pytest.param({"user_id": "owner"}, "of the owner cannot", id="owner"),
+        pytest.param({"token_id": "other"}, "user who talks to you", id="own_session"),
+        pytest.param({"user_id": "read_only"}, "user who talks to you", id="own_user"),
+    ],
+)
+async def test_delete_refresh_tokens_refused(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+    refresh_tokens: dict[str, str],
+    llm_context: llm.LLMContext,
+    tool_args: dict[str, str],
+    error: str,
+) -> None:
+    """Test a removal that is not allowed removes nothing."""
+    system_user = next(
+        user for user in await hass.auth.async_get_users() if user.system_generated
+    )
+    owner = MockUser(is_owner=True).add_to_hass(hass)
+    owner_token = await hass.auth.async_create_refresh_token(
+        owner, "https://example.com/owner"
+    )
+    ids = {name: token_id for token_id, name in refresh_tokens.items()} | {
+        "admin": hass_admin_user.id,
+        "read_only": hass_read_only_user.id,
+        "system_user": system_user.id,
+        "system": next(iter(system_user.refresh_tokens)),
+        "owner": owner.id,
+        "owner_token": owner_token.id,
+    }
+    llm_context.context = Context(user_id=hass_read_only_user.id)
+    tool = DeleteRefreshTokensTool()
+    with pytest.raises(HomeAssistantError, match=error):
+        await tool.async_call(
+            hass,
+            llm.ToolInput(
+                tool.name,
+                {key: ids.get(value, value) for key, value in tool_args.items()},
+            ),
+            llm_context,
+        )
+
+    assert all(
+        hass.auth.async_get_refresh_token(token_id)
+        for token_id in (*refresh_tokens, owner_token.id, ids["system"])
+    )
+
+
+async def test_delete_refresh_tokens_failure(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    refresh_tokens: dict[str, str],
+    llm_context: llm.LLMContext,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the other sessions are signed out when one removal fails."""
+    ids = {name: token_id for token_id, name in refresh_tokens.items()}
+    second = await hass.auth.async_create_refresh_token(
+        hass_admin_user, "https://example.com/second"
+    )
+    hass.auth.async_register_revoke_token_callback(
+        ids["session"], Mock(side_effect=RuntimeError("Boom"))
+    )
+    tool = DeleteRefreshTokensTool()
+    res = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"user_id": hass_admin_user.id}), llm_context
+    )
+
+    assert res.data == {
+        "user_id": hass_admin_user.id,
+        "removed": [ids["session"], second.id],
+        "cleanup_failed": [ids["session"]],
+    }
+    assert hass.auth.async_get_refresh_token(ids["session"]) is None
+    assert hass.auth.async_get_refresh_token(second.id) is None
+    assert "Error cleaning up refresh token" in caplog.text
 
 
 async def test_get_core_config_urls_in_use(
