@@ -16,7 +16,7 @@ from pysma import (
 )
 from yarl import URL
 
-from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
@@ -285,7 +285,11 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="not_supported")
         entry = await self.async_set_unique_id(match.group(1))
         updates = {CONF_MAC: self._data[CONF_MAC]}
-        if entry is not None and await self._async_moved_to(entry, discovery_info.ip):
+        if (
+            entry is not None
+            and entry.source != SOURCE_IGNORE
+            and await self._async_moved_to(entry, discovery_info.ip)
+        ):
             updates[CONF_HOST] = discovery_info.ip
         self._abort_if_unique_id_configured(updates=updates)
 
@@ -294,11 +298,14 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_moved_to(self, entry: SMAConfigEntry, host: str) -> bool:
         """Return if the device no longer answers on its host but does on host."""
         # Inverters briefly take a temporary DHCP lease while rebooting
-        if entry.data[CONF_HOST] == host or (
-            entry.state is ConfigEntryState.LOADED
-            and entry.runtime_data.last_update_success
-        ):
-            return False
+        return (
+            entry.data[CONF_HOST] != host
+            and not await self._async_answers_on(entry, entry.data[CONF_HOST])
+            and await self._async_answers_on(entry, host)
+        )
+
+    async def _async_answers_on(self, entry: SMAConfigEntry, host: str) -> bool:
+        """Return if the device of the entry answers on host."""
         try:
             device_info = await validate_input(
                 self.hass, user_input=dict(entry.data), data={CONF_HOST: host}
