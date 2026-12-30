@@ -183,11 +183,22 @@ async def test_errors(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "nested"])
-async def test_charge_port_rejected(hass: HomeAssistant, *, wrapped: bool) -> None:
+async def test_charge_port_rejected(
+    hass: HomeAssistant,
+    mock_get_state_of_all_vehicles: AsyncMock,
+    *,
+    wrapped: bool,
+) -> None:
     """A rejected command leaves the charge port state unchanged."""
+    vehicles = deepcopy(TEST_STATE_OF_ALL_VEHICLES)
+    vehicles["results"][0]["last_state"]["charge_state"]["charge_port_door_open"] = (
+        False
+    )
+    mock_get_state_of_all_vehicles.return_value = vehicles
+
     await setup_platform(hass, [Platform.COVER])
     entity_id = "cover.test_charge_port_door"
-    initial_state = hass.states.get(entity_id).state
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
     response = {"response": TEST_RESPONSE_ERROR} if wrapped else TEST_RESPONSE_ERROR
 
     with (
@@ -205,4 +216,4 @@ async def test_charge_port_rejected(hass: HomeAssistant, *, wrapped: bool) -> No
         )
     mock_set.assert_awaited_once_with()
     assert str(error.value) == f"Command failed, {TEST_RESPONSE_ERROR['reason']}"
-    assert hass.states.get(entity_id).state == initial_state
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
