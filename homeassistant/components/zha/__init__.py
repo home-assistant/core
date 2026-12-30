@@ -1,6 +1,5 @@
 """Support for Zigbee Home Automation devices."""
 
-import contextlib
 import logging
 from zoneinfo import ZoneInfo
 
@@ -23,6 +22,7 @@ from homeassistant.components.usb import (
     USBDevice,
     async_find_moved_serial_port,
     async_register_port_event_callback,
+    has_unique_serial_number,
     usb_device_from_path,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -147,9 +147,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             return
 
         for entry in hass.config_entries.async_entries(DOMAIN):
-            # The setup retry backs off up to 10 minutes. A running radio reconnects
+            # The setup retry backs off up to 10 minutes, and a setup that failed
+            # because of wrong firmware is never retried. A running radio reconnects
             # by itself
-            if entry.state is not ConfigEntryState.SETUP_RETRY:
+            if entry.state is not ConfigEntryState.SETUP_RETRY and not (
+                entry.state is ConfigEntryState.SETUP_ERROR
+                and ha_zha_data.wrong_firmware_installed
+            ):
                 continue
 
             device_path = entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
@@ -188,7 +192,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
     device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
     usb_device = await hass.async_add_executor_job(usb_device_from_path, device_path)
 
-    if usb_device is not None and device_path != usb_device.device:
+    if (
+        usb_device is not None
+        and device_path != usb_device.device
+        # Identical adapters without a unique serial number share one by-id link, which
+        # can point to either of them, so their path is kept as configured
+        and has_unique_serial_number(usb_device)
+    ):
         _LOGGER.info(
             "Migrating ZHA device path from %s to %s", device_path, usb_device.device
         )
@@ -203,6 +213,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     ha_zha_data: HAZHAData = get_zha_data(hass)
     ha_zha_data.config_entry = config_entry
+    ha_zha_data.wrong_firmware_installed = False
     zha_lib_data: ZHAData = create_zha_config(hass, ha_zha_data)
 
     zha_gateway = await Gateway.async_from_config(zha_lib_data)
@@ -262,6 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
                 if await warn_on_wrong_silabs_firmware(
                     hass, device_path, config_entry.entry_id
                 ):
+                    ha_zha_data.wrong_firmware_installed = True
                     raise ConfigEntryError("Incorrect firmware installed") from exc
             except AlreadyRunningEZSP as ezsp_exc:
                 raise ConfigEntryNotReady from ezsp_exc
@@ -279,6 +291,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     # Ensure the gateway is torn down if setup fails after this point
     config_entry.async_on_unload(ha_zha_data.gateway_proxy.shutdown)
+    # Drop the entity data of this gateway, else the next setup adds these stale
+    # entities in place of its own. This can't be done in `async_unload_entry`, as
+    # that isn't called after a failed setup.
+    config_entry.async_on_unload(ha_zha_data.platforms.clear)
 
     manufacturer = zha_gateway.state.node_info.manufacturer
     model = zha_gateway.state.node_info.model
@@ -338,14 +354,6 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     ha_zha_data.config_entry = None
     ha_zha_data.gateway_proxy = None
     ha_zha_data.update_coordinator = None
-
-    # clean up any remaining entity metadata
-    # (entities that have been discovered but not yet added to HA)
-    # suppress KeyError because we don't know what state we may
-    # be in when we get here in failure cases
-    with contextlib.suppress(KeyError):
-        for platform in PLATFORMS:
-            del ha_zha_data.platforms[platform]
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:

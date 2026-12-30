@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from tuya_device_handlers.definition.fan import FanDefinition, get_default_definition
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.homeassistant import TuyaFanDirection
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.fan import (
     DIRECTION_FORWARD,
@@ -82,7 +83,7 @@ class TuyaFanEntity(TuyaEntity, FanEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaFanEntityDescription,
         definition: FanDefinition,

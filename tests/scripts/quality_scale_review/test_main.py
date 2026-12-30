@@ -10,6 +10,7 @@ from script.quality_scale_review import __main__, github_api, integrations, rule
 from script.quality_scale_review.__main__ import (
     MAX_CHANGED_FILES,
     MAX_CHANGED_LINES,
+    MAX_LISTED_FILES,
     decide_skip,
 )
 from script.quality_scale_review.models import PullRequest, RuleDoc
@@ -128,10 +129,49 @@ def test_limits_can_be_overridden() -> None:
     assert decision.too_long is True
 
 
-def test_the_size_limit_wins_over_the_missing_domain() -> None:
-    """A too long pull request is reported as too long, not as out of scope."""
-    decision = decide_skip(_pull_request(MAX_CHANGED_LINES + 1, 0, 1), [])
-    assert decision.too_long is True
+@pytest.mark.parametrize(
+    ("additions", "files", "snapshot_files", "too_long"),
+    [
+        pytest.param(MAX_CHANGED_LINES + 1, 1, 0, False, id="too-long"),
+        pytest.param(
+            MAX_CHANGED_LINES + 1, MAX_LISTED_FILES + 1, 0, True, id="truncated"
+        ),
+        pytest.param(
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            True,
+            id="truncated-snapshots",
+        ),
+    ],
+)
+def test_pull_request_without_a_domain(
+    additions: int, files: int, snapshot_files: int, too_long: bool
+) -> None:
+    """It is out of scope, unless its truncated file list can miss a domain."""
+    decision = decide_skip(
+        _pull_request(additions, 0, files, snapshot_files, snapshot_files), []
+    )
+    assert (decision.skip, decision.too_long) == (True, too_long)
+
+
+def test_reason_for_a_truncated_file_list() -> None:
+    """The API file cap, not the size limits, is the reason for a truncated list."""
+    decision = decide_skip(
+        _pull_request(
+            MAX_LISTED_FILES + 1,
+            0,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            MAX_LISTED_FILES,
+        ),
+        ["peblar"],
+    )
+    assert (decision.skip, decision.too_long, decision.reason) == (
+        True,
+        True,
+        "changes 3001 files, more than the 3000 files the GitHub API lists",
+    )
 
 
 @pytest.mark.usefixtures("stub_github")

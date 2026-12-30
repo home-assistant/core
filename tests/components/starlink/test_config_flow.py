@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from starlink_grpc import GrpcError
 
 from homeassistant import config_entries
 from homeassistant.components.starlink.const import DOMAIN
@@ -97,3 +98,35 @@ async def test_flow_user_duplicate_abort(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_flow_user_cannot_connect(
+    hass: HomeAssistant, mock_get_id: MagicMock
+) -> None:
+    """Test the user flow recovers after the dish could not be reached."""
+    mock_get_id.side_effect = GrpcError("No response")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_IP_ADDRESS: "cannot_connect"}
+
+    mock_get_id.side_effect = None
+    mock_get_id.return_value = "some-valid-id"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=USER_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Starlink"
+    assert result["data"] == USER_INPUT
+    assert result["result"].unique_id == "some-valid-id"

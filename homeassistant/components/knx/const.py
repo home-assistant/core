@@ -35,6 +35,7 @@ class GroupAddressEntity(TypedDict):
 
     platform: str
     unique_id: str
+    entity_id: str | None  # None without an entity registry entry
     ui: bool
     disabled: bool  # disabled in the entity registry
 
@@ -103,6 +104,13 @@ KNX_TELEGRAM_BACKEND_POSTGRES: Final = "postgres"
 KNX_TELEGRAM_DB_RETENTION_DEFAULT: Final = 10  # days
 KNX_TELEGRAM_LOAD_HOURS_DEFAULT: Final = 24  # 1 day
 KNX_TELEGRAM_DB_PATH_SQLITE: Final = "knx/telegrams.db"  # relative to STORAGE_DIR
+
+# Event for KNX telegram sender attribution in Activity.
+EVENT_KNX_STATE_CHANGED = "knx_state_changed"
+
+SIGNAL_KNX_CONNECTION_STATE_CHANGED: SignalType[()] = SignalType(
+    "knx_connection_state_changed"
+)
 
 # dispatcher signal for KNX interface device triggers
 SIGNAL_KNX_TELEGRAM: SignalType[Telegram, TelegramDict] = SignalType("knx_telegram")

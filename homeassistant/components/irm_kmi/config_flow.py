@@ -35,7 +35,7 @@ from .const import (
     CONF_RADAR_STYLE,
     CONF_RADAR_STYLE_OPTIONS,
     DOMAIN,
-    OUT_OF_BENELUX,
+    OUT_OF_BE_LUX,
     USER_AGENT,
 )
 from .coordinator import IrmKmiConfigEntry
@@ -104,8 +104,8 @@ class IrmKmiConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 return self.async_abort(reason="api_error")
 
-            if api_data["cityName"] in OUT_OF_BENELUX:
-                errors[CONF_LOCATION] = "out_of_benelux"
+            if api_data["cityName"] in OUT_OF_BE_LUX:
+                errors[CONF_LOCATION] = "out_of_be_lux"
 
             if not errors:
                 name: str = api_data["cityName"]

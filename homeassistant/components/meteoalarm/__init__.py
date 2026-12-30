@@ -1,27 +1,56 @@
 """The MeteoAlarm integration."""
 
-from meteoalarmapi.aio import AsyncMeteoalert
+from meteoalarmapi import ServerError, UnexpectedError
 
-from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE
+from homeassistant.const import CONF_LATITUDE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_PROVINCE, CONF_PROVINCE_CONFIRMED, PLATFORMS
-from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator
+from .const import (
+    CONF_GEOCODES,
+    CONF_PROVINCE,
+    CONF_PROVINCE_CONFIRMED,
+    DOMAIN,
+    PLATFORMS,
+)
+from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator, create_client
+from .services import async_setup_services
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the MeteoAlarm integration."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
     """Set up MeteoAlarm from a config entry."""
-    api = AsyncMeteoalert(
-        entry.data[CONF_COUNTRY],
-        entry.data[CONF_PROVINCE],
-        entry.data[CONF_LANGUAGE],
-        session=async_get_clientsession(hass),
-        # Until the name has matched as a whole, it may be only part of an
-        # area name, as earlier meteoalarmapi versions allowed
-        partial=not entry.data.get(CONF_PROVINCE_CONFIRMED, False),
+    api = create_client(
+        hass,
+        entry.data,
+        # Until a region name has matched as a whole, it may be only part of
+        # an area name, as earlier meteoalarmapi versions allowed
+        partial=(
+            CONF_PROVINCE in entry.data
+            and not entry.data.get(CONF_PROVINCE_CONFIRMED, False)
+        ),
     )
     coordinator = MeteoAlarmCoordinator(hass, entry, api)
+
+    if CONF_LATITUDE in entry.data and CONF_GEOCODES not in entry.data:
+        # Without any areas, warnings given only as EMMA_ID codes would be
+        # missed. Once stored, the coordinator keeps them up to date.
+        try:
+            await coordinator.async_update_geocodes()
+        except (ServerError, UnexpectedError) as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="fetch_areas_failed",
+            ) from err
 
     await coordinator.async_config_entry_first_refresh()
 

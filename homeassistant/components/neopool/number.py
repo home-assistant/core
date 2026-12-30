@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from neopool_modbus.capabilities import (
     has_heating_relay,
@@ -326,11 +326,11 @@ class NeoPoolNumber(NeoPoolDebouncedWriteEntity[float], NumberEntity):
         if desc.setpoint is not None:
             await client.async_set_setpoint(desc.setpoint, raw)
             return {self._data_key: raw / desc.scale}
-        if desc.masked_flag is not None:
-            # Serialize the read-modify-write against sibling writes.
-            async with self.coordinator.masked_write_lock:
-                return await client.async_set_masked_register(desc.masked_flag, raw)
-        return None  # pragma: no cover - description validated upstream
+        if TYPE_CHECKING:
+            assert desc.masked_flag is not None
+        # Serialize the read-modify-write against sibling writes.
+        async with self.coordinator.masked_write_lock:
+            return await client.async_set_masked_register(desc.masked_flag, raw)
 
     @property
     @override

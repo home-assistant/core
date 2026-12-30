@@ -1,10 +1,12 @@
 """Test the Schlage config flow."""
 
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
+from botocore.exceptions import BotoCoreError
 from pyschlage.exceptions import Error as PyschlageError, NotAuthorizedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from requests import RequestException
 
 from homeassistant import config_entries
 from homeassistant.components.schlage.const import DOMAIN
@@ -15,6 +17,23 @@ from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
 from . import MockSchlageConfigEntry
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
+
+_AUTH_ERROR_CASES = [
+    pytest.param(NotAuthorizedError, "invalid_auth", False, id="invalid_auth"),
+    pytest.param(PyschlageError, "cannot_connect", False, id="pyschlage_error"),
+    pytest.param(BotoCoreError, "cannot_connect", False, id="botocore_error"),
+    pytest.param(RequestException, "cannot_connect", False, id="request_exception"),
+    pytest.param(RuntimeError, "unknown", True, id="unknown"),
+]
+
+
+def _logged_exception(caplog: pytest.LogCaptureFixture) -> bool:
+    """Return whether the Schlage logger recorded an exception traceback."""
+    return any(
+        record.exc_info is not None
+        for record in caplog.records
+        if record.name == "homeassistant.components.schlage"
+    )
 
 
 def _bluetooth_discovery(address: str = "AA:BB:CC:DD:EE:FF") -> BluetoothServiceInfo:
@@ -98,18 +117,14 @@ async def test_already_configured(
     assert create_result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize(
-    ("side_effect", "error"),
-    [
-        pytest.param(NotAuthorizedError, "invalid_auth", id="invalid_auth"),
-        pytest.param(PyschlageError, "unknown", id="unknown"),
-    ],
-)
+@pytest.mark.parametrize(("side_effect", "error", "expect_log"), _AUTH_ERROR_CASES)
 async def test_form_errors(
     hass: HomeAssistant,
     mock_pyschlage_auth: Mock,
+    caplog: pytest.LogCaptureFixture,
     side_effect: type[Exception],
     error: str,
+    expect_log: bool,
 ) -> None:
     """Test we handle errors and recover."""
     result = await hass.config_entries.flow.async_init(
@@ -126,6 +141,7 @@ async def test_form_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -135,6 +151,52 @@ async def test_form_errors(
             "password": "test-password",
         },
     )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_user_id_cannot_connect(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection error while fetching user_id maps to cannot_connect."""
+
+    class _Auth:
+        fail_user_id = True
+
+        def authenticate(self) -> None:
+            pass
+
+        @property
+        def user_id(self) -> str:
+            if self.fail_user_id:
+                raise RequestException
+            return "abc123"
+
+    auth = _Auth()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch("homeassistant.components.schlage.pyschlage.Auth", return_value=auth):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "username": "test-username",
+                "password": "test-password",
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+        assert not _logged_exception(caplog)
+
+        auth.fail_user_id = False
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "username": "test-username",
+                "password": "test-password",
+            },
+        )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
@@ -164,19 +226,15 @@ async def test_reconfigure(
     }
 
 
-@pytest.mark.parametrize(
-    ("side_effect", "error"),
-    [
-        pytest.param(NotAuthorizedError, "invalid_auth", id="invalid_auth"),
-        pytest.param(PyschlageError, "unknown", id="unknown"),
-    ],
-)
+@pytest.mark.parametrize(("side_effect", "error", "expect_log"), _AUTH_ERROR_CASES)
 async def test_reconfigure_errors(
     hass: HomeAssistant,
     mock_added_config_entry: MockSchlageConfigEntry,
     mock_pyschlage_auth: Mock,
+    caplog: pytest.LogCaptureFixture,
     side_effect: type[Exception],
     error: str,
+    expect_log: bool,
 ) -> None:
     """Test the reconfigure flow handles errors and recovers."""
     result = await mock_added_config_entry.start_reconfigure_flow(hass)
@@ -188,6 +246,7 @@ async def test_reconfigure_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -251,12 +310,17 @@ async def test_reauth(
     }
 
 
-async def test_reauth_invalid_auth(
+@pytest.mark.parametrize(("side_effect", "error", "expect_log"), _AUTH_ERROR_CASES)
+async def test_reauth_errors(
     hass: HomeAssistant,
     mock_added_config_entry: MockSchlageConfigEntry,
     mock_pyschlage_auth: Mock,
+    caplog: pytest.LogCaptureFixture,
+    side_effect: type[Exception],
+    error: str,
+    expect_log: bool,
 ) -> None:
-    """Test the reauth flow handles invalid auth and recovers."""
+    """Test the reauth flow handles errors and recovers."""
     mock_added_config_entry.async_start_reauth(hass)
     await hass.async_block_till_done()
 
@@ -266,7 +330,7 @@ async def test_reauth_invalid_auth(
     assert result["step_id"] == "reauth_confirm"
 
     mock_pyschlage_auth.authenticate.reset_mock()
-    mock_pyschlage_auth.authenticate.side_effect = NotAuthorizedError
+    mock_pyschlage_auth.authenticate.side_effect = side_effect
     result2 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {"password": "new-password"},
@@ -274,7 +338,8 @@ async def test_reauth_invalid_auth(
 
     mock_pyschlage_auth.authenticate.assert_called_once_with()
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "invalid_auth"}
+    assert result2["errors"] == {"base": error}
+    assert _logged_exception(caplog) is expect_log
 
     mock_pyschlage_auth.authenticate.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(

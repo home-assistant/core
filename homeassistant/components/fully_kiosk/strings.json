@@ -36,7 +36,7 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of the device running your Fully Kiosk Browser application.",
+          "host": "[%key:component::fully_kiosk::config::step::user::data_description::host%]",
           "password": "[%key:component::fully_kiosk::common::data_description_password%]",
           "ssl": "[%key:component::fully_kiosk::common::data_description_ssl%]",
           "verify_ssl": "[%key:component::fully_kiosk::common::data_description_verify_ssl%]"

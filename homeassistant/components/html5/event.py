@@ -9,9 +9,15 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_ACTION, ATTR_DATA, ATTR_TAG, DOMAIN, REGISTRATIONS_FILE
+from .const import (
+    ATTR_ACTION,
+    ATTR_DATA,
+    ATTR_TAG,
+    DATA_REGISTRATIONS,
+    DOMAIN,
+    REGISTRATIONS_FILE,
+)
 from .entity import HTML5Entity
-from .notify import _load_config
 
 PARALLEL_UPDATES = 0
 
@@ -24,7 +30,7 @@ async def async_setup_entry(
     """Set up the event entity platform."""
 
     json_path = hass.config.path(REGISTRATIONS_FILE)
-    registrations = await hass.async_add_executor_job(_load_config, json_path)
+    registrations = hass.data[DATA_REGISTRATIONS]
 
     session = async_get_clientsession(hass)
     async_add_entities(

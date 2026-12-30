@@ -40,6 +40,10 @@ VENTILATION_HOLDING: dict[int, list[int]] = {
     1094: [0, 6325],  # extract fan output (63.25%)
     5002: [0, 4],  # ventilation.betriebsart: Automatikbetrieb
     5016: [0, 21000],  # room_temperature.temp_raumluft_soll (-> 21.0)
+    5038: [0, 7200],  # boost_functions_ventilation party duration (-> 120 min)
+    5492: [0, 0],  # boost_functions_ventilation heating boost disabled
+    5494: [0, 3600],  # boost_functions_ventilation heating boost duration (-> 60 min)
+    5496: [0, 1000],  # boost_functions_ventilation temperature increase (-> 1 K)
 }
 HEAT_PUMP_HOLDING: dict[int, list[int]] = {
     222: [0, 1],  # heat_pump.wp_hochdruck
@@ -53,6 +57,7 @@ HEAT_PUMP_HOLDING: dict[int, list[int]] = {
     1314: [0, 1],  # heat_pump.wp_status: Wärmepumpe aus
     212: [0, 45000],  # hot_water_heat_pump.warmwasser_speicher_oben (-> 45.0)
     1212: [0, 45],  # hot_water_heat_pump.wp_vorruebergehende_boilertemperatur
+    5036: [0, 0],  # boost_functions_heat_pump bathroom boost disabled
     5064: [0, 50000],  # hot_water_heat_pump.wp_brauchwasser_soll_temp (-> 50.0)
 }
 

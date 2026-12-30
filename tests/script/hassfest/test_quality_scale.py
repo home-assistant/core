@@ -127,6 +127,26 @@ def test_pull_request_reference_in_comment(
 
 
 @pytest.mark.parametrize(
+    ("config_flow", "expect_error"),
+    [
+        pytest.param(True, True, id="with-config-flow"),
+        pytest.param(False, False, id="without-config-flow"),
+    ],
+)
+def test_config_flow_cannot_have_legacy_quality_scale(
+    validate_quality_scale: ValidateQualityScale,
+    config_flow: bool,
+    expect_error: bool,
+) -> None:
+    """Test that config flows cannot use the legacy quality scale."""
+    errors = validate_quality_scale(config_flow=config_flow, quality_scale="legacy")
+
+    assert (
+        "Integrations with a config flow cannot have a legacy quality scale." in errors
+    ) is expect_error
+
+
+@pytest.mark.parametrize(
     ("rule", "config_flow_code"),
     [
         pytest.param(
@@ -160,6 +180,18 @@ def test_pull_request_reference_in_comment(
             id="unique_config_entry_infrared_consumer_own_user_step",
         ),
         pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n    pass\n",
+            id="unique_config_entry_rf_consumer_flow",
+        ),
+        pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n"
+            "    async def async_step_user(self, user_input=None):\n"
+            "        self._async_abort_rf_entities_match(user_input)\n",
+            id="unique_config_entry_rf_consumer_own_user_step",
+        ),
+        pytest.param(
             "reconfiguration-flow",
             "class Flow(ConfigFlow, domain='test'):\n"
             "    async def async_step_reconfigure(self, user_input=None):\n"
@@ -176,6 +208,11 @@ def test_pull_request_reference_in_comment(
             "class Flow(infrared.InfraredConsumerConfigFlow, domain='test'):\n"
             "    pass\n",
             id="reconfiguration_flow_infrared_consumer_flow_module",
+        ),
+        pytest.param(
+            "reconfiguration-flow",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n    pass\n",
+            id="reconfiguration_flow_rf_consumer_flow",
         ),
     ],
 )
@@ -206,6 +243,15 @@ def test_config_flow_rule_done(
             "Integration doesn't prevent the same device or service from being"
             " set up twice in {config_flow_file}",
             id="unique_config_entry_infrared_consumer_own_user_step_no_check",
+        ),
+        pytest.param(
+            "unique-config-entry",
+            "class Flow(RadioFrequencyConsumerConfigFlow, domain='test'):\n"
+            "    async def async_step_user(self, user_input=None):\n"
+            "        return self.async_create_entry()\n",
+            "Integration doesn't prevent the same device or service from being"
+            " set up twice in {config_flow_file}",
+            id="unique_config_entry_rf_consumer_own_user_step_no_check",
         ),
         pytest.param(
             "reconfiguration-flow",
