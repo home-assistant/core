@@ -22,7 +22,6 @@ from .const import (
     CONF_USE_APP_RUN_TIMES,
     DATA_PROGRAMS,
     DATA_RESTRICTIONS_UNIVERSAL,
-    DATA_WATERING_QUEUE,
     DATA_ZONES,
     SLOPE_TYPE_MAP,
     SOIL_TYPE_MAP,
@@ -32,7 +31,7 @@ from .const import (
 )
 from .entity import RainMachineEntity, RainMachineEntityDescription
 from .services import async_update_programs_and_zones
-from .util import RUN_STATE_MAP, RunStates, key_exists, queue_entry_timing
+from .util import RUN_STATE_MAP, RunStates, key_exists
 
 ATTR_ACTIVE = "active"
 ATTR_ACTIVITY_TYPE = "activity_type"
@@ -431,11 +430,7 @@ class RainMachineZone(RainMachineActivitySwitch):
     async def async_added_to_hass(self) -> None:
         """Update the run switch whenever the watering queue changes."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            self._data.coordinators[DATA_WATERING_QUEUE].async_add_listener(
-                self._handle_coordinator_update, self.coordinator_context
-            )
-        )
+        self._listen_to_watering_queue()
 
     @override
     async def async_start_zone(self, *, zone_run_time: int) -> None:
@@ -482,44 +477,8 @@ class RainMachineZone(RainMachineActivitySwitch):
         """Update the entity when new data is received."""
         data = self.coordinator.data[self.entity_description.uid]
 
-        status = RUN_STATE_MAP[data["state"]]
-        machine_duration = data.get("machineDuration")
-        remaining = data.get("remaining")
-        queue_coordinator = self._data.coordinators[DATA_WATERING_QUEUE]
-        queue = (
-            queue_coordinator.data.get("queue")
-            if queue_coordinator.last_update_success
-            else None
-        )
-        queue_position = None
-        entry: dict[str, Any] = {}
-        has_stopped_entry = False
-        for position, candidate in enumerate(queue or (), start=1):
-            if candidate["zid"] != self.entity_description.uid:
-                continue
-
-            seconds, stopped = queue_entry_timing(candidate)
-            if stopped:
-                has_stopped_entry = True
-            if seconds is None:
-                continue
-
-            running = candidate.get("running")
-            if not entry or running:
-                entry = candidate
-                queue_position = position
-                machine_duration = candidate.get("machineDuration")
-                remaining = seconds
-            if running:
-                break
-
-        if entry:
-            if (running := entry.get("running")) is not None:
-                status = RunStates.RUNNING if running else RunStates.QUEUED
-        elif has_stopped_entry:
-            status = RunStates.NOT_RUNNING
-
-        self._attr_is_on = status != RunStates.NOT_RUNNING
+        run = self._data.zone_run(self.entity_description.uid)
+        self._attr_is_on = run.status != RunStates.NOT_RUNNING
 
         attrs = {
             ATTR_ACTIVE: data["active"],
@@ -530,14 +489,14 @@ class RainMachineZone(RainMachineActivitySwitch):
             ATTR_SLOPE: SLOPE_TYPE_MAP.get(data["slope"], 99),
             ATTR_SOIL_TYPE: SOIL_TYPE_MAP.get(data["soil"], 99),
             ATTR_SPRINKLER_TYPE: SPRINKLER_TYPE_MAP.get(data["group_id"], 99),
-            ATTR_STATUS: status,
+            ATTR_STATUS: run.status,
             ATTR_SUN_EXPOSURE: SUN_EXPOSURE_MAP.get(data.get("sun")),
             ATTR_VEGETATION_TYPE: VEGETATION_MAP.get(data["type"], 99),
-            ATTR_MACHINE_DURATION: machine_duration if self._attr_is_on else None,
-            ATTR_REMAINING: remaining if self._attr_is_on else None,
-            ATTR_PROGRAM_ID: entry.get("pid"),
-            ATTR_MANUAL: entry.get("manual"),
-            ATTR_QUEUE_POSITION: queue_position,
+            ATTR_MACHINE_DURATION: run.machine_duration if self._attr_is_on else None,
+            ATTR_REMAINING: run.remaining if self._attr_is_on else None,
+            ATTR_PROGRAM_ID: run.entry.get("pid"),
+            ATTR_MANUAL: run.entry.get("manual"),
+            ATTR_QUEUE_POSITION: run.queue_position,
         }
 
         if "waterSense" in data:

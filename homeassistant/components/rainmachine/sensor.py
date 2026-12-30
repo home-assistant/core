@@ -308,7 +308,12 @@ async def async_setup_entry(
         for description in ZONE_SENSOR_DESCRIPTIONS:
             values = (zone.get("waterSense") or {}) if description.water_sense else zone
             if description.data_key in values:
-                sensors.append(ZoneSensor(entry, data, description, uid, zone["name"]))
+                sensor_class = (
+                    ZoneStatusSensor if description.data_key == "state" else ZoneSensor
+                )
+                sensors.append(
+                    sensor_class(entry, data, description, uid, zone["name"])
+                )
 
         if (
             entry.options[CONF_USE_APP_RUN_TIMES]
@@ -571,6 +576,22 @@ class ZoneSensor(RainMachineEntity, SensorEntity):
         if value is not None and description.value_map is not None:
             value = description.value_map.get(value)
         self._attr_native_value = value
+
+
+class ZoneStatusSensor(ZoneSensor):
+    """Expose zone status from both the zone and its watering queue."""
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Listen for queue changes as well as zone updates."""
+        await super().async_added_to_hass()
+        self._listen_to_watering_queue()
+
+    @callback
+    @override
+    def update_from_latest_data(self) -> None:
+        """Update the status even if the controller still reports a cancelled run."""
+        self._attr_native_value = self._data.zone_run(self._uid).status.name.lower()
 
 
 class ZoneRunTimeSensor(RainMachineEntity, SensorEntity):

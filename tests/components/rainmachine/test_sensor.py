@@ -285,3 +285,36 @@ async def test_stopped_queue_entries(
     completion = hass.states.get(COMPLETION)
     assert completion.state == STATE_UNKNOWN
     assert completion.attributes["queue"] == []
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize(("state", "expected"), [(1, "running"), (2, "queued")])
+async def test_cancel_zone_status(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    state: int,
+    expected: str,
+) -> None:
+    """A queue cancellation overrides an unchanged zone state."""
+    zones = controller.zones.all.return_value
+    controller.zones.all.return_value = {**zones, 1: {**zones[1], "state": state}}
+    run = {
+        "zid": 1,
+        "manual": True,
+        "running": state == 1,
+        "userDuration": 90,
+        "machineDuration": 90,
+        "remaining": 60 if state == 1 else 0,
+    }
+    controller.watering.queue.return_value = [run]
+    await _setup_queue(hass, config_entry)
+    entity_id = "sensor.12345_landscaping_status"
+    assert hass.states.get(entity_id).state == expected
+
+    controller.watering.queue.return_value = [
+        {**run, "running": False, "machineDuration": 0, "remaining": 0}
+    ]
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "not_running"
