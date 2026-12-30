@@ -359,6 +359,9 @@
     "clear_lock_user": {
       "service": "mdi:account-remove"
     },
+    "clear_thermostat_preset": {
+      "service": "mdi:thermometer-minus"
+    },
     "clear_week_day_schedule": {
       "service": "mdi:calendar-remove"
     },
@@ -391,6 +394,9 @@
     },
     "set_lock_user": {
       "service": "mdi:account-lock"
+    },
+    "set_thermostat_preset": {
+      "service": "mdi:thermometer-plus"
     },
     "set_thermostat_setpoint_hold": {
       "service": "mdi:timer-pause"
