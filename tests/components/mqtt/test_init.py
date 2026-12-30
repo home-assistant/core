@@ -734,6 +734,32 @@ def test_validate_subscribe_topic() -> None:
     mqtt.valid_subscribe_topic("$SYS/#")
 
 
+@pytest.mark.parametrize(
+    "topic",
+    [
+        pytest.param("$share/group/home/kitchen/state", id="topic"),
+        pytest.param("$share/group/home/#", id="multi_level_wildcard"),
+        pytest.param("$share/group/home/+/state", id="single_level_wildcard"),
+    ],
+)
+def test_validate_subscribe_topic_shared_subscription(topic: str) -> None:
+    """Test shared subscriptions are not accepted."""
+    with pytest.raises(probatio.Invalid, match="Shared subscriptions"):
+        mqtt.valid_subscribe_topic(topic)
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        pytest.param("$shared/group/state", id="other_first_level"),
+        pytest.param("home/$share/state", id="not_first_level"),
+    ],
+)
+def test_validate_subscribe_topic_not_shared(topic: str) -> None:
+    """Test topics that only look like a shared subscription are accepted."""
+    assert mqtt.valid_subscribe_topic(topic) == topic
+
+
 def test_validate_publish_topic() -> None:
     """Test invalid publish topics."""
     with pytest.raises(probatio.Invalid):

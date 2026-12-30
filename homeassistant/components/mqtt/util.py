@@ -307,6 +307,10 @@ def valid_topic(topic: Any) -> str:
 def valid_subscribe_topic(topic: Any) -> str:
     """Validate that we can subscribe using this MQTT topic."""
     validated_topic = valid_topic(topic)
+    # Messages arrive with their real topic, so the client can never match them
+    if validated_topic.startswith("$share/"):
+        raise probatio.Invalid("Shared subscriptions ($share/) are not supported.")
+
     if "+" in validated_topic:
         for i in (i for i, c in enumerate(validated_topic) if c == "+"):
             if (i > 0 and validated_topic[i - 1] != "/") or (
