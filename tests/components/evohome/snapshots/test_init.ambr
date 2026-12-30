@@ -4,6 +4,30 @@
 # ---
 # name: test_setup_multiple_locations[sys_004]
   list([
+    'binary_sensor.bathroom_dn_actuator_battery',
+    'binary_sensor.bathroom_dn_sensor_battery',
+    'binary_sensor.bathroom_up_actuator_battery',
+    'binary_sensor.bathroom_up_sensor_battery',
+    'binary_sensor.dead_zone_actuator_battery',
+    'binary_sensor.dead_zone_sensor_battery',
+    'binary_sensor.front_room_actuator_battery',
+    'binary_sensor.front_room_sensor_battery',
+    'binary_sensor.kids_room_actuator_battery',
+    'binary_sensor.kids_room_sensor_battery',
+    'binary_sensor.kitchen_actuator_battery',
+    'binary_sensor.kitchen_sensor_battery',
+    'binary_sensor.main_bedroom_actuator_battery',
+    'binary_sensor.main_bedroom_sensor_battery',
+    'binary_sensor.main_room_actuator_battery',
+    'binary_sensor.main_room_sensor_battery',
+    'binary_sensor.name_3935922_actuator_battery',
+    'binary_sensor.name_3935922_sensor_battery',
+    'binary_sensor.name_4368406_actuator_battery',
+    'binary_sensor.name_4368406_sensor_battery',
+    'binary_sensor.spare_room_actuator_battery',
+    'binary_sensor.spare_room_sensor_battery',
+    'binary_sensor.thermostat_actuator_battery',
+    'binary_sensor.thermostat_sensor_battery',
     'button.bathroom_dn_clear_override',
     'button.bathroom_up_clear_override',
     'button.dead_zone_clear_override',
@@ -38,6 +62,12 @@
 # ---
 # name: test_setup_multiple_locations[sys_006]
   list([
+    'binary_sensor.main_room_actuator_battery',
+    'binary_sensor.main_room_actuator_battery_2',
+    'binary_sensor.main_room_sensor_battery',
+    'binary_sensor.main_room_sensor_battery_2',
+    'binary_sensor.my_home_dhw_sensor_battery',
+    'binary_sensor.the_office_dhw_sensor_battery',
     'button.main_room_clear_override',
     'button.main_room_clear_override_2',
     'button.my_home_dhw_clear_override',

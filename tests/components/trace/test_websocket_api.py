@@ -513,7 +513,10 @@ async def test_restore_traces(
 
     # Check that saved data is same as the serialized traces
     assert "trace.saved_traces" in hass_storage
-    assert hass_storage["trace.saved_traces"] == saved_traces
+    assert hass_storage["trace.saved_traces"] == {
+        **saved_traces,
+        "owner": {"domain": "trace"},
+    }
 
 
 @pytest.mark.parametrize("domain", ["automation", "script"])

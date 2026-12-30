@@ -341,7 +341,7 @@
       "message": "Version {version} of {repository} is missing the hacs.json file required for installation."
     },
     "warning_not_accepted": {
-      "message": "Open the Marketplace and read the warning first, installing and updating work once it is accepted."
+      "message": "Go to Settings > Marketplace to review and accept the warning before continuing."
     }
   },
   "issues": {

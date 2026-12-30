@@ -3,7 +3,7 @@
 from collections.abc import Hashable
 from dataclasses import dataclass
 from enum import StrEnum, unique
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 import probatio
 from probatio import Key
@@ -54,6 +54,7 @@ from .knx_selector import (
     KnxSelectOptionsSelector,
     PayloadValue,
     RawPayload,
+    RegistryAreaOption,
     SelectOption,
     SyncStateSelector,
     ga,
@@ -1455,7 +1456,16 @@ UPDATE_ENTITY_BASE_SCHEMA = {
     **CREATE_ENTITY_BASE_SCHEMA,
 }
 
-_REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
+
+class EntityRegistryOptions(TypedDict, total=False):
+    """Applied once to the registry entry of a new entity, not kept in the store."""
+
+    area: RegistryAreaOption
+    # only for platforms in REGISTRY_DEVICE_CLASSES
+    device_class: str
+
+
+REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
     Platform.BINARY_SENSOR: BinarySensorDeviceClass,
     Platform.COVER: CoverDeviceClass,
     Platform.SWITCH: SwitchDeviceClass,
@@ -1464,7 +1474,7 @@ _REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
 
 def _registry_options_schema(platform: Platform) -> probatio.Schema:
     schema: VolDictType = {probatio.Optional(CONF_AREA): KNXAreaSelector()}
-    if device_class := _REGISTRY_DEVICE_CLASSES.get(platform):
+    if device_class := REGISTRY_DEVICE_CLASSES.get(platform):
         schema[probatio.Optional(CONF_DEVICE_CLASS)] = probatio.All(
             selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=platform)
@@ -1474,7 +1484,6 @@ def _registry_options_schema(platform: Platform) -> probatio.Schema:
     return probatio.Schema(schema)
 
 
-# applied once to the registry entry of a new entity, never stored
 REGISTRY_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema] = {
     platform: _registry_options_schema(platform) for platform in KNX_SCHEMA_FOR_PLATFORM
 }

@@ -40,6 +40,9 @@ from .const import (
 from .coordinator import DaikinConfigEntry, DaikinCoordinator
 from .entity import DaikinEntity
 
+# Updates are handled by the coordinator
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class DaikinSensorEntityDescription(SensorEntityDescription):
@@ -128,7 +131,11 @@ SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         entity_registry_enabled_default=False,
-        value_func=lambda device: round(device.today_total_energy_consumption, 2),
+        value_func=lambda device: (
+            None
+            if (value := device.today_total_energy_consumption) is None
+            else round(value, 2)
+        ),
     ),
     DaikinSensorEntityDescription(
         key=ATTR_HEAT_EXCHANGER_TEMPERATURE,

@@ -9,7 +9,7 @@ from matter_server.client.exceptions import ServerVersionTooOld
 from matter_server.client.models.node import MatterNode
 from matter_server.common.errors import MatterError
 from matter_server.common.helpers.util import dataclass_to_dict
-from matter_server.common.models import EventType, NetworkTopology
+from matter_server.common.models import APICommand, EventType, NetworkTopology
 import probatio
 
 from homeassistant.components import websocket_api
@@ -36,6 +36,9 @@ ERROR_NODE_NOT_FOUND = "node_not_found"
 # minimum server schema version that provides network topology
 TOPOLOGY_SCHEMA_VERSION = 13
 
+# vendor ID used in onboarding payloads that do not specify a vendor
+VENDOR_ID_UNSPECIFIED = 0
+
 # seconds to wait for the device entry of a newly commissioned node
 COMMISSIONED_DEVICE_TIMEOUT = 5
 
@@ -52,6 +55,7 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_open_commissioning_window)
     websocket_api.async_register_command(hass, websocket_remove_matter_fabric)
     websocket_api.async_register_command(hass, websocket_interview_node)
+    websocket_api.async_register_command(hass, websocket_vendor_name)
     websocket_api.async_register_command(hass, websocket_network_topology)
     websocket_api.async_register_command(hass, websocket_subscribe_network_topology)
 
@@ -444,6 +448,35 @@ def _serialize_topology(
             )
         node["ha_device_id"] = device.id if device else None
     return result
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/vendor_name",
+        probatio.Required("vendor_id"): int,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_vendor_name(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Return the name of a Matter vendor, or None if it is unknown."""
+    vendor_id = msg["vendor_id"]
+    if vendor_id == VENDOR_ID_UNSPECIFIED:
+        # The Matter server has a placeholder name for this ID
+        connection.send_result(msg[ID], {"vendor_name": None})
+        return
+    vendor_names = await matter.matter_client.send_command(
+        APICommand.GET_VENDOR_NAMES,
+        filter_vendors=[vendor_id],
+    )
+    connection.send_result(msg[ID], {"vendor_name": vendor_names.get(str(vendor_id))})
 
 
 @websocket_api.require_admin

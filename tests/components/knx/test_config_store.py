@@ -47,6 +47,7 @@ from homeassistant.components.knx.storage.entity_store_schema import (
 )
 from homeassistant.components.knx.storage.entity_store_validation import (
     EntityStoreValidationException,
+    ValidatedRegistryOptions,
     async_validate_registry_options,
     validate_entity_data,
 )
@@ -749,7 +750,7 @@ async def test_create_entity_area_deleted_meanwhile(
 
     async def _delete_area_after_validation(
         *args: Any,
-    ) -> tuple[str | None, str | None]:
+    ) -> ValidatedRegistryOptions:
         result = await async_validate_registry_options(*args)
         area_registry.async_delete(kitchen.id)
         return result
@@ -1754,7 +1755,10 @@ async def test_migration_1_to_2(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_light.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
 
 async def test_migration_2_1_to_2_5(
@@ -1770,7 +1774,10 @@ async def test_migration_2_1_to_2_5(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_binarysensor.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
 
 async def test_migration_2_4_to_2_5(
@@ -1786,7 +1793,10 @@ async def test_migration_2_4_to_2_5(
     new_data = await async_load_json_object_fixture(
         hass, "config_store_entity_category.json", "knx"
     )
-    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == new_data
+    assert hass_storage[KNX_CONFIG_STORAGE_KEY] == {
+        **new_data,
+        "owner": {"domain": "knx", "entry_id": knx.mock_config_entry.entry_id},
+    }
 
     # entities that could not be set up before are now created
     assert hass.states.get("sensor.test_sensor")

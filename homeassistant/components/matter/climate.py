@@ -1,11 +1,13 @@
 """Matter climate platform."""
 
+from asyncio import Lock
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Types import Nullable, NullValue
 from matter_server.client.models import device_types
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
 
@@ -25,11 +27,13 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
+from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 
 HUMIDITY_SCALING_FACTOR = 100
@@ -139,9 +143,79 @@ SUPPORT_FAN_MODE_DEVICES: set[tuple[int, int]] = {
     # The Matter spec is missing a feature flag if the device supports a fan-only mode.
     # In the list below specify tuples of (vendorid, productid) of devices that
     # support fan-only mode.
+    (0x0001, 0x0101),
+    (0x0001, 0x0102),
+    (0x0001, 0x0103),
+    (0x0001, 0x0104),
+    (0x0001, 0x0105),
+    (0x0001, 0x0106),
+    (0x0001, 0x0107),
     (0x0001, 0x0108),
+    (0x0001, 0x0109),
     (0x0001, 0x010A),
+    (0x0001, 0x010B),
+    (0x0001, 0x010C),
+    (0x0001, 0x010D),
+    (0x0001, 0x010E),
+    (0x0001, 0x010F),
+    (0x0001, 0x0110),
+    (0x0001, 0x0111),
+    (0x0001, 0x0112),
+    (0x0001, 0x0113),
+    (0x0001, 0x0114),
+    (0x0001, 0x0115),
+    (0x0001, 0x0116),
+    (0x0001, 0x0117),
+    (0x0001, 0x0118),
+    (0x0001, 0x0119),
+    (0x0001, 0x011A),
+    (0x0001, 0x011B),
+    (0x0001, 0x011C),
+    (0x0001, 0x011D),
+    (0x0001, 0x011E),
+    (0x0001, 0x011F),
+    (0x0001, 0x0120),
+    (0x0001, 0x0121),
+    (0x0001, 0x0122),
+    (0x0001, 0x0123),
+    (0x0001, 0x0124),
+    (0x0001, 0x0125),
+    (0x0001, 0x0126),
+    (0x0001, 0x0127),
+    (0x0001, 0x0128),
+    (0x0001, 0x0129),
+    (0x0001, 0x012A),
+    (0x0001, 0x012B),
+    (0x0001, 0x012C),
+    (0x0001, 0x012D),
+    (0x0001, 0x012E),
+    (0x0001, 0x012F),
+    (0x0001, 0x0130),
+    (0x0001, 0x0131),
+    (0x0001, 0x0132),
+    (0x0001, 0x0133),
+    (0x0001, 0x0134),
+    (0x0001, 0x0135),
+    (0x0001, 0x0136),
+    (0x0001, 0x0137),
+    (0x0001, 0x0138),
+    (0x0001, 0x0139),
+    (0x0001, 0x013A),
+    (0x0001, 0x013B),
+    (0x0001, 0x013C),
+    (0x0001, 0x013D),
+    (0x0001, 0x013E),
     (0x0001, 0x013F),
+    (0x0001, 0x0140),
+    (0x0001, 0x0141),
+    (0x0001, 0x0142),
+    (0x0001, 0x0143),
+    (0x0001, 0x0144),
+    (0x0001, 0x0145),
+    (0x0001, 0x0146),
+    (0x0001, 0x0147),
+    (0x0001, 0x0148),
+    (0x0001, 0x0149),
     (0x118C, 0x2022),
     (0x1209, 0x8000),
     (0x1209, 0x8001),
@@ -243,6 +317,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._matter_presets = []
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
+        self._setpoint_hold_lock = Lock()
         super().__init__(*args, **kwargs)
 
     @override
@@ -382,6 +457,52 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         )
         self._endpoint.set_attribute_value(system_mode_path, system_mode_value)
         self._update_from_device()
+
+    async def async_set_thermostat_setpoint_hold(
+        self, *, enabled: bool, duration: int | None = None
+    ) -> None:
+        """Hold or release the thermostat's current setpoint."""
+        attributes = clusters.Thermostat.Attributes
+        if not self._endpoint.has_attribute(None, attributes.TemperatureSetpointHold):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="thermostat_setpoint_hold_not_supported",
+            )
+        async with self._setpoint_hold_lock:
+            if enabled:
+                if self._endpoint.has_attribute(
+                    None, attributes.TemperatureSetpointHoldDuration
+                ):
+                    # An untimed hold must clear any duration left by a previous hold.
+                    await self._async_write_hold_attribute(
+                        attributes.TemperatureSetpointHoldDuration,
+                        duration if duration is not None else NullValue,
+                    )
+                elif duration is not None:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="thermostat_setpoint_hold_duration_not_supported",
+                    )
+
+            hold = clusters.Thermostat.Enums.TemperatureSetpointHoldEnum
+            await self._async_write_hold_attribute(
+                attributes.TemperatureSetpointHold,
+                hold.kSetpointHoldOn if enabled else hold.kSetpointHoldOff,
+            )
+
+    async def _async_write_hold_attribute(
+        self,
+        attribute: type[clusters.ClusterAttributeDescriptor],
+        value: int | Nullable,
+    ) -> None:
+        """Check the thermostat accepted the write before continuing."""
+        result = await self.write_attribute(value=value, matter_attribute=attribute)
+        if status := write_error_status(result):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thermostat_setpoint_hold_failed",
+                translation_placeholders={"status": str(status)},
+            )
 
     @callback
     @override

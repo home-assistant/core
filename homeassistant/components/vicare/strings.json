@@ -12,6 +12,9 @@
       "default": "[%key:common::config_flow::create_entry::authenticated%]"
     },
     "step": {
+      "auth": {
+        "description": "If the website shows an error, the [online documentation]({troubleshooting_url}) lists possible causes."
+      },
       "pick_implementation": {
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
@@ -361,6 +364,9 @@
       },
       "compressor_power": {
         "name": "Compressor power"
+      },
+      "compressor_speed": {
+        "name": "Compressor speed"
       },
       "compressor_starts": {
         "name": "Compressor starts"
