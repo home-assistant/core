@@ -8,19 +8,18 @@ from pytest_homeassistant.common import async_capture_events, mock_restore_cache
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverState,
 )
 from homeassistant.components.knx.const import CONF_SYNC_STATE, CoverConf
 from homeassistant.components.knx.schema import CoverSchema
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
     CONF_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
@@ -364,7 +363,10 @@ async def test_cover_restore_assumed_state(
             State(
                 "cover.test",
                 CoverState.OPEN,
-                {ATTR_CURRENT_POSITION: 40, ATTR_CURRENT_TILT_POSITION: 60},
+                {
+                    CoverEntityStateAttribute.CURRENT_POSITION: 40,
+                    CoverEntityStateAttribute.CURRENT_TILT_POSITION: 60,
+                },
             ),
         ),
     )
@@ -399,7 +401,13 @@ async def test_cover_restore_unknown_state(
     """Test a cover doesn't restore a non-numeric position."""
     mock_restore_cache(
         hass,
-        (State("cover.test", restored_state, {ATTR_CURRENT_POSITION: 40}),),
+        (
+            State(
+                "cover.test",
+                restored_state,
+                {CoverEntityStateAttribute.CURRENT_POSITION: 40},
+            ),
+        ),
     )
     await knx.setup_integration(
         {
@@ -423,7 +431,13 @@ async def test_cover_restore_readable(hass: HomeAssistant, knx: KNXTestKit) -> N
     """Test a readable cover shows the restored state until the bus read completes."""
     mock_restore_cache(
         hass,
-        (State("cover.test", CoverState.CLOSED, {ATTR_CURRENT_POSITION: 0}),),
+        (
+            State(
+                "cover.test",
+                CoverState.CLOSED,
+                {CoverEntityStateAttribute.CURRENT_POSITION: 0},
+            ),
+        ),
     )
     await knx.setup_integration(
         {
@@ -459,7 +473,13 @@ async def test_cover_restore_set_same_position(
     """Test moving a restored cover to the position it was restored to."""
     mock_restore_cache(
         hass,
-        (State("cover.test", CoverState.OPEN, {ATTR_CURRENT_POSITION: 40}),),
+        (
+            State(
+                "cover.test",
+                CoverState.OPEN,
+                {CoverEntityStateAttribute.CURRENT_POSITION: 40},
+            ),
+        ),
     )
     await knx.setup_integration(
         {
@@ -500,7 +520,13 @@ async def test_cover_assumed_state_not_recorded(
     start_time = dt_util.utcnow()
     mock_restore_cache(
         hass,
-        (State("cover.test", CoverState.CLOSED, {ATTR_CURRENT_POSITION: 0}),),
+        (
+            State(
+                "cover.test",
+                CoverState.CLOSED,
+                {CoverEntityStateAttribute.CURRENT_POSITION: 0},
+            ),
+        ),
     )
     await knx.setup_integration(
         {
@@ -526,8 +552,8 @@ async def test_cover_assumed_state_not_recorded(
         CoverState.OPEN,
     ]
     for state in recorded_states:
-        assert ATTR_ASSUMED_STATE not in state.attributes
-        assert ATTR_CURRENT_POSITION in state.attributes
+        assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+        assert CoverEntityStateAttribute.CURRENT_POSITION in state.attributes
 
 
 @pytest.mark.parametrize(

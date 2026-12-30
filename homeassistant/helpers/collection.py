@@ -19,6 +19,7 @@ from homeassistant.const import CONF_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import slugify
+from homeassistant.util.hass_dict import HassKey
 
 from . import entity_registry
 from .entity import Entity
@@ -773,8 +774,35 @@ class StorageCollectionWebsocket[_StorageCollectionT: StorageCollection]:
                 websocket_api.ERR_NOT_FOUND,
                 f"Unable to find {self.item_id_key} {msg[self.item_id_key]}",
             )
+            return
 
         connection.send_result(msg["id"])
+
+
+@dataclass(slots=True, frozen=True)
+class HelperCollection:
+    """A storage collection of helpers that the user manages."""
+
+    storage_collection: StorageCollection
+    fields: VolDictType
+
+
+DATA_HELPER_COLLECTIONS: HassKey[dict[str, HelperCollection]] = HassKey(
+    "collection_helpers"
+)
+
+
+@callback
+def async_register_helper_collection(
+    hass: HomeAssistant,
+    domain: str,
+    storage_collection: StorageCollection,
+    fields: VolDictType,
+) -> None:
+    """Register the storage collection of a helper domain, so tools can manage it."""
+    hass.data.setdefault(DATA_HELPER_COLLECTIONS, {})[domain] = HelperCollection(
+        storage_collection, fields
+    )
 
 
 class DictStorageCollectionWebsocket(StorageCollectionWebsocket[DictStorageCollection]):

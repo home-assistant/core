@@ -47,7 +47,7 @@
       "message": "Unable to fetch calendar data. See the debug log for additional details."
     },
     "unable_to_parse": {
-      "message": "The remote calendar feed contains invalid data. See the error log for additional details."
+      "message": "[%key:component::remote_calendar::config::error::invalid_ics_file%]"
     }
   },
   "title": "Remote Calendar"

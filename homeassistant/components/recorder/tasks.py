@@ -229,7 +229,7 @@ class AdjustStatisticsTask(RecorderTask):
     statistic_id: str
     start_time: datetime
     sum_adjustment: float
-    adjustment_unit: str
+    adjustment_unit: str | None
 
     @override
     def run(self, instance: Recorder) -> None:

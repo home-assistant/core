@@ -68,10 +68,36 @@ async def test_get_script_config(
 
 
 @pytest.mark.parametrize("script_config", [{}])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, id="no-fields"),
+        pytest.param(
+            {
+                "cover": {
+                    "selector": {
+                        "entity": {
+                            "filter": [
+                                {
+                                    "domain": "cover",
+                                    "supported_features": [
+                                        "cover.CoverEntityFeature.OPEN"
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            id="feature-selector",
+        ),
+    ],
+)
 async def test_update_script_config(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    fields: dict[str, Any],
 ) -> None:
     """Test updating script config."""
     with patch.object(config, "SECTIONS", [script]):
@@ -86,7 +112,7 @@ async def test_update_script_config(
 
     resp = await client.post(
         "/api/config/script/config/moon",
-        data=json.dumps({"alias": "Moon updated", "sequence": []}),
+        data=json.dumps({"alias": "Moon updated", "sequence": [], "fields": fields}),
     )
     await hass.async_block_till_done()
     assert sorted(hass.states.async_entity_ids("script")) == [
@@ -101,8 +127,55 @@ async def test_update_script_config(
     assert result == {"result": "ok"}
 
     new_data = hass_config_store["scripts.yaml"]
-    assert list(new_data["moon"]) == ["alias", "sequence"]
-    assert new_data["moon"] == {"alias": "Moon updated", "sequence": []}
+    assert list(new_data["moon"]) == ["alias", "sequence", "fields"]
+    assert new_data["moon"] == {
+        "alias": "Moon updated",
+        "sequence": [],
+        "fields": fields,
+    }
+
+
+@pytest.mark.parametrize("script_config", [{}])
+async def test_update_script_config_keeps_legacy_service(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test the legacy key service of an action is stored as it was sent."""
+    with patch.object(config, "SECTIONS", [script]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["scripts.yaml"] = {"sun": {"alias": "Sun"}}
+    updated_config = {
+        "alias": "Moon",
+        "sequence": [
+            {"service": "test.automation", "data": {"brightness": 1}},
+            {
+                "if": [],
+                "then": [{"service": "test.automation"}],
+                "else": {"service": "test.automation"},
+            },
+            {"repeat": {"count": 2, "sequence": [{"service": "test.automation"}]}},
+        ],
+    }
+
+    resp = await client.post(
+        "/api/config/script/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    stored = hass_config_store["scripts.yaml"]["moon"]
+    assert stored == updated_config
+    assert list(stored["sequence"][0]) == ["service", "data"]
+    assert hass.states.get("script.moon").state == STATE_OFF
+
+    resp = await client.get("/api/config/script/config/moon")
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == updated_config
 
 
 @pytest.mark.parametrize("script_config", [{}])
@@ -180,6 +253,11 @@ _UNKNOWN_ENTITY_CONDITION = {
 }
 
 _INVALID_CONFIGS = [
+    pytest.param({"sequence": [], "fields": []}, id="invalid-fields-type"),
+    pytest.param(
+        {"sequence": [], "fields": {"cover": {"selector": {"unknown_selector": {}}}}},
+        id="invalid-field-selector",
+    ),
     pytest.param({}, id="missing_key"),
     pytest.param({"sequence": _UNKNOWN_ENTITY_CONDITION}, id="single_action"),
     pytest.param(
@@ -487,18 +565,12 @@ async def test_update_script_config_with_error(
     assert result["message"].removeprefix("Message malformed: ") not in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " is not handled when a script is saved"
-    ),
-)
 @pytest.mark.parametrize("script_config", [{}])
 async def test_update_script_config_validator_unexpected_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test updating script config with a validator raising an unexpected error."""
     mock_integration(hass, MockModule("test"))
@@ -545,16 +617,18 @@ async def test_update_script_config_validator_unexpected_error(
         ],
     }
     assert hass_config_store["scripts.yaml"] == {"moon": {}}
-
-
-_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason=(
-        "An error at the legacy key service is reported at action until "
-        "SERVICE_SCHEMA reports it at service"
-    ),
-)
+    # The config is validated again to collect all its errors
+    assert [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ] == [
+        (
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger: {'trigger': 'test'}",
+            KeyError,
+        )
+    ]
 
 
 @pytest.mark.parametrize("script_config", [{}])
@@ -565,7 +639,6 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             _input_paths_instance({"my_actions": [{"service": 5}]}),
             ["use_blueprint", "input", "my_actions", 0, "service"],
             id="input_with_legacy_service_action",
-            marks=_LEGACY_SERVICE_XFAIL,
         ),
         pytest.param(
             {
@@ -576,7 +649,16 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             },
             ["use_blueprint", "input", "service_to_call"],
             id="input_at_legacy_service_key",
-            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {"sequence": [{"service": "test.automation"}, {"service": 5}]},
+            ["sequence", 1, "service"],
+            id="legacy_service",
+        ),
+        pytest.param(
+            {"sequence": [{"if": [], "then": [{"delay": 1}, {"service": 5}]}]},
+            ["sequence", 0, "then", 1, "service"],
+            id="nested_legacy_service",
         ),
     ],
 )

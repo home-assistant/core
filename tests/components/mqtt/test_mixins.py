@@ -24,9 +24,9 @@ from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.components.mqtt.sensor import DEFAULT_NAME as DEFAULT_SENSOR_NAME
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_STATE_CHANGED,
+    EntityStateAttribute,
 )
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -386,7 +386,7 @@ async def test_name_attribute_is_set_or_not(
     state = hass.states.get("binary_sensor.gate")
 
     assert state is not None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Gate"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Gate"
 
     # Remove the name in a discovery update
     async_fire_mqtt_message(
@@ -402,7 +402,7 @@ async def test_name_attribute_is_set_or_not(
     state = hass.states.get("binary_sensor.gate")
 
     assert state is not None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Door"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Door"
 
     # Set the name to `null` in a discovery update
     async_fire_mqtt_message(
@@ -418,7 +418,7 @@ async def test_name_attribute_is_set_or_not(
     state = hass.states.get("binary_sensor.gate")
 
     assert state is not None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) is None
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) is None
 
 
 @pytest.mark.parametrize(

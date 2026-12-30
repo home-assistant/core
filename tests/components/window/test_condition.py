@@ -17,9 +17,9 @@ from pytest_homeassistant.components.common import (
     target_entities,
 )
 
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverState
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
 from homeassistant.components.window.condition import CONDITIONS
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -84,13 +84,13 @@ def test_condition_target_support() -> None:
             condition="window.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
         *parametrize_condition_states_any(
             condition="window.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
     ],
 )
@@ -128,13 +128,13 @@ async def test_window_binary_sensor_condition_behavior_any(
             condition="window.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
         *parametrize_condition_states_all(
             condition="window.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
     ],
 )
@@ -174,28 +174,28 @@ async def test_window_binary_sensor_condition_behavior_all(
         *parametrize_condition_states_any(
             condition="window.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
         *parametrize_condition_states_any(
             condition="window.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
     ],
 )
@@ -232,28 +232,28 @@ async def test_window_cover_condition_behavior_any(
         *parametrize_condition_states_all(
             condition="window.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
         *parametrize_condition_states_all(
             condition="window.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "window"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "window"},
         ),
     ],
 )
@@ -339,20 +339,30 @@ async def test_window_condition_excludes_non_window_device_class(
 
     # Set matching states on all entities
     hass.states.async_set(
-        entity_id_window, binary_sensor_matching, {ATTR_DEVICE_CLASS: "window"}
+        entity_id_window,
+        binary_sensor_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "window"},
     )
     hass.states.async_set(
-        entity_id_door, binary_sensor_matching, {ATTR_DEVICE_CLASS: "door"}
+        entity_id_door,
+        binary_sensor_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "door"},
     )
     hass.states.async_set(
         entity_id_cover_window,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "window", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "window",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     hass.states.async_set(
         entity_id_cover_garage,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "garage", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "garage",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 
@@ -368,12 +378,17 @@ async def test_window_condition_excludes_non_window_device_class(
 
     # Set matching entities to non-matching state
     hass.states.async_set(
-        entity_id_window, binary_sensor_non_matching, {ATTR_DEVICE_CLASS: "window"}
+        entity_id_window,
+        binary_sensor_non_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "window"},
     )
     hass.states.async_set(
         entity_id_cover_window,
         cover_non_matching,
-        {ATTR_DEVICE_CLASS: "window", ATTR_IS_CLOSED: cover_non_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "window",
+            CoverEntityStateAttribute.IS_CLOSED: cover_non_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 

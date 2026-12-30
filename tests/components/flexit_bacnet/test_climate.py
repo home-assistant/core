@@ -15,11 +15,10 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_HOME,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -29,7 +28,7 @@ from homeassistant.components.flexit_bacnet.const import (
     PRESET_HIGH,
     PRESET_TO_VENTILATION_MODE_MAP,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_component, entity_registry as er
@@ -74,7 +73,7 @@ async def test_set_hvac_preset_mode(
     )
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
 
     mock_flexit_bacnet.set_ventilation_mode.assert_called_once_with(
         PRESET_TO_VENTILATION_MODE_MAP[PRESET_AWAY]
@@ -94,7 +93,7 @@ async def test_set_hvac_preset_mode(
     )
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_HOME
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_HOME
 
     mock_flexit_bacnet.set_ventilation_mode.assert_called_with(
         PRESET_TO_VENTILATION_MODE_MAP[PRESET_HOME]
@@ -171,14 +170,16 @@ async def test_hvac_action(
     await entity_component.async_update_entity(hass, ENTITY_ID)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
     # Simulate electric heater being OFF
     mock_flexit_bacnet.electric_heater = False
     await entity_component.async_update_entity(hass, ENTITY_ID)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.FAN
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.FAN
 
 
 async def test_set_temperature(
@@ -254,7 +255,7 @@ async def test_transient_operation_modes(
     await entity_component.async_update_entity(hass, ENTITY_ID)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 async def test_missing_climate_properties(
@@ -272,6 +273,6 @@ async def test_missing_climate_properties(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_TEMPERATURE] is None
-    assert state.attributes.get(ATTR_HVAC_ACTION) is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) is None

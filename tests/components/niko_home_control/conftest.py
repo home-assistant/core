@@ -123,6 +123,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         title="Niko Home Control",
         data={CONF_HOST: "192.168.0.123"},
         entry_id="01JFN93M7KRA38V5AMPCJ2JYYV",

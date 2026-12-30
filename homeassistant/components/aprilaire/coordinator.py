@@ -5,7 +5,12 @@ import logging
 from typing import Any, override
 
 import pyaprilaire.client
-from pyaprilaire.client import AprilaireResponseError, NackError, ResponseTimeoutError
+from pyaprilaire.client import (
+    AprilaireResponseError,
+    ConnectionLostError,
+    NackError,
+    ResponseTimeoutError,
+)
 from pyaprilaire.const import MODELS, Attribute
 
 from homeassistant.config_entries import ConfigEntry
@@ -126,6 +131,13 @@ class AprilaireCoordinator(BaseDataUpdateCoordinatorProtocol):
                 await ready_callback(False)
 
                 return False
+            except ConnectionLostError as err:
+                _LOGGER.error(
+                    "Connection lost while waiting for the MAC address: %s", err
+                )
+                await ready_callback(False)
+
+                return False
 
             if not data or Attribute.MAC_ADDRESS not in data:
                 _LOGGER.error("MAC address missing from the thermostat response")
@@ -136,6 +148,13 @@ class AprilaireCoordinator(BaseDataUpdateCoordinatorProtocol):
         if not self.data or Attribute.THERMOSTAT_MODES not in self.data:
             try:
                 await self.client.read_thermostat_iaq_available_and_wait(WAIT_TIMEOUT)
+            except ConnectionLostError as err:
+                _LOGGER.error(
+                    "Connection lost while waiting for IAQ availability: %s", err
+                )
+                await ready_callback(False)
+
+                return False
             except AprilaireResponseError as err:
                 _LOGGER.debug("Failed to read thermostat/IAQ available: %s", err)
 
@@ -145,6 +164,13 @@ class AprilaireCoordinator(BaseDataUpdateCoordinatorProtocol):
         ):
             try:
                 await self.client.read_sensors_and_wait(WAIT_TIMEOUT)
+            except ConnectionLostError as err:
+                _LOGGER.error(
+                    "Connection lost while waiting for the sensor data: %s", err
+                )
+                await ready_callback(False)
+
+                return False
             except AprilaireResponseError as err:
                 _LOGGER.debug("Failed to read sensors: %s", err)
 

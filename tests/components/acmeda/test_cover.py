@@ -8,8 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.acmeda.const import DOMAIN
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
@@ -63,13 +63,23 @@ async def test_roller_update_writes_state(
         COVER_DOMAIN, DOMAIN, "1234567890123"
     )
     assert entity_id is not None
-    assert hass.states.get(entity_id).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     roller.closed_percent = 40
     roller.notify_callback()
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_CURRENT_POSITION] == 60
+    assert (
+        hass.states.get(entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 60
+    )
 
 
 @pytest.mark.usefixtures("mock_hub_run")

@@ -62,10 +62,10 @@ from homeassistant.components.vacuum import (
     VacuumService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     ENTITY_MATCH_ALL,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -371,7 +371,7 @@ async def test_clean_segments_initial_setup_without_repair_issue(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.CLEANING
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
     assert len(issue_registry.issues) == 0
@@ -420,7 +420,7 @@ async def test_clean_segments_command(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -617,7 +617,7 @@ async def test_clean_segments_command_template(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -705,7 +705,7 @@ async def test_removing_clean_segments_command_topic_resets_feature(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.IDLE
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -734,7 +734,7 @@ async def test_removing_clean_segments_command_topic_resets_feature(
     state = hass.states.get("vacuum.test")
     assert state.state == VacuumActivity.CLEANING
     assert not (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -770,7 +770,7 @@ async def test_clean_area_feature_preserved_on_config_update(
     await hass.async_block_till_done()
     state = hass.states.get("vacuum.test")
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 
@@ -784,7 +784,7 @@ async def test_clean_area_feature_preserved_on_config_update(
     await hass.async_block_till_done()
     state = hass.states.get("vacuum.test")
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         & vacuum.VacuumEntityFeature.CLEAN_AREA
     )
 

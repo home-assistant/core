@@ -14,13 +14,13 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -192,8 +192,8 @@ async def test_climate_set_temperature(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.5
 
     mock_my_pv_client.target_temperature = 22.5
 
@@ -209,7 +209,7 @@ async def test_climate_set_temperature(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)
 
     state = hass.states.get("climate.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 22.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.5
 
 
 async def test_climate_set_temperature_returns_false(
@@ -235,7 +235,7 @@ async def test_climate_set_temperature_returns_false(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)
 
     state = hass.states.get("climate.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
 
 @pytest.mark.parametrize(
@@ -271,4 +271,4 @@ async def test_climate_set_temperature_raises_error(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(22.5)
 
     state = hass.states.get("climate.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0

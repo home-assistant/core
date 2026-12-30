@@ -28,7 +28,6 @@ from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
     Segment,
     VacuumActivity,
     VacuumEntityCapabilityAttribute,
@@ -121,7 +120,7 @@ def _verify(
     state = hass.states.get(TEST_VACUUM.entity_id)
     attributes = state.attributes
     assert state.state == expected_state
-    assert attributes.get(ATTR_FAN_SPEED) == expected_fan_speed
+    assert attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == expected_fan_speed
 
 
 @pytest.fixture
@@ -1310,10 +1309,16 @@ async def test_flow_preview(
             "name": "My template",
             "state": "{{ 'cleaning' }}",
             "start": [],
+            "fan_speed_options": {
+                "fan_speed": "{{ 'high' }}",
+                "fan_speeds": ["low", "high"],
+                "set_fan_speed": [],
+            },
         },
     )
 
     assert state["state"] == VacuumActivity.CLEANING
+    assert state["attributes"]["fan_speed"] == "high"
 
 
 @pytest.mark.parametrize(
@@ -1429,6 +1434,9 @@ async def test_restore_state(
         initial_state,
         initial_attributes,
     )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(
         hass,
@@ -1992,7 +2000,12 @@ async def test_optimistic_fan_speed(
     await hass.async_block_till_done()
 
     assert_action(TEST_VACUUM, calls, 1, "set_fan_speed", fan_speed="high")
-    assert hass.states.get(TEST_VACUUM.entity_id).attributes[ATTR_FAN_SPEED] == "high"
+    assert (
+        hass.states.get(TEST_VACUUM.entity_id).attributes[
+            VacuumEntityStateAttribute.FAN_SPEED
+        ]
+        == "high"
+    )
 
 
 def get_deprecated_attributes_issues(

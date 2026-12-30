@@ -21,9 +21,9 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -158,7 +158,9 @@ async def test_transport_features_are_independent(
         PLAYER_STATE, can_play=False, can_pause=True, can_stop=False
     )
     await setup_integration(hass, mock_config_entry)
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.PLAY
     assert not features & MediaPlayerEntityFeature.STOP

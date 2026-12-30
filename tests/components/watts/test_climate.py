@@ -14,8 +14,8 @@ from syrupy.assertion import SnapshotAssertion
 from visionpluspython.models import ThermostatMode
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -57,7 +57,7 @@ async def test_set_temperature(
 
     state = hass.states.get("climate.living_room_living_room_thermostat")
     assert state is not None
-    assert state.attributes.get(ATTR_TEMPERATURE) == 22.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 22.0
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,

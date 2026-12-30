@@ -15,9 +15,9 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
@@ -51,7 +51,9 @@ async def test_sensor(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTime.MINUTES
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.MINUTES
+    )
 
     mock_bizkaibus_api_class.create.assert_awaited_once_with(
         BizkaibusLanguages.ES,

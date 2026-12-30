@@ -813,15 +813,19 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if url not in cache_images:
             cache_images[url] = {CACHE_LOCK: asyncio.Lock()}
 
-        async with cache_images[url][CACHE_LOCK]:
-            if CACHE_CONTENT in cache_images[url]:
-                return cache_images[url][CACHE_CONTENT]
+        # The entry may be evicted or replaced while the download is in progress.
+        entry = cache_images[url]
+        async with entry[CACHE_LOCK]:
+            if CACHE_CONTENT in entry:
+                return entry[CACHE_CONTENT]
 
         (content, content_type) = await self._async_fetch_image(url)
 
-        async with cache_images[url][CACHE_LOCK]:
+        async with entry[CACHE_LOCK]:
+            if cache_images.get(url) is not entry:
+                return content, content_type
             if content is not None:
-                cache_images[url][CACHE_CONTENT] = content, content_type
+                entry[CACHE_CONTENT] = content, content_type
             while len(cache_images) > cache_maxsize:
                 cache_images.popitem(last=False)
 
@@ -884,12 +888,20 @@ def _url_host(url: str) -> str:
 
 
 async def async_fetch_image(
-    logger: logging.Logger, hass: HomeAssistant, url: str
+    logger: logging.Logger,
+    hass: HomeAssistant,
+    url: str,
+    *,
+    session: aiohttp.ClientSession | None = None,
+    allow_redirects: bool = True,
 ) -> tuple[bytes | None, str | None]:
-    """Retrieve an image."""
-    websession = async_get_clientsession(hass)
+    """Retrieve an image without caching it."""
+    if session is None:
+        session = async_get_clientsession(hass)
     try:
-        async with websession.get(url, timeout=_FETCH_TIMEOUT) as response:
+        async with session.get(
+            url, timeout=_FETCH_TIMEOUT, allow_redirects=allow_redirects
+        ) as response:
             if response.status != HTTPStatus.OK:
                 reason = f"HTTP {response.status}"
             else:

@@ -29,6 +29,8 @@ def mock_config_entry() -> MockConfigEntry:
         data=CONFIG_ENTRY_DATA,
         unique_id=CONFIG_ENTRY_DATA[CONF_APP_ID],
         entry_id="test_entry_id",
+        version=1,
+        minor_version=2,
     )
 
 

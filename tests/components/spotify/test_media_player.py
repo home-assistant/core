@@ -3,8 +3,10 @@
 from dataclasses import replace
 from datetime import timedelta
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 from mashumaro.exceptions import MissingField
 import pytest
@@ -19,7 +21,9 @@ from spotifyaio import (
     PlaybackState,
     Playlist,
     RepeatMode as SpotifyRepeatMode,
+    SpotifyAuthenticationFailedError,
     SpotifyConnectionError,
+    SpotifyForbiddenError,
     SpotifyNotFoundError,
     SpotifyRateLimitError,
 )
@@ -27,11 +31,11 @@ from spotifyaio.models import Devices, ProductType
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEnqueue,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -42,12 +46,17 @@ from homeassistant.components.spotify import DOMAIN
 from homeassistant.components.spotify.media_player import SUPPORT_SPOTIFY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    OAuth2TokenRequestConnectionError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -180,7 +189,7 @@ async def test_unknown_volume(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state == MediaPlayerState.PLAYING
-    assert ATTR_MEDIA_VOLUME_LEVEL not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -612,9 +621,7 @@ async def test_add_unsupported_media_to_queue(
 ) -> None:
     """Test the Spotify media player add unsupported media to queue."""
     await setup_integration(hass, mock_config_entry)
-    with pytest.raises(
-        ValueError, match="Media type playlist is not supported when enqueue is ADD"
-    ):
+    with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
@@ -626,6 +633,8 @@ async def test_add_unsupported_media_to_queue(
             },
             blocking=True,
         )
+    assert exc_info.value.translation_key == "unsupported_enqueue_media_type"
+    mock_spotify.return_value.add_to_queue.assert_not_called()
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -673,6 +682,133 @@ async def test_select_source(
 
 
 @pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("service", "service_data", "method"),
+    [
+        pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "start_playback", id="play"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "pause_playback", id="pause"),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            "previous_track",
+            id="previous_track",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_NEXT_TRACK, {}, "next_track", id="next_track"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+            "set_volume",
+            id="volume_set",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 100},
+            "seek_track",
+            id="seek",
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
+            "set_shuffle",
+            id="shuffle_set",
+        ),
+        pytest.param(
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
+            "set_repeat",
+            id="repeat_set",
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "DESKTOP-BKC5SIK"},
+            "transfer_playback",
+            id="select_source",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://track",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
+            },
+            "start_playback",
+            id="play_media",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://track",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
+            },
+            "add_to_queue",
+            id="add_to_queue",
+        ),
+    ],
+)
+async def test_action_error(
+    hass: HomeAssistant,
+    mock_spotify: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service: MediaPlayerService,
+    service_data: dict[str, Any],
+    method: str,
+) -> None:
+    """Test every action raises a translated error when Spotify rejects it."""
+    await setup_integration(hass, mock_config_entry)
+    client_method = getattr(mock_spotify.return_value, method)
+    client_method.side_effect = SpotifyForbiddenError
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1", **service_data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "command_rejected"
+    client_method.assert_called_once()
+
+
+@pytest.mark.usefixtures("setup_credentials")
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (SpotifyForbiddenError, "command_rejected"),
+        (SpotifyNotFoundError, "resource_not_found"),
+        (SpotifyRateLimitError, "rate_limit_exceeded"),
+        (SpotifyConnectionError, "communication_error"),
+        (SpotifyAuthenticationFailedError, "communication_error"),
+        (ClientError, "communication_error"),
+        (TimeoutError, "communication_error"),
+        pytest.param(
+            OAuth2TokenRequestConnectionError(domain=DOMAIN),
+            "oauth2_helper_refresh_transient",
+            id="token_refresh_error",
+        ),
+    ],
+)
+async def test_action_error_translations(
+    hass: HomeAssistant,
+    mock_spotify: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    error: Exception | type[Exception],
+    translation_key: str,
+) -> None:
+    """Test the error message depends on the reason of the failure."""
+    await setup_integration(hass, mock_config_entry)
+    mock_spotify.return_value.pause_playback.side_effect = error
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("setup_credentials")
 async def test_source_devices(
     hass: HomeAssistant,
     mock_spotify: MagicMock,
@@ -683,7 +819,9 @@ async def test_source_devices(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
 
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
     mock_spotify.return_value.get_devices.side_effect = SpotifyConnectionError
     freezer.tick(timedelta(minutes=5))
@@ -693,7 +831,9 @@ async def test_source_devices(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -727,7 +867,7 @@ async def test_fallback_show_image(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE]
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
         == "/api/media_player_proxy/media_player.spotify_spotify_1"
         "?token=mock-token&cache=16ff384dbae94fea"
     )
@@ -749,7 +889,7 @@ async def test_no_episode_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -763,7 +903,7 @@ async def test_no_album_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -957,7 +1097,9 @@ async def test_source_list_is_stable(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    source_list = state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert set(source_list) == {"DESKTOP-BKC5SIK", "Kitchen"}
 
     # The Spotify API does not guarantee an order, so the same devices can come
@@ -968,4 +1110,7 @@ async def test_source_list_is_stable(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == source_list
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == source_list
+    )

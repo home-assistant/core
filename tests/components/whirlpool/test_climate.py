@@ -1,16 +1,13 @@
 """Test the Whirlpool Sixth Sense climate domain."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
 import whirlpool
+from whirlpool.types import CommandResult, CommandStatus
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
@@ -20,11 +17,12 @@ from homeassistant.components.climate import (
     FAN_OFF,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -102,43 +100,43 @@ async def test_dynamic_attributes(
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Auto
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == HVACMode.AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == HVACMode.AUTO
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Low
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_LOW
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Medium
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_MEDIUM
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.High
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Off
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_OFF
 
     mock_instance.get_current_temp.return_value = 15
     mock_instance.get_temp.return_value = 20
     mock_instance.get_current_humidity.return_value = 80
     mock_instance.get_h_louver_swing.return_value = True
     attributes = (await update_ac_state(hass, entity_id, mock_instance)).attributes
-    assert attributes[ATTR_CURRENT_TEMPERATURE] == 15
-    assert attributes[ATTR_TEMPERATURE] == 20
-    assert attributes[ATTR_CURRENT_HUMIDITY] == 80
-    assert attributes[ATTR_SWING_MODE] == SWING_HORIZONTAL
+    assert attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 15
+    assert attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+    assert attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 80
+    assert attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_HORIZONTAL
 
     mock_instance.get_current_temp.return_value = 16
     mock_instance.get_temp.return_value = 21
     mock_instance.get_current_humidity.return_value = 70
     mock_instance.get_h_louver_swing.return_value = False
     attributes = (await update_ac_state(hass, entity_id, mock_instance)).attributes
-    assert attributes[ATTR_CURRENT_TEMPERATURE] == 16
-    assert attributes[ATTR_TEMPERATURE] == 21
-    assert attributes[ATTR_CURRENT_HUMIDITY] == 70
-    assert attributes[ATTR_SWING_MODE] == SWING_OFF
+    assert attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 16
+    assert attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 70
+    assert attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_OFF
 
 
 @pytest.mark.parametrize(
@@ -238,6 +236,64 @@ async def test_service_calls(
     getattr(mock_instance, expected_call).assert_called_once_with(*expected_args)
 
 
+async def test_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    multiple_climate_entities: tuple[str, str],
+    request: pytest.FixtureRequest,
+) -> None:
+    """Test setting the HVAC mode and temperature in one action."""
+    await init_integration(hass)
+    entity_id, mock_fixture = multiple_climate_entities
+    mock_instance = request.getfixturevalue(mock_fixture)
+    mock_instance.set_mode.return_value = CommandResult(CommandStatus.OK)
+    mock_instance.set_temp.return_value = CommandResult(CommandStatus.OK)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.TEMPERATURE: 23,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    mock_instance.assert_has_calls(
+        [call.set_mode(whirlpool.aircon.Mode.Heat), call.set_temp(23)]
+    )
+    mock_instance.set_power_on.assert_not_awaited()
+
+
+async def test_set_temperature_refused_while_off(
+    hass: HomeAssistant,
+    multiple_climate_entities: tuple[str, str],
+    request: pytest.FixtureRequest,
+) -> None:
+    """Test that a refused temperature does not start the air conditioner."""
+    await init_integration(hass)
+    entity_id, mock_fixture = multiple_climate_entities
+    mock_instance = request.getfixturevalue(mock_fixture)
+    mock_instance.get_power_on.return_value = False
+    mock_instance.set_temp.return_value = CommandResult(CommandStatus.REFUSED)
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
+            blocking=True,
+        )
+
+    mock_instance.set_mode.assert_awaited_once_with(whirlpool.aircon.Mode.Heat)
+    mock_instance.set_temp.assert_awaited_once_with(23)
+    mock_instance.set_power_on.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ("service", "service_data", "request_method"),
     [
@@ -282,7 +338,9 @@ async def test_service_request_failure(
     await init_integration(hass)
     entity_id, mock_fixture = multiple_climate_entities
     mock_instance = request.getfixturevalue(mock_fixture)
-    getattr(mock_instance, request_method).return_value = False
+    getattr(mock_instance, request_method).return_value = CommandResult(
+        CommandStatus.REFUSED
+    )
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
@@ -307,6 +365,13 @@ async def test_service_request_failure(
         (
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
+        ),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
         ),
     ],
 )
@@ -350,6 +415,14 @@ async def test_service_hvac_mode_turn_on(
         (
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.DRY},
+            ServiceValidationError,
+        ),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
+            },
             ServiceValidationError,
         ),
         (

@@ -4,7 +4,6 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "api_rate_limit_reached": "Tado API rate limit reached. Please wait and try again later.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "could_not_authenticate": "Could not authenticate with Tado.",
       "no_homes": "There are no homes linked to this Tado account.",
       "tado_x_unsupported": "Tado X devices are not supported by this integration. Tado X uses a different API that Tado does not allow third parties to access. To use these devices with Home Assistant, set them up via the Matter integration with a Thread border router instead."
     },
@@ -18,7 +17,7 @@
       },
       "reauth_confirm": {
         "description": "You need to reauthenticate with Tado. Press `Submit` to start the authentication process.",
-        "title": "Authenticate with Tado"
+        "title": "[%key:component::tado::config::step::homekit::title%]"
       },
       "timeout": {
         "description": "The authentication process timed out. Please try again."
