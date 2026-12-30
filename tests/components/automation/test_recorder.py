@@ -8,7 +8,7 @@ from homeassistant.components import automation
 from homeassistant.components.automation import AutomationEntityStateAttribute
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.history import get_significant_states
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ID, EntityStateAttribute
+from homeassistant.const import CONF_ID, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -39,7 +39,7 @@ async def test_exclude_attributes(
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
-    assert calls[0].data.get(ATTR_ENTITY_ID) == ["hello.world"]
+    assert calls[0].data.get(TargetKey.ENTITY_ID) == ["hello.world"]
     await async_wait_recording_done(hass)
 
     states = await hass.async_add_executor_job(

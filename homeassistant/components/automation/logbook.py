@@ -14,10 +14,15 @@ from homeassistant.components.logbook import (
     LazyEventPartialState,
 )
 from homeassistant.components.trace import ATTR_ITEM_ID, ATTR_RUN_ID
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_NAME
 from homeassistant.core import HomeAssistant, callback
 
-from .const import ATTR_SOURCE, DOMAIN, EVENT_AUTOMATION_TRIGGERED
+from .const import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
+    ATTR_SOURCE,
+    DOMAIN,
+    EVENT_AUTOMATION_TRIGGERED,
+)
 
 
 @callback

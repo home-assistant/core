@@ -10,13 +10,7 @@ from propcache.api import cached_property
 
 from homeassistant.components.blueprint import CONF_USE_BLUEPRINT
 from homeassistant.components.trace import ATTR_ITEM_ID, ATTR_RUN_ID
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
-    CONF_PATH,
-    STATE_ON,
-    TargetKey,
-)
+from homeassistant.const import CONF_PATH, STATE_ON, TargetKey
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
@@ -53,6 +47,8 @@ from homeassistant.util.dt import parse_datetime
 
 from .config import ValidationStatus
 from .const import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
     ATTR_SOURCE,
     DEFAULT_INITIAL_STATE,
     DEFAULT_STOP_ACTIONS,

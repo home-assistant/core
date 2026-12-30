@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 CONF_TRIGGER_VARIABLES = "trigger_variables"
 DOMAIN = "automation"
 
+ATTR_ENTITY_ID = "entity_id"
+ATTR_NAME = "name"
 ATTR_SOURCE = "source"
 EVENT_AUTOMATION_RELOADED = "automation_reloaded"
 EVENT_AUTOMATION_TRIGGERED = "automation_triggered"
