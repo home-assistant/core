@@ -1,6 +1,5 @@
 """Firmware update entities for Bosch Alarm panels and their network modules."""
 
-from functools import partial
 from typing import override
 
 from bosch_alarm_mode2 import Panel
@@ -61,12 +60,11 @@ async def async_setup_entry(
             if not FirmwareCatalog.supports_network_module(module):
                 continue
             known_modules.add(module.index)
-            entity = NetworkModuleFirmwareUpdate(
-                hass, panel, unique_id, config_entry.entry_id, coordinator, module
+            entities.append(
+                NetworkModuleFirmwareUpdate(
+                    hass, panel, unique_id, config_entry.entry_id, coordinator, module
+                )
             )
-            # Removing a stale module device removes its entity; free the slot.
-            entity.async_on_remove(partial(known_modules.discard, module.index))
-            entities.append(entity)
         async_add_entities(entities)
 
     _async_sync_modules()
