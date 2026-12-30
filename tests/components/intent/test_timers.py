@@ -1323,6 +1323,7 @@ async def test_timer_status_with_names(hass: HomeAssistant, init_components) -> 
         pytest.param("living room", "lounge", id="alias"),
         pytest.param("living room", "sitting room", id="trimmed-alias"),
         pytest.param("living room\u00a0", "living room\u00a0", id="nonbreaking-space"),
+        pytest.param("living room\u00a0", "living room", id="trimmed-registered-name"),
         pytest.param("living room", "\tliving room\t", id="trimmed-name"),
     ],
 )
@@ -1999,6 +2000,44 @@ async def test_cancel_timers_in_recreated_area(
     )
     assert result.speech_slots["canceled"] == 0
     assert timer_id in manager.timers
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_cancel_timers_with_padded_area_name(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A trimmed area name must take precedence over another area's alias."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+    manager = hass.data[TIMER_DATA]
+
+    def start_timer(area: ar.AreaEntry) -> str:
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("test", area.id)}
+        )
+        device_registry.async_update_device(device.id, area_id=area.id)
+        async_register_timer_handler(hass, device.id, MagicMock())
+        return manager.start_timer(device.id, None, 5, None, "en", name="tea")
+
+    den_timer = start_timer(area_registry.async_create("Den", aliases={"\tKitchen\t"}))
+    kitchen_timer = start_timer(area_registry.async_create("Kitchen\u00a0"))
+    slots = {"area": {"value": "Kitchen"}}
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert kitchen_timer not in manager.timers
+    assert den_timer in manager.timers
+
+    # Ambiguous names must not select the only active kitchen or fall back to the alias.
+    other_timer = start_timer(area_registry.async_create("Kitchen\t"))
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(manager.timers) == {den_timer, other_timer}
 
 
 @pytest.mark.usefixtures("init_components")

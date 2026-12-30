@@ -850,22 +850,30 @@ async def _async_find_timers(
 
 @callback
 def _async_resolve_timer_area(hass: HomeAssistant, value: str) -> ar.AreaEntry | None:
-    """Resolve a registered area name or an alias unique across all areas."""
-    registry = ar.async_get(hass)
-    if area := registry.async_get_area_by_name(value):
-        return area
-
+    """Resolve a unique area name before falling back to a unique alias."""
     name = value.strip()
     if not name:
         return None
 
-    # Do not reinterpret a configured alias as a different, trimmed name.
-    if name != value and not registry.async_get_areas_by_alias(value):
-        if area := registry.async_get_area_by_name(name):
-            return area
+    registry = ar.async_get(hass)
+    # Never reinterpret a shared raw alias as another area's trimmed name.
+    if (
+        name != value
+        and registry.async_get_area_by_name(value) is None
+        and len(registry.async_get_areas_by_alias(value)) > 1
+    ):
+        return None
 
-    # Assist strips aliases before matching, but the registry indexes the raw values.
+    # Assist can supply the configured name or a trimmed alias for the same text.
     key = normalize_name(name)
+    name_matches = [
+        area
+        for area in registry.async_list_areas()
+        if normalize_name(area.name.strip()) == key
+    ]
+    if name_matches:
+        return name_matches[0] if len(name_matches) == 1 else None
+
     matched_area: ar.AreaEntry | None = None
     for area in registry.async_list_areas():
         if any(normalize_name(alias.strip()) == key for alias in area.aliases):
