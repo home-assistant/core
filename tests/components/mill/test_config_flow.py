@@ -11,7 +11,7 @@ from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from . import LOCAL_IP_ADDRESS, PASSWORD, USERNAME
+from . import LOCAL_IP_ADDRESS, LOCAL_MAC_ADDRESS, PASSWORD, USERNAME
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -69,7 +69,7 @@ async def test_local_create_entry(
         CONF_IP_ADDRESS: LOCAL_IP_ADDRESS,
         CONNECTION_TYPE: LOCAL,
     }
-    assert result["result"].unique_id == LOCAL_IP_ADDRESS
+    assert result["result"].unique_id == LOCAL_MAC_ADDRESS
 
 
 @pytest.mark.parametrize("connection_result", [False, None])
@@ -151,13 +151,36 @@ async def test_cloud_already_configured(
 
 
 async def test_local_already_configured(
-    hass: HomeAssistant, mock_mill_local_client: MagicMock
+    hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a local heater can only be added once."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: LOCAL}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: "192.0.2.10"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_mill_local_client.connect.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_mill_local_client")
+async def test_local_stale_ip_address(hass: HomeAssistant) -> None:
+    """Test a heater can be added at the old IP address of another heater."""
     MockConfigEntry(
         domain=DOMAIN,
-        unique_id=LOCAL_IP_ADDRESS,
+        unique_id="11:22:33:44:55:66",
         data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=2,
     ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
@@ -170,6 +193,5 @@ async def test_local_already_configured(
         result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    mock_mill_local_client.connect.assert_not_called()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == LOCAL_MAC_ADDRESS
