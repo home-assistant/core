@@ -176,7 +176,7 @@ async def test_migrate_eve_temperature_offset_unique_id(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     migrated_entity = entity_registry.async_get(stale_entity.entity_id)
     assert migrated_entity
     assert migrated_entity.unique_id == NEW_TEMPERATURE_OFFSET_UNIQUE_ID
@@ -224,7 +224,7 @@ async def test_migrate_eve_temperature_offset_unique_id_conflict(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     assert entity_registry.async_get(stale_generic_entity.entity_id) is None
     migrated_entity = entity_registry.async_get(eve_entity.entity_id)
     assert migrated_entity
@@ -311,7 +311,7 @@ async def test_migrate_eve_trv_child_lock_unique_id(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 3
+    assert entry.minor_version == 4
     migrated_entity = entity_registry.async_get(legacy_entity.entity_id)
     assert migrated_entity
     assert migrated_entity.id == legacy_entity.id
@@ -328,6 +328,50 @@ async def test_migrate_eve_trv_child_lock_unique_id(
     state = hass.states.get(legacy_entity.entity_id)
     assert state
     assert state.state != STATE_UNAVAILABLE
+
+
+OLD_AQARA_MUSIC_SYNC_SWITCH_UNIQUE_ID = (
+    "00000000000004D2-00000000000002D6-MatterNodeDevice-1"
+    "-AqaraLedStripMusicSyncEnabled-291503119-19"
+)
+
+
+@pytest.mark.parametrize("minor_version", [1, 2, 3])
+async def test_migrate_remove_aqara_music_sync_switch(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    minor_version: int,
+) -> None:
+    """Test legacy Aqara music sync switch entities are removed on migration."""
+    node = create_node_from_fixture("aqara_led_strip_t2")
+    matter_client.get_nodes.return_value = [node]
+    matter_client.get_node.return_value = node
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:5580/ws"},
+        minor_version=minor_version,
+    )
+    entry.add_to_hass(hass)
+
+    legacy_switch = entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        OLD_AQARA_MUSIC_SYNC_SWITCH_UNIQUE_ID,
+        config_entry=entry,
+        suggested_object_id="aqara_led_strip_t2_music_sync",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 4
+    assert entity_registry.async_get(legacy_switch.entity_id) is None
+    assert hass.states.get(legacy_switch.entity_id) is None
+    light_state = hass.states.get("light.aqara_led_strip_t2")
+    assert light_state
+    assert light_state.attributes["effect"] == "music_sync"
 
 
 async def test_home_assistant_stop(
