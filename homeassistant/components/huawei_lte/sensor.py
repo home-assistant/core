@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 import ipaddress
 import logging
-import math
 import re
 from typing import override
 
@@ -67,14 +66,8 @@ def format_default(value: StateType) -> tuple[StateType, str | None]:
 
 def format_freq_khz(value: StateType) -> tuple[StateType, UnitOfFrequency]:
     """Format a frequency value for which source is in kHz."""
-    if value is None:
-        return None, UnitOfFrequency.MEGAHERTZ
-    try:
-        result = float(str(value).strip().removesuffix("kHz").strip()) / 1000
-    except ValueError:
-        return None, UnitOfFrequency.MEGAHERTZ
     return (
-        result if math.isfinite(result) else None,
+        float(str(value).removesuffix("kHz")) / 1000 if value is not None else None,
         UnitOfFrequency.MEGAHERTZ,
     )
 

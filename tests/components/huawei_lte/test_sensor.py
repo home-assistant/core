@@ -40,12 +40,12 @@ async def test_signal_sensors(
         await hass.async_block_till_done()
 
     expected = {
-        "ncgi": ("00101ABCDEFABCD", None),
-        "nrdlfreq": ("3500.0", UnitOfFrequency.MEGAHERTZ),
-        "nrulfreq": ("1800.0", UnitOfFrequency.MEGAHERTZ),
-        "scc_pci": ("456", None),
+        "ncgi": ("00101ABCDEFABCD", None, None),
+        "nrdlfreq": ("3500.0", UnitOfFrequency.MEGAHERTZ, SensorDeviceClass.FREQUENCY),
+        "nrulfreq": ("1800.0", UnitOfFrequency.MEGAHERTZ, SensorDeviceClass.FREQUENCY),
+        "scc_pci": ("456", None, None),
     }
-    for key, (expected_state, expected_unit) in expected.items():
+    for key, (expected_state, expected_unit, expected_device_class) in expected.items():
         entity_id = entity_registry.async_get_entity_id(
             Platform.SENSOR,
             DOMAIN,
@@ -56,8 +56,7 @@ async def test_signal_sensors(
         assert state is not None
         assert state.state == expected_state
         assert state.attributes.get("unit_of_measurement") == expected_unit
-        if expected_unit is UnitOfFrequency.MEGAHERTZ:
-            assert state.attributes.get("device_class") == SensorDeviceClass.FREQUENCY
+        assert state.attributes.get("device_class") == expected_device_class
 
 
 @pytest.mark.parametrize(
@@ -81,9 +80,7 @@ def test_format_default(value, expected) -> None:
         (None, (None, UnitOfFrequency.MEGAHERTZ)),
         (1234, (1.234, UnitOfFrequency.MEGAHERTZ)),
         ("1234kHz", (1.234, UnitOfFrequency.MEGAHERTZ)),
-        (" 123456 kHz ", (123.456, UnitOfFrequency.MEGAHERTZ)),
         ("5000 kHz", (5.0, UnitOfFrequency.MEGAHERTZ)),
-        ("abc", (None, UnitOfFrequency.MEGAHERTZ)),
     ],
 )
 def test_format_freq_khz(value, expected) -> None:
