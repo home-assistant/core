@@ -425,7 +425,7 @@ class InstallRepositoryTool(Tool):
     ) -> ToolResult:
         """Install the repository and tell what was installed."""
         marketplace = async_get_marketplace(hass)
-        args = tool_input.tool_args
+        args = self.parameters(tool_input.tool_args)
         # The Home Assistant API is only given to a user
         if TYPE_CHECKING:
             assert llm_context.context
@@ -501,7 +501,8 @@ class UninstallRepositoryTool(Tool):
     ) -> ToolResult:
         """Uninstall the repository."""
         marketplace = async_get_marketplace(hass)
-        repository = _get_repository(marketplace, tool_input.tool_args["repository_id"])
+        args = self.parameters(tool_input.tool_args)
+        repository = _get_repository(marketplace, args["repository_id"])
 
         if not repository.data.installed:
             raise HomeAssistantError(

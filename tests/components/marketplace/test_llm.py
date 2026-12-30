@@ -570,6 +570,8 @@ async def test_uninstall_repository_in_use(
         pytest.param(
             LIST_REMOVED_REPOSITORIES_TOOL, {"search": 1}, id="removed_search_type"
         ),
+        pytest.param(INSTALL_REPOSITORY_TOOL, {}, id="install_without_id"),
+        pytest.param(UNINSTALL_REPOSITORY_TOOL, {}, id="uninstall_without_id"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
