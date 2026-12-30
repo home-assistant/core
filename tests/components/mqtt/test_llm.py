@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -148,6 +149,79 @@ async def test_listen(
     }
 
     assert not client.is_active_subscription("home/+/state")
+
+
+async def test_listen_masks_credentials(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test values that look like credentials are masked in the payload."""
+    await mqtt_mock_entry()
+    task = await _async_start_listening(hass, hass_admin_user, {"topic": "home/#"})
+
+    async_fire_mqtt_message(
+        hass, "home/device", '{"password": "hunter2", "state": "online"}'
+    )
+    freezer.tick(timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    result = await task
+
+    assert [message["payload"] for message in result.data["messages"]] == [
+        '{"password": "***", "state": "online"}'
+    ]
+
+
+async def test_listen_decodes_only_the_start_of_a_payload(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a large payload is cut before it is decoded."""
+    await mqtt_mock_entry()
+    task = await _async_start_listening(hass, hass_admin_user, {"topic": "home/#"})
+
+    # 4 bytes for each character, so the start that is decoded fits the result
+    async_fire_mqtt_message(hass, "home/exact", "\N{GRINNING FACE}" * 1000)
+    async_fire_mqtt_message(hass, "home/large", "\N{GRINNING FACE}" * 1001)
+    with patch(
+        "homeassistant.components.mqtt.llm.mask_secrets_in_text",
+        side_effect=lambda text: text,
+    ) as mock_mask:
+        async_fire_mqtt_message(hass, "home/image", b"\x00" * 100000)
+    freezer.tick(timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    result = await task
+
+    assert len(mock_mask.mock_calls[0].args[0]) == 4000
+    assert [
+        (message["topic"], len(message["payload"]), message["payload_truncated"])
+        for message in result.data["messages"]
+    ] == [
+        ("home/exact", 1000, False),
+        ("home/large", 1000, True),
+        ("home/image", 1000, True),
+    ]
+
+
+async def test_listen_not_connected(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+) -> None:
+    """Test listening while the broker is not connected."""
+    mqtt_mock = await mqtt_mock_entry()
+    mqtt_mock.connected = False
+    llm_api = await _async_get_api(hass, hass_admin_user, llm.LLM_API_HOME_ASSISTANT)
+
+    with pytest.raises(HomeAssistantError, match="not connected to the broker"):
+        await llm_api.async_call_tool(
+            llm.ToolInput(tool_name=LISTEN_TOOL, tool_args={"topic": "home/#"})
+        )
+
+    assert not hass.data[DATA_MQTT].client.is_active_subscription("home/#")
 
 
 async def test_listen_stops_at_maximum(

@@ -8,6 +8,7 @@ import probatio
 
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -16,18 +17,21 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    mask_secrets_in_text,
 )
 from homeassistant.util.json import JsonValueType
 
 from .client import async_subscribe
 from .const import DEFAULT_ENCODING, DOMAIN
-from .models import ReceiveMessage
+from .models import DATA_MQTT, ReceiveMessage
 from .util import valid_subscribe_topic
 
 DEFAULT_DURATION = 5
 MAX_DURATION = 30
 MAX_MESSAGES = 50
 MAX_PAYLOAD_LENGTH = 1000
+# A UTF-8 character has at most 4 bytes
+MAX_PAYLOAD_BYTES = MAX_PAYLOAD_LENGTH * 4
 
 
 class ListenTool(Tool):
@@ -46,7 +50,8 @@ class ListenTool(Tool):
         f"returns at most {MAX_MESSAGES} messages and stops when it has them: "
         "'truncated' is then true. A payload longer than "
         f"{MAX_PAYLOAD_LENGTH} characters is cut, with 'payload_truncated' "
-        "true. The broker can also carry messages of systems other than Home "
+        "true. Values that look like credentials are masked. The broker can "
+        "also carry messages of systems other than Home "
         "Assistant, and payloads can hold private data: listen to the "
         "narrowest topic that answers the question, and do not listen to '#' "
         "unless the user asks for it. To see the topics and the last messages "
@@ -86,14 +91,17 @@ class ListenTool(Tool):
             if done.is_set():
                 return
             # The payload is bytes, because the subscription has no encoding
-            payload = cast(bytes, msg.payload).decode(
-                DEFAULT_ENCODING, errors="replace"
+            raw = cast(bytes, msg.payload)
+            # Decode only what the result can hold: a payload can be an image
+            payload = mask_secrets_in_text(
+                raw[:MAX_PAYLOAD_BYTES].decode(DEFAULT_ENCODING, errors="replace")
             )
             messages.append(
                 {
                     "topic": msg.topic,
                     "payload": payload[:MAX_PAYLOAD_LENGTH],
-                    "payload_truncated": len(payload) > MAX_PAYLOAD_LENGTH,
+                    "payload_truncated": len(raw) > MAX_PAYLOAD_BYTES
+                    or len(payload) > MAX_PAYLOAD_LENGTH,
                     "qos": msg.qos,
                     "retain": msg.retain,
                 }
@@ -106,6 +114,13 @@ class ListenTool(Tool):
             """Stop when the time is over."""
             done.set()
 
+        # Without the integration, the subscribe call raises its own error
+        if (mqtt_data := hass.data.get(DATA_MQTT)) and not mqtt_data.client.connected:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="mqtt_not_connected_cannot_listen",
+                translation_placeholders={"topic": args["topic"]},
+            )
         unsubscribe = await async_subscribe(
             hass, args["topic"], collect_message, encoding=None
         )
