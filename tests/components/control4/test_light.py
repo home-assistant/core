@@ -145,6 +145,48 @@ async def test_light_device_name(
 
 @pytest.mark.usefixtures("mock_c4_account")
 @pytest.mark.parametrize(
+    ("parent_name", "proxy_name", "expected"),
+    [
+        ("Kitchen Pendant", "Light", "Kitchen Pendant"),
+        ("Kitchen Pendant", " LIGHT ", "Kitchen Pendant"),
+        ("Kitchen Pendant", "C4-SW120277", "Kitchen Pendant"),
+        ("Kitchen Pendant", "Kitchen", "Kitchen Pendant"),
+        ("Kitchen Pendant", " ", "Kitchen Pendant"),
+        ("Light", "Kitchen Pendant", "Kitchen Pendant"),
+        ("Wireless Switch", "Light", "Light"),
+        ("C4-SW120277", "Kitchen", "Kitchen"),
+        ("Kitchen", "Switch", "Kitchen"),
+        ("Kitchen Panel", "Kitchen Light", "Kitchen Light"),
+    ],
+)
+async def test_generic_light_proxy_name(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_c4_director: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    parent_name: str,
+    proxy_name: str,
+    expected: str,
+) -> None:
+    """Prefer a descriptive name for a single light, using the proxy to break ties."""
+    mock_c4_director.get_all_item_info.return_value.extend(
+        [
+            {**LIGHT_ITEMS[0], "name": proxy_name},
+            {**LIGHT_ITEMS[1], "name": parent_name, "roomName": "Kitchen"},
+        ]
+    )
+    mock_director_variables(mock_c4_director, {345: {"LIGHT_STATE": 1}})
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "678"), mock_config_entry.entry_id
+    )
+    assert device and device.name == expected
+    assert [state.name for state in hass.states.async_all(Platform.LIGHT)] == [expected]
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+@pytest.mark.parametrize(
     ("sibling_category", "expected_names"),
     [
         ("lights", {"Outlet Kitchen Light", "Outlet Fan"}),

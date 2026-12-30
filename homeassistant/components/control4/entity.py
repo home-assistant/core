@@ -36,6 +36,34 @@ class Control4EntityInfo:
     suggested_area: str | None = None
 
 
+def _light_device_name(
+    parent: str | None, proxy: str | None, model: str | None, room: str | None
+) -> str | None:
+    """Prefer the proxy unless only the parent has a descriptive name."""
+    generic = {
+        "light",
+        "dimmer",
+        "switch",
+        "relay",
+        "outlet",
+        "wireless dimmer",
+        "wireless switch",
+        (model or "").strip().casefold(),
+    }
+    if not proxy or not proxy.strip():
+        return parent
+    parent_name = (parent or "").strip().casefold()
+    proxy_name = proxy.strip().casefold()
+    room_name = (room or "").strip().casefold()
+    if (
+        parent_name
+        and parent_name not in generic
+        and (proxy_name in generic or proxy_name == room_name)
+    ):
+        return parent
+    return proxy
+
+
 def _thermostat_names(room: str, name: str | None) -> tuple[str, str | None]:
     """Keep room context for the thermostat and its temperature and humidity sensors."""
     if not name or not name.casefold().startswith(room.casefold()):
@@ -88,11 +116,10 @@ def iter_proxies(
             room = room or item.get("roomName")
             if category == CONTROL4_CATEGORY_COMFORT and room:
                 device_name, name = _thermostat_names(room, name)
-            elif name and (
-                category == CONTROL4_CATEGORY_LIGHTS
-                or not device_name
-                or device_name in (model, room)
-            ):
+            elif category == CONTROL4_CATEGORY_LIGHTS:
+                device_name = _light_device_name(device_name, name, model, room)
+                name = None
+            elif name and (not device_name or device_name in (model, room)):
                 device_name = name
             if device_name == name:
                 name = None
