@@ -194,6 +194,35 @@ async def test_setup_without_audio_data(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("mock_version")
+async def test_setup_only_listens_for_services(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test setup leaves services to the listener, as a fetch can be slow or old."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
+    )
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    requested = [
+        module
+        for await_args in mock_websocket_client.get_data.await_args_list
+        for module in await_args.args[0].modules
+    ]
+    assert Module.SYSTEM in requested
+    assert Module.SERVICES not in requested
+    listener = mock_websocket_client.register_data_listener.await_args.args[0]
+    assert Module.SERVICES in listener.modules
+    assert mock_config_entry.runtime_data.data.services is None
+
+
 @pytest.mark.parametrize(
     "device_info",
     [

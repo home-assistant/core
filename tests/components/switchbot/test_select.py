@@ -11,7 +11,7 @@ from pytest_homeassistant.components.bluetooth import (
     inject_bluetooth_service_info,
     inject_bluetooth_service_info_bleak,
 )
-from switchbot import NightLightState
+from switchbot import MeterProWeatherIcon, NightLightState
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.select import (
@@ -25,11 +25,13 @@ from homeassistant.util import dt as dt_util
 
 from . import (
     STANDING_FAN_SERVICE_INFO,
+    WOMETERTHP_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO_NOT_CONNECTABLE,
 )
 
 TIME_FORMAT_ENTITY_ID = "select.test_name_time_format"
+WEATHER_ICON_ENTITY_ID = "select.test_name_weather_icon"
 DEVICE_DATETIME_24H = {
     "12h_mode": False,
     "year": 2025,
@@ -273,6 +275,118 @@ async def test_set_time_format(
         state = hass.states.get(TIME_FORMAT_ENTITY_ID)
         assert state is not None
         assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("service_info", "sensor_type", "icon", "expected_state"),
+    [
+        pytest.param(
+            WOMETERTHP_SERVICE_INFO,
+            "meter_pro",
+            MeterProWeatherIcon.SUNNY,
+            "sunny",
+            id="meter_pro",
+        ),
+        pytest.param(
+            WOMETERTHPC_SERVICE_INFO,
+            "meter_pro_co2",
+            MeterProWeatherIcon.CLOUDY,
+            "cloudy",
+            id="meter_pro_co2",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_weather_icon_select_initial_state(
+    hass: HomeAssistant,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+    service_info: BluetoothServiceInfoBleak,
+    sensor_type: str,
+    icon: MeterProWeatherIcon,
+    expected_state: str,
+) -> None:
+    """Test the weather icon select entity initial state."""
+    inject_bluetooth_service_info(hass, service_info)
+
+    entry = mock_entry_factory(sensor_type)
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "switchbot.SwitchbotMeterPro.get_weather",
+            return_value={"icon": icon},
+        ),
+        patch(
+            "switchbot.SwitchbotMeterProCO2.get_datetime",
+            return_value=DEVICE_DATETIME_24H,
+        ),
+        patch("switchbot.SwitchbotMeterProCO2.get_time_offset", return_value=0),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        state = hass.states.get(WEATHER_ICON_ENTITY_ID)
+        assert state is not None
+        assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("option", "icon"),
+    [
+        ("sunny", MeterProWeatherIcon.SUNNY),
+        ("cloudy", MeterProWeatherIcon.CLOUDY),
+        ("heavy_snow", MeterProWeatherIcon.HEAVY_SNOW),
+    ],
+)
+async def test_set_weather_icon(
+    hass: HomeAssistant,
+    mock_entry_factory: Callable[[str], MockConfigEntry],
+    option: str,
+    icon: MeterProWeatherIcon,
+) -> None:
+    """Test changing the weather icon writes it to the device."""
+    inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
+
+    entry = mock_entry_factory("meter_pro_co2")
+    entry.add_to_hass(hass)
+
+    mock_get_weather = AsyncMock(
+        side_effect=[{"icon": MeterProWeatherIcon.NONE}, {"icon": icon}]
+    )
+    mock_set_weather = AsyncMock()
+
+    with (
+        patch("switchbot.SwitchbotMeterPro.get_weather", mock_get_weather),
+        patch("switchbot.SwitchbotMeterPro.set_weather", mock_set_weather),
+        patch(
+            "switchbot.SwitchbotMeterPro.get_datetime",
+            return_value=DEVICE_DATETIME_24H,
+        ),
+        patch("switchbot.SwitchbotMeterPro.get_time_offset", return_value=0),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert hass.states.get(WEATHER_ICON_ENTITY_ID).state == "none"
+
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: WEATHER_ICON_ENTITY_ID,
+                SelectServiceArgument.OPTION: option,
+            },
+            blocking=True,
+        )
+
+        mock_set_weather.assert_awaited_once_with(icon=icon)
+        # The value is read back from the device after it has been set.
+        assert mock_get_weather.await_count == 2
+
+        state = hass.states.get(WEATHER_ICON_ENTITY_ID)
+        assert state is not None
+        assert state.state == option
 
 
 @pytest.mark.parametrize(

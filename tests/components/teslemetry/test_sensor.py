@@ -1,6 +1,8 @@
 """Test the Teslemetry sensor platform."""
 
+from collections.abc import Callable
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -43,10 +45,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import (
+    _TEST_RSA_KEY_PEM,
     SITE_ID,
     assert_entities,
     assert_entities_alt,
@@ -88,6 +91,11 @@ LOCAL_COMPONENTS_KEYS = (
     ),
     "pv_power",
 )
+
+LOCAL_UNIT_KEYS = ("energy_remaining", "full_pack_energy")
+LEADER_DIN = "1707000-30-L--TG10000000000A"
+# Powerwalls are keyed by DIN and expansions by serial number.
+LOCAL_UNIT_IDS = (LEADER_DIN, "TG10000000002C", "TG10000000003D")
 
 # Per-tire TPMS warning objects including the Tesla Semi.
 TPMS_NO_WARNINGS = {
@@ -1797,6 +1805,329 @@ async def test_local_status_sensors_poll_failure(
 
     assert (state := hass.states.get(entity_ids["solar_rgm_power"]))
     assert state.state == "1.5"
+
+
+def _local_unit_entity_ids(entity_registry: er.EntityRegistry) -> list[str]:
+    """Return the entity ids of the local battery unit sensors."""
+    return [
+        entity_id
+        for unit_id in LOCAL_UNIT_IDS
+        for key in LOCAL_UNIT_KEYS
+        if (
+            entity_id := entity_registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{SITE_ID}-{unit_id}-{key}"
+            )
+        )
+    ]
+
+
+async def test_local_unit_sensors(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a paired energy site creates a device with energy sensors per battery unit."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    (subentry_id,) = entry.subentries
+
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+    for entity_id in entity_ids:
+        assert (entity_entry := entity_registry.async_get(entity_id)) == snapshot(
+            name=f"{entity_id}-entry"
+        )
+        assert entity_entry.config_subentry_id == subentry_id
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+    assert (
+        site := device_registry.async_get_device_by_identifier(
+            (DOMAIN, str(SITE_ID)), entry.entry_id
+        )
+    )
+    for unit_id in LOCAL_UNIT_IDS:
+        assert (
+            device := device_registry.async_get_device_by_identifier(
+                (DOMAIN, f"{SITE_ID}-{unit_id}"), entry.entry_id
+            )
+        )
+        assert device == snapshot(name=f"{unit_id}-device")
+        assert device.config_subentry_id == subentry_id
+        assert device.via_device_id == site.id
+
+
+async def test_local_unit_sensors_unpaired(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an energy site without local pairing creates no battery unit sensors."""
+    await setup_platform(hass, [Platform.SENSOR])
+
+    assert not _local_unit_entity_ids(entity_registry)
+
+
+def _powerwall_components_without_batteries() -> dict[str, Any]:
+    """Return the gateway components before it lists any battery."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    components["components"]["bms"] = []
+    return components
+
+
+@pytest.mark.parametrize(
+    ("status", "components", "interval"),
+    [
+        pytest.param(
+            lambda: deepcopy(POWERWALL_STATUS),
+            PowerwallConnectionError("offline"),
+            LOCAL_COMPONENTS_INTERVAL,
+            id="components_unreachable",
+        ),
+        pytest.param(
+            PowerwallConnectionError("offline"),
+            lambda: deepcopy(POWERWALL_COMPONENTS),
+            LOCAL_STATUS_INTERVAL,
+            id="status_unreachable",
+        ),
+        pytest.param(
+            lambda: deepcopy(POWERWALL_STATUS),
+            _powerwall_components_without_batteries,
+            LOCAL_COMPONENTS_INTERVAL,
+            id="no_batteries_yet",
+        ),
+        pytest.param(
+            lambda: {"control": {}},
+            lambda: deepcopy(POWERWALL_COMPONENTS),
+            LOCAL_STATUS_INTERVAL,
+            id="no_powerwalls_yet",
+        ),
+    ],
+)
+async def test_local_unit_devices_kept_until_units_known(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_status: AsyncMock,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    status: Callable[[], dict[str, Any]] | Exception,
+    components: Callable[[], dict[str, Any]] | Exception,
+    interval: timedelta,
+) -> None:
+    """Test unit devices survive an incomplete answer at startup and recover."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+
+    mock_powerwall_status.side_effect = status
+    mock_powerwall_components.side_effect = components
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        for unit_id in LOCAL_UNIT_IDS:
+            assert device_registry.async_get_device_by_identifier(
+                (DOMAIN, f"{SITE_ID}-{unit_id}"), entry.entry_id
+            )
+        assert _local_unit_entity_ids(entity_registry) == entity_ids
+        assert hass.states.get(entity_ids[0]).state == STATE_UNAVAILABLE
+
+        # The first complete answer adds the entities without a reload.
+        mock_powerwall_status.side_effect = lambda: deepcopy(POWERWALL_STATUS)
+        mock_powerwall_components.side_effect = lambda: deepcopy(POWERWALL_COMPONENTS)
+        freezer.tick(interval)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_ids[0]).state == "10.54"
+
+        # Later polls do not add the units again, and the status is only polled
+        # to find them because its own sensors are disabled.
+        mock_powerwall_status.reset_mock()
+        freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_powerwall_status.assert_not_called()
+    assert [hass.states.get(entity_id).state for entity_id in entity_ids].count(
+        STATE_UNAVAILABLE
+    ) == 0
+    assert "does not generate unique IDs" not in caplog.text
+    (subentry_id,) = entry.subentries
+    assert entity_registry.async_get(entity_ids[0]).config_subentry_id == subentry_id
+
+
+async def test_local_unit_devices_kept_on_cloud_fallback(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test unit devices survive a paired site falling back to cloud control."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            side_effect=OSError("key file unreadable"),
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    for unit_id in LOCAL_UNIT_IDS:
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{SITE_ID}-{unit_id}"), entry.entry_id
+        )
+    assert _local_unit_entity_ids(entity_registry) == entity_ids
+
+
+async def test_local_unit_sensor_missing_signal(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a battery unit sensor is only created once the gateway reports its signal."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    bms = components["components"]["bms"][0]
+    bms["signals"] = [
+        signal
+        for signal in bms["signals"]
+        if signal["name"] != "BMS_nominalEnergyRemaining"
+    ]
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+
+    await setup_paired_platform(hass, [Platform.SENSOR])
+
+    assert not entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{SITE_ID}-{LEADER_DIN}-energy_remaining"
+    )
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{SITE_ID}-{LEADER_DIN}-full_pack_energy"
+    )
+
+    mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+    assert hass.states.get(entity_ids[0]).state == "10.54"
+
+
+async def test_local_unit_added_while_running(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an expansion pack connected after setup gets its device and sensors."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    for kind in ("bms", "hvp"):
+        del components["components"][kind][2:]
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    identifier = (DOMAIN, f"{SITE_ID}-{LOCAL_UNIT_IDS[2]}")
+    assert not device_registry.async_get_device_by_identifier(
+        identifier, entry.entry_id
+    )
+    assert len(_local_unit_entity_ids(entity_registry)) == 4
+
+    mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+    freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_identifier(identifier, entry.entry_id)
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+    assert hass.states.get(entity_ids[0]).state == "10.54"
+    assert hass.states.get(entity_ids[5]).state == "14.38"
+
+
+async def test_local_unit_kept_without_capacity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_powerwall_components: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an expansion pack survives a reload while its capacity reads zero."""
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_unit_entity_ids(entity_registry)
+    assert len(entity_ids) == len(LOCAL_UNIT_IDS) * len(LOCAL_UNIT_KEYS)
+
+    components = deepcopy(POWERWALL_COMPONENTS)
+    (capacity,) = (
+        signal
+        for signal in components["components"]["bms"][2]["signals"]
+        if signal["name"] == "BMS_nominalFullPackEnergy"
+    )
+    capacity["value"] = 0
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{SITE_ID}-{LOCAL_UNIT_IDS[2]}"), entry.entry_id
+        )
+        assert _local_unit_entity_ids(entity_registry) == entity_ids
+        assert hass.states.get(entity_ids[5]).state == STATE_UNAVAILABLE
+
+        mock_powerwall_components.return_value = deepcopy(POWERWALL_COMPONENTS)
+        freezer.tick(LOCAL_COMPONENTS_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_ids[5]).state == "14.38"
+
+
+async def test_local_unit_without_serial_skipped(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_components: AsyncMock,
+) -> None:
+    """Test a battery unit with neither a DIN nor a serial number gets no device."""
+    components = deepcopy(POWERWALL_COMPONENTS)
+    components["components"]["hvp"][2]["serialNumber"] = ""
+    mock_powerwall_components.side_effect = None
+    mock_powerwall_components.return_value = components
+
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+
+    assert [
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+        if entity.unique_id.endswith("-energy_remaining")
+        and entity.unique_id.startswith(f"{SITE_ID}-")
+    ] == [
+        f"{SITE_ID}-{LEADER_DIN}-energy_remaining",
+        f"{SITE_ID}-TG10000000002C-energy_remaining",
+    ]
 
 
 LOCAL_CONFIG_KEYS = ("country", "distributor", "grid_code")
