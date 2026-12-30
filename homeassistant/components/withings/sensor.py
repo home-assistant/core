@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from itertools import product
 from typing import Any, override
 
@@ -25,6 +24,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     PERCENTAGE,
     Platform,
@@ -37,10 +37,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
-from homeassistant.util.hass_dict import HassKey
 
 from . import WithingsConfigEntry
 from .const import (
@@ -61,9 +61,6 @@ from .coordinator import (
     WithingsWorkoutDataUpdateCoordinator,
 )
 from .entity import WithingsDeviceEntity, WithingsEntity
-
-# Devices whose sensors are provided by any of the config entries
-DATA_PROVIDED_DEVICES: HassKey[set[str]] = HassKey(f"{DOMAIN}_provided_devices")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -844,6 +841,36 @@ def get_registered_measurements(
     }
 
 
+def can_add_device_sensor(
+    hass: HomeAssistant, entry: WithingsConfigEntry, device_id: str, key: str
+) -> bool:
+    """Return if a config entry can add a sensor of a device.
+
+    The same device can be reported by several config entries, each owning its own
+    device registry entry. Its sensors share a unique id across config entries, so
+    only one config entry can provide them.
+    """
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, device_id), entry.entry_id
+    )
+    if device and device.disabled:
+        # Adding the sensor would move it to this device, which disables it
+        return False
+
+    ent_reg = er.async_get(hass)
+    entity_id = ent_reg.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{device_id}_{key}"
+    )
+    if entity_id is None:
+        return True
+
+    # Adding a disabled sensor would move it to this device, which can enable it.
+    # That is only wanted if it is disabled because its config entry is.
+    return entity_id not in entity_sources(hass) and ent_reg.entities[
+        entity_id
+    ].disabled_by in (None, er.RegistryEntryDisabler.CONFIG_ENTRY)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: WithingsConfigEntry,
@@ -1001,35 +1028,40 @@ async def async_setup_entry(
     device_coordinator = withings_data.device_coordinator
 
     current_devices: set[str] = set()
-    provided_devices = hass.data.setdefault(DATA_PROVIDED_DEVICES, set())
 
     def _async_device_listener() -> None:
         """Add device entities."""
         received_devices = set(device_coordinator.data)
-        new_devices = received_devices - current_devices
         old_devices = current_devices - received_devices
-        if new_devices:
+        if received_devices:
             device_registry = dr.async_get(hass)
-            for device_id in new_devices:
-                # The same sub-device can be reported by several config entries, each
-                # owning its own device registry entry. Its sensors share a unique id
-                # across config entries, so only create them if no other config entry
-                # already provides them.
-                if device_id in provided_devices:
-                    continue
+            for device_id in received_devices:
                 withings_device = device_coordinator.data[device_id]
-                if device_entities := [
-                    WithingsDeviceSensor(device_coordinator, description, device_id)
+                if descriptions := [
+                    description
                     for description in DEVICE_SENSORS
                     if description.exists_fn(withings_device)
                 ]:
-                    provided_devices.add(device_id)
-                    for entity in device_entities:
-                        entity.async_on_remove(
-                            partial(provided_devices.discard, device_id)
+                    # Another config entry can stop providing the sensors at any time,
+                    # so check this on every update and not only for new devices
+                    async_add_entities(
+                        WithingsDeviceSensor(device_coordinator, description, device_id)
+                        for description in descriptions
+                        if can_add_device_sensor(
+                            hass, entry, device_id, description.key
                         )
-                    async_add_entities(device_entities)
-                else:
+                    )
+                elif not any(
+                    (
+                        config_entry := hass.config_entries.async_get_entry(
+                            device.config_entry_id
+                        )
+                    )
+                    and config_entry.state is ConfigEntryState.LOADED
+                    for device in device_registry.async_get_devices(
+                        identifiers={(DOMAIN, device_id)}
+                    )
+                ):
                     # Register devices without sensors, so they still show up
                     device_registry.async_get_or_create(
                         config_entry_id=entry.entry_id,
@@ -1054,7 +1086,9 @@ async def async_setup_entry(
                     device_registry.async_remove_device(device.id)
                 current_devices.remove(device_id)
 
-    entry.async_on_unload(device_coordinator.async_add_listener(_async_device_listener))
+    withings_data.remove_device_listener = device_coordinator.async_add_listener(
+        _async_device_listener
+    )
 
     _async_device_listener()
 

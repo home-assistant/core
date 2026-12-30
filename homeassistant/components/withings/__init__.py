@@ -85,6 +85,7 @@ class WithingsData:
     workout_coordinator: WithingsWorkoutDataUpdateCoordinator
     device_coordinator: WithingsDeviceDataUpdateCoordinator
     coordinators: set[WithingsDataUpdateCoordinator] = field(default_factory=set)
+    remove_device_listener: CALLBACK_TYPE | None = None
 
     def __post_init__(self) -> None:
         """Collect all coordinators in a set."""
@@ -191,6 +192,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: WithingsConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: WithingsConfigEntry) -> None:
     """Unload Withings config entry."""
     webhook_unregister(hass, entry.data[CONF_WEBHOOK_ID])
+
+    # Stop adding device sensors first, as the sensor platform can be gone before
+    # the other platforms are unloaded, or even if one of them fails to unload
+    if entry.runtime_data.remove_device_listener:
+        entry.runtime_data.remove_device_listener()
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
