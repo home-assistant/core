@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
@@ -15,6 +15,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -32,18 +33,18 @@ def climate_only() -> Generator[None]:
         yield
 
 
-@pytest.mark.parametrize("install", [*TEST_INSTALLS, "botched"])
+# h032585 has no presets, and a zone with the same id as its controller
+# h139906 has a zone that is off
+@pytest.mark.parametrize("install", ["h032585", "h139906", "sys_006"])
 async def test_setup_platform(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test entities and their states after setup of evohome."""
+    """Test the climate entities created after setup of evohome."""
 
-    climate_states = hass.states.async_all(CLIMATE_DOMAIN)
-    assert climate_states
-
-    for x in climate_states:
-        assert x == snapshot(name=f"{x.entity_id}-state")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
 @pytest.mark.parametrize(
