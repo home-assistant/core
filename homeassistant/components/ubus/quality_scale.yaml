@@ -30,7 +30,9 @@ rules:
     comment: The device tracker does not set has_entity_name.
   runtime-data: done
   test-before-configure: done
-  test-before-setup: done
+  test-before-setup:
+    status: todo
+    comment: Invalid credentials raise ConfigEntryNotReady instead of ConfigEntryAuthFailed.
   unique-config-entry: done
 
   # Silver
@@ -82,8 +84,8 @@ rules:
     comment: This integration only creates device tracker entities.
   reconfiguration-flow: todo
   repair-issues:
-    status: exempt
-    comment: This integration has no repairs beyond the YAML import issues.
+    status: todo
+    comment: There is no repair issue when the router account lacks the needed permissions.
   stale-devices: done
 
   # Platinum
