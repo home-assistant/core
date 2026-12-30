@@ -3223,7 +3223,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.36.0
+sofar-modbus==0.36.1
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.2
@@ -3372,7 +3372,7 @@ thermopro-ble==1.1.4
 thingspeak==1.0.0
 
 # homeassistant.components.lg_thinq
-thinqconnect==1.0.14
+thinqconnect==1.0.16
 
 # homeassistant.components.tile_ble
 tile-ble==0.1.0

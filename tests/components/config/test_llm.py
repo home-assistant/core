@@ -2171,9 +2171,15 @@ async def test_list_users(
     hass_read_only_user.name = "Ben"
     hass_read_only_user.is_active = False
     hass_read_only_user.local_only = True
+    enabled_mfa = {owner.id: {"totp": "Authenticator app"}}
 
     tool = ListUsersTool()
-    res = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
+    with patch.object(
+        hass.auth,
+        "async_get_enabled_mfa",
+        side_effect=lambda user: enabled_mfa.get(user.id, {}),
+    ):
+        res = await tool.async_call(hass, llm.ToolInput(tool.name, {}), llm_context)
 
     assert res.error is False
     assert res.data == {
@@ -2185,6 +2191,7 @@ async def test_list_users(
                 "is_admin": True,
                 "is_active": True,
                 "local_only": False,
+                "mfa_modules": ["Authenticator app"],
             },
             {
                 "id": hass_read_only_user.id,
@@ -2193,6 +2200,7 @@ async def test_list_users(
                 "is_admin": False,
                 "is_active": False,
                 "local_only": True,
+                "mfa_modules": [],
             },
             {
                 "id": hass_admin_user.id,
@@ -2201,6 +2209,7 @@ async def test_list_users(
                 "is_admin": True,
                 "is_active": True,
                 "local_only": False,
+                "mfa_modules": [],
                 "username": "anna",
             },
         ]
