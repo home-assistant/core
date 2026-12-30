@@ -1445,6 +1445,7 @@ async def test_create_backup_failure_raises_issue(
         assert issue.translation_placeholders == issue_data["translation_placeholders"]
 
 
+@pytest.mark.usefixtures("freezer")
 @pytest.mark.parametrize(
     "exception", [BackupReaderWriterError("Boom!"), BaseException("Boom!")]
 )
@@ -1454,7 +1455,6 @@ async def test_initiate_backup_non_agent_upload_error(
     generate_backup_id: MagicMock,
     hass_storage: dict[str, Any],
     exception: Exception,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test an unknown or writer upload error during backup generation."""
     agent_ids = [LOCAL_AGENT_ID, "test.remote"]
