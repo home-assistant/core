@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import probatio
 
+from homeassistant.components.frontend import DATA_PANELS_CONFIG
 from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_ICON, CONF_ID, CONF_TYPE, CONF_URL
 from homeassistant.core import HomeAssistant, callback
@@ -101,12 +102,19 @@ async def _async_save_views(
     }
 
 
-def _dashboard_summary(dashboard: LovelaceConfig) -> JsonObjectType:
+def _dashboard_summary(
+    hass: HomeAssistant, dashboard: LovelaceConfig
+) -> JsonObjectType:
     """Return what the list shows of a dashboard."""
-    config = dashboard.config or {}
+    url_path = dashboard.url_path or DOMAIN
+    # The sidebar shows the panel settings of the user over those of the dashboard
+    config = {
+        **(dashboard.config or {}),
+        **hass.data.get(DATA_PANELS_CONFIG, {}).get(url_path, {}),
+    }
     return {
         "id": config.get(CONF_ID),
-        "url_path": dashboard.url_path or DOMAIN,
+        "url_path": url_path,
         "title": config.get(CONF_TITLE),
         "icon": config.get(CONF_ICON),
         "show_in_sidebar": config.get(CONF_SHOW_IN_SIDEBAR, True),
@@ -169,7 +177,7 @@ class ListDashboardsTool(Tool):
         return ToolResult(
             data={
                 "dashboards": list[JsonValueType](
-                    _dashboard_summary(dashboard)
+                    _dashboard_summary(hass, dashboard)
                     for dashboard in sorted(
                         listed, key=lambda dashboard: dashboard.url_path or DOMAIN
                     )
@@ -295,7 +303,7 @@ class CreateDashboardTool(Tool):
         args = self.parameters(tool_input.tool_args)
         await _get_collection(hass).async_create_item(args)
         return ToolResult(
-            data=_dashboard_summary(_get_dashboard(hass, args[CONF_URL_PATH]))
+            data=_dashboard_summary(hass, _get_dashboard(hass, args[CONF_URL_PATH]))
         )
 
 
@@ -354,7 +362,7 @@ class UpdateDashboardTool(Tool):
             args[CONF_ICON] = None
         collection = _get_collection(hass)
         await collection.async_update_item(_get_dashboard_id(hass, url_path), args)
-        return ToolResult(data=_dashboard_summary(_get_dashboard(hass, url_path)))
+        return ToolResult(data=_dashboard_summary(hass, _get_dashboard(hass, url_path)))
 
 
 class DeleteDashboardTool(Tool):
