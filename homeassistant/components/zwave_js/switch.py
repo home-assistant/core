@@ -44,7 +44,7 @@ from .entity import (
     ZWaveNodeBaseEntity,
     ZWaveNodeDiscoveryInfo,
 )
-from .helpers import is_controller_firmware_update_supported
+from .helpers import is_firmware_update_supported
 from .models import (
     ValueType,
     ZWaveDiscoverySchema,
@@ -370,22 +370,12 @@ DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     ),
 ]
 
-# The node conditions must agree with the firmware update schemas in update.py.
 NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
     ZWaveNodeDiscoverySchema(
         platform=Platform.SWITCH,
         entity_class=ZWaveBetaFirmwareSwitch,
         unique_id_suffix="beta_firmware",
-        is_controller_node=True,
-        node_filter=is_controller_firmware_update_supported,
-        discover_on_ready=True,
-    ),
-    ZWaveNodeDiscoverySchema(
-        platform=Platform.SWITCH,
-        entity_class=ZWaveBetaFirmwareSwitch,
-        unique_id_suffix="beta_firmware",
-        is_controller_node=False,
-        command_class={CommandClass.FIRMWARE_UPDATE_MD},
+        node_filter=is_firmware_update_supported,
         discover_on_ready=True,
     ),
 ]

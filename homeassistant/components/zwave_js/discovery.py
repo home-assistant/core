@@ -131,7 +131,10 @@ def async_discover_node_entities(
     for schema in NODE_DISCOVERY_SCHEMAS:
         if (
             schema.discover_on_ready is not on_ready
-            or schema.is_controller_node is not node.is_controller_node
+            or (
+                schema.is_controller_node is not None
+                and schema.is_controller_node is not node.is_controller_node
+            )
             or (
                 schema.command_class is not None
                 and not any(

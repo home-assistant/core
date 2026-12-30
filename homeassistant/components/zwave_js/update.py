@@ -9,7 +9,6 @@ from datetime import datetime, timedelta
 from typing import Any, Final, cast, override
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import CommandClass
 from zwave_js_server.exceptions import BaseZwaveJSServerError, FailedZWaveCommand
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.firmware import (
@@ -38,7 +37,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData
 
 from .const import API_KEY_FIRMWARE_UPDATE_SERVICE, DOMAIN, LOGGER
 from .entity import ZWaveNodeBaseEntity, ZWaveNodeDiscoveryInfo
-from .helpers import is_controller_firmware_update_supported
+from .helpers import is_firmware_update_supported
 from .models import ZwaveJSConfigEntry, ZWaveNodeDiscoverySchema
 
 PARALLEL_UPDATES = 0
@@ -540,7 +539,7 @@ NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
         unique_id_suffix="firmware_update",
         is_controller_node=True,
         entity_description=CONTROLLER_UPDATE_ENTITY_DESCRIPTION,
-        node_filter=is_controller_firmware_update_supported,
+        node_filter=is_firmware_update_supported,
         discover_on_ready=True,
     ),
     ZWaveNodeDiscoverySchema(
@@ -550,7 +549,7 @@ NODE_DISCOVERY_SCHEMAS: list[ZWaveNodeDiscoverySchema] = [
         unique_id_suffix="firmware_update",
         is_controller_node=False,
         entity_description=NODE_UPDATE_ENTITY_DESCRIPTION,
-        command_class={CommandClass.FIRMWARE_UPDATE_MD},
+        node_filter=is_firmware_update_supported,
         discover_on_ready=True,
     ),
 ]

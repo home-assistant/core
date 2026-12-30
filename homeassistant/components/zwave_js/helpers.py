@@ -138,14 +138,16 @@ def _get_notification_type(value: ZwaveValue) -> int | None:
     return value.metadata.cc_specific.get(CC_SPECIFIC_NOTIFICATION_TYPE)
 
 
-def is_controller_firmware_update_supported(driver: Driver, node: ZwaveNode) -> bool:
-    """Return if the controller supports firmware updates.
+def is_firmware_update_supported(driver: Driver, node: ZwaveNode) -> bool:
+    """Return if the node supports firmware updates.
 
-    The node parameter is not used. It is there for the node filter signature.
+    The firmware update entity and the beta firmware switch exist for the same nodes.
     """
-    return (
-        sdk_version := driver.controller.sdk_version
-    ) is not None and sdk_version >= MIN_CONTROLLER_FIRMWARE_SDK_VERSION
+    if node.is_controller_node:
+        return (
+            sdk_version := driver.controller.sdk_version
+        ) is not None and sdk_version >= MIN_CONTROLLER_FIRMWARE_SDK_VERSION
+    return any(cc.id == CommandClass.FIRMWARE_UPDATE_MD for cc in node.command_classes)
 
 
 def is_opening_state_notification_value(value: ZwaveValue) -> bool:

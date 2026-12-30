@@ -227,8 +227,8 @@ class ZWaveNodeDiscoverySchema:
     entity_class: type
     # the suffix of the entity's unique ID, after the home ID and the node ID
     unique_id_suffix: str
-    # the node's is_controller_node must match this value
-    is_controller_node: bool
+    # [optional] the node's is_controller_node must match this value
+    is_controller_node: bool | None = None
     # [optional] platform-specific entity description
     entity_description: EntityDescription | None = None
     # [optional] the node must support ANY of these command classes
