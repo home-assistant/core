@@ -1739,3 +1739,27 @@ async def test_failed_stream_without_preload_raises(
 
     with pytest.raises(HomeAssistantError):
         await _entity(hass).async_create_stream()
+
+
+async def test_delisted_camera_session_closes_when_the_states_call_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_account_states: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing states call does not keep the session of a removed camera."""
+    mock_list_cameras.return_value = [*CAMERAS, OTHER]
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, "camera.hall")
+    sessions = mock_config_entry.runtime_data.live_sessions
+    assert OTHER_ID in sessions.camera_ids
+
+    mock_list_cameras.return_value = list(CAMERAS)
+    mock_account_states.side_effect = BoschCameraConnectionError
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert OTHER_ID not in sessions.camera_ids
