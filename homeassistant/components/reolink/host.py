@@ -238,7 +238,7 @@ class ReolinkHost:
             ir.async_delete_issue(
                 self._hass, DOMAIN, f"password_too_long_{self._config_entry.entry_id}"
             )
-            store = get_store(self._hass, self._config_entry.entry_id)
+            store = get_store(self._hass, self._config_entry)
             if self._config.get(CONF_SUPPORTS_PRIVACY_MODE) and (
                 data := await store.async_load()
             ):

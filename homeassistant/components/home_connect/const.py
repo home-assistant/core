@@ -16,6 +16,9 @@ from .utils import bsh_key_to_translation_key
 DOMAIN = "home_connect"
 
 API_DEFAULT_RETRY_AFTER = 60
+# The API blocks all requests for 10 minutes
+# after 10 successive failed requests within 10 minutes.
+UNKNOWN_APPLIANCE_RETRY_AFTER = 600
 
 APPLIANCES_WITH_PROGRAMS = (
     ApplianceType.AIR_CONDITIONER,

@@ -56,6 +56,10 @@ class DuplicateCredentialsError(Exception):
     """Raised when new credentials match credentials stored in the meantime."""
 
 
+class StaleCredentialsError(Exception):
+    """Raised when new credentials lost the login they were issued for."""
+
+
 async def auth_manager_from_config(
     hass: HomeAssistant,
     provider_configs: list[dict[str, Any]],
@@ -323,16 +327,9 @@ class AuthManager:
             if auth_provider is None:
                 raise RuntimeError("Credential with unknown provider encountered")
 
-            # Each sign in finished before the first code was redeemed brings its
-            # own new credentials for the same account.
-            if any(
-                stored.data == credentials.data
-                for stored in await auth_provider.async_credentials()
-            ):
-                raise DuplicateCredentialsError
-
             info = await auth_provider.async_user_meta_for_credentials(credentials)
 
+            await self._async_check_new_credentials(auth_provider, credentials)
             user = await self._store.async_create_user(
                 credentials=credentials,
                 name=info.name,
@@ -355,7 +352,30 @@ class AuthManager:
         if linked_user is not None:
             raise ValueError("Credential is already linked to a user")
 
+        if (
+            credentials.is_new
+            and (provider := self._async_get_auth_provider(credentials)) is not None
+        ):
+            await self._async_check_new_credentials(provider, credentials)
+
         await self._store.async_link_user(user, credentials)
+
+    async def _async_check_new_credentials(
+        self, provider: AuthProvider, credentials: models.Credentials
+    ) -> None:
+        """Raise if new credentials can no longer be given to a user.
+
+        Store them right after, without awaiting anything in between.
+        """
+        # Another sign in may have stored credentials for the same account since.
+        if any(
+            stored.data == credentials.data
+            for stored in await provider.async_credentials()
+        ):
+            raise DuplicateCredentialsError
+
+        if self._store.async_new_credentials_revoked(credentials):
+            raise StaleCredentialsError
 
     async def async_remove_user(self, user: models.User) -> None:
         """Remove a user."""
