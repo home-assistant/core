@@ -14,8 +14,8 @@ from pytest_homeassistant.common import (
 from regenmaschine.errors import RainMachineError, UnknownAPICallError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.components.rainmachine.const import CONF_USE_APP_RUN_TIMES
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util

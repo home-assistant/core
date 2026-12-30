@@ -115,7 +115,7 @@
           "loam": "Loam",
           "loamy_sand": "Loamy sand",
           "not_set": "Not set",
-          "other": "Other",
+          "other": "[%key:component::rainmachine::entity::sensor::zone_slope::state::other%]",
           "sand": "Sand",
           "sandy_clay": "Sandy clay",
           "sandy_loam": "Sandy loam",
@@ -129,7 +129,7 @@
         "state": {
           "bubblers_drip": "Bubblers drip",
           "not_set": "Not set",
-          "other": "Other",
+          "other": "[%key:component::rainmachine::entity::sensor::zone_slope::state::other%]",
           "popup_spray": "Popup spray",
           "rotors_high_rate": "Rotors high rate",
           "rotors_low_rate": "Rotors low rate",
@@ -163,7 +163,7 @@
           "flowers": "Flowers",
           "fruit_trees": "Fruit trees",
           "not_set": "Not set",
-          "other": "Other",
+          "other": "[%key:component::rainmachine::entity::sensor::zone_slope::state::other%]",
           "trees": "Trees",
           "vegetables": "Vegetables",
           "warm_season_grass": "Warm season grass"
