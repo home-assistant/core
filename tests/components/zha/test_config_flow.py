@@ -2226,20 +2226,21 @@ def _backup_dict_with_short_nwk() -> dict[str, Any]:
 @pytest.mark.parametrize(
     "contents",
     [
-        pytest.param({"network_info": {}}, id="missing_keys"),
-        pytest.param({"network_info": {}, "version": None}, id="mistyped_version"),
-        pytest.param({"metadata": None}, id="open_coordinator_null_metadata"),
-        pytest.param(_backup_dict_with_short_nwk(), id="short_nwk"),
+        pytest.param("not json", id="not_json"),
+        pytest.param('{"network_info": {}}', id="missing_keys"),
+        pytest.param('{"network_info": {}, "version": null}', id="mistyped_version"),
+        pytest.param('{"metadata": null}', id="open_coordinator_null_metadata"),
+        pytest.param(json.dumps(_backup_dict_with_short_nwk()), id="short_nwk"),
     ],
 )
-async def test_formation_strategy_restore_manual_backup_malformed_upload(
+async def test_formation_strategy_restore_manual_backup_invalid_upload(
     advanced_pick_radio: RadioPicker,
     mock_app: AsyncMock,
     hass: HomeAssistant,
-    contents: dict[str, Any],
+    contents: str,
     backup: zigpy.backups.NetworkBackup,
 ) -> None:
-    """Test uploading valid JSON that is not a usable backup shows an error."""
+    """Test restoring a manual backup but an invalid file is uploaded."""
     result = await advanced_pick_radio(RadioType.ezsp)
 
     result2 = await hass.config_entries.flow.async_configure(
@@ -2248,11 +2249,14 @@ async def test_formation_strategy_restore_manual_backup_malformed_upload(
     )
     await hass.async_block_till_done()
 
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "upload_manual_backup"
+
     with patch(
         "homeassistant.components.zha.config_flow.process_uploaded_file"
     ) as process_mock:
         process_mock.return_value.__enter__.return_value.read_text.return_value = (
-            json.dumps(contents)
+            contents
         )
         result3 = await hass.config_entries.flow.async_configure(
             result2["flow_id"],
@@ -2285,54 +2289,6 @@ async def test_formation_strategy_restore_manual_backup_malformed_upload(
 
     assert result4["type"] is FlowResultType.CREATE_ENTRY
     mock_app.backups.restore_backup.assert_called_once()
-
-
-async def test_formation_strategy_restore_manual_backup_invalid_upload(
-    advanced_pick_radio: RadioPicker, mock_app: AsyncMock, hass: HomeAssistant
-) -> None:
-    """Test restoring a manual backup but an invalid file is uploaded."""
-    result = await advanced_pick_radio(RadioType.ezsp)
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={"next_step_id": config_flow.FORMATION_UPLOAD_MANUAL_BACKUP},
-    )
-    await hass.async_block_till_done()
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "upload_manual_backup"
-
-    with patch(
-        "homeassistant.components.zha.config_flow.ZhaConfigFlowHandler._parse_uploaded_backup",
-        side_effect=ValueError("Invalid backup JSON"),
-    ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            user_input={config_flow.UPLOADED_BACKUP_FILE: str(uuid.uuid4())},
-        )
-
-    mock_app.backups.restore_backup.assert_not_called()
-
-    assert result3["type"] is FlowResultType.FORM
-    assert result3["step_id"] == "upload_manual_backup"
-    assert result3["errors"]["base"] == "invalid_backup_json"
-
-    with patch(
-        "homeassistant.components.zha.config_flow.ZhaConfigFlowHandler._parse_uploaded_backup",
-        return_value=zigpy.backups.NetworkBackup(),
-    ):
-        result_upload = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
-            user_input={config_flow.UPLOADED_BACKUP_FILE: str(uuid.uuid4())},
-        )
-
-        result4 = await consume_progress_flow(
-            hass,
-            flow_id=result_upload["flow_id"],
-            valid_step_ids=("restore_backup",),
-        )
-
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
 
 
 def test_format_backup_choice() -> None:
