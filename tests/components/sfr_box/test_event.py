@@ -245,8 +245,11 @@ async def test_initial_failure(
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
 
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
     voip_get_call_history_list.return_value = NEW_CALLS
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes["number"] == "0234567890"
+    assert [
+        event.data["new_state"].attributes["number"] for event in state_changes
+    ] == ["0234567890"]
