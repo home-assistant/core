@@ -2198,6 +2198,11 @@ async def test_parse_datetime_as_utc_invalid(hass: HomeAssistant, value: str) ->
         ),
         pytest.param('{"network_key": [1, 3', '{"network_key": ***', id="cut_off_list"),
         pytest.param('tokens=["abc", "de f', "tokens=***", id="cut_off_list_item"),
+        pytest.param("tokens=['abc de", "tokens=***", id="cut_off_first_list_item"),
+        pytest.param(
+            r'tokens=["abc", "de\"f', "tokens=***", id="cut_off_list_item_with_escape"
+        ),
+        pytest.param('tokens=["abc\\', "tokens=***", id="cut_off_list_item_in_escape"),
         pytest.param(
             "network_key=[1, 3,], a=1", "network_key=***, a=1", id="trailing_comma"
         ),

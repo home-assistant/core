@@ -732,12 +732,13 @@ _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNO
 # A key is a whole word before : or =, possessive so it is never rescanned
 _TEXT_KEY = re.compile(r"(?<![\w.-])([\w.-]++)[\"']?\s*+[:=]\s*+")
 _TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+_TEXT_QUOTED_CUT_OFF = r"\"(?:[^\"\\]|\\[\s\S]?+)*+|'(?:[^'\\]|\\[\s\S]?+)*+"
 _TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
 _TEXT_VALUE = re.compile(
     rf"{_TEXT_QUOTED}"
     # A flat list, that can be cut off at the end of the text
-    rf"|\[\s*+{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+"
-    r"(?:\][^\s\"',;&}?=]*+|(?:\"[^\"]*+|'[^']*+)?+\Z)"
+    rf"|\[\s*+(?:{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+)?+"
+    rf"(?:\][^\s\"',;&}}?=]*+|(?:{_TEXT_QUOTED_CUT_OFF})?+\Z)"
     r"|[\"']?[^\s\"',;&}?=]++"
 )
 _TEXT_SECRET_KEY = re.compile(
