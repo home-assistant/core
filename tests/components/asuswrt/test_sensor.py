@@ -304,6 +304,7 @@ async def test_temperature_sensors_http_fail(
     assert not hass.states.get(f"{sensor_prefix}_cpu")
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz_2")
     assert not hass.states.get(f"{sensor_prefix}_6_0ghz")
+    assert not hass.states.get(f"{sensor_prefix}_6_0ghz_2")
 
 
 async def _test_temperature_sensors(
@@ -348,6 +349,7 @@ async def test_temperature_sensors_http(
     assert hass.states.get(f"{sensor_prefix}_cpu").state == "71.2"
     assert hass.states.get(f"{sensor_prefix}_5_0ghz_2").state == "40.3"
     assert hass.states.get(f"{sensor_prefix}_6_0ghz").state == "40.4"
+    assert hass.states.get(f"{sensor_prefix}_6_0ghz_2").state == "40.5"
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz")
 
 
