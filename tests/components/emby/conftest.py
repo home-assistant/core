@@ -66,14 +66,16 @@ def mock_devices(tv_name: str | None) -> dict[str, MagicMock]:
     return {
         TV_DEVICE_ID: _mock_device(
             name=tv_name,
+            client="Emby Theater",
+            app_version="3.0.20",
             state="Playing",
             username="alice",
             supports_remote_control=True,
             is_nowplaying=True,
             media_id="1234",
             media_type="Episode",
-            media_runtime=2700,
-            media_position=600,
+            media_runtime=2700.4,
+            media_position=600.7,
             media_image_url=None,
             media_title="Pilot",
             media_season=1,
@@ -85,6 +87,8 @@ def mock_devices(tv_name: str | None) -> dict[str, MagicMock]:
         ),
         PHONE_DEVICE_ID: _mock_device(
             name="Phone",
+            client="Emby for Android",
+            app_version="3.4.5",
             state="Idle",
             username="bob",
             supports_remote_control=False,

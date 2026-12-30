@@ -11,12 +11,7 @@ from typing import TYPE_CHECKING, Any, override
 import probatio
 import slugify as unicode_slug
 
-from homeassistant.const import (
-    ATTR_DOMAIN,
-    ATTR_SERVICE,
-    EVENT_HOMEASSISTANT_CLOSE,
-    EVENT_SERVICE_REMOVED,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE, EVENT_SERVICE_REMOVED
 from homeassistant.core import (
     Context,
     Event,
@@ -735,13 +730,21 @@ class MergedAPI(API):
 # patterns only start at a word boundary, so they take linear time.
 _TEXT_AUTHORIZATION = re.compile(r"(\b(?:bearer|basic)\s+)[\w.~+/-]+=*", re.IGNORECASE)
 # A key is a whole word before : or =, possessive so it is never rescanned
-_TEXT_KEY = re.compile(r"(?<![\w.-])[\w.-]++(?=[\"']?\s*+[:=])")
-_TEXT_SEPARATOR_VALUE = re.compile(
-    r"[\"']?\s*+[:=]\s*+"
-    r"(\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'|[\"']?[^\s\"',;&}?=]++)"
+_TEXT_KEY = re.compile(r"(?<![\w.-])([\w.-]++)[\"']?\s*+[:=]\s*+")
+_TEXT_QUOTED = r"\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+'"
+_TEXT_QUOTED_CUT_OFF = r"\"(?:[^\"\\]|\\[\s\S]?+)*+|'(?:[^'\\]|\\[\s\S]?+)*+"
+_TEXT_LIST_ITEM = rf"(?:{_TEXT_QUOTED}|[^\s\"',;&?=:\[\]{{}}]++)"
+_TEXT_VALUE = re.compile(
+    rf"{_TEXT_QUOTED}"
+    # A flat list, that can be cut off at the end of the text
+    rf"|\[\s*+(?:{_TEXT_LIST_ITEM}(?:\s*+,\s*+{_TEXT_LIST_ITEM})*+\s*+,?+\s*+)?+"
+    rf"(?:\][^\s\"',;&}}?=]*+|(?:{_TEXT_QUOTED_CUT_OFF})?+\Z)"
+    r"|[\"']?[^\s\"',;&}?=]++"
 )
 _TEXT_SECRET_KEY = re.compile(
-    r"token|password|passwd|secret|api[_-]?key", re.IGNORECASE
+    r"token|passphrase|password|passwd|pwd|psk|secret|pin[_-]?code"
+    r"|(?:api|network|private)[_-]?key",
+    re.IGNORECASE,
 )
 
 
@@ -764,14 +767,14 @@ def mask_secrets_in_text(text: str) -> str:
     parts: list[str] = []
     position = 0
     for key in _TEXT_KEY.finditer(text):
-        # Keys inside a masked value were masked with it
-        if key.start() < position or not _TEXT_SECRET_KEY.search(key[0]):
+        # A key inside a masked value can have a value that comes after it
+        if key.end() < position or not _TEXT_SECRET_KEY.search(key[1]):
             continue
-        if not (value := _TEXT_SEPARATOR_VALUE.match(text, key.end())):
+        if not (value := _TEXT_VALUE.match(text, key.end())):
             continue
-        quote = value[1][0] if value[1][0] in "\"'" else ""
-        end_quote = quote if len(value[1]) > 1 and value[1].endswith(quote) else ""
-        parts.append(f"{text[position : value.start(1)]}{quote}***{end_quote}")
+        quote = value[0][0] if value[0][0] in "\"'" else ""
+        end_quote = quote if len(value[0]) > 1 and value[0].endswith(quote) else ""
+        parts.append(f"{text[position : value.start()]}{quote}***{end_quote}")
         position = value.end()
     parts.append(text[position:])
     return "".join(parts)
@@ -948,12 +951,8 @@ def _get_cached_action_parameters(
         @callback
         def clear_cache(event: Event[EventServiceEventData]) -> None:
             """Clear action parameter cache on action removal."""
-            if (
-                event.data[ATTR_DOMAIN] in parameters_cache
-                and event.data[ATTR_SERVICE]
-                in parameters_cache[event.data[ATTR_DOMAIN]]
-            ):
-                parameters_cache[event.data[ATTR_DOMAIN]].pop(event.data[ATTR_SERVICE])
+            if actions := parameters_cache.get(event.data["domain"]):
+                actions.pop(event.data["service"], None)
 
         cancel = hass.bus.async_listen(EVENT_SERVICE_REMOVED, clear_cache)
 

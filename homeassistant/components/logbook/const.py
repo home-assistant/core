@@ -20,8 +20,6 @@ ALWAYS_CONTINUOUS_DOMAINS = {"counter", "image", "proximity"}
 # Domains that are continuous if there is a UOM set on the entity
 CONDITIONALLY_CONTINUOUS_DOMAINS = {SENSOR_DOMAIN}
 
-ATTR_MESSAGE = "message"
-
 DOMAIN = "logbook"
 
 CONTEXT_USER_ID = "context_user_id"

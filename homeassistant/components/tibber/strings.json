@@ -235,9 +235,6 @@
     },
     "no_config_entry": {
       "message": "No Tibber integration configured"
-    },
-    "send_message_timeout": {
-      "message": "Timeout sending message with Tibber"
     }
   },
   "services": {
